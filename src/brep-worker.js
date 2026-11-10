@@ -1,0 +1,588 @@
+// brep-worker.js — smlibwasm живёт здесь. Главный поток получает только тесселляцию.
+// Протокол: {id, op, payload} -> {id, ok, result?, error?} (буферы — transferable)
+// ops: buildPanel {uid, panel} | exportStep {items:[{uid, matrix16}]} | dispose {uid} | clear
+import * as S from '@classcad/smlibwasm';
+
+const D2R = Math.PI / 180;
+const parts = new Map(); // uid -> Part (ЛСК панели)
+
+// сырой bbox элементов (без семантики — для ширины профиля/капсулы)
+function rawBBox(elems) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  const dot = (x, y) => { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; };
+  for (const e of elems) {
+    if (e.t === 'line') { dot(e.p1.x, e.p1.y); dot(e.p2.x, e.p2.y); }
+    else if (e.t === 'arc' || e.t === 'circle') {
+      const r = e.r > 0 ? e.r : Math.hypot(e.p1.x - e.c.x, e.p1.y - e.c.y);
+      dot(e.c.x - r, e.c.y - r); dot(e.c.x + r, e.c.y + r);
+    } else if (e.t === 'list' && e.contour) {
+      const b = rawBBox(e.contour.elems);
+      if (b) { dot(b.x0, b.y0); dot(b.x1, b.y1); }
+    }
+  }
+  if (!(x1 > x0)) return null;
+  return { x0, x1, y0, y1 };
+}
+
+// ---------- разбивка элементов контура на замкнутые цепочки (общая с three-initial) ----------
+import { chainElems, chainArea, near, isCcw } from './contour.js';
+import { holeCylinder } from './panelops.js';
+import { profBBox, loftStations } from './opgeom.js';
+
+// одна цепочка элементов → S.Wire (микроразрывы между элементами закрываются линиями).
+// close=false — открытый провод (пути траекторий: замыкание добавляло бы хорду и ломало sweep)
+function wireOfChain(chain, close = true) {
+  if (chain.circle) {
+    const e = chain.elems[0], r = e.r;
+    const w = new S.Wire([
+      S.ThreePointArc([e.c.x + r, e.c.y], [e.c.x, e.c.y + r], [e.c.x - r, e.c.y]),
+      S.ThreePointArc([e.c.x - r, e.c.y], [e.c.x, e.c.y - r], [e.c.x + r, e.c.y])
+    ]);
+    if (!close) return w;
+    return w.close();
+  }
+  if (chain.circle) {
+    const e = chain.elems[0], r = e.r;
+    return new S.Wire([
+      S.ThreePointArc([e.c.x + r, e.c.y], [e.c.x, e.c.y + r], [e.c.x - r, e.c.y]),
+      S.ThreePointArc([e.c.x - r, e.c.y], [e.c.x, e.c.y - r], [e.c.x + r, e.c.y])
+    ]).close();
+  }
+  const edges = [];
+  let prev = null;
+  for (const e of chain.elems) {
+    if (e.t === 'line') {
+      if (prev && !near(prev, e.p1, 0.005)) edges.push(S.Line([prev.x, prev.y], [e.p1.x, e.p1.y]));
+      edges.push(S.Line([e.p1.x, e.p1.y], [e.p2.x, e.p2.y]));
+      prev = e.p2;
+    } else if (e.t === 'arc') {
+      if (prev && !near(prev, e.p1, 0.005)) edges.push(S.Line([prev.x, prev.y], [e.p1.x, e.p1.y]));
+      const r = e.r > 0 ? e.r : Math.hypot(e.p1.x - e.c.x, e.p1.y - e.c.y);
+      let a1 = Math.atan2(e.p1.y - e.c.y, e.p1.x - e.c.x), a2 = Math.atan2(e.p2.y - e.c.y, e.p2.x - e.c.x);
+      if (isCcw(e) && a2 < a1) a2 += 2 * Math.PI;
+      if (!isCcw(e) && a2 > a1) a2 -= 2 * Math.PI;
+      const am = (a1 + a2) / 2;
+      edges.push(S.ThreePointArc([e.p1.x, e.p1.y], [e.c.x + r * Math.cos(am), e.c.y + r * Math.sin(am)], [e.p2.x, e.p2.y]));
+      prev = e.p2;
+    }
+  }
+  if (!edges.length) return null;
+  let w;
+  try { w = new S.Wire(edges, { sort: false }); } catch (e) { w = new S.Wire(edges); }
+  if (!close) return w;
+  try { w = w.close(); } catch (e) {}
+  return w;
+}
+
+// контур панели (может быть несколько замкнутых петель) → { outer, holes[] } wire'ы
+function contourWires(elems) {
+  const direct = elems.filter(e => e.t !== 'list');
+  const lists = elems.filter(e => e.t === 'list');
+  const chains = chainElems(direct);
+  let outer = null, outerA = -1;
+  const holes = [];
+  for (const ch of chains) {
+    const a = Math.abs(chainArea(ch.elems));
+    if (a > outerA) { outerA = a; outer = ch; }
+  }
+  for (const ch of chains) if (ch !== outer) holes.push(ch);
+  for (const l of lists) if (l.contour) for (const ch of chainElems(l.contour.elems)) holes.push(ch);
+  return {
+    outer: outer ? wireOfChain(outer) : null,
+    holes: holes.map(wireOfChain).filter(Boolean)
+  };
+}
+
+// все провода одного контура (для сечений пазов — берём первую/наибольшую петлю)
+function wireFromElems(elems, close = true) {
+  const chains = chainElems(elems);
+  if (!chains.length) return null;
+  let best = chains[0], bestA = -1;
+  for (const ch of chains) { const a = Math.abs(chainArea(ch.elems)); if (a > bestA) { bestA = a; best = ch; } }
+  return wireOfChain(best, close);
+}
+
+function orientZtoDir(shape, d) {
+  const len = Math.hypot(d.x, d.y, d.z) || 1;
+  const dir = { x: d.x / len, y: d.y / len, z: d.z / len };
+  if (Math.abs(dir.z) > 0.9999) return shape;
+  const cross = { x: -dir.y, y: dir.x, z: 0 };
+  const cl = Math.hypot(cross.x, cross.y, cross.z);
+  const angle = Math.acos(Math.max(-1, Math.min(1, dir.z)));
+  const ax = cl > 1e-6 ? [cross.x / cl, cross.y / cl, cross.z / cl] : [1, 0, 0];
+  return shape.rotate(new S.Axis([0, 0, 0], ax), angle / D2R);
+}
+
+// точный bbox профиля и станции пути — в общем модуле opgeom (их же считает оверлей выделения)
+
+// sweep-паз (фрезеровка профилем фрезы по траектории, DXF-классы contour/frax):
+// prof — профиль ФРЕЗЫ в локальных координатах (Y вне [0,thk]), traj — путь на пласти.
+// Правило: верх профиля (ymax) — ровно на обрабатываемой пласти, кончик уходит вглубь
+// на высоту профиля. Сторона — по front (1→HighZ, 0→LowZ): для траекторных пазов
+// флаг достоверен (эталон: f=1 режет от HighZ).
+function cutterBBox(prof, t) {
+  const bb = profBBox(prof);
+  if (!bb) return null;
+  if (bb.y0 < -0.5 || bb.y1 > t + 0.5) return bb;
+  return null;
+}
+
+// экструд профиля поперёк пути: локальные X→поперёк (N), Y→вверх (Z), экструд вдоль пути (D).
+// nudge (мм) — сдвиг инструмента ПОПЕРЁК пути (локальный X): нужен, когда инструмент
+// касается грани детали (SM_ERR: «operands may touch only along an edge»).
+function profileExtrude(face, p1, p2, zoff, nudge) {
+  const dx = p2.x - p1.x, dy = p2.y - p1.y;
+  const len = Math.hypot(dx, dy);
+  if (!(len > 0)) return null;
+  const D = [dx / len, dy / len, 0];
+  const N = [-D[1], D[0], 0];
+  const n = nudge || 0;
+  return S.extrude(face, len).moved(new S.Location([
+    [N[0], 0, D[0], p1.x + N[0] * n],
+    [N[1], 0, D[1], p1.y + N[1] * n],
+    [0, 1, 0, zoff],
+    [0, 0, 0, 1]
+  ]));
+}
+
+// один паз → вычитаемое тело (или null = пропустить). Бросает исключение при ошибке построения.
+// Поднять ВЕРХ профиля (вершины прямых на y = ymax) на up мм — «хвост» над пластью.
+// Грань инструмента перестаёт быть копиланарной грани детали ⇒ boolean не падает
+// на «operands may touch only along an edge». Объём ВНУТРИ детали не меняется:
+// добавка целиком выше обрабатываемой грани.
+function raiseTop(prof, up, ymax) {
+  if (!up) return prof;
+  const out = [];
+  for (const e of prof) {
+    if (e.t !== 'line') { out.push(e); continue; }
+    const p1 = (Math.abs(e.p1.y - ymax) < 1e-6) ? { x: e.p1.x, y: e.p1.y + up } : e.p1;
+    const p2 = (Math.abs(e.p2.y - ymax) < 1e-6) ? { x: e.p2.x, y: e.p2.y + up } : e.p2;
+    out.push({ ...e, p1, p2 });
+  }
+  return out;
+}
+
+function cutSolid(cut, t, nudge, extend) {
+  const traj = cut.traj && cut.traj.elems;
+  const prof = cut.prof && cut.prof.elems;
+  if (!prof || !prof.length) return null;
+  // выборка (type=2): prof — область в ЛСК ПАНЕЛИ; глубина |thick|; thick<0 → от HighZ (эталон CNC: Thickness<0 ? HIGH : LOW)
+  if (String(cut.type) === '2') {
+    const d = Math.abs(cut.thick || 0) || cut.d || 0;
+    if (!d) return null;
+    const w = wireFromElems(prof);
+    if (!w) return null;
+    let solid = S.extrude(S.makeFace(w), d);
+    if ((cut.thick || 0) < 0) solid = solid.translate(0, 0, t - d);
+    return solid;
+  }
+  if (!traj || !traj.length) return null;
+  // sweep-паз профилем фрезы: верх профиля на пласти, кончик вглубь на высоту профиля
+  const cbb = cutterBBox(prof, t);
+  if (cbb) {
+    const faceZ = String(cut.front) === '1' ? t : 0;
+    const zoff = faceZ - cbb.y1;
+    // верх тела — на пласть (sweep центрирует профиль на пути, нормализуем по факту)
+    const topAtFace = s => {
+      if (!s) return s;
+      try {
+        const b = s.bbox();
+        const dz = faceZ - b.max.z;
+        if (Math.abs(dz) > 0.01) return s.translate(0, 0, dz);
+      } catch (e) {}
+      return s;
+    };
+    const w = wireFromElems(raiseTop(prof, extend, cbb.y1));
+    if (!w) return null;
+    const face = S.makeFace(w);
+    if (traj.length === 1 && traj[0].t === 'line') {
+      return topAtFace(profileExtrude(face, traj[0].p1, traj[0].p2, zoff, nudge));
+    }
+    // криволинейный путь: ОДИН ruled-loft профиля по станциям пути (без стыков инструментов:
+    // любые два стыкующихся тела с вогнутым профилем дают не-многообразие на стыке).
+    const stations = loftStations(traj);
+    if (stations.length < 2) return null;
+    // секции — явной матрицей (как profileExtrude): X→поперёк N, Y→вверх, origin=станция
+    const sections = stations.map(s => {
+      const N = [-s.d.y, s.d.x, 0];
+      const n = nudge || 0;
+      return S.makeFace(wireFromElems(raiseTop(prof, extend, cbb.y1))).moved(new S.Location([
+        [N[0], 0, 0, s.p.x + N[0] * n],
+        [N[1], 0, 0, s.p.y + N[1] * n],
+        [0, 1, 0, zoff],
+        [0, 0, 0, 1]
+      ]));
+    });
+    return topAtFace(S.loft(sections, { ruled: true }));
+  }
+  // призмовые пазы по эталону DXF_to_CNC: сечение (X_s=поперёк от линии траектории, Y_s=толщина: 0→LowZ, thk→HighZ).
+  // Сторона и глубина — чистая геометрия сечения, флаг FrontSide игнорируется (он врёт, probe8).
+  const w = wireFromElems(prof);
+  if (!w) return null;
+  const face = S.makeFace(w);
+  let solid = null;
+  if (traj.length === 1 && traj[0].t === 'line') {
+    const p1 = traj[0].p1, p2 = traj[0].p2;
+    const dx = p2.x - p1.x, dy = p2.y - p1.y;
+    const len = Math.hypot(dx, dy);
+    if (!(len > 0)) return null;
+    const D = [dx / len, dy / len, 0];
+    const N = [-D[1], D[0], 0];
+    // экструд идёт вдоль локального +Z: origin=p1, локальная Z → D → тело покрывает p1..p2
+    solid = S.extrude(face, len).moved(new S.Location([
+      [N[0], 0, D[0], p1.x],
+      [N[1], 0, D[1], p1.y],
+      [0, 1, 0, 0],
+      [0, 0, 0, 1]
+    ]));
+  } else {
+    // криволинейная траектория: sweep с профилем, поставленным перпендикулярно пути в его начале
+    const path = wireFromElems(traj, false);
+    if (!path) return null;
+    const e0 = traj[0];
+    const st = (e0.t === 'line' || e0.t === 'arc') ? e0.p1 : (e0.c ? { x: e0.c.x + (e0.r || 0), y: e0.c.y } : null);
+    if (!st) return null;
+    let tan;
+    if (e0.t === 'line') tan = [e0.p2.x - e0.p1.x, e0.p2.y - e0.p1.y];
+    else if (e0.t === 'arc') {
+      const rx = e0.p1.x - e0.c.x, ry = e0.p1.y - e0.c.y;
+      tan = e0.dir ? [-ry, rx] : [ry, -rx];
+    } else return null;
+    const tl = Math.hypot(tan[0], tan[1]);
+    if (!(tl > 0)) return null;
+    const D = [tan[0] / tl, tan[1] / tl, 0];
+    const N = [-D[1], D[0], 0];
+    const plane = new S.Plane([st.x, st.y, 0], N, D);
+    try {
+      solid = S.sweep(face.on(plane), path, { sharpCorners: true });
+    } catch (es) {
+      // профиль велик для радиуса поворота: фолбэк-капсула шириной профиля (канон CNC: контурная фрезеровка Ø инструмента)
+      const bb = rawBBox(prof);
+      if (!bb) throw es;
+      const w = bb.x1 - bb.x0;
+      const depth = (bb.y1 > t + 0.5) ? (t - bb.y0) : (bb.y0 < 0.5 ? bb.y1 : bb.y1 - bb.y0);
+      if (!(w > 0) || !(depth > 0)) throw es;
+      let cap = S.extrude(S.Stroke(path, w), depth);
+      if (bb.y1 > t + 0.5) cap = cap.translate(0, 0, t - depth);
+      solid = cap;
+    }
+  }
+  return solid;
+}
+
+// Вырезать паз из детали. При SM_ERR (инструмент КАСАЕТСЯ грани/ребра детали —
+// «the operands may touch only along an edge…») повторяем cut со сдвигом инструмента
+// ПОПЕРЁК траектории и «хвостом» профиля над пластью:
+//   [сдвиг наружу, мм; хвост над пластью, мм]
+// Сдвиг «наружу» = вдоль −N (материал профиля лежит в +N, т.е. стенка инструмента —
+// сторона кромки детали). Пример: АР261, панель «10 Дверь1», паз «R4» — стенка
+// инструмента в 0.0005 мм от кромки детали, kernel считал касанием.
+const CUT_TRIES = [
+  { nudge: 0, extend: 0 },
+  { nudge: -0.05, extend: 1 },
+  { nudge: -0.2, extend: 1 },
+  { nudge: -0.5, extend: 2 },
+  { nudge: 0.05, extend: 1 },
+];
+function applyCut(part, cut, t) {
+  let last = null;
+  for (const tr of CUT_TRIES) {
+    try {
+      const res = cutSolid(cut, t, tr.nudge, tr.extend);
+      if (!res) return { ok: true, part };
+      const list = Array.isArray(res) ? res : [res];
+      if (list.length > 1) {
+        // стыкующиеся инструменты одного паза: сначала fuse в один, потом один cut
+        try { return { ok: true, part: part.cut(list[0].fuse(list.slice(1))) }; }
+        catch (e) { return { ok: true, part: part.cut(...list) }; }
+      }
+      return { ok: true, part: part.cut(list[0]) };
+    } catch (e) {
+      last = e;
+      const msg = String((e && e.message) || e);
+      if (!/SM_ERR|touch|overlap|manifold/i.test(msg)) break;   // не касание — сдвиг не поможет
+    }
+  }
+  return { ok: false, err: last && last.message ? last.message : String(last) };
+}
+
+// ближайшая точка контура (в XY) к заданной точке + расстояние до неё
+function nearestContourPoint(elems, x, y) {
+  let best = null, bestD = Infinity;
+  for (const e of elems) {
+    if (e.t !== 'line' || !e.p1 || !e.p2) continue;
+    const p1 = e.p1, p2 = e.p2;
+    const vx = p2.x - p1.x, vy = p2.y - p1.y;
+    const L2 = vx * vx + vy * vy;
+    if (!(L2 > 1e-9)) continue;
+    let tt = ((x - p1.x) * vx + (y - p1.y) * vy) / L2;
+    tt = Math.max(0, Math.min(1, tt));
+    const px = p1.x + tt * vx, py = p1.y + tt * vy;
+    const d = Math.hypot(x - px, y - py);
+    if (d < bestD) { bestD = d; best = { x: px, y: py, d }; }
+  }
+  return best;
+}
+
+// цилиндр сверла: сверло идёт ОТ входа вглубь на depth, вылет ±1 мм
+function drillCylinder(c) {
+  let cyl = S.Cylinder(c.r, c.depth + 2);
+  cyl = orientZtoDir(cyl, c.dir);
+  return cyl.moved(S.Pos(c.center.x, c.center.y, c.center.z));
+}
+
+/**
+ * Вырезать отверстие с устойчивостью к краю панели.
+ *
+ * Обычный boolean падает у края (замерено на АР263.b3d, панель «Стеллаж_Зад_Ст»):
+ *  - касание (расстояние от центра до контура = радиусу) → OCCT «not a closed,
+ *    manifold solid; the operands may touch only along an edge…»;
+ *  - выход за контур → цилиндр пересекает ребро панели, результат не manifold.
+ * Обход: (1) отодвинуть инструмент на ε внутрь панели; (2) ограничить инструмент
+ * плитой (intersect) — получается вырез в краю, как в Базисе; (3) в крайнем
+ * случае — уменьшить радиус, чтобы круг не выходил за контур.
+ */
+function cutHole(part, prism, c, contourElems) {
+  try {
+    return part.cut(drillCylinder(c));
+  } catch (e1) {
+    const near = (c.vertical && contourElems.length)
+      ? nearestContourPoint(contourElems, c.entry.x, c.entry.y)
+      : null;
+    if (near) {
+      const EPS = 0.05;
+      if (Math.abs(near.d - c.r) < 0.05) {
+        // касание края — отодвигаем инструмент от него (внутрь панели)
+        const nx = c.entry.x - near.x, ny = c.entry.y - near.y;
+        const len = Math.hypot(nx, ny) || 1;
+        const c2 = Object.assign({}, c, {
+          entry: { x: c.entry.x + nx / len * EPS, y: c.entry.y + ny / len * EPS, z: c.entry.z },
+          center: { x: c.center.x + nx / len * EPS, y: c.center.y + ny / len * EPS, z: c.center.z },
+        });
+        try { return part.cut(drillCylinder(c2)); } catch (e2) { /* дальше — intersect */ }
+      }
+      if (near.d < c.r) {
+        // отверстие выходит за контур — вырезаем пересечение с плитой (вырез в краю)
+        try {
+          const tool = drillCylinder(c).intersect(prism);
+          return part.cut(tool);
+        } catch (e3) { /* не вышло — уменьшенный радиус */ }
+        const r2 = Math.max(0.5, near.d - EPS);
+        try { return part.cut(drillCylinder(Object.assign({}, c, { r: r2 }))); } catch (e4) { /* не вышло */ }
+      }
+    }
+    throw e1;
+  }
+}
+
+function buildPanel(panel) {
+  const cutFails = [];
+  const holeFails = [];
+  const c = panel.contour;
+  if (!c || !c.elems || !c.elems.length) throw new Error('нет контура');
+  const t = Math.abs(panel.thickness || 16);
+
+  const { outer, holes: holeWires } = contourWires(c.elems);
+  if (!outer) throw new Error('нет замкнутого контура');
+
+  let part;
+  try {
+    part = S.extrude(S.makeFace(outer, ...holeWires), t);
+  } catch (e) { throw new Error('extrude: ' + e.message); }
+  const prism = part;   // плита до вырезов — ограничивает инструмент контуром панели
+
+  for (const h of (panel.holes || [])) {
+    try {
+      const c = holeCylinder(h, t);
+      if (!c.r) continue;
+      part = cutHole(part, prism, c, panel.contour?.elems || []);
+    } catch (e) {
+      // ponytail: ошибку не глотаем — иначе отверстие молча пропадает
+      holeFails.push({ x: h.x, y: h.y, d: h.d, err: String(e && e.message || e) });
+      console.error('brep: отверстие не вырезано', h, e);
+    }
+  }
+
+  for (const cut of (panel.cuts || [])) {
+    const res = applyCut(part, cut, t);
+    if (res.ok) { part = res.part; continue; }
+    cutFails.push({ name: cut.name || cut.sign || '?', err: res.err });
+    console.error('brep: паз не вырезан', cut.name || cut.sign, res.err);
+  }
+  return { part, cutFails, holeFails };
+}
+
+// matrix16 (three column-major) -> Location (row-by-row 4x4, та же конвенция)
+function locFromMatrix16(e) {
+  return new S.Location([
+    [e[0], e[4], e[8], e[12]],
+    [e[1], e[5], e[9], e[13]],
+    [e[2], e[6], e[10], e[14]],
+    [e[3], e[7], e[11], e[15]]
+  ]);
+}
+
+self.onmessage = async ev => {
+  const { id, op, payload } = ev.data;
+  try {
+    if (op === 'wireDebug') {
+      const elems = payload.elems;
+      const chains = chainElems(elems);
+      const info = [];
+      for (const ch of chains) {
+        const w = wireOfChain(ch);
+        if (!w) { info.push({ err: 'no wire' }); continue; }
+        const r = { edges: w.edges().length, isClosed: w.isClosed, len: w.length };
+        try { r.bbox = w.bbox(); } catch (e) {}
+        try {
+          const f = S.makeFace(w);
+          r.faceArea = f.area;
+          f.dispose && f.dispose();
+        } catch (e) { r.faceErr = e.message; }
+        info.push(r);
+      }
+      self.postMessage({ id, ok: true, result: { info } });
+    } else if (op === 'chainDebug') {
+      const chains = chainElems(payload.elems);
+      const dbg = chains.map(ch => ch.elems.map(e => {
+        if (e.t === 'line') return { t: 'line', a: [e.p1.x, e.p1.y], b: [e.p2.x, e.p2.y] };
+        if (e.t === 'arc') {
+          const r = e.r > 0 ? e.r : Math.hypot(e.p1.x - e.c.x, e.p1.y - e.c.y);
+          let a1 = Math.atan2(e.p1.y - e.c.y, e.p1.x - e.c.x), a2 = Math.atan2(e.p2.y - e.c.y, e.p2.x - e.c.x);
+          if (isCcw(e) && a2 < a1) a2 += 2 * Math.PI;
+          if (!isCcw(e) && a2 > a1) a2 -= 2 * Math.PI;
+          const am = (a1 + a2) / 2;
+          return { t: 'arc', a: [e.p1.x, e.p1.y], b: [e.p2.x, e.p2.y], c: [e.c.x, e.c.y], r, dir: isCcw(e) ? 1 : 0, mid: [e.c.x + r * Math.cos(am), e.c.y + r * Math.sin(am)], sweep: +((a2 - a1) * 180 / Math.PI).toFixed(1) };
+        }
+        return { t: e.t };
+      }));
+      self.postMessage({ id, ok: true, result: { dbg } });
+    } else if (op === 'panelDebug') {
+      // панель после всех вырезов БЕЗ тесселяции: volume + isValid (поиск не-многообразия)
+      try {
+        const { part, cutFails, holeFails } = buildPanel(payload.panel);
+        let valid = null;
+        try { valid = part.isValid(); } catch (e) { valid = 'err:' + String(e.message).slice(0, 80); }
+        const r = { volume: part.volume, valid, cutFails, holeFails };
+        try { part.dispose && part.dispose(); } catch (e) {}
+        self.postMessage({ id, ok: true, result: r });
+      } catch (e) { self.postMessage({ id, ok: true, result: { buildErr: String(e.message).slice(0, 120) } }); }
+    } else if (op === 'loftDebug') {
+      // диагностика loft: станции + какие префиксы секций loftятся
+      const cut = payload.cut, t = Math.abs(payload.thick || 16);
+      const cbb = cutterBBox(cut.prof.elems, t);
+      const out = { cbb, stations: 0, tries: [] };
+      try {
+        const faceZ = String(cut.front) === '1' ? t : 0;
+        const zoff = faceZ - cbb.y1;
+        const stations = loftStations(cut.traj.elems);
+        out.stations = stations.length;
+        out.first = stations.length ? [stations[0].p.x, stations[0].p.y] : null;
+        out.last = stations.length ? [stations[stations.length - 1].p.x, stations[stations.length - 1].p.y] : null;
+        const mkFaces = n => stations.slice(0, n).map(s => {
+          const N = [-s.d.y, s.d.x, 0];
+          return S.makeFace(wireFromElems(cut.prof.elems)).moved(new S.Location([
+            [N[0], 0, 0, s.p.x],
+            [N[1], 0, 0, s.p.y],
+            [0, 1, 0, zoff],
+            [0, 0, 0, 1]
+          ]));
+        });
+        for (const n of [2, 3, 5, 10, stations.length]) {
+          if (n > stations.length) continue;
+          try {
+            const s = S.loft(mkFaces(n), { ruled: true });
+            out.tries.push({ n, vol: +s.volume.toFixed(0) });
+            try { s.dispose && s.dispose(); } catch (e) {}
+          } catch (e) { out.tries.push({ n, err: String(e.message).slice(0, 80) }); }
+        }
+      } catch (e) { out.err = String(e.message).slice(0, 120); }
+      self.postMessage({ id, ok: true, result: out });
+    } else if (op === 'cutDebug') {
+      // диагностика пазов: что вычитает каждый cut (объём+bbox тела, bbox prof/traj)
+      const t = Math.abs(payload.panel.thickness || 16);
+      const out = [];
+      for (const cut of (payload.panel.cuts || [])) {
+        const info = { name: cut.name || cut.sign, type: cut.type, ptype: cut.ptype, front: cut.front, off: cut.off, frag: cut.frag || '' };
+        const pb = rawBBox((cut.prof && cut.prof.elems) || []);
+        if (pb) info.profBBox = [pb.x0, pb.y0, pb.x1, pb.y1].map(v => +v.toFixed(2));
+        try {
+          const pw = wireFromElems((cut.prof && cut.prof.elems) || []);
+          if (pw) { try { info.profArea = +S.makeFace(pw).area.toFixed(0); } catch (e) { info.profAreaErr = String(e.message).slice(0, 60); } }
+        } catch (e) {}
+        try {
+          const tw = wireFromElems((cut.traj && cut.traj.elems) || [], false);
+          if (tw && tw.length) info.trajLen = +tw.length.toFixed(1);
+        } catch (e) {}
+        const tb = rawBBox((cut.traj && cut.traj.elems) || []);
+        if (tb) info.trajBBox = [tb.x0, tb.y0, tb.x1, tb.y1].map(v => +v.toFixed(2));
+        try {
+          const res = cutSolid(cut, t);
+          const list = res ? (Array.isArray(res) ? res : [res]) : [];
+          if (!list.length) info.solid = 'null';
+          else {
+            let vol = 0;
+            const bb = { x0: Infinity, y0: Infinity, z0: Infinity, x1: -Infinity, y1: -Infinity, z1: -Infinity };
+            for (const s of list) {
+              vol += s.volume;
+              try {
+                const b = s.bbox();
+                if (b.min.x < bb.x0) bb.x0 = b.min.x; if (b.min.y < bb.y0) bb.y0 = b.min.y; if (b.min.z < bb.z0) bb.z0 = b.min.z;
+                if (b.max.x > bb.x1) bb.x1 = b.max.x; if (b.max.y > bb.y1) bb.y1 = b.max.y; if (b.max.z > bb.z1) bb.z1 = b.max.z;
+              } catch (e) { info.bboxErr = String(e.message).slice(0, 60); }
+              try { s.dispose && s.dispose(); } catch (e) {}
+            }
+            info.vol = +vol.toFixed(0);
+            if (bb.x1 > bb.x0) info.bbox = [bb.x0, bb.y0, bb.z0, bb.x1, bb.y1, bb.z1].map(v => +v.toFixed(1));
+          }
+        } catch (e) { info.err = String(e.message).slice(0, 120); }
+        out.push(info);
+      }
+      self.postMessage({ id, ok: true, result: { cuts: out, thick: t } });
+    } else if (op === 'ping') {
+      self.postMessage({ id, ok: true, result: { pong: true } });
+    } else     if (op === 'buildPanel') {
+      const { part, cutFails, holeFails } = buildPanel(payload.panel);
+      parts.set(payload.uid, part);
+      const m = part.mesh(0.1);
+      const verts = new Float64Array(m.vertices);
+      const tris = new Uint32Array(m.triangles);
+      let valid = null;
+      try { valid = part.isValid(); } catch (e) {}
+      self.postMessage({ id, ok: true, result: { verts, tris, volume: part.volume, valid, cutFails, holeFails } }, [verts.buffer, tris.buffer]);
+    } else if (op === 'exportStep') {
+      const worldParts = [];
+      for (const it of payload.items) {
+        const part = parts.get(it.uid);
+        if (part) worldParts.push(part.moved(locFromMatrix16(it.matrix)));
+      }
+      const step = S.toStep(worldParts);
+      worldParts.forEach(p => { try { p.dispose && p.dispose(); } catch (e) {} });
+      self.postMessage({ id, ok: true, result: { step, count: worldParts.length } });
+    } else if (op === 'exportMesh') {
+      // STL/GLB в мировом расположении: payload {format:'stl'|'glb', items:[{uid, matrix}]}
+      const worldParts = [];
+      for (const it of payload.items) {
+        const part = parts.get(it.uid);
+        if (part) worldParts.push(part.moved(locFromMatrix16(it.matrix)));
+      }
+      let data, mime;
+      if (payload.format === 'glb') { data = S.toGlb(worldParts); mime = 'model/gltf-binary'; }
+      else { data = S.toStl(worldParts); mime = 'model/stl'; }
+      worldParts.forEach(p => { try { p.dispose && p.dispose(); } catch (e) {} });
+      self.postMessage({ id, ok: true, result: { data, mime, count: worldParts.length } }, [data.buffer]);
+    } else if (op === 'dispose') {
+      const part = parts.get(payload.uid);
+      if (part) { try { part.dispose && part.dispose(); } catch (e) {} parts.delete(payload.uid); }
+      self.postMessage({ id, ok: true, result: {} });
+    } else if (op === 'clear') {
+      for (const p of parts.values()) { try { p.dispose && p.dispose(); } catch (e) {} }
+      parts.clear();
+      self.postMessage({ id, ok: true, result: {} });
+    } else {
+      self.postMessage({ id, ok: false, error: 'unknown op ' + op });
+    }
+  } catch (e) {
+    self.postMessage({ id, ok: false, error: e.message });
+  }
+};

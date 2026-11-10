@@ -1,0 +1,789 @@
+// build.js — модель → three.js сцена
+import * as THREE from 'three';
+import { chainElems, chainArea, isCcw } from './contour.js';
+import { sampleChain, sweep } from './b3d/sweep.js';
+import { loadMaterialMap, resolveMaterial } from './mattex.js';
+import { MODE_STYLE } from './viewmodes.js';
+
+const matCache = new Map();
+const texCache = new Map();
+export const HIGHLIGHT = new THREE.MeshStandardMaterial({ color: 0x66ccff, emissive: 0x225577, roughness: 0.4 });
+
+function matFromColor(hexStr, def) {
+  const key = hexStr || def;
+  if (matCache.has(key)) return matCache.get(key).clone();
+  let color = new THREE.Color(def);
+  const v = parseInt(hexStr, 16);
+  if (Number.isFinite(v)) {
+    // Delphi TColor: 0x00BBGGRR
+    const r = (v & 255) / 255, g = ((v >> 8) & 255) / 255, b = ((v >> 16) & 255) / 255;
+    if (r + g + b > 0.02) color = new THREE.Color(r, g, b);
+  }
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0 });
+  matCache.set(key, m);
+  return m.clone();
+}
+
+// контур → THREE.Shape: цепочки как в BREP (max=outer, остальные=дырки),
+// иначе three соединяет конец outer с началом дырки прямой через панель (артефакт 26.05)
+export function shapeFromContour(c, Cls = THREE.Shape) {
+  if (!c || !c.elems || !c.elems.length) return null;
+  const direct = c.elems.filter(e => e.t !== 'list');
+  const lists = c.elems.filter(e => e.t === 'list');
+  const chains = chainElems(direct);
+  if (!chains.length && !lists.length) return null;
+  let outer = null, outerA = -1;
+  for (const ch of chains) { const a = Math.abs(chainArea(ch.elems)); if (a > outerA) { outerA = a; outer = ch; } }
+  const drawChain = (shape, chelems) => {
+    let started = false;
+    const seg = e => {
+      if (e.t === 'circle') {
+        if (!started) { shape.moveTo(e.c.x + e.r, e.c.y); started = true; }
+        shape.absarc(e.c.x, e.c.y, e.r, 0, Math.PI * 2, false);
+      } else if (e.t === 'line') {
+        if (!started) { shape.moveTo(e.p1.x, e.p1.y); started = true; } else shape.lineTo(e.p1.x, e.p1.y);
+        shape.lineTo(e.p2.x, e.p2.y);
+      } else if (e.t === 'arc') {
+        if (!started) { shape.moveTo(e.p1.x, e.p1.y); started = true; } else shape.lineTo(e.p1.x, e.p1.y);
+        let r = Number.isFinite(e.r) && e.r > 0 ? e.r : Math.hypot(e.p1.x - e.c.x, e.p1.y - e.c.y);
+        const a1 = Math.atan2(e.p1.y - e.c.y, e.p1.x - e.c.x);
+        const a2 = Math.atan2(e.p2.y - e.c.y, e.p2.x - e.c.x);
+        let start = a1, end = a2;
+        if (isCcw(e) && end < start) end += Math.PI * 2;
+        if (!isCcw(e) && end > start) end -= Math.PI * 2;
+        shape.absarc(e.c.x, e.c.y, r, start, end, !isCcw(e));
+      }
+    };
+    for (const e of chelems) seg(e);
+    shape.closePath();
+  };
+  const shape = new Cls();
+  if (outer) drawChain(shape, outer.elems);
+  else if (Cls === THREE.Shape) return null;
+  const holes = [];
+  for (const ch of chains) {
+    if (ch === outer) continue;
+    const h = new THREE.Path();
+    drawChain(h, ch.elems);
+    holes.push(h);
+  }
+  for (const l of lists) {
+    if (!l.contour) continue;
+    const h = shapeFromContour(l.contour, THREE.Path);
+    if (h) holes.push(h);
+  }
+  if (holes.length) {
+    if (Cls === THREE.Shape) shape.holes.push(...holes);
+    else return holes.length === 1 ? holes[0] : null;
+  }
+  return shape;
+}
+
+function extrudeMesh(contour, depth, material) {
+  const shape = shapeFromContour(contour);
+  if (!shape) return null;
+  const d = Math.abs(depth) || 1;
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false });
+  // тело идёт от z=0 до z=depth: при отрицательной длине — в −Z (536 из 988
+  // экструзий корпуса имеют отрицательную длину, знак задаёт направление)
+  if (depth < 0) geo.translate(0, 0, -d);
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, material);
+}
+
+function boxFromG(n, material) {
+  if (!n.gsize || !(n.gsize.x || n.gsize.y || n.gsize.z)) return null;
+  const g = n.gmin ? n.gmin : { x: 0, y: 0, z: 0 };
+  const geo = new THREE.BoxGeometry(n.gsize.x || 0.1, n.gsize.y || 0.1, n.gsize.z || 0.1);
+  geo.translate(g.x + (n.gsize.x || 0) / 2, g.y + (n.gsize.y || 0) / 2, g.z + (n.gsize.z || 0) / 2);
+  return new THREE.Mesh(geo, material);
+}
+
+/**
+ * Тело фурнитуры в сцене.
+ *
+ * XML-путь: у узла есть настоящий габарит (gmin/gmax/gsize) ⇒ рисуем бокс.
+ *
+ * .b3d-путь: геометрии самой фурнитуры в модели нет (она лежит в библиотеке
+ * .fr3d), зато есть ФОРМА СВЕРЛЕНИЯ ⇒ рисуем условные цилиндры по оси
+ * сверла: радиус = радиус отверстия, длина = глубина сверления. Это точная
+ * посадка крепежа (где сверло — там и стоит крепёж).
+ */
+function fastenerMark(n) {
+  const mat = matFromColor(n.fast && n.fast.matColor, 0x8f99a6);
+  mat.metalness = 0.5; mat.roughness = 0.5;
+  const drill = (n.fast && n.fast.drill) || [];
+  if (!drill.length) return boxFromG(n, mat);
+  const g = new THREE.Group();
+  for (const p of drill) {
+    const r = Math.max(0.4, p.r || 1);
+    const len = Math.max(2 * r, Math.min(Math.abs(p.depth || 0) || 4 * r, 400));
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 12), mat);
+    if (p.axis === 0) m.rotation.z = -Math.PI / 2;      // ось цилиндра Y → X
+    else if (p.axis === 2) m.rotation.x = Math.PI / 2;  // ось цилиндра Y → Z
+    const off = (p.sign < 0 ? -1 : 1) * len / 2;
+    m.position.set(p.axis === 0 ? p.x + off : p.x,
+      p.axis === 1 ? p.y + off : p.y,
+      p.axis === 2 ? p.z + off : p.z);
+    g.add(m);
+  }
+  return g;
+}
+
+// плоский путь traj (пласть, z=0) → CurvePath из прямых (дуги — хордами ≤2мм)
+function flatPath(traj) {
+  if (!traj || !traj.elems || !traj.elems.length) return null;
+  const path = new THREE.CurvePath();
+  const pt = (p, z) => new THREE.Vector3(p.x, p.y, z || 0);
+  for (const e of traj.elems) {
+    if (e.t === 'line') {
+      path.add(new THREE.LineCurve3(pt(e.p1), pt(e.p2)));
+    } else if (e.t === 'arc') {
+      const r = e.r > 0 ? e.r : Math.hypot(e.p1.x - e.c.x, e.p1.y - e.c.y);
+      let a1 = Math.atan2(e.p1.y - e.c.y, e.p1.x - e.c.x), a2 = Math.atan2(e.p2.y - e.c.y, e.p2.x - e.c.x);
+      const ccw = e.dir === true || e.dir === '1' || e.dir === 1;
+      if (ccw && a2 < a1) a2 += 2 * Math.PI;
+      if (!ccw && a2 > a1) a2 -= 2 * Math.PI;
+      const n = Math.max(2, Math.ceil(Math.abs(a2 - a1) * r / 2));
+      let px = e.p1.x, py = e.p1.y;
+      for (let i = 1; i <= n; i++) {
+        const a = a1 + (a2 - a1) * i / n;
+        const qx = e.c.x + r * Math.cos(a), qy = e.c.y + r * Math.sin(a);
+        path.add(new THREE.LineCurve3(new THREE.Vector3(px, py, 0), new THREE.Vector3(qx, qy, 0)));
+        px = qx; py = qy;
+      }
+    }
+  }
+  return path;
+}
+
+// честный черновой меш тела до BREP (без прозрачных боксов-артефактов)
+function bodyMesh(b, body, material) {
+  if (!b) return null;
+  if (body === 'rotbody' && b.contour) {
+    // тело вращения: профиль вокруг Y
+    const pts = [];
+    for (const e of b.contour.elems || []) {
+      if (e.t === 'line') { pts.push(new THREE.Vector2(e.p1.x, e.p1.y)); pts.push(new THREE.Vector2(e.p2.x, e.p2.y)); }
+      else if (e.t === 'arc' || e.t === 'circle') {
+        const r = e.r > 0 ? e.r : Math.hypot(e.p1.x - e.c.x, e.p1.y - e.c.y);
+        const seq = e.t === 'circle' ? [[0, 6.2832]] : [[Math.atan2(e.p1.y - e.c.y, e.p1.x - e.c.x), Math.atan2(e.p2.y - e.c.y, e.p2.x - e.c.x)]];
+        for (const [aa1, aa2] of seq) for (let i = 0; i <= 12; i++) {
+          const a = aa1 + (aa2 - aa1) * i / 12;
+          pts.push(new THREE.Vector2(e.c.x + r * Math.cos(a), e.c.y + r * Math.sin(a)));
+        }
+      }
+    }
+    if (pts.length < 2) return null;
+    return new THREE.Mesh(new THREE.LatheGeometry(pts, 28), material);
+  }
+  if (body === 'trajbody' && b.prof && b.traj) {
+    return trajMesh(b, material);
+  }
+  if (body === 'groove' && b.prof) {
+    const shape = shapeFromContour(b.prof);
+    const path = flatPath(b.traj);
+    if (!shape || !path) return null;
+    return new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { extrudePath: path, steps: 64, bevelEnabled: false }), material);
+  }
+  return null;
+}
+
+/** Ориентированный объём тела по треугольникам (знак = намотка). */
+function signedVolume(pos, idx) {
+  let v = 0;
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i] * 3;
+    const b = idx[i + 1] * 3;
+    const c = idx[i + 2] * 3;
+    const ax = pos[a], ay = pos[a + 1], az = pos[a + 2];
+    const bx = pos[b], by = pos[b + 1], bz = pos[b + 2];
+    const cx = pos[c], cy = pos[c + 1], cz = pos[c + 2];
+    v += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+  }
+  return v / 6;
+}
+
+// ТЕЛО ПО ТРАЕКТОРИИ (класс 2001): сечение (профиль) протянуто по траектории.
+// Геометрия — в b3d/sweep.js (чистый слой, без three); здесь — сборка меша.
+//
+// В blob'е элементы профиля лежат НЕ по обходу (у MEBCOM1246: дуга «в сторону»
+// от линии), поэтому перед выборкой берём цепочку (chainElems): иначе полигон
+// сечения рвётся. Профиль — цепочка с наибольшей площадью (внешний контур),
+// траектория — самая длинная.
+function trajMesh(b, material) {
+  const pickChain = (elems, byArea) => {
+    const chains = chainElems(elems || []);
+    if (!chains.length) return elems || [];
+    let best = chains[0];
+    for (const ch of chains) {
+      const better = byArea
+        ? Math.abs(chainArea(ch.elems)) > Math.abs(chainArea(best.elems))
+        : ch.elems.length > best.elems.length;
+      if (better) best = ch;
+    }
+    return best.elems;
+  };
+  const profPts = sampleChain(pickChain(b.prof.elems, true), { closed: true });
+  const trajPts = sampleChain(pickChain(b.traj.elems, false), { closed: false });
+  if (profPts.length < 3 || trajPts.length < 2) return null;
+  const sw = sweep(profPts, trajPts);
+  if (!sw) return null;
+  const secs = sw.sections;
+  const ring = profPts.length;           // сечение замкнуто (последняя точка = первая)
+  const nSec = secs.length;
+  const pos = [];
+  const idx = [];
+  const base = (s) => s * ring;
+  for (let s = 0; s < nSec; s++) {
+    const sec = secs[s];
+    for (const p of sec) pos.push(p.x, p.y, p.z);
+  }
+  const last = sw.closedPath ? nSec : nSec - 1;
+  for (let s = 0; s < last; s++) {
+    const a = base(s);
+    const b = base((s + 1) % nSec);
+    for (let k = 0; k < ring - 1; k++) {
+      idx.push(a + k, a + k + 1, b + k + 1);
+      idx.push(a + k, b + k + 1, b + k);
+    }
+  }
+  // торцы (открытая траектория): веер от центра сечения
+  if (!sw.closedPath) {
+    for (const s of [0, nSec - 1]) {
+      const sec = secs[s];
+      let cx = 0; let cy = 0; let cz = 0;
+      for (const p of sec) { cx += p.x; cy += p.y; cz += p.z; }
+      cx /= ring; cy /= ring; cz /= ring;
+      const c = pos.length / 3;
+      pos.push(cx, cy, cz);
+      const o = base(s);
+      for (let k = 0; k < ring - 1; k++) {
+        if (s === 0) idx.push(c, o + k + 1, o + k);
+        else idx.push(c, o + k, o + k + 1);
+      }
+    }
+  }
+  // ориентация: профиль может быть обойдён в любую сторону — по объёму тела
+  // определяем «наружу» и при необходимости переворачиваем намотку.
+  if (signedVolume(pos, idx) < 0) {
+    for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, material);
+}
+
+const SKIP = new Set(['plane', 'obj3', 'obj3d']);
+
+// ─────────────────────────── ЧЕРТЁЖНЫЕ СУЩНОСТИ ───────────────────────────
+// Габаритные рамки, линии стыка, размеры, отрезки, контуры-тексты.
+// В .b3d это узлы классов 1001 (limits), 9000 (size3d), 8001 (line3d),
+// 8100 (contour3d), 6000 (auxline) — см. docs/agents/drawing-entities.md.
+//
+// ДВА СЛОЯ:
+//   • БАЗОВЫЙ (limits — габаритная рамка, line3d — параллельная линия):
+//     виден ПО УМОЛЧАНИЮ. Иначе импортированные «габаритная рамка» и
+//     «параллельная линия» не отображаются вообще (жалоба пользователя).
+//   • ДОПОЛНИТЕЛЬНЫЙ (size3d, contour3d, auxline): по переключателю «Чертёж».
+
+const DRAFT_COLORS = {
+  limits: 0x2fbf6f,     // габаритная рамка / линия стыка — зелёный
+  size3d: 0x3aa0ff,     // размер — синий
+  line3d: 0xff8a3d,     // отрезок — оранжевый
+  contour3d: 0xffd23d,  // контур-текст — жёлтый
+  auxline: 0x9aa3b0,    // параллельная линия — серый
+};
+/**
+ * Базовый слой: виден всегда (габаритные рамки, отрезки, параллельные линии).
+ *
+ * Им именно эти три типа жаловался пользователь: «параллельная линия (они
+ * есть в импорте Test) сейчас они импортируются, но не отображаются. То же
+ * самое с габаритной рамкой». Причина: узлы `limits` в файле помечены
+ * visible='0' (⇒ не строятся вовсе), а `auxline`/`line3d` попадали в
+ * дополнительный слой, который по умолчанию выключен.
+ */
+export const DRAFT_BASE_TYPES = new Set(['limits', 'line3d', 'auxline']);
+/** Цвет выделения чертёжного узла (как у объёмных — SEL_EDGE_COLOR). */
+export const DRAFT_SEL_COLOR = 0x8fd8ff;
+const draftMats = new Map();
+function draftMat(kind) {
+  if (!draftMats.has(kind)) {
+    draftMats.set(kind, new THREE.LineBasicMaterial({
+      color: DRAFT_COLORS[kind] || 0x9aa3b0, transparent: true, opacity: 0.9,
+    }));
+  }
+  return draftMats.get(kind);
+}
+
+/**
+ * Материал выделения для чертёжного узла — ОТДЕЛЬНЫЙ на каждый узел.
+ *
+ * Общий материал (один на тип) не годится: подсветка одного узла красила бы
+ * все узлы того же типа («стиль протекает»). Здесь — клон собственного
+ * материала узла с цветом выделения.
+ */
+export function draftSelMaterial(obj) {
+  if (obj.userData.selMat) return obj.userData.selMat;
+  const base = obj.userData.draftMat || obj.material;
+  const m = base.clone();
+  if (m.color) m.color.set(DRAFT_SEL_COLOR);
+  m.opacity = 1;
+  m.transparent = false;
+  obj.userData.selMat = m;
+  return m;
+}
+
+/** Рёбра параллелепипеда 0..w × 0..h × 0..d; вырожденные рёбра отбрасываются. */
+function boxEdgesGeometry(w, h, d) {
+  const c = [];
+  for (const x of [0, w]) for (const y of [0, h]) for (const z of [0, d]) c.push([x, y, z]);
+  const ix = (i, j, k) => (i ? 4 : 0) + (j ? 2 : 0) + (k ? 1 : 0);
+  const edges = [
+    [ix(0, 0, 0), ix(1, 0, 0)], [ix(0, 1, 0), ix(1, 1, 0)],
+    [ix(0, 0, 1), ix(1, 0, 1)], [ix(0, 1, 1), ix(1, 1, 1)],
+    [ix(0, 0, 0), ix(0, 1, 0)], [ix(1, 0, 0), ix(1, 1, 0)],
+    [ix(0, 0, 1), ix(0, 1, 1)], [ix(1, 0, 1), ix(1, 1, 1)],
+    [ix(0, 0, 0), ix(0, 0, 1)], [ix(1, 0, 0), ix(1, 0, 1)],
+    [ix(0, 1, 0), ix(0, 1, 1)], [ix(1, 1, 0), ix(1, 1, 1)],
+  ];
+  const pos = [];
+  const seen = new Set();
+  for (const [a, b] of edges) {
+    const p = c[a], q = c[b];
+    if (Math.abs(p[0] - q[0]) < 1e-6 && Math.abs(p[1] - q[1]) < 1e-6 && Math.abs(p[2] - q[2]) < 1e-6) continue;
+    // при нулевых размерах рёбра совпадают — оставляем одно (иначе линия рисуется 4 раза)
+    const key = p.join(',') + '|' + q.join(',');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pos.push(p[0], p[1], p[2], q[0], q[1], q[2]);
+  }
+  if (!pos.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return geo;
+}
+
+/** Контур model.xml → геометрия линий (плоскость XY). */
+function contourLinesGeometry(contour) {
+  const elems = (contour && contour.elems) || [];
+  const pos = [];
+  for (const e of elems) {
+    if (e.t === 'line') {
+      pos.push(e.p1.x, e.p1.y, 0, e.p2.x, e.p2.y, 0);
+    } else if (e.t === 'arc') {
+      const r = e.r > 0 ? e.r : Math.hypot(e.p1.x - e.c.x, e.p1.y - e.c.y);
+      const a1 = Math.atan2(e.p1.y - e.c.y, e.p1.x - e.c.x);
+      const a2 = Math.atan2(e.p2.y - e.c.y, e.p2.x - e.c.x);
+      const ccw = e.dir === true || e.dir === '1' || e.dir === 1;
+      let end = a2;
+      if (ccw && end < a1) end += Math.PI * 2;
+      if (!ccw && end > a1) end -= Math.PI * 2;
+      const n = Math.max(2, Math.ceil(Math.abs(end - a1) * r / 5));
+      for (let i = 0; i < n; i++) {
+        const t1 = a1 + (end - a1) * i / n, t2 = a1 + (end - a1) * (i + 1) / n;
+        pos.push(e.c.x + r * Math.cos(t1), e.c.y + r * Math.sin(t1), 0,
+          e.c.x + r * Math.cos(t2), e.c.y + r * Math.sin(t2), 0);
+      }
+    } else if (e.t === 'circle') {
+      const n = 48;
+      for (let i = 0; i < n; i++) {
+        const t1 = (i / n) * Math.PI * 2, t2 = ((i + 1) / n) * Math.PI * 2;
+        pos.push(e.c.x + e.r * Math.cos(t1), e.c.y + e.r * Math.sin(t1), 0,
+          e.c.x + e.r * Math.cos(t2), e.c.y + e.r * Math.sin(t2), 0);
+      }
+    }
+  }
+  if (!pos.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return geo;
+}
+
+/**
+ * Размерная линия 3D-размера (класс 9000).
+ *
+ * Геометрия по API `TSize3D` (bazis-api.d.ts:9697) и по замеру `.b3d`
+ * (docs/agents/drawing-entities.md): объект лежит в плоскости XY ЛСК, ось X — вдоль длины
+ * размера (`size`), ось Y — вдоль высоты размерной линии (`len`).
+ * ЗНАК `len` задаёт сторону (195/195): len>0 ⇒ размерная линия выше базы,
+ * len<0 ⇒ ниже.
+ *
+ * Рисуем как в БАЗИС: база (измеряемый отрезок) на Y=0 → выносные линии →
+ * размерная линия на отводе Y=len с засечками. Текст подписи — отдельным
+ * спрайтом над линией (см. sizeTextSprite).
+ */
+function sizeLineGeometry(size, len) {
+  const L = size || 0;
+  const h = len || 0;
+  const tick = Math.min(12, Math.max(4, L * 0.01));
+  const pos = [];
+  const seg = (a, b) => pos.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+  seg([0, 0, 0], [L, 0, 0]);                       // база (измеряемый отрезок)
+  if (h) {
+    seg([0, 0, 0], [0, h, 0]);                    // выносные линии
+    seg([L, 0, 0], [L, h, 0]);
+    seg([0, h, 0], [L, h, 0]);                    // размерная линия на отводе
+    seg([0, h - tick, 0], [0, h + tick, 0]);      // засечки
+    seg([L, h - tick, 0], [L, h + tick, 0]);
+  } else {
+    seg([0, -tick, 0], [0, tick, 0]);
+    seg([L, -tick, 0], [L, tick, 0]);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return geo;
+}
+
+/** Подпись размера: число (значение `val` = расстояние). Формат — как в Базисе: без хвостовых нулей. */
+export function fmtDimValue(v) {
+  if (v == null || !isFinite(v)) return '';
+  const r = Math.round(v * 1000) / 1000;
+  const s = String(r);
+  return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s;
+}
+
+/**
+ * Спрайт с текстом размера. Высота текста в мм — по габариту размера
+ * (Базис хранит `TextSize` в объекте, в `.b3d` его нет ⇒ выбираем сами).
+ */
+function sizeTextSprite(text, worldHeight, color) {
+  if (!text) return null;
+  const fontPx = 48;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  ctx.font = `600 ${fontPx}px "Segoe UI", Arial, sans-serif`;
+  const w = Math.max(8, Math.ceil(ctx.measureText(text).width) + 10);
+  const h = Math.ceil(fontPx * 1.35);
+  canvas.width = w;
+  canvas.height = h;
+  const c2 = canvas.getContext('2d');
+  c2.font = `600 ${fontPx}px "Segoe UI", Arial, sans-serif`;
+  c2.textBaseline = 'middle';
+  c2.fillStyle = color || '#1b6fd6';
+  c2.fillText(text, 5, h / 2 + 2);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(worldHeight * (w / h), worldHeight, 1);
+  sp.renderOrder = 999;
+  return sp;
+}
+
+/** Высота подписи размера, мм (считается от длины размера). */
+function dimTextHeight(size) {
+  const L = Math.abs(size || 0);
+  return Math.max(8, Math.min(40, L * 0.045));
+}
+
+/** Параллельная линия: длины в .b3d нет (в эталоне тоже) — короткий маркер. */
+function auxMarkerGeometry() {
+  const L = 15;
+  const pos = [-L, -L, 0, L, L, 0];
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return geo;
+}
+
+/** Геометрия чертёжного узла (по node.body); null — рисовать нечего. */
+function draftGeometry(n) {
+  // параллельная линия: ни длины, ни геометрии в .b3d нет (в эталоне тоже) —
+  // показываем маркер в точке, чтобы объект был виден в дереве и на сцене
+  if (n.type === 'auxline') return auxMarkerGeometry();
+  const b = n.body;
+  if (!b) return null;
+  if (n.type === 'limits') return boxEdgesGeometry(b.w || 0, b.h || 0, b.d || 0);
+  if (n.type === 'size3d') return sizeLineGeometry(b.size, b.len);
+  if (n.type === 'line3d') {
+    if (!b.line) return null;
+    const p = b.line.p1, q = b.line.p2;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([p.x, p.y, p.z, q.x, q.y, q.z], 3));
+    return geo;
+  }
+  if (n.type === 'contour3d') return contourLinesGeometry(b.contour);
+  return null;
+}
+
+const DRAFT_TYPES = new Set(['limits', 'size3d', 'line3d', 'contour3d', 'auxline']);
+
+
+export function buildScene(model, scene) {
+  const group = new THREE.Group();
+  group.name = 'bazis-model';
+  if (model.root) buildNode(model.root, group);
+  scene.add(group);
+  return group;
+}
+
+/**
+ * Текстуры материалов: подменить заливку панелей на текстуру из БД материалов.
+ *
+ * Карта — public/materials-tex.json (инструмент tools/mat-tex.mjs): имя
+ * материала → {tex, color}. Файлы текстур лежат на диске Базиса и раздаются
+ * dev-сервером по /tex/<путь> (vite.config.js → texServer).
+ * Если текстуры нет — остаётся цвет материала (фолбэк).
+ *
+ * @returns число панелей, которым назначена текстура
+ */
+export async function applyMaterialTextures(group) {
+  if (!group) return 0;
+  let map = null;
+  try { map = await loadMaterialMap(); } catch { return 0; }
+  if (!map || !map.byName || !map.byName.size) return 0;
+  const loader = new THREE.TextureLoader();
+  let n = 0;
+  group.traverse((o) => {
+    const node = o.userData && o.userData.node;
+    if (!node || !node.panel || !node.panel.mat || !o.isMesh) return;
+    const r = resolveMaterial(map, node.panel.mat);
+    if (!r.url) return;
+    let tex = texCache.get(r.url);
+    if (!tex) {
+      tex = loader.load(r.url);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      texCache.set(r.url, tex);
+    }
+    // масштаб текстуры: полотно ~1 м (физического размера в БД нет)
+    const gs = node.gsize || { x: 1000, y: 1000 };
+    tex.repeat.set(Math.max(0.05, (gs.x || 1000) / 1000), Math.max(0.05, (gs.y || 1000) / 1000));
+    o.material = new THREE.MeshStandardMaterial({ map: tex, color: 0xffffff, roughness: 0.85, metalness: 0 });
+    o.userData.texMat = true;
+    n++;
+  });
+  return n;
+}
+
+/**
+ * Показать/скрыть чертёжные элементы.
+ *
+ * БАЗОВЫЙ слой (габаритные рамки `limits`, отрезки `line3d`) виден ВСЕГДА —
+ * иначе импортированные «габаритная рамка» и «параллельная линия» не
+ * отображаются (жалоба пользователя). Переключатель «Чертёж» управляет
+ * ДОПОЛНИТЕЛЬНЫМ слоем (размеры, контуры-тексты, вспомогательные линии).
+ *
+ * Базовый слой можно скрыть отдельно — `setDraftBaseVisible`.
+ *
+ * @returns {number} число видимых чертёжных объектов
+ */
+export function setDraftVisible(group, on) {
+  if (!group) return 0;
+  let n = 0;
+  group.traverse((o) => {
+    if (!o.userData || !o.userData.draft) return;
+    const base = o.userData.draftBase === true;
+    o.visible = base ? (o.userData.draftBaseOn !== false) : !!on;
+    if (o.visible) n++;
+  });
+  return n;
+}
+
+/**
+ * Показать/скрыть БАЗОВЫЙ слой чертёжных элементов (габаритные рамки,
+ * параллельные линии). Возвращает число видимых объектов базового слоя.
+ */
+export function setDraftBaseVisible(group, on) {
+  if (!group) return 0;
+  let n = 0;
+  group.traverse((o) => {
+    if (!o.userData || !o.userData.draft || o.userData.draftBase !== true) return;
+    o.userData.draftBaseOn = !!on;
+    o.visible = !!on;
+    if (o.visible) n++;
+  });
+  return n;
+}
+
+/**
+ * Объект узла в сцене (группа с мешами узла). Экспортируется, чтобы точечно
+ * пересобрать один узел после правки (например, замена крепежа) — без
+ * пересборки всей сцены.
+ */
+export function buildNode(n, parent) {
+  // ВИДИМОСТЬ: скрытый элемент не строим. Значение может быть числом 0 (дерево
+  // пишет n.visible = 0), строкой '0' (model.xml) или false — все три случаи
+  // означают «скрыт». Раньше число 0 не ловилось ⇒ после пересборки сцены
+  // скрытые элементы возвращались (жалоба пользователя).
+  if (SKIP.has(n.type)) return;
+  if (n.visible === '0' || n.visible === 0 || n.visible === false) {
+    // ИСКЛЮЧЕНИЕ — чертёжные узлы БАЗОВОГО слоя (габаритная рамка, отрезок,
+    // параллельная линия): строятся ВСЕГДА. Флаг visible='0' в файле для них
+    // означает «не показывать сейчас», а базовый слой мы показываем по
+    // умолчанию — иначе «габаритная рамка» из импорта не видна вообще (жалоба
+    // пользователя). Флаг приводим к 1, чтобы дерево и сцена говорили одно и то же.
+    if (!DRAFT_BASE_TYPES.has(n.type)) return;
+    n.visible = 1;
+  }
+  const o = new THREE.Group();
+  o.name = (n.artPos || '') + ' ' + (n.name || '');
+  o.userData.node = n;
+  if (n.pos) o.position.set(n.pos.x, n.pos.y, n.pos.z);
+  if (n.quat) o.quaternion.set(n.quat.x, n.quat.y, n.quat.z, n.quat.w);
+  parent.add(o);
+
+  // чертёжный объект: рисуем ЛИНИЯМИ (габаритная рамка, размер, отрезок…)
+  if (DRAFT_TYPES.has(n.type)) {
+    const geo = draftGeometry(n);
+    const isBase = DRAFT_BASE_TYPES.has(n.type);
+    if (geo) {
+      // СВОЙ материал на узел (не общий на тип): иначе стиль/подсветка одного
+      // узла «протекает» на все узлы того же типа.
+      const mat = draftMat(n.type).clone();
+      const line = new THREE.LineSegments(geo, mat);
+      line.userData.node = n;
+      line.userData.draft = true;
+      line.userData.draftBase = isBase;
+      line.userData.draftMat = mat;
+      // БАЗОВЫЙ слой (габаритная рамка, параллельная линия) — виден сразу;
+      // дополнительный (размеры, контуры) — по переключателю «Чертёж».
+      line.visible = isBase;
+      o.add(line);
+    }
+    // 3D-размер: подпись значением расстояния (в .b3d текста нет — рисуем сами,
+    // docs/agents/drawing-entities.md: текст = val = size)
+    if (n.type === 'size3d' && n.body) {
+      const b = n.body;
+      const th = dimTextHeight(b.size);
+      const sp = sizeTextSprite(fmtDimValue(b.val), th, '#3aa0ff');
+      if (sp) {
+        sp.userData.node = n;
+        sp.userData.draft = true;
+        sp.userData.draftBase = false;
+        sp.userData.draftMat = sp.material;
+        sp.visible = false;
+        sp.position.set((b.size || 0) / 2, (b.len || 0) + th * 0.75, 0);
+        o.add(sp);
+      }
+    }
+  }
+
+  if (n.type === 'panel' && n.panel) {
+    const mesh = extrudeMesh(n.panel.contour, n.panel.thickness, matFromColor(n.panel.matColor, 0xb8a89a));
+    if (mesh) { mesh.userData.node = n; o.add(mesh); }
+  } else if (n.type === 'fastener' && n.fast) {
+    const b = fastenerMark(n);
+    if (b) { b.userData.node = n; o.add(b); }
+  } else if (n.type === 'extrusion' && n.body) {
+    const mesh = extrudeMesh(n.body.contour, n.body.thick, matFromColor(n.body.matColor, 0xb8a89a));
+    if (mesh) { mesh.userData.node = n; o.add(mesh); }
+  } else if (n.type === 'rotbody' || n.type === 'trajbody' || n.type === 'groove') {
+    // честный черновик по профилю/пути (не прозрачный бокс); BREP для тел — следующим этапом
+    const mesh = bodyMesh(n.body, n.type, matFromColor(n.body && n.body.matColor, 0xb8a89a));
+    if (mesh) { mesh.userData.node = n; o.add(mesh); }
+    else {
+      const b = boxFromG(n, new THREE.MeshStandardMaterial({ color: 0xa0a6b0, roughness: 0.7 }));
+      if (b) { b.userData.node = n; o.add(b); }
+    }
+  } else if (n.type === 'importmesh') {
+    // треугольников в выгрузке нет — аккуратный сплошной габарит вместо прозрачного артефакта
+    const b = boxFromG(n, new THREE.MeshStandardMaterial({ color: 0x9aa3b0, roughness: 0.6, metalness: 0.3 }));
+    if (b) { b.userData.node = n; o.add(b); }
+  } else if (n.type === 'pyramid' || n.type === 'sphere') {
+    const s = n.gsize || { x: 10, y: 10, z: 10 };
+    const g = n.gmin || { x: 0, y: 0, z: 0 };
+    const geo = n.type === 'sphere'
+      ? new THREE.SphereGeometry(0.5, 24, 16)
+      : new THREE.ConeGeometry(0.5, 1, 4);
+    geo.scale(s.x || 0.1, s.y || 0.1, s.z || 0.1);
+    if (n.type === 'pyramid') geo.rotateY(Math.PI / 4);
+    geo.translate(g.x + (s.x || 0) / 2, g.y + (s.y || 0) / 2, g.z + (s.z || 0) / 2);
+    const mesh = new THREE.Mesh(geo, matFromColor(n.body && n.body.matColor, 0xa0a6b0));
+    mesh.userData.node = n;
+    o.add(mesh);
+  }
+
+  for (const c of n.children || []) buildNode(c, o);
+  return o;   // объект узла нужен точечной пересборке (src/scene-sync.js)
+}
+
+/**
+ * Материалы ВЫДЕЛЕНИЯ — по одному на режим отображения.
+ *
+ * Раньше выделение было одним общим материалом, который перенастраивался при
+ * смене режима, — из-за этого выделение «залипало» в стиле прошлого режима
+ * (после рентгена оставалось полупрозрачным). Теперь у каждого режима свой
+ * стиль выделения (src/viewmodes.js).
+ */
+const selMats = new Map();
+export function selectionMaterial(mode) {
+  const name = (mode && MODE_STYLE[mode]) ? mode : 'shade';
+  if (name === 'shade') return HIGHLIGHT;   // базовый материал = заливка
+  let m = selMats.get(name);
+  if (!m) {
+    const st = MODE_STYLE[name].sel;
+    m = new THREE.MeshStandardMaterial({
+      color: st.color,
+      emissive: st.emissive || 0x000000,
+      roughness: st.roughness === undefined ? 0.4 : st.roughness,
+      metalness: st.metalness || 0,
+    });
+    // свойства режима (каркас/прозрачность/глубина) — сразу, иначе выделение
+    // выглядит не так, как задумано режимом
+    const p = st;
+    m.wireframe = !!p.wireframe;
+    m.transparent = !!p.transparent;
+    m.opacity = p.opacity === undefined ? 1 : p.opacity;
+    m.depthWrite = p.depthWrite === undefined ? true : !!p.depthWrite;
+    selMats.set(name, m);
+  }
+  return m;
+}
+
+/**
+ * Применить к материалу свойства режима отображения (заливка / каркас /
+ * прозрачность). selected — материал выделения (у него свой набор).
+ */
+export function applyModeProps(mat, mode, selected) {
+  if (!mat) return;
+  const st = (MODE_STYLE[mode] || MODE_STYLE.shade);
+  const p = selected ? st.sel : st.mesh;
+  mat.wireframe = !!p.wireframe;
+  mat.transparent = !!p.transparent;
+  mat.opacity = p.opacity === undefined ? 1 : p.opacity;
+  mat.depthWrite = p.depthWrite === undefined ? true : !!p.depthWrite;
+  mat.needsUpdate = true;
+}
+
+export function highlight(obj, mode) {
+  // принимает меш или массив мешей; снятие — null/[]
+  const arr = obj ? (Array.isArray(obj) ? obj : [obj]) : [];
+  const modeName = mode || (window.__viewer && window.__viewer.viewMode) || 'shade';
+  const sel = selectionMaterial(modeName);
+  // origMat «заморожен» в момент выделения — при снятии синхронизируем с
+  // текущим режимом, иначе объект остаётся в старом режиме (рентген/каркас)
+  if (window.__picked && window.__picked.length) {
+    for (const p of window.__picked) {
+      if (p.userData.op) continue; // overlay-операции не участвуют в подсветке
+      if (p.userData.draft) {
+        // ЧЕРТЁЖНЫЙ узел: возвращаем ЕГО собственный материал (у каждого узла
+        // он свой) — общий материал на тип красил бы все узлы сразу.
+        if (p.userData.draftMat) p.material = p.userData.draftMat;
+        delete p.userData.origMat;
+        continue;
+      }
+      const orig = p.userData.origMat;
+      if (orig) { p.material = orig; applyModeProps(orig, modeName, false); }
+      delete p.userData.origMat;
+    }
+  }
+  window.__picked = arr;
+  for (const o of arr) {
+    if (o.userData.op) continue; // оверлей операции не подсвечиваем никогда
+    if (o.userData.draft) {
+      // свой материал выделения на каждый чертёжный узел
+      if (!o.userData.origMat) o.userData.origMat = o.material;
+      o.material = draftSelMaterial(o);
+      continue;
+    }
+    if (o.material !== sel) {
+      o.userData.origMat = o.material;
+      o.material = sel;
+    }
+  }
+}

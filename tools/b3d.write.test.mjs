@@ -1,0 +1,373 @@
+// tools/b3d.write.test.mjs — фаза Ф6: запись модели.
+//
+// Сценарий боевого скрипта: скрипт строит фасад (панель + паз + кромка +
+// крепёж с отверстием) и сохраняет модель в .b3d (`modelIOOperations.
+// SaveModelToFile`). Файл читается НАШИМ ЖЕ ридером (container → records →
+// adapter) — расхождений быть не должно.
+//
+// Приёмка Ф6 (ledger .superpowers/sdd/2026-11-04-script-engine/progress.md):
+// «фасад из bxf построен и прочитан нашим же ридером без расхождений».
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { createScriptRuntime } from '../src/scripts/runtime.js';
+import { parseContainer, inflatePayload } from '../src/b3d/container.js';
+import { parseRecords } from '../src/b3d/records.js';
+import { toViewerModel } from '../src/b3d/adapter.js';
+import { writeModelB3d } from '../src/b3d/model-writer.js';
+import { quatMul, quatRot, quatArr } from '../src/b3d/xform.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SAMPLES = path.resolve(HERE, '..', 'public', 'samples');
+
+const OUT = 'E:/out/facade.b3d';
+
+/** realm на node:vm — тот же интерфейс, что у области скриптов во вьюерере. */
+function createVmRealm() {
+  const ctx = vm.createContext({});
+  return {
+    kind: 'vm',
+    eval(code, filename) { return vm.runInContext(code, ctx, { filename: filename || 'script.js' }); },
+    get: (name) => ctx[name],
+    set: (name, value) => { ctx[name] = value; },
+    has: (name) => name in ctx,
+    delete: (name) => { delete ctx[name]; },
+    global: () => ctx,
+    dispose() { /* контекст живёт до конца теста */ },
+  };
+}
+
+/**
+ * Сценарий «Фасады_мастер.js»: панель → паз → кромка → крепёж с отверстием.
+ * Форма вызовов — по боевым скриптам (Sudden/Фасады_мастер.js:355-395).
+ */
+const SCENE = `
+var panel = objects3d.NewPanel(600, 700, objects3d.PanelOrientation.front);
+panel.Name = 'Фасад';
+panel.MaterialName = 'ЛДСП Белый';
+panel.Thickness = 16;
+panel.FrontFace = 0;                                  // front = HighZ
+panel.TextureOrientation = TextureOrientation.Vertical;
+panel.PositionX = 10;
+panel.PositionY = 20;
+panel.PositionZ = 0;
+
+var cut = panelOperations.AddCut(panel, panelOperations.cutType.extrusion, 'Фасадный паз', 'A');
+cut.Contour.AddRectangle(100, 100, 300, 200);
+cut.Thickness = -10;
+cut.Width = 200;
+cut.Depth = 100;
+cut.FrontSide = true;
+
+var butt = panel.Butts.Add();
+butt.ElemIndex = 0;
+butt.Material = 'ABS 2мм';
+butt.Sign = 'A';
+butt.Thickness = 2;
+butt.ClipPanel = true;
+
+var fast = objects3d.NewFastener('Полкодержатель 5x10', panel);
+fast.PositionX = 310;
+fast.PositionY = 360;
+fast.PositionZ = 0;
+fast.UseInCNC = true;
+fast.UseInCutting = true;
+fast.UseInDocs = true;
+historyOperations.RegisterObjectChanging(fast, true);
+// у нового крепежа есть отверстие по умолчанию 3x1 — скрипт правит ЕГО
+// (Sudden/Фасады_мастер.js:370-380), а не создаёт второе
+var hole = null;
+if (fast.Holes.Count > 0) hole = fast.Holes.Items[0];
+if (!hole) hole = fast.Holes.NewHole();
+hole.Diameter = 5;
+hole.Radius = 2.5;
+hole.Depth = 10;
+hole.Position = {x: 0, y: 0, z: 0};
+hole.Direction = {x: 0, y: 0, z: 1};
+hole.DrillMode = 'blind';
+fast.Build();
+fast.GenerateNewId();
+
+// второй крепёж — ВНЕ панели: проверяем NewHole() (создаёт ДОПОЛНИТЕЛЬНОЕ
+// отверстие) и вторую форму в каталоге сверления
+var fast2 = objects3d.NewFastener('Полкодержатель 8x12', panel);
+fast2.PositionX = 5000;
+fast2.PositionY = 5000;
+var hole2 = fast2.Holes.NewHole();
+hole2.Diameter = 8;
+hole2.Depth = 12;
+hole2.Direction = {x: 0, y: 0, z: 1};
+hole2.DrillMode = 'through';
+fast2.Build();
+panel.Build();
+
+var mat = materialData.CreateMaterialData('Кромка ABS', 2);
+var ok = modelIOOperations.SaveModelToFile('${OUT}');
+system.log('SAVED|' + ok + '|' + mat.Name + '|' + mat.Thickness);
+`;
+
+/** Прогнать сценарий и прочитать результат нашим же ридером. */
+async function buildAndRead(text = SCENE, out = OUT) {
+  const rt = createScriptRuntime({
+    realm: createVmRealm(),
+    scriptDir: 'E:/scripts/Sudden',
+    getModelState: () => ({
+      root: {
+        type: 'model', name: 'Model', uid: 1,
+        pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+        children: [],
+      },
+      file: 'E:/Работа/model.b3d',
+      article: { name: 'Фасад-01', code: 'Ф-01' },
+      selected: [],
+    }),
+  });
+  rt.addScriptFile('scene.js', text, 'E:/scripts/Sudden');
+  const res = rt.run('scene.js');
+  const logs = res.logs.map((l) => l.text);
+  const bytes = rt.vfs.bytes(out);
+  let model = null;
+  if (bytes) {
+    const c = parseContainer(bytes);
+    const payload = await inflatePayload(bytes, c.payloadStart, c.payloadEnd);
+    const { roots } = parseRecords(payload);
+    model = toViewerModel(roots);
+  }
+  return { rt, res, logs, bytes, model };
+}
+
+const built = await buildAndRead();
+const panelsOf = (model) => model.root.children.filter((n) => n.type === 'panel');
+const fastsOf = (model) => model.root.children.filter((n) => n.type === 'fastener');
+
+test('Ф6: скрипт строит фасад и сохраняет .b3d (SaveModelToFile ⇒ true)', () => {
+  const { res, logs, bytes } = built;
+  assert.equal(res.ok, true, `скрипт упал: ${res.error && res.error.message}`);
+  assert.equal(logs.find((t) => t.startsWith('SAVED|')), 'SAVED|true|Кромка ABS|2',
+    'SaveModelToFile вернул true, materialData отдал имя/толщину');
+  assert.ok(bytes && bytes.length > 0, 'файл .b3d записан в виртуальную ФС');
+});
+
+test('Ф6: панель читается нашим ридером без расхождений', () => {
+  const { model } = built;
+  assert.ok(model, 'модель прочитана');
+  const panels = panelsOf(model);
+  assert.equal(panels.length, 1, 'одна панель');
+  const p = panels[0];
+  assert.equal(p.name, 'Фасад', 'имя панели');
+  assert.equal(p.panel.mat, 'ЛДСП Белый', 'материал панели');
+  assert.equal(p.panel.thickness, 16, 'толщина панели');
+  assert.equal(p.panel.front, 0, 'front=0 (лицевая грань HighZ)');
+  assert.equal(p.panel.tex, 1, 'tex=1 (вертикальная ориентация текстуры)');
+  assert.equal(p.pos.x, 10, 'позиция X панели');
+  assert.equal(p.pos.y, 20, 'позиция Y панели');
+  const elems = p.panel.contour.elems;
+  assert.equal(elems.length, 4, 'контур — 4 прямые');
+  assert.ok(elems.every((e) => e.t === 'line'), 'контур из прямых');
+  const xs = elems.flatMap((e) => [e.p1.x, e.p2.x]);
+  const ys = elems.flatMap((e) => [e.p1.y, e.p2.y]);
+  assert.equal(Math.min(...xs), 0, 'контур: X от 0');
+  assert.equal(Math.max(...xs), 600, 'контур: X до 600');
+  assert.equal(Math.min(...ys), 0, 'контур: Y от 0');
+  assert.equal(Math.max(...ys), 700, 'контур: Y до 700');
+});
+
+test('Ф6: паз и кромка читаются без расхождений', () => {
+  const { model } = built;
+  const p = panelsOf(model)[0];
+  const cuts = p.panel.cuts || [];
+  assert.equal(cuts.length, 1, 'один паз');
+  const c = cuts[0];
+  assert.equal(c.name, 'Фасадный паз', 'имя паза');
+  assert.equal(c.sign, 'A', 'знак паза');
+  assert.equal(c.thick, -10, 'толщина паза (со знаком)');
+  assert.equal(c.front, 1, 'паз на лицевой грани');
+  assert.equal(c.type, '1', 'тип паза');
+  assert.equal(c.w, 200, 'ширина паза (из параметров)');
+  assert.equal(c.d, 100, 'глубина паза (из параметров)');
+  assert.ok(c.prof && c.prof.elems.length === 4, 'профиль паза — 4 прямые');
+  const px = c.prof.elems.flatMap((e) => [e.p1.x, e.p2.x]);
+  assert.equal(Math.min(...px), 100, 'профиль: X от 100');
+  assert.equal(Math.max(...px), 300, 'профиль: X до 300');
+
+  const butts = p.panel.butts || [];
+  assert.equal(butts.length, 1, 'одна кромка');
+  const b = butts[0];
+  assert.equal(b.mat, 'ABS 2мм', 'материал кромки');
+  assert.equal(b.sign, 'A', 'знак кромки');
+  assert.equal(b.thick, 2, 'толщина кромки');
+  assert.equal(b.elem, 0, 'индекс элемента контура');
+  assert.equal(b.clip, true, 'признак подрезки панели');
+});
+
+test('Ф6: крепёж, форма сверления и отверстие в панели — без расхождений', () => {
+  const { model } = built;
+  const fasts = fastsOf(model);
+  assert.equal(fasts.length, 2, 'два крепежа');
+  const f = fasts.find((n) => n.name === 'Полкодержатель 5x10');
+  assert.ok(f, 'крепёж 5x10 на месте');
+  assert.equal(f.pos.x, 310, 'позиция X крепежа');
+  assert.equal(f.pos.y, 360, 'позиция Y крепежа');
+  const drill = (f.fast && f.fast.drill) || [];
+  assert.equal(drill.length, 1, 'у формы одна деталь');
+  const d = drill[0];
+  assert.equal(d.r, 2.5, 'радиус детали формы');
+  assert.equal(d.depth, 10, 'глубина детали формы');
+  assert.equal(d.mode, 2, 'режим сверления blind');
+  assert.equal(d.axis, 2, 'ось сверления — Z');
+  assert.equal(d.sign, 1, 'знак сверления — +Z (вглубь панели)');
+
+  const f2 = fasts.find((n) => n.name === 'Полкодержатель 8x12');
+  assert.ok(f2, 'крепёж 8x12 на месте');
+  const drill2 = (f2.fast && f2.fast.drill) || [];
+  assert.equal(drill2.length, 2, 'NewHole() ДОБАВИЛ отверстие к штатному 3x1');
+  assert.equal(drill2[1].r, 4, 'радиус нового отверстия (Ø8)');
+  assert.equal(drill2[1].depth, 12, 'глубина нового отверстия');
+  assert.equal(drill2[1].mode, 1, 'режим сверления through');
+
+  const p = panelsOf(model)[0];
+  const holes = p.panel.holes || [];
+  assert.equal(holes.length, 1, 'сверление дало одно отверстие в панели');
+  const h = holes[0];
+  assert.equal(h.d, 5, 'диаметр отверстия');
+  assert.equal(h.depth, 10, 'глубина отверстия');
+  assert.equal(h.x, 300, 'X отверстия (локально панели: 310 мировых − 10 панели)');
+  assert.equal(h.y, 340, 'Y отверстия (локально панели: 360 мировых − 20 панели)');
+});
+
+test('Ф6: прочитанная модель переписывается без расхождений (путь «из .b3d»)', async () => {
+  const { model } = built;
+  assert.ok(model, 'модель прочитана');
+  const again = writeModelB3d({ root: model.root, file: 'E:/out/again.b3d', article: { name: 'Фасад-01' } });
+  const c = parseContainer(again.bytes);
+  const payload = await inflatePayload(again.bytes, c.payloadStart, c.payloadEnd);
+  const { roots } = parseRecords(payload);
+  const model2 = toViewerModel(roots);
+  const p1 = panelsOf(model)[0];
+  const p2 = panelsOf(model2)[0];
+  assert.ok(p2, 'после перезаписи панель на месте');
+  assert.equal(p2.name, p1.name, 'имя панели');
+  assert.equal(p2.panel.mat, p1.panel.mat, 'материал панели');
+  assert.equal(p2.panel.thickness, p1.panel.thickness, 'толщина панели');
+  assert.equal(p2.panel.front, p1.panel.front, 'front панели');
+  assert.equal(p2.panel.tex, p1.panel.tex, 'tex панели');
+  assert.equal(p2.panel.contour.elems.length, p1.panel.contour.elems.length, 'контур');
+  assert.equal(p2.panel.cuts.length, 1, 'паз на месте');
+  assert.equal(p2.panel.cuts[0].name, 'Фасадный паз', 'имя паза');
+  assert.equal(p2.panel.cuts[0].thick, -10, 'толщина паза');
+  assert.equal(p2.panel.butts.length, 1, 'кромка на месте');
+  assert.equal(p2.panel.butts[0].mat, 'ABS 2мм', 'материал кромки');
+  const f2 = fastsOf(model2).find((n) => n.name === 'Полкодержатель 5x10');
+  assert.ok(f2, 'крепёж на месте');
+  assert.equal((f2.fast.drill || []).length, 1, 'форма сверления — одна деталь');
+  assert.equal(f2.fast.drill[0].r, 2.5, 'радиус детали формы');
+  assert.equal(f2.fast.drill[0].depth, 10, 'глубина детали формы');
+  assert.equal(f2.fast.drill[0].axis, 2, 'ось сверления');
+  assert.equal(f2.fast.drill[0].sign, 1, 'знак сверления');
+  assert.equal((panelsOf(model2)[0].panel.holes || []).length, 1, 'отверстие в панели');
+});
+
+test('Ф6: история — RegisterObjectChanging + RevertCurrentChanges возвращает состояние', async () => {
+  const { res, logs } = await buildAndRead(`
+var panel = objects3d.NewPanel(100, 100, objects3d.PanelOrientation.front);
+panel.Name = 'Панель';
+historyOperations.RegisterObjectChanging(panel, true);
+panel.MaterialName = 'Изменённый материал';
+panel.Name = 'Переименовано';
+historyOperations.RevertCurrentChanges();
+system.log('MAT|' + panel.MaterialName + '|' + panel.Name);
+`, 'E:/out/history.b3d');
+  assert.equal(res.ok, true, `скрипт упал: ${res.error && res.error.message}`);
+  assert.equal(logs.find((t) => t.startsWith('MAT|')), 'MAT||Панель',
+    'откат вернул материал и имя панели');
+});
+
+/**
+ * Плоский список панелей/крепежа с МИРОВЫМИ трансформами — так их считает
+ * adapter.js при чтении (дерево блоков разворачивается в мировую рамку).
+ */
+function flatWorld(model) {
+  const panels = [];
+  const fasts = [];
+  const walk = (n, parentQ, parentP) => {
+    const q = quatMul(parentQ, quatArr(n.quat));
+    const lp = n.pos || {};
+    const p = quatRot(parentQ, [lp.x || 0, lp.y || 0, lp.z || 0]).map((v, i) => v + parentP[i]);
+    const world = { pos: { x: p[0], y: p[1], z: p[2] }, quat: { x: q[0], y: q[1], z: q[2], w: q[3] } };
+    if (n.type === 'panel') panels.push({ node: n, world });
+    if (n.type === 'fastener') fasts.push({ node: n, world });
+    for (const ch of n.children || []) walk(ch, q, p);
+  };
+  walk(model.root, [0, 0, 0, 1], [0, 0, 0]);
+  return { panels, fasts };
+}
+
+const near = (a, b, eps) => Math.abs(a - b) <= eps;
+
+/**
+ * Приёмка Ф6 на РЕАЛЬНЫХ файлах: прочитанная модель переписывается и читается
+ * снова без расхождений. Панели/крепёж в .b3d лежат плоско, поэтому после
+ * перезаписи их локальные координаты — бывшие мировые (с учётом блоков), и
+ * сравнивать надо МИРОВЫЕ рамки, а не локальные.
+ */
+for (const sample of ['Test.b3d', 'MEBCOM1221.b3d', 'MEBCOM1217.b3d']) {
+  test(`Ф6: реальный ${sample} перезаписывается и читается без расхождений`, async () => {
+    const file = path.join(SAMPLES, sample);
+    if (!fs.existsSync(file)) return;          // образца нет — нечего проверять
+    const bytes0 = fs.readFileSync(file);
+    const c0 = parseContainer(bytes0);
+    const payload0 = await inflatePayload(bytes0, c0.payloadStart, c0.payloadEnd);
+    const m0 = toViewerModel(parseRecords(payload0).roots);
+    const A = flatWorld(m0);
+    assert.ok(A.panels.length > 0, 'в образце есть панели');
+
+    const again = writeModelB3d({ root: m0.root, file: 'E:/out/roundtrip.b3d', article: { name: sample } });
+    const c1 = parseContainer(again.bytes);
+    const payload1 = await inflatePayload(again.bytes, c1.payloadStart, c1.payloadEnd);
+    const m1 = toViewerModel(parseRecords(payload1).roots);
+    const B = flatWorld(m1);
+
+    assert.equal(B.panels.length, A.panels.length, 'число панелей');
+    assert.equal(B.fasts.length, A.fasts.length, 'число крепежа');
+    for (let i = 0; i < A.panels.length; i++) {
+      const a = A.panels[i], b = B.panels[i];
+      const tag = `панель ${i} (${a.node.name})`;
+      assert.equal(b.node.name, a.node.name, `${tag}: имя`);
+      assert.equal(b.node.panel.mat, a.node.panel.mat, `${tag}: материал`);
+      assert.equal(b.node.panel.thickness, a.node.panel.thickness, `${tag}: толщина`);
+      assert.equal(b.node.panel.front, a.node.panel.front, `${tag}: front`);
+      assert.equal(b.node.panel.tex, a.node.panel.tex, `${tag}: tex`);
+      assert.equal((b.node.panel.contour.elems || []).length, (a.node.panel.contour.elems || []).length,
+        `${tag}: контур`);
+      assert.equal((b.node.panel.cuts || []).length, (a.node.panel.cuts || []).length, `${tag}: пазы`);
+      assert.equal((b.node.panel.butts || []).length, (a.node.panel.butts || []).length, `${tag}: кромки`);
+      for (const k of ['x', 'y', 'z']) {
+        assert.ok(near(a.world.pos[k], b.world.pos[k], 1e-4), `${tag}: мировая ${k}: ${a.world.pos[k]} → ${b.world.pos[k]}`);
+      }
+      for (const k of ['x', 'y', 'z', 'w']) {
+        assert.ok(near(a.world.quat[k], b.world.quat[k], 1e-6), `${tag}: мировой quat.${k}`);
+      }
+      const ha = a.node.panel.holes || [], hb = b.node.panel.holes || [];
+      assert.equal(hb.length, ha.length, `${tag}: отверстия (сверление должно попасть в панель)`);
+      for (let j = 0; j < ha.length; j++) {
+        assert.ok(near(ha[j].x, hb[j].x, 1e-3) && near(ha[j].y, hb[j].y, 1e-3) && near(ha[j].depth, hb[j].depth, 1e-3),
+          `${tag}: отверстие ${j}: ${ha[j].x},${ha[j].y},${ha[j].depth} → ${hb[j].x},${hb[j].y},${hb[j].depth}`);
+      }
+    }
+    for (let i = 0; i < A.fasts.length; i++) {
+      const a = A.fasts[i], b = B.fasts[i];
+      assert.equal(b.node.name, a.node.name, `крепёж ${i}: имя`);
+      for (const k of ['x', 'y', 'z']) {
+        assert.ok(near(a.world.pos[k], b.world.pos[k], 1e-4),
+          `крепёж ${i} (${a.node.name}): мировая ${k}: ${a.world.pos[k]} → ${b.world.pos[k]}`);
+      }
+      assert.equal((b.node.fast.drill || []).length, (a.node.fast.drill || []).length,
+        `крепёж ${i} (${a.node.name}): детали формы`);
+    }
+  });
+}

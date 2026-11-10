@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dev/
+scratch/
+tmp/
+public/samples/
+public/db/
+public/fonts/
+.graphifyignore
+*.bak.js

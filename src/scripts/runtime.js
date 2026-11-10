@@ -1,0 +1,726 @@
+// runtime.js — движок скриптов Базиса: область выполнения + виртуальная ФС + API.
+//
+// Что здесь происходит при `run('Excel_to_Bazis.js')`:
+//   1. скрипт (из `addScriptFile` или из виртуальной ФС) исполняется в realm —
+//      своей глобальной области (см. ./realm.js);
+//   2. до исполнения области отдаются globals, которые реально зовут скрипты:
+//      `system`, `fs`, `console`, `__dirname`, `__filename`, `apiVersion`,
+//      `NewCOMObject`, плюс заглушки непрописанных namespace'ов (./stubs.js);
+//   3. `system.include` разрешает путь **относительно папки того скрипта, который
+//      его вызывает** (стопка `dirStack` — вызовы синхронные, поэтому стопка и есть
+//      состояние), читает байты из виртуальной ФС, снимает BOM и исполняет в той же
+//      области ⇒ `var BZ` из bz_lib.js становится виден вызывающему скрипту;
+//   4. всё, что скрипт написал в `system.log`, идёт в журнал движка — его показывает
+//      панель «Скрипты» и забирают тесты.
+//
+// Движок **синхронный** — как Базис. Асинхронный RPC-мост сюда не проектируем:
+// скрипты пишут `x = Model.GetParam(...)` и ждут значение, а не Promise.
+
+import { createRealm } from './realm.js';
+import { createVfs } from './fs.js';
+import { createMounts } from './mount.js';
+import { writeZip } from './zip.js';
+import { runInRealm, stripBom } from './sandbox.js';
+import { createSystemApi } from './api/system.js';
+import { createModelApi } from './api/model.js';
+import { createDrillingApi } from './api/drilling.js';
+import { createWritingApi } from './api/writing.js';
+import { createRequireShim } from './api/require.js';
+import { createBazisClasses } from './api/classes.js';
+import { createUndoApi } from './api/undo.js';
+import { createBatchApi } from './api/batch.js';
+import { createRequestApi } from './api/requests.js';
+import { worldPanelEdges, isParallelTo, sameAxis, makeEdge, emptyEdge } from './api/edges.js';
+import { createVectorApi } from './api/vectors.js';
+import { createArrangeApi } from './api/arrange.js';
+import { createCameraApi } from './api/camera.js';
+import { createApiStubs, makePartialNamespace } from './stubs.js';
+import { createUiApi } from './ui/index.js';
+import { normalizePath, isAbsolute, joinPath, parentDir, baseName } from './paths.js';
+
+const DEFAULT_DIR = 'E:/Работа/YandexDisk/Bazis8/Скрипты/Sudden';
+
+/** Имя файла в zip: путь без буквы диска (`E:/a/b.txt` → `a/b.txt`). */
+function zipName(p) {
+  return normalizePath(p).replace(/^[A-Za-z]:\//, '').replace(/^\/+/, '');
+}
+
+export function createScriptRuntime(opts = {}) {
+  const realm = createRealm(opts);
+  const vfs = createVfs();
+  const scriptDir = normalizePath(opts.scriptDir || DEFAULT_DIR);
+  const lines = [];
+  const listeners = new Set();
+  const pickListeners = new Set();   // состояние выбора ребра для вьювера
+  const dirStack = [];
+  const scripts = new Map();          // имя → путь в виртуальной ФС
+  let comWarned = false;
+
+  const host = {
+    log(text) { emit('log', text); },
+    warn(text) { emit('warn', text); },
+    writeFile(path, text) { vfs.put(path, text); emit('log', `→ файл записан: ${path}`); },
+    writeFileBytes(path, bytes) { vfs.put(path, bytes); emit('log', `→ файл записан: ${path}`); },
+    includeScript(path) { includePath(path); },
+
+    /**
+     * Чтение текста файла для `system.readTextFile`: относительный путь —
+     * от папки исполняемого скрипта (как `system.include`), файл читается из
+     * виртуальной ФС с разбором кодировки (BOM → UTF-8 → cp1251).
+     */
+    readTextFile(path) {
+      return vfs.fs.readFileSync(resolvePath(path), 'utf-8');
+    },
+
+    /**
+     * Запись текстового файла (виртуальная ФС). Относительный путь — от папки
+     * исполняемого скрипта, как `system.include` и `system.readTextFile`.
+     * Пишется через `vfs.put`, поэтому файл помечается «грязным» и уходит на
+     * диск (в подключённой папке) или в zip.
+     */
+    writeTextFile(path, text) {
+      const p = resolvePath(path);
+      vfs.put(p, String(text));
+      emit('log', `→ файл записан: ${p}`);
+    },
+
+    /**
+     * Прочитать байты файла виртуальной ФС (фаза Ф7 — чтение модели из файла).
+     * Относительный путь — от папки исполняемого скрипта; если точного пути
+     * нет, файл ищется по имени в подключённых папках (тот же фолбэк, что у `fs`).
+     */
+    readFileBytes(path) {
+      return vfs.fs.readFileSync(resolvePath(path));
+    },
+
+    /**
+     * Отдать загруженную модель хосту (вьювер подменяет сцену) и переключить
+     * состояние движка на новое дерево — дальше скрипт работает с загруженной
+     * моделью (`Model.forEachPanel` и т.п.).
+     */
+    loadModel(model, path) {
+      if (!opts.loadModel) throw new Error('хост вьювера не умеет загружать модель');
+      opts.loadModel(model, path);
+      setModel({ root: model.root, file: model.file || path, article: model.article || null });
+    },
+  };
+
+  const system = createSystemApi(host);
+  const stubs = createApiStubs(host);
+
+  // Фаза Ф4: настоящие папки. Скрипт ходит по ФС синхронно и по настоящим
+  // путям (`SCRIPT_DIR + CONFIG_NAME`), поэтому папка подключается ДО запуска
+  // (её файлы кладутся в виртуальную ФС под реальными путями), а изменения
+  // скрипта помечаются «грязными» — их пишем обратно на диск или отдаём zip-ом.
+  let quiet = 0;
+  const putQuiet = (p, data) => {
+    quiet++;
+    try { return vfs.put(p, data); } finally { quiet--; }
+  };
+  const mounts = createMounts({ vfs, host, put: putQuiet });
+  vfs.setHooks({
+    onWrite: (p, bytes) => { if (!quiet) mounts.markDirty(p, bytes); },
+    onRename: (src, dst) => { if (!quiet) mounts.markRename(src, dst); },
+    resolveMissing: (p) => mounts.resolveMissing(p),
+  });
+
+  // Фаза Ф3: GUI-слой (VCL → DOM) — фабрики `UI.components`, константы, мост
+  // кликов в realm, глобалы `alert`/`confirm` и namespace `interaction`.
+  const ui = createUiApi({ realm, host, document: opts.document });
+
+  // Ф3: проекции камеры для скриптов (`SetCamera(p3dFront)`) — вид меняет
+  // провайдер вьювера (см. ./api/camera.js).
+  const camera = createCameraApi({ host, setView: opts.setView });
+
+  // Состояние модели, которое читают обёртки (см. ./api/model.js): дерево, файл,
+  // артикул и выделение. Пишет его хост через setModel/setSelected либо отдаёт
+  // живое состояние провайдером `opts.getModelState` — обёртки читают его **в
+  // момент обращения**, поэтому одна фабрика живёт на весь движок, а кэш обёрток
+  // сбрасывается только при смене дерева.
+  let modelState = { root: null, file: '', article: null, selected: [] };
+  // sceneRoot будет задан после создания writing
+  let sceneRootFn = () => modelState.root;
+  const model = createModelApi(host, () => modelState, () => sceneRootFn());
+
+  // Фаза Ф6: запись модели — создание объектов, операции над панелью, история
+  // и сохранение .b3d (см. ./api/writing.js).
+  const writing = createWritingApi(host, model, () => modelState);
+  sceneRootFn = writing.sceneTree;
+
+  // Фаза Ф2: мост движка сверления (см. ./api/drilling.js). Считает не он —
+  // отверстия посчитаны адаптером `.b3d`; здесь они отдаются в форме
+  // `THoleDrilling`. Фабрика живёт на движок, состояние — в модели Ф1.
+  const drilling = createDrillingApi(model);
+
+  // Классы Базиса (`instanceof`), история (`Undo`), пакетная обработка
+  // (`batchProcessing`), интерактивные запросы (`GetObject`) и векторы —
+  // свободные глобалы/namespace'ы, которых не хватало боевым скриптам
+  // (замер: прогон 261 файла из папки `Bazis8\Скрипты`).
+  const classes = createBazisClasses(model);
+  const undo = createUndoApi({ model, writing });
+  const batch = createBatchApi(model);
+  const requests = createRequestApi({ model, host, pick: pickEdge });
+  const vectors = createVectorApi();
+  // Расстановка позиций и обозначений (`arrangePositions`) — по d.ts:11195.
+  const arrange = createArrangeApi({ model, host });
+
+  /* ---------------- выбор ребра (GetEdge) ----------------
+   *
+   * В Базисе `GetEdge` ПРИОСТАНАВЛИВАЕТ скрипт, пока пользователь не выберет
+   * ребро кликом по 3D («Двери купе.js»:8-13 — пять выборов подряд). Движок
+   * синхронный ⇒ скрипт останавливается на вызове, вьювер показывает подсказку
+   * и ждёт клика, потом зовёт `rt.resumePick(edge)` — скрипт перезапускается с
+   * записанным ответом. Чтобы объекты не создавались дважды, перед перезапуском
+   * модель откатывается к состоянию до первого прогона.
+   */
+  const pickSession = {
+    provider: null,      // провайдер выбора (вьювер): ({hint, axis, candidates}) => ответ
+    answers: [],         // ответы по порядку вызовов: [{hint, axis, edge}]
+    callIndex: 0,        // номер текущего вызова GetEdge в прогоне
+    pending: null,       // ожидающий ответа вопрос: {index, hint, axis}
+    snapshot: null,      // снимок модели до первого прогона сессии
+    target: null,        // что перезапускать после ответа
+  };
+
+  /** Пауза выбора: исключение разворачивает realm, движок ждёт ответа. */
+  class PickSuspended extends Error {
+    constructor(message) { super(message); this.name = 'PickSuspended'; }
+  }
+
+  /** Кандидаты выбора: рёбра панелей модели (в ГСК), отфильтрованные по оси. */
+  function edgeCandidates(axis) {
+    const root = modelState.root;
+    const out = [];
+    for (const node of model.allNodes()) {
+      if (node.type !== 'panel') continue;
+      for (const e of worldPanelEdges(root, node)) {
+        if (axis && !isParallelTo(e, axis)) continue;
+        out.push({ uid: node.uid, kind: e.kind, poly: e.poly, dir: e.dir, length: e.length, straight: e.straight });
+      }
+    }
+    return out;
+  }
+
+  /** Ответ относится к текущему вопросу? (пустая подсказка/ось — «любая»). */
+  function answerMatches(ans, hint, axis) {
+    if (!ans) return false;
+    if (ans.hint !== undefined && ans.hint !== null && String(ans.hint) !== String(hint || '')) return false;
+    if (ans.axis !== undefined && ans.axis !== null && !sameAxis(ans.axis, axis)) return false;
+    return true;
+  }
+
+  /** Кандидат → `T3DEdge` (владелец — живая панель модели по uid). */
+  function edgeObject(candidate) {
+    const node = candidate && candidate.uid !== undefined ? model.nodeByUid(candidate.uid) : null;
+    return makeEdge(candidate, node ? model.objectOf(node) : null);
+  }
+
+  /**
+   * `GetEdge(hint, axis)` — выбор ребра. Ответ провайдера → `T3DEdge`;
+   * «нужен выбор» → пауза скрипта (вьювер ждёт клика по ребру).
+   */
+  function pickEdge(hint, axis) {
+    const index = pickSession.callIndex++;
+    const answer = pickSession.answers[index];
+    if (answerMatches(answer, hint, axis)) return edgeObject(answer.edge);
+
+    if (!pickSession.provider) {
+      host.warn(`GetEdge(${hint || ''}) — выбор ребра недоступен (нет вьювера), возвращаю пустое ребро`);
+      return emptyEdge();
+    }
+
+    const candidates = edgeCandidates(axis);
+    let res = null;
+    try {
+      res = pickSession.provider({ hint, axis, candidates });
+    } catch (e) {
+      host.warn(`GetEdge(${hint || ''}) — провайдер выбора сорвался: ${e && e.message}`);
+      res = null;
+    }
+    if (res && res.edge) {
+      if (answerMatches(res, hint, axis)) {
+        pickSession.answers[index] = { hint, axis, edge: res.edge };
+        return edgeObject(res.edge);
+      }
+      host.warn(`GetEdge(${hint || ''}) — ответ не совпал с вопросом, ждём новый выбор`);
+    }
+    pickSession.pending = { index, hint, axis };
+    emitPick({ ...pickSession.pending });
+    throw new PickSuspended(`GetEdge(${hint || ''}) — ожидается выбор ребра`);
+  }
+
+  /** Снимок модели — для отката при перезапуске скрипта. */
+  function takeModelSnapshot() {
+    const root = modelState.root;
+    if (!root) return null;
+    try {
+      return structuredClone(root);
+    } catch (e) {
+      host.warn(`снимок модели для отката не снят: ${e && e.message}`);
+      return null;
+    }
+  }
+
+  /** Откат модели к снимку; хост вьювера пересобирает по ней сцену. */
+  function restoreModelSnapshot() {
+    const snap = pickSession.snapshot;
+    if (!snap) return false;
+    try {
+      const root = structuredClone(snap);
+      setModel({ root });
+      if (opts.onModelRestored) opts.onModelRestored(root);
+      return true;
+    } catch (e) {
+      host.warn(`откат модели не удался: ${e && e.message}`);
+      return false;
+    }
+  }
+
+  /** Новый запуск скрипта: сессия выбора сбрасывается, модель снимается в снимок. */
+  function resetPickSession() {
+    const hadPending = !!pickSession.pending;
+    pickSession.answers.length = 0;
+    pickSession.callIndex = 0;
+    pickSession.pending = null;
+    if (hadPending) emitPick(null);
+    pickSession.snapshot = pickSession.provider ? takeModelSnapshot() : null;
+  }
+
+  /** Ответ на ожидающий выбор: записать и перезапустить скрипт с откатом модели. */
+  function resumePick(edge) {
+    const pending = pickSession.pending;
+    if (!pending) {
+      host.warn('resumePick: выбор ребра не ожидается');
+      return { ok: false, suspended: false, pick: null, error: { name: 'Error', message: 'выбор ребра не ожидается' }, logs: [] };
+    }
+    pickSession.answers[pending.index] = { hint: pending.hint, axis: pending.axis, edge };
+    pickSession.pending = null;
+    emitPick(null);
+    restoreModelSnapshot();
+    return runScript(pickSession.target, false);
+  }
+
+  /** Отмена выбора: скрипт останавливается, модель откатывается. */
+  function cancelPick() {
+    const wasPending = !!pickSession.pending;
+    pickSession.pending = null;
+    pickSession.answers.length = 0;
+    pickSession.callIndex = 0;
+    if (wasPending) emitPick(null);
+    restoreModelSnapshot();
+    pickSession.snapshot = null;
+    if (wasPending) host.log('выбор ребра отменён');
+    return { cancelled: wasPending };
+  }
+
+  ui.interaction.getRequest = requests.getRequest;
+
+  // `require('fs')` / `require('path')` зовут скрипты на уровне загрузки
+  // (`Фасады_мастер.js:47`, `Excel_to_Bazis.js:46`) — см. ./api/require.js.
+  const requireShim = createRequireShim({ fs: vfs.fs, host });
+
+  /**
+   * Передать движку текущую модель вьюера — то, что читают обёртки Ф1.
+   * `root` — корень дерева модели, `file` — путь, который скрипт ждёт в
+   * `Action.ModelFilename`, `article` — `currentFileData.article` (в вьювере
+   * поля нижним регистром: `name`/`code`/`order`/`shortSign`),
+   * `selected` — uid'ы (или узлы) выделения.
+   * Смена ДЕРЕВА ⇒ сброс кэша обёрток: старые узлы больше не живы, и держать
+   * обёртки, указывающие на них, нельзя.
+   * @returns новое состояние
+   */
+  function setModel(st = {}) {
+    const treeChanged = 'root' in st && st.root !== modelState.root;
+    if ('root' in st) modelState.root = st.root || null;
+    if ('file' in st) modelState.file = String(st.file || '');
+    if ('article' in st) modelState.article = st.article || null;
+    if ('selected' in st) modelState.selected = (st.selected || []).map((s) => String(s && typeof s === 'object' ? s.uid : s));
+    if (treeChanged) { model.reset(); writing.reset(); }
+    return modelState;
+  }
+
+  /** Выделение скрипту (`Model.Selections`) — uid'ы или узлы. */
+  function setSelected(sel) {
+    return setModel({ selected: (sel || []).map((s) => (s && typeof s === 'object' ? s.uid : s)) });
+  }
+
+  /**
+   * Свежее состояние от хоста перед исполнением скрипта. Провайдер обязателен
+   * потому, что вьювер меняет выделение НЕ только через наш API (клик на
+   * канвасе, дерево, «Развернуть всё»), а скрипт читает `Model.Selections`
+   * ровно один раз — в момент запуска. Ошибка провайдера не роняет запуск:
+   * движок работает на последнем известном состоянии.
+   */
+  function refreshModelState() {
+    if (!opts.getModelState) return modelState;
+    let st;
+    try {
+      st = opts.getModelState();
+    } catch (e) {
+      host.warn(`состояние модели не получено: ${e && e.message}`);
+      return modelState;
+    }
+    if (st) setModel(st);
+    return modelState;
+  }
+
+  function emit(kind, text) {
+    const ev = { kind, text: String(text) };
+    lines.push(ev);
+    if (opts.maxLogs && lines.length > opts.maxLogs) lines.splice(0, lines.length - opts.maxLogs);
+    for (const fn of listeners) { try { fn(ev); } catch (e) { /* панель не роняет скрипт */ } }
+    return ev;
+  }
+
+  /**
+   * Состояние выбора ребра — для вьювера (подсказка + кнопка «Отмена»).
+   * `state` — `{index, hint, axis}` (ждём выбора) либо null (выбора нет).
+   * Это НЕ строка журнала: событие состояния, а не текст скрипта.
+   */
+  function emitPick(state) {
+    for (const fn of pickListeners) { try { fn(state); } catch (e) { /* панель не роняет скрипт */ } }
+  }
+
+  /** Папка, относительно которой скрипт ищет соседние файлы. */
+  function currentDir() {
+    return dirStack.length ? dirStack[dirStack.length - 1] : scriptDir;
+  }
+
+  function resolvePath(p) {
+    const s = normalizePath(p);
+    return isAbsolute(s) ? s : joinPath(currentDir(), s);
+  }
+
+  /** system.include: прочитать, снять BOM, исполнить в общей области. */
+  function includePath(p) {
+    const path = resolvePath(p);
+    const text = stripBom(vfs.fs.readFileSync(path, 'utf-8'));   // нет файла ⇒ ENOENT (скрипты это ждут)
+    const dir = parentDir(path);
+    const prevName = realm.get('__filename');
+    const prevDir = realm.get('__dirname');
+    realm.set('__filename', path);
+    realm.set('__dirname', dir);
+    dirStack.push(dir);
+    emit('log', `include → ${path}`);
+    try {
+      const res = runInRealm(realm, text, path);
+      if (!res.ok) {
+        // include в Базисе бросает на ошибке файла — вызывающий скрипт ловит и
+        // сообщает свою ошибку; пробрасываем позицию дальше как исключение realm
+        throw new Error(`${res.error.message} (${res.error.at})`);
+      }
+      return true;
+    } finally {
+      dirStack.pop();
+      realm.set('__filename', prevName);
+      realm.set('__dirname', prevDir);
+    }
+  }
+
+  /** Глобалы, которые видит скрипт. */
+  function bindGlobals() {
+    realm.set('system', system);
+    realm.set('fs', vfs.fs);
+    realm.set('console', {
+      log: (...a) => host.log(a.map(String).join(' ')),
+      info: (...a) => host.log(a.map(String).join(' ')),
+      warn: (...a) => host.warn(a.map(String).join(' ')),
+      error: (...a) => host.log('! ' + a.map(String).join(' ')),
+    });
+    // версии API: скрипты проверяют совместность и **прерываются** без этих методов
+    realm.set('apiVersion', {
+      SetScriptApiVersion() { return true; },
+      AwareAndThrowIfApiVersionIsLowestThan() { return true; },   // никогда не бросает
+    });
+    // ActiveXObject/COM недоступны в браузере; bz_lib.js зовит NewCOMObject внутри
+    // try/catch и по null понимает, что библиотеки нет, ⇒ отдаём null и говорим почему.
+    realm.set('NewCOMObject', () => {
+      if (!comWarned) { comWarned = true; host.warn('NewCOMObject недоступен (браузер) — COM-объекты вернут null'); }
+      return null;
+    });
+    for (const name of Object.keys(stubs)) realm.set(name, stubs[name]);
+    // Фаза Ф1: модель, Action и currentFileData — настоящие (см. ./api/model.js).
+    // Поверх заглушек, и именно поэтому порядок здесь важен: всё остальное
+    // (objects3d, panelOperations, UI, interaction) остаётся заглушкой с
+    // указанием фазы, и скрипт падает на ПЕРВОМ обращении к ней, а не на первой
+    // строке с Model.
+    realm.set('Model', model.Model);
+    realm.set('Action', model.Action);
+    realm.set('currentFileData', model.currentFileData);
+    // Параметры изделия (TFurnArticle) — СВОБОДНЫЙ глобал Базиса: Lite_Check
+    // читает `Article[...]` (:13793) и пишет в него (:13650). Это тот же
+    // живой объект, что `currentFileData.article`.
+    realm.set('Article', model.Article);
+    // Проверка типов 3D-объектов (bazis-api.d.ts:11644) и режим редактирования:
+    // оба — СВОБОДНЫЕ глобалы Базиса, не члены namespace'ов.
+    realm.set('objectTypeChecker', model.objectTypeChecker);
+    realm.set('StartEditing', model.StartEditing);
+    realm.set('NewContour', model.NewContour);
+    // Классы Базиса — свободные глобалы (`obj instanceof TFurnPanel`):
+    // TFurnPanel/TFastener/TExtrusionBody/T2DTrajectoryBody/TModelLimits/…
+    // Тип определяется по узлу модели (см. ./api/classes.js).
+    for (const [name, cls] of Object.entries(classes)) realm.set(name, cls);
+    // История изменений: `Undo.Changing(obj)` / `Undo.RecursiveChanging(obj)` —
+    // «начать изменение с записью в историю» (вызов ОДНИМ аргументом).
+    realm.set('Undo', undo);
+    // Пакетная обработка объектов: `batchProcessing.ForEachObjectInList`.
+    realm.set('batchProcessing', batch);
+    // Векторы: `NewVector(x,y,z)` и оси `AxisX/AxisY/AxisZ`.
+    realm.set('NewVector', vectors.NewVector);
+    realm.set('AxisX', vectors.AxisX);
+    realm.set('AxisY', vectors.AxisY);
+    realm.set('AxisZ', vectors.AxisZ);
+    // Интерактивный запрос объекта — свободный глобал Базиса
+    // (`GetObject('Укажите объект')`); в движке отдаёт выделение вьювера.
+    realm.set('GetObject', requests.GetObject);
+    // Выбор ребра — тоже свободный глобал Базиса («Двери купе.js»:8-13),
+    // хотя в d.ts он живёт только в `getRequest` (:11470-11471). Скрипт встаёт
+    // на паузу, вьювер ждёт клика по ребру и зовёт `rt.resumePick(edge)`.
+    realm.set('GetEdge', requests.GetEdge);
+    // Снятие выделения (в Базисе — свободный глобал).
+    realm.set('UnSelectAll', model.Model.UnSelectAll);
+    // Расстановка позиций и обозначений: `arrangePositions.NewArranger()`.
+    realm.set('arrangePositions', arrange);
+    // Ввод строки пользователем (`prompt('Введите …')`).
+    realm.set('prompt', ui.prompt);
+    // Фаза Ф2: мост движка сверления. `NewHoleDrilling` в Базисе — и свободный
+    // глобал, и член `fastenerOperations` (`export_model.js:184-185` предпочитает
+    // namespace и падает на глобал) ⇒ привязываем оба. Namespace при этом
+    // **частичный**: что-то из него (запись крепёжа) появится только в Ф6.
+    realm.set('NewHoleDrilling', drilling.NewHoleDrilling);
+    realm.set('FindConnectedFasteners', drilling.FindConnectedFasteners);
+    realm.set('fastenerOperations', makePartialNamespace('fastenerOperations', {
+      NewHoleDrilling: drilling.NewHoleDrilling,
+      FindConnectedFasteners: drilling.FindConnectedFasteners,
+      holeDrillMode: drilling.holeDrillMode,
+    }, host));
+    // Фаза Ф3: GUI-слой поверх заглушек `UI`/`interaction` — настоящие:
+    // фабрики контролов, константы, мост событий в realm, `alert`/`confirm`.
+    realm.set('UI', ui.UI);
+    realm.set('interaction', ui.interaction);
+    realm.set('alert', ui.alert);
+    realm.set('confirm', ui.confirm);
+    // Кнопка панели скрипта — `NewButtonInput` (СВОБОДНЫЙ глобал Базиса:
+    // в `bazis-api.d.ts` его нет, в `UI.components` тоже). Скрипты задают
+    // у неё только `OnChange` («Шкаф Даната4.js»:10-30, «Двери купе.js»:3-6).
+    realm.set('NewButtonInput', ui.newButtonInput);
+    // Проекции камеры: `SetCamera(p3dFront)` и сами константы `p3d*` — тоже
+    // свободные глобалы Базиса (в d.ts их нет).
+    realm.set('SetCamera', camera.SetCamera);
+    realm.set('p3dFront', camera.constants.p3dFront);
+    realm.set('p3dLeft', camera.constants.p3dLeft);
+    realm.set('p3dRight', camera.constants.p3dRight);
+    realm.set('p3dTop', camera.constants.p3dTop);
+    // Фаза Ф6: запись модели — настоящие namespace'ы поверх заглушек.
+    // Ориентация текстуры — ГЛОБАЛЬНЫЙ перечислитель Базиса: боевые скрипты
+    // ставят `panel.TextureOrientation = TextureOrientation.Vertical`
+    // («Фасады_мастер.js»:261), а числовой смысл виден в DXF_to_CNC.js:5245
+    // (значение 1 = поворот текстуры на 90°).
+    realm.set('TextureOrientation', { None: 0, Vertical: 1, Horizontal: 2, Custom: 3 });
+    realm.set('objects3d', writing.objects3d);
+    realm.set('panelOperations', writing.panelOperations);
+    realm.set('AddFrontPanel', writing.panelHelpers.AddFrontPanel);
+    realm.set('AddVertPanel', writing.panelHelpers.AddVertPanel);
+    realm.set('AddHorizPanel', writing.panelHelpers.AddHorizPanel);
+    realm.set('modelIOOperations', writing.modelIOOperations);
+    realm.set('historyOperations', writing.historyOperations);
+    realm.set('materialData', writing.materialData);
+    // Разбор полного имени материала — СВОБОДНЫЕ глобалы Базиса
+    // (`ExtractMatName`/`ExtractMatCode`): Lite_Check:16961,16968,
+    // «Изменение параметров материала.js»:23. Правило — то же, что у
+    // `materialData.ExtractMaterialName/Code` («Наименование\rАртикул»).
+    realm.set('ExtractMatName', writing.materialData.ExtractMaterialName);
+    realm.set('ExtractMatCode', writing.materialData.ExtractMaterialCode);
+    // node-`require`: fs — тот же объект, что глобал `fs`; path — шим;
+    // неизвестный модуль — живая заглушка, потому что скрипты деструктурируют
+    // её на уровне загрузки (`const {exec} = require('child_process')`).
+    realm.set('require', requireShim);
+    realm.set('module', { exports: {} });
+  }
+
+  /** Текст скрипта по имени или пути (для панели). */
+  function sourceOf(target) {
+    const path = scripts.get(baseName(target)) || resolvePath(target);
+    return { path, text: vfs.fs.readFileSync(path, 'utf-8') };
+  }
+
+  /**
+   * Исполнить скрипт.
+   * @param {string} target имя/путь скрипта
+   * @param {boolean} fresh true — новый запуск (сессия выбора сбрасывается,
+   *   модель снимается в снимок для отката); false — перезапуск после ответа
+   *   на выбор ребра (сессия и снимок сохраняются).
+   * @returns {{ok, value?, error?, suspended?, pick?, logs}}
+   */
+  function runScript(target, fresh = true) {
+    let path;
+    let text;
+    const from = lines.length;   // строки ДО запуска — чтобы в logs попал и отказ «нет файла»
+    try {
+      const src = sourceOf(target);
+      path = src.path;
+      text = stripBom(src.text);
+    } catch (e) {
+      emit('error', `скрипт не найден: ${target}`);
+      return { ok: false, error: { name: 'ENOENT', message: `скрипт не найден: ${target}`, at: String(target) }, logs: lines.slice(from) };
+    }
+    const dir = parentDir(path);
+    refreshModelState();
+    if (fresh) resetPickSession();
+    pickSession.target = target;
+    mounts.clearOutputs();
+    dirStack.push(dir);
+    realm.set('__filename', path);
+    realm.set('__dirname', dir);
+    emit('run', `▶ ${baseName(path)}`);
+    ui.setScriptFile(path);
+    // Скрипт стартует с первого вызова — счётчик вызовов `GetEdge` общий на прогон
+    // (ответы сессии лежат по порядку вызовов).
+    pickSession.callIndex = 0;
+    const res = runInRealm(realm, text, path);
+    dirStack.pop();
+    if (res.ok) {
+      if (pickSession.pending) {
+        host.warn('выбор ребра прерван скриптом (исключение перехвачено)');
+        pickSession.pending = null;
+        emitPick(null);
+      }
+      emit('done', `✔ ${baseName(path)} — готово`);
+      return { ok: true, value: res.value, error: null, logs: lines.slice(from) };
+    }
+    if (pickSession.pending) {
+      const p = pickSession.pending;
+      emit('log', `⏸ ${baseName(path)} — ожидает выбора ребра: ${p.hint || ''}`);
+      return { ok: false, suspended: true, pick: { hint: p.hint, axis: p.axis }, value: undefined, error: null, logs: lines.slice(from) };
+    }
+    emit('error', `${res.error.name}: ${res.error.message} — ${res.error.at}`);
+    return { ok: false, value: res.value, error: res.error || null, logs: lines.slice(from) };
+  }
+
+  bindGlobals();
+
+  return {
+    realm,
+    vfs,
+    fs: vfs.fs,
+    system,
+    stubs,
+    scriptDir,
+
+    /** Объекты Ф1 (`Model`, `Action`, `currentFileData`, `NewContour`, `reset`). */
+    model,
+
+    /** Объекты Ф2 (`NewHoleDrilling`, `FindConnectedFasteners`, `holeDrillMode`). */
+    drilling,
+
+    /** GUI-слой Ф3 (`UI`, `interaction`, `alert`, `confirm`, окна). */
+    ui,
+
+    /** Камера скриптов Ф3 (`SetCamera`, `p3d*`, провайдер вида). */
+    camera,
+
+    /** Запись модели Ф6 (`objects3d`, `panelOperations`, `modelIOOperations`,
+     *  `historyOperations`, `materialData`, сцена). */
+    writing,
+
+    /** Монтирования Ф4 (папки с настоящими файлами). */
+    mounts,
+
+    /** Перечитать подключённые папки с диска (делается ДО запуска скрипта). */
+    async refreshMounts(prefix) { return mounts.refresh(prefix); },
+
+    /** Записать изменённые скриптом файлы обратно в подключённые папки. */
+    async flushMounts() {
+      const r = await mounts.flush();
+      host.log(`на диск записано: ${r.written.length}` + (r.skipped.length ? `, вне подключённых папок: ${r.skipped.length}` : ''));
+      return r;
+    },
+
+    /** Файлы, записанные скриптом (после последнего запуска). */
+    outputs: () => mounts.outputs(),
+
+    /** Собрать zip из файлов, записанных скриптом. */
+    async outputsZip(name = 'scripts-output.zip') {
+      const entries = mounts.outputs().map((f) => ({ name: zipName(f.path), bytes: f.bytes }));
+      const bytes = await writeZip(entries);
+      return { name, bytes, count: entries.length };
+    },
+
+    /** Запуск с предварительным обновлением монтирований. */
+    async runAsync(target) {
+      await mounts.refresh();
+      return this.run(target);
+    },
+
+    /**
+     * Передать движку текущую модель вьюера — то, что читают обёртки Ф1.
+     * @returns новое состояние
+     */
+    setModel,
+    setSelected,
+    refresh: refreshModelState,
+
+    /** Подписаться на журнал; возвращает функцию отписки. */
+    on(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    lines: () => lines.slice(),
+    clearLines() { lines.length = 0; },
+
+    /**
+     * Положить скрипт в движок. Файл кладется и в виртуальную ФС под
+     * `<dir>/<имя>` — так соседние `system.include('bz_lib.js')` находят библиотеку.
+     * Относительное имя сохраняет вложенность (`sub/inner.js` ⇒ `<dir>/sub/inner.js`),
+     * абсолютный путь кладётся туда же, куда его зовёт скрипт.
+     */
+    addScriptFile(name, text, dir) {
+      const n = normalizePath(name);
+      const path = isAbsolute(n) ? n : joinPath(normalizePath(dir || scriptDir), n);
+      putQuiet(path, text);
+      scripts.set(baseName(n), path);
+      return path;
+    },
+
+    /** Положить данные (`.bxf2`, `.json`, CSV) по пути, под которым их ищет скрипт. */
+    addFile(path, data) { putQuiet(path, data); return normalizePath(path); },
+    addFiles(map) { for (const p of Object.keys(map)) this.addFile(p, map[p]); return this; },
+    scripts: () => [...scripts.keys()],
+
+    /** Текст скрипта по имени или пути (для панели). */
+    sourceOf,
+
+    /**
+     * Исполнить скрипт. @returns {ok, value, error, suspended, pick, logs}
+     */
+    run(target) { return runScript(target, true); },
+
+    /**
+     * Провайдер выбора ребра (вьювер): `({hint, axis, candidates}) => ответ`.
+     * Ответ-ребро: `{hint, axis, edge}`; `null` — «нужен выбор», скрипт встаёт
+     * на паузу (`run` вернёт `{suspended, pick}`).
+     */
+    setEdgeProvider(fn) {
+      pickSession.provider = typeof fn === 'function' ? fn : null;
+      return pickSession.provider;
+    },
+
+    /** Ответить на ожидающий выбор ребра и перезапустить скрипт (с откатом модели). */
+    resumePick,
+
+    /** Отменить выбор ребра: скрипт останавливается, модель откатывается. */
+    cancelPick,
+
+    /** Ожидающий выбор: `{index, hint, axis}` либо null. */
+    pickState: () => (pickSession.pending ? { ...pickSession.pending } : null),
+
+    /**
+     * Подписаться на состояние выбора ребра (для панели «Скрипты» и вьювера):
+     * `{index, hint, axis}` — ждём выбора, null — выбора нет.
+     */
+    onPick(listener) {
+      if (typeof listener !== 'function') return () => {};
+      pickListeners.add(listener);
+      return () => pickListeners.delete(listener);
+    },
+
+    dispose() { listeners.clear(); realm.dispose(); },
+  };
+}

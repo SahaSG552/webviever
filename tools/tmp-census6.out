@@ -1,0 +1,170 @@
+=== A. ПАРАМЕТРЫ ПАЗА: сводка по ptype ===
+ptype=1 n=35 | pre-строк: 35 | post-строк: 0 | flts=6
+   ref наличие: w=35 d=35 ang=35 r=35 off=35 off2=35 pname=31 psign=31 signformula=31 frag=0
+   ref НЕнулевые: w=35 d=35 ang=0 r=0 off=0 off2=0
+   d = float[0]: 35/35
+   w = float[1]: 35/35
+   off = float[2]: 35/35
+   off2 = float[3]: 35/35
+   ang = float[4]: 35/35
+   r = float[5]: 35/35
+   pname = pre[0]: 31/31
+   psign = pre[1]: 31/31
+   signformula = pre[2]: 0/0  ✗ LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1193.b3d нет pre[2] | MEBCOM1193.b3d нет pre[2] | MEBCOM1197.b3d нет pre[2] | MEBCOM1197.b3d нет pre[2] | MEBCOM1197.b3d нет pre[2] | MEBCOM1197.b3d нет pre[2] | MEBCOM1197.b3d нет pre[2] | MEBCOM1197.b3d нет pre[2] | MEBCOM1197.b3d нет pre[2] | MEBCOM1197.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | Test.b3d нет pre[2] | Test.b3d нет pre[2]
+   signformula/ psign: оба=31 равны=31 | только sf=0 | только ps=0
+ptype=2 n=156 | pre-строк: 156 | post-строк: 0 | flts=6
+   ref наличие: w=156 d=156 ang=156 r=156 off=156 off2=156 pname=152 psign=152 signformula=152 frag=0
+   ref НЕнулевые: w=156 d=156 ang=0 r=0 off=156 off2=0
+   d = float[0]: 156/156
+   w = float[1]: 156/156
+   off = float[2]: 156/156
+   off2 = float[3]: 156/156
+   ang = float[4]: 156/156
+   r = float[5]: 156/156
+   pname = pre[0]: 152/152
+   psign = pre[1]: 152/152
+   signformula = pre[2]: 88/88  ✗ LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | LERCOM1059.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1169.b3d нет pre[2] | MEBCOM1193.b3d нет pre[2] | MEBCOM1193.b3d нет pre[2] | MEBCOM1193.b3d нет pre[2] | MEBCOM1193.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | MEBKOM1235.b3d нет pre[2] | NOR464.b3d нет pre[2] | NOR464.b3d нет pre[2] | Test.b3d нет pre[2] | Test.b3d нет pre[2]
+   signformula/ psign: оба=152 равны=64 | только sf=0 | только ps=0
+ptype=3 n=12 | pre-строк: 12 | post-строк: 0 | flts=6
+   ref наличие: w=12 d=12 ang=12 r=12 off=12 off2=12 pname=4 psign=4 signformula=4 frag=0
+   ref НЕнулевые: w=12 d=12 ang=0 r=0 off=12 off2=0
+   d = float[0]: 12/12
+   w = float[1]: 12/12
+   off = float[2]: 12/12
+   off2 = float[3]: 12/12
+   ang = float[4]: 12/12
+   r = float[5]: 12/12
+   pname = pre[0]: 4/4
+   psign = pre[1]: 4/4
+   signformula = pre[2]: 0/0  ✗ Test.b3d нет pre[2] | Test.b3d нет pre[2] | Test.b3d нет pre[2] | Test.b3d нет pre[2]
+   signformula/ psign: оба=4 равны=4 | только sf=0 | только ps=0
+ptype=4 n=3 | pre-строк: 3 | post-строк: 0 | flts=6
+   ref наличие: w=3 d=3 ang=3 r=3 off=3 off2=3 pname=1 psign=1 signformula=1 frag=0
+   ref НЕнулевые: w=0 d=0 ang=3 r=0 off=0 off2=0
+   d = float[0]: 3/3
+   w = float[1]: 3/3
+   off = float[2]: 3/3
+   off2 = float[3]: 3/3
+   ang = float[4]: 3/3
+   r = float[5]: 3/3
+   pname = pre[0]: 1/1
+   psign = pre[1]: 1/1
+   signformula = pre[2]: 0/0  ✗ Test.b3d нет pre[2]
+   signformula/ psign: оба=1 равны=1 | только sf=0 | только ps=0
+ptype=5 n=3 | pre-строк: 3 | post-строк: 0 | flts=6
+   ref наличие: w=3 d=3 ang=3 r=3 off=3 off2=3 pname=1 psign=1 signformula=1 frag=0
+   ref НЕнулевые: w=0 d=0 ang=3 r=0 off=3 off2=0
+   d = float[0]: 3/3
+   w = float[1]: 3/3
+   off = float[2]: 3/3
+   off2 = float[3]: 3/3
+   ang = float[4]: 3/3
+   r = float[5]: 3/3
+   pname = pre[0]: 1/1
+   psign = pre[1]: 1/1
+   signformula = pre[2]: 0/0  ✗ Test.b3d нет pre[2]
+   signformula/ psign: оба=1 равны=1 | только sf=0 | только ps=0
+ptype=6 n=3 | pre-строк: 3 | post-строк: 0 | flts=6
+   ref наличие: w=3 d=3 ang=3 r=3 off=3 off2=3 pname=1 psign=1 signformula=1 frag=0
+   ref НЕнулевые: w=0 d=0 ang=0 r=0 off=3 off2=3
+   d = float[0]: 3/3
+   w = float[1]: 3/3
+   off = float[2]: 3/3
+   off2 = float[3]: 3/3
+   ang = float[4]: 3/3
+   r = float[5]: 3/3
+   pname = pre[0]: 1/1
+   psign = pre[1]: 1/1
+   signformula = pre[2]: 0/0  ✗ Test.b3d нет pre[2]
+   signformula/ psign: оба=1 равны=1 | только sf=0 | только ps=0
+ptype=7 n=3 | pre-строк: 3 | post-строк: 0 | flts=6
+   ref наличие: w=3 d=3 ang=3 r=3 off=3 off2=3 pname=1 psign=1 signformula=1 frag=0
+   ref НЕнулевые: w=0 d=0 ang=0 r=3 off=0 off2=0
+   d = float[0]: 3/3
+   w = float[1]: 3/3
+   off = float[2]: 3/3
+   off2 = float[3]: 3/3
+   ang = float[4]: 3/3
+   r = float[5]: 3/3
+   pname = pre[0]: 1/1
+   psign = pre[1]: 1/1
+   signformula = pre[2]: 0/0  ✗ Test.b3d нет pre[2]
+   signformula/ psign: оба=1 равны=1 | только sf=0 | только ps=0
+ptype=8 n=3 | pre-строк: 3 | post-строк: 3 | flts=6
+   ref наличие: w=3 d=3 ang=3 r=3 off=3 off2=3 pname=1 psign=1 signformula=1 frag=3
+   ref НЕнулевые: w=0 d=0 ang=0 r=0 off=3 off2=0
+   d = float[0]: 3/3
+   w = float[1]: 3/3
+   off = float[2]: 3/3
+   off2 = float[3]: 3/3
+   ang = float[4]: 3/3
+   r = float[5]: 3/3
+   pname = pre[0]: 1/1
+   psign = pre[1]: 1/1
+   signformula = pre[2]: 0/0  ✗ Test.b3d нет pre[2]
+   frag = post[0]: 3/3
+   пример: {"name":"Frax 19 PVC","sign":"Frax 10","type":"0","front":"1","thick":"0","ptype":"8","w":"0","d":"0","ang":"0","r":"0","off":"-10","off2":"0","frag":"C:\\Users\\User\\OneDrive\\Documents\\Bazis\\Fragments\\Mills\\Mill contour9.frw","pname":"Frax 19 PVC","psign":"Frax 10","signformula":"Frax 10"} {"u8":8,"pre":["Frax 19 PVC","Frax 10"],"post":["C:\\Users\\User\\OneDrive\\Documents\\Bazis\\Fragments\\Mills\\Mill contour9.frw"],"flts":[0,0,-10,0,0,0]}
+   пример: {"name":"Frax 19 PVC","sign":"Frax 10","type":"0","front":"1","thick":"0","ptype":"8","w":"0","d":"0","ang":"0","r":"0","off":"-10","off2":"0","frag":"C:\\Users\\User\\OneDrive\\Documents\\Bazis\\Fragments\\Mills\\Mill contour9.frw"} {"u8":8,"pre":["Frax 19 PVC","Frax 10"],"post":["C:\\Users\\User\\OneDrive\\Documents\\Bazis\\Fragments\\Mills\\Mill contour9.frw"],"flts":[0,0,-10,0,0,0]}
+   пример: {"name":"Frax 19 PVC","sign":"Frax 10","type":"0","front":"1","thick":"0","ptype":"8","w":"0","d":"0","ang":"0","r":"0","off":"-10","off2":"0","frag":"C:\\Users\\User\\OneDrive\\Documents\\Bazis\\Fragments\\Mills\\Mill contour9.frw"} {"u8":8,"pre":["Frax 19 PVC","Frax 10"],"post":["C:\\Users\\User\\OneDrive\\Documents\\Bazis\\Fragments\\Mills\\Mill contour9.frw"],"flts":[0,0,-10,0,0,0]}
+   signformula/ psign: оба=1 равны=1 | только sf=0 | только ps=0
+
+=== B. VISIBLE: bool-поля по типам узлов ===
+fastener     n= 15128 ref0=    0 ref1= 15128 | с bool:  1791 (t1=0 t2=1791) pred=1791/1791 | без bool: 13337 →1: 13337/13337
+   имена bool-полей: F1000565168×466, DateTimeLastSaved×277, F1046587328×168, F1035263970×160, F1015770546×150, F1021182634×127
+   имя ПЕРВОГО bool: F1000565168×466, F1046587328×168, F1035263970×160, F1015770546×150, F1021182634×127, F1007818482×91
+block        n=  5672 ref0=    0 ref1=  5672 | с bool:  1242 (t1=0 t2=1242) pred=1242/1242 | без bool:  4430 →1: 4430/4430
+   имена bool-полей: F1000565168×641, F1046587328×126, F1019963024×76, F1021182634×54, F1015770546×47, F1035263970×43
+   имя ПЕРВОГО bool: F1000565168×641, F1046587328×126, F1019963024×76, F1021182634×54, F1015770546×47, F1035263970×43
+limits       n=  4596 ref0= 1373 ref1=  3223 | с bool:  1372 (t1=1372 t2=0) pred=1372/1372 | без bool:  3224 →1: 3223/3224
+   имена bool-полей: DirZ×550, DirY×494, DirX×228, Elem×92, Hole×8
+   имя ПЕРВОГО bool: DirZ×550, DirY×494, DirX×228, Elem×92, Hole×8
+panel        n=  2591 ref0=    0 ref1=  2591 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:  2591 →1: 2591/2591
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+extrusion    n=   895 ref0=    0 ref1=   895 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:   895 →1: 895/895
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+asm          n=   476 ref0=    0 ref1=   476 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:   476 →1: 476/476
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+size3d       n=   313 ref0=    0 ref1=   313 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:   313 →1: 313/313
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+importmesh   n=   244 ref0=    0 ref1=   244 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:   244 →1: 244/244
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+asmkit       n=   204 ref0=    0 ref1=   204 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:   204 →1: 204/204
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+csg          n=    86 ref0=    0 ref1=    86 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:    86 →1: 86/86
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+line3d       n=    42 ref0=    0 ref1=    42 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:    42 →1: 42/42
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+model        n=    29 ref0=    0 ref1=    29 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:    29 →1: 29/29
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+layer        n=    21 ref0=    0 ref1=    21 | с bool:     7 (t1=0 t2=7) pred=7/7 | без bool:    14 →1: 14/14
+   имена bool-полей: NavPos×6, NavRot×1
+   имя ПЕРВОГО bool: NavPos×6, NavRot×1
+trajbody     n=    12 ref0=    0 ref1=    12 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:    12 →1: 12/12
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+auxline      n=     9 ref0=    0 ref1=     9 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:     9 →1: 9/9
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+TAuxLine3D   n=     4 ref0=    0 ref1=     4 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:     4 →1: 4/4
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+contour3d    n=     2 ref0=    0 ref1=     2 | с bool:     0 (t1=0 t2=0) pred=0/0 | без bool:     2 →1: 2/2
+   имена bool-полей: —
+   имя ПЕРВОГО bool: —
+
+аномалии (pred ≠ ref):
+   MEBKOM1238.b3d type=limits uid=1819 ref=0 bools=[] nkids=7
+
+=== C. ОТВЕРСТИЯ ===
+src: engine×27369
+с fast: 27369 / 27369
+быстрые примеры: {"src":"engine","x":"8","y":"86.5","z":"16","dx":"0","dy":"0","dz":"-1","d":"8","depth":"16","r":"4","mode":"1","fast":"3430"} {"src":"engine","x":"8","y":"126.5","z":"16","dx":"0","dy":"0","dz":"-1","d":"8","depth":"16","r":"4","mode":"1","fast":"3429"} {"src":"engine","x":"510","y":"48.5","z":"16","dx":"0","dy":"0","dz":"-1","d":"8","depth":"16","r":"4","mode":"1","fast":"3426"}

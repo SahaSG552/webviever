@@ -1,0 +1,1249 @@
+// src/scripts/api/model.js — API модели Базиса поверх модели вьюера (фаза Ф1)
+//
+// Здесь живут глобалы, которыми скрипты Sudden читают модель: Model, Action,
+// currentFileData, NewContour, и обёртки узлов (панель, крепёж, паз, отверстие,
+// кромка, пласти).
+//
+// РЕШЕНИЯ, зафиксированные замером по скриптам (Sudden/DXF_to_CNC.js и др.),
+// а не догадками:
+//
+// * Обёртки стабильны по идентичности: скрипт складывает их в OrigSel (:1776) и
+//   потом сравнивает `OrigSel[si0].UID === AllPanels[pi0].UID` (:1892) — а
+//   `partKeyOf` ищет переопределения по `panel.UID`. Новый объект на каждый
+//   getter сломал бы и сверку, и кэш.
+// * Коллекции модели — ОБЫКНОВЕННЫЕ объекты с доступорными индексами, а НЕ Proxy.
+//   Причина: `itemAt` (:3136-3142) перебирает ветки `collection[index]` →
+//   `.Objects[index]` → `.Butts[index]` → `.Cuts[index]` → `.Holes[index]` →
+//   `.Plastics[index]` через `safe()`. У Proxy любая ветка «оживает» и даёт
+//   не тот объект. Обёртка контура при этом остаётся Proxy — она в `itemAt` не
+//   попадает.
+// * Индексы навешиваются лениво при первом чтении `Count`/`Items`/`Objects`,
+//   поэтому голый `p.Cuts[3]` работает и без предварительного `Count`.
+// * `GMin/GMax` — габарит в ЛСК узла, `GabMin/GabMax` — мировой. Трижды сверено
+//   с боевым `MEBCOM1221.model.xml` (uid 705/706/707): 8 углов `gmin/gmax`,
+//   прогнанных через `pos + quat(q, ·)`, дают ровно эталонные `gabmin/gabmax`.
+// * `ToGlobal/ToObject` — точка, `NToObject` — НАПРАВЛЕНИЕ без переноса
+//   (верbatim-нужда: `p.NToObject(h.Direction)` :1852).
+// * `AsPanel` — СВОЙСТВО (:1776, :5020, :5203 читают его как истинность), а
+//   `IsFastener` — МЕТОД (`isFastenerObject` :3979-3986 в третьей ветке вызывает
+//   `value.IsFastener()`).
+// * `MaterialName` — полное имя материала «Имя\rАртикул» (d.ts:852-853), читается
+//   и пишется из полей записи `mat`/`matArt`; `panelMaterial` (:305-312) читает
+//   `p.MaterialName` и пишет его же через `sanitize()`.
+// * `PositionX/Y/Z` — и геттеры, и СЕТТЕРЫ (Фасады_мастер.js:358-360, :1370-1375).
+// * Числа и строки: XML-путь хранит строки (`src/parse.js → attrs`), `.b3d` —
+//   числа ⇒ обёртка приводит каждое поле по его смыслу. `ArtPos` отдаётся КАК
+//   ЕСТЬ — скрипт сам делает `String(p.ArtPos)`. Исключение — перечисления
+//   `FrontFace`/`TextureOrientation`: их `enumVal()` числовизует (см. комментарий
+//   у функции), иначе `faceIsHighZ` сравнивает строку "2" с числом по идентичности.
+// * Мерило «нужно ли это имя»: весь скриптовый корпус `Bazis8\Скрипты` (не только
+//   Sudden: Lite_Check, АФ-СОФТ/ИКОС, скрипты БазисЦентра), плюс
+//   `bazis-api.d.ts` и `export_model_xml.js`. Считать только обращения вида
+//   `.Имя` (`\.Name\b`) — подстрока обманывает: 56 находок `MatArt` оказались
+//   `MatArticle`. Сам `bazis-api.d.ts` не полон: `Model.UpdateScene`/`FullBuild`
+//   в нём нет, а боевые скрипты их зовут ⇒ оставлены (см. комментарий у Model).
+// * Снято по тому же мерилу — ни в `bazis-api.d.ts`, ни в скриптовом корпусе:
+//   `IsPanel` (в API-описании это свободная функция `ObjectIsPanel`, :11668), у
+//   кромки — `MatArt`, `ArtPos` и `Length` (обращений `.Length` к кромке в
+//   корпусе — 0), `Over` переименовано по API-описанию в `Overhung` — экспортёр
+//   Базиса пишет его как `over`: `A('over', f3(b.Overhung))`. Наружу модуль
+//   отдаёт Model, Action, currentFileData, NewContour, reset **и механизм для
+//   Ф2** (`mkCollection`, `merge`, `objectOf`, `nodeByUid`, `descendants`,
+//   `allNodes`, трансформы, `holeObject`, `connectedFasteners`): мост движка
+//   сверления (`./drilling.js`) строит свои коллекции на тех же помощниках —
+//   иначе два словаря обёрток разойдутся, а стабильная идентичность обёртки
+//   требуется скриптам (`Map<TFastener, …>` в SelectedObjectInfo20.js:243).
+//
+// Модуль — чистый ESM без node:-API и без DOM: работает в браузере и в node-тестах.
+
+import { quatConj, quatRot } from '../../b3d/xform.js';
+import { arcSweepRad } from '../../contour.js';
+import { findParentOf, worldFrame } from '../../treeops.js';
+import { createContourFactory } from './contour.js';
+
+const TAU = Math.PI * 2;
+const QUADS = [0, Math.PI / 2, Math.PI, 1.5 * Math.PI];
+
+/** Здесь, в отличие от src/treeops.js, num() обязан есть и строки: XML-путь их даёт. */
+function num(v, d = 0) { const n = Number(v); return Number.isFinite(n) ? n : d; }
+function str(v) { return v === undefined || v === null ? '' : String(v); }
+/**
+ * Перечисление Базиса (FrontFace, TextureOrientation): число — числом, а строка
+ * вида "2" — ЧИСЛОМ. Причина — `DXF_to_CNC.js → faceIsHighZ/ffIsSpecified`
+ * (:1688, :1703) после проверки `'front'|'back'|'default'` сравнивают значение с
+ * `Number(fm.frontHighZ)` **по идентичности**: строка "2" из `model.xml`
+ * (`src/parse.js → attrs` не числовизрует `front`/`tex`) не проходит проверку и
+ * скрипт уходит в ветку «лицевая не указана по маппингу». Настоящие строковые
+ * значения API (`faceType`) не трогаются.
+ */
+function enumVal(v, d) {
+  if (v === undefined || v === null || v === '') return d;
+  const n = Number(v);
+  return Number.isFinite(n) && String(v).trim() !== '' ? n : v;
+}
+/**
+ * front: строки API Базиса («front»/«back»/«default») → число носителя .b3d.
+ * Замер DXF_to_CNC.js:43-44, 4405-4407 и docs/agents/front-tex.md: 0 — лицевая
+ * грань HighZ, 1 — LowZ, 2 — не назначена (поле в .b3d отсутствует ⇒ 2).
+ */
+function frontVal(v, d = 2) {
+  if (v === undefined || v === null || v === '') return d;
+  const s = String(v).trim().toLowerCase();
+  if (s === 'front') return 0;
+  if (s === 'back') return 1;
+  if (s === 'default') return 2;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+}
+/** Численное значение DrillMode в записи отверстия (то, что пишет Базис в mode=). */
+export const DRILL_MODE_NUM = { auto: 0, through: 1, blind: 2 };
+/** Имя по числу — для двусторонней конверсии. */
+export const DRILL_MODE_NAME = { 0: 'auto', 1: 'through', 2: 'blind' };
+/** DrillMode: строка API («through»/«blind»/«auto») → число записи. */
+function drillModeVal(v, d = 0) {
+  if (v === undefined || v === null || v === '') return d;
+  const s = String(v).trim().toLowerCase();
+  if (DRILL_MODE_NUM[s] !== undefined) return DRILL_MODE_NUM[s];
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+}
+/**
+ * Полное имя материала Базиса — «Наименование\rАртикул».
+ *
+ * Замер-основание: bazis-api.d.ts:852-853 — `TFurnPanel.MaterialName: string`,
+ * «Наименование материала (с артикулом)»; формат полного имени — d.ts:11507-11509
+ * («Excel_to_Bazis.js»:280; наш `Article.NameWithCode()`). Разбор — как в боевом
+ * «FastenerMaterialUpdater20.js»:16-25: делить по /\r\n|\n|\r/, брать
+ * parts[0]/parts[1], trim.
+ */
+function splitMaterialName(full) {
+  const parts = str(full).split(/\r\n|\n|\r/);
+  return { name: (parts[0] || '').trim(), art: (parts[1] || '').trim() };
+}
+
+/**
+ * Части имени материала из полей записи `mat`/`matArt`.
+ *
+ * `mat` уже содержит полное имя (сохранённое ДО появления раздельных полей —
+ * model.xml с `mat="Имя\rАртикул"`) ⇒ разбираем его, иначе берём `mat`/`matArt`.
+ */
+function materialParts(p) {
+  const raw = str(p.mat);
+  if (/[\r\n]/.test(raw)) {
+    const m = splitMaterialName(raw);
+    return { name: m.name, art: m.art };
+  }
+  return { name: raw, art: str(p.matArt) };
+}
+
+/** Геттер `MaterialName`: полное имя «Имя\rАртикул» из частей записи. */
+function materialNameOf(p) {
+  const { name, art } = materialParts(p);
+  return art ? `${name}\r${art}` : name;
+}
+
+function point(v) { return { x: num(v && v.x), y: num(v && v.y), z: num(v && v.z) }; }
+/** Направление: скрипт отдаёт и {dx,dy,dz}, и {x,y,z} (Direction у отверстия пишется объектом). */
+function dirOf(v) {
+  const d = v || {};
+  const pick = (a, b) => num(a === undefined || a === null ? b : a);
+  return { x: pick(d.dx, d.x), y: pick(d.dy, d.y), z: pick(d.dz, d.z) };
+}
+
+/* ---------------- геометрия узла ---------------- */
+
+/** Точка дуги, принадлежащая её обходу (сектор может быть > 180° и в −направлении). */
+function inSweep(a1, a2, q) {
+  const ccw = a2 >= a1;
+  let off = ccw ? (q - a1) % TAU : (a1 - q) % TAU;
+  if (off < 0) off += TAU;
+  return off <= Math.abs(a2 - a1) + 1e-9;
+}
+
+/** Габарит контура {ccw, elems} в его собственной СК; null — если элементов нет. */
+function contourBBox(c) {
+  const elems = (c && c.elems) || [];
+  if (!elems.length) return null;
+  let xmin = Infinity, ymin = Infinity, xmax = -Infinity, ymax = -Infinity;
+  const add = (p) => {
+    if (!p) return;
+    const x = num(p.x), y = num(p.y);
+    if (x < xmin) xmin = x;
+    if (y < ymin) ymin = y;
+    if (x > xmax) xmax = x;
+    if (y > ymax) ymax = y;
+  };
+  for (const e of elems) {
+    if (!e) continue;
+    if (e.t === 'list') { const b = contourBBox(e.contour); if (b) { add(b.min); add(b.max); } continue; }
+    if (e.t === 'circle') {
+      const r = num(e.r); add({ x: num(e.c && e.c.x) - r, y: num(e.c && e.c.y) - r });
+      add({ x: num(e.c && e.c.x) + r, y: num(e.c && e.c.y) + r }); continue;
+    }
+    add(e.p1); add(e.p2);
+    if (e.t === 'arc' && e.c) {
+      const { a1, a2, r } = arcSweepRad(e);
+      const cx = num(e.c.x), cy = num(e.c.y);
+      for (const q of QUADS) if (inSweep(a1, a2, q)) add({ x: cx + r * Math.cos(q), y: cy + r * Math.sin(q) });
+    }
+  }
+  if (!(xmax > xmin)) return null;
+  return { min: { x: xmin, y: ymin }, max: { x: xmax, y: ymax } };
+}
+
+/* ---------------- фабрика ---------------- */
+
+export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = null) {
+  const contours = createContourFactory(host);
+  const wrap = contours.wrap;
+
+  const cache = new Map();          // узел → обёртка (идентичность, см. шапку)
+  /* Обратная карта: обёртка → узел. Нужна для объектов, которых НЕТ в дереве
+     модели (панель/крепёж, созданные скриптом: `objects3d.NewPanel`): их uid
+     не находится в индексе дерева, и без этой карты `nodeOfArg` их терял. */
+  const nodeOfWrapper = new WeakMap();
+  let selOverride = null;           // Set<string> | null — null ⇒ читать из состояния
+  let hiSet = null;                 // Set<string> — подсветка (пишет скрипт)
+  let actionHint = '';
+  let actionFile = null;            // переопределение Action.ModelFilename
+
+  const state = () => getState() || {};
+  const root = () => state().root || null;
+
+  /** Полный корень сцены (включает created-объекты) для поиска родителей скрипт-созданных узлов. */
+  const sceneRoot = () => getSceneRoot ? getSceneRoot() : root();
+
+  function frameOf(node) {
+    try { return worldFrame(node, sceneRoot()); } catch (e) { return { pos: [0, 0, 0], quat: [0, 0, 0, 1] }; }
+  }
+  function toGlobal(node, v) {
+    const f = frameOf(node), p = v || {};
+    const r = quatRot(f.quat, [num(p.x), num(p.y), num(p.z)]);
+    return { x: f.pos[0] + r[0], y: f.pos[1] + r[1], z: f.pos[2] + r[2] };
+  }
+  function toObject(node, w) {
+    const f = frameOf(node), p = w || {};
+    const r = quatRot(quatConj(f.quat), [num(p.x) - f.pos[0], num(p.y) - f.pos[1], num(p.z) - f.pos[2]]);
+    return { x: r[0], y: r[1], z: r[2] };
+  }
+  /** Направление: только поворот, без переноса начала. */
+  function nToObject(node, d) {
+    const f = frameOf(node), p = d || {};
+    const r = quatRot(quatConj(f.quat), [num(p.x), num(p.y), num(p.z)]);
+    return { x: r[0], y: r[1], z: r[2] };
+  }
+  /** Обратное к nToObject (`NToGlobal` в API, :803): нужно Ф2 — мировые векторы отверстия. */
+  function nToGlobal(node, d) {
+    const f = frameOf(node), p = d || {};
+    const r = quatRot(f.quat, [num(p.x), num(p.y), num(p.z)]);
+    return { x: r[0], y: r[1], z: r[2] };
+  }
+  function setPos(node, axis, value) {
+    if (!node.pos || typeof node.pos !== 'object') node.pos = { x: 0, y: 0, z: 0 };
+    node.pos[axis] = num(value);
+  }
+
+  function thicknessOf(node) {
+    const p = node.panel || {};
+    return num(p.thickness, 16);
+  }
+  function zLow(node) { const p = node.panel || {}; return num(p.lowZ); }
+  function zHigh(node) {
+    const p = node.panel || {}, lo = num(p.lowZ), hi = num(p.highZ);
+    return hi > lo ? hi : lo + thicknessOf(node);
+  }
+
+  /** Локальный габарит: эталонные gmin/gmax, иначе — по контуру и толщине.
+     * Для блоков (type: 'block') — объединение локальных габаритов детей с учётом их трансформаций. */
+  function localBox(node) {
+    if (node.gmin && node.gmax) return { min: point(node.gmin), max: point(node.gmax) };
+    // Блок: объединяем габариты детей, преобразуя их в ЛСК блока
+    if (node.type === 'block' && node.children && node.children.length) {
+      let min = { x: Infinity, y: Infinity, z: Infinity };
+      let max = { x: -Infinity, y: -Infinity, z: -Infinity };
+      let hasAny = false;
+      for (const child of node.children) {
+        const cb = localBox(child);
+        if (cb) {
+          hasAny = true;
+          // Преобразуем 8 углов габарита ребёнка из ЛСК ребёнка в ЛСК блока
+          const childFrame = { pos: child.pos || { x: 0, y: 0, z: 0 }, quat: child.quat || { x: 0, y: 0, z: 0, w: 1 } };
+          for (const cx of [cb.min.x, cb.max.x]) {
+            for (const cy of [cb.min.y, cb.max.y]) {
+              for (const cz of [cb.min.z, cb.max.z]) {
+                const local = { x: cx, y: cy, z: cz };
+                // child -> block: quat * local + pos
+                const r = quatRot([childFrame.quat.x, childFrame.quat.y, childFrame.quat.z, childFrame.quat.w],
+                                  [local.x, local.y, local.z]);
+                const wx = childFrame.pos.x + r[0];
+                const wy = childFrame.pos.y + r[1];
+                const wz = childFrame.pos.z + r[2];
+                min.x = Math.min(min.x, wx);
+                min.y = Math.min(min.y, wy);
+                min.z = Math.min(min.z, wz);
+                max.x = Math.max(max.x, wx);
+                max.y = Math.max(max.y, wy);
+                max.z = Math.max(max.z, wz);
+              }
+            }
+          }
+        }
+      }
+      if (hasAny) return { min, max };
+      return { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+    }
+    const bb = contourBBox((node.panel || {}).contour);
+    const lo = zLow(node), hi = zHigh(node);
+    if (!bb) return { min: { x: 0, y: 0, z: lo }, max: { x: 0, y: 0, z: hi } };
+    return { min: { x: bb.min.x, y: bb.min.y, z: lo }, max: { x: bb.max.x, y: bb.max.y, z: hi } };
+  }
+  /** Мировой габарит: 8 углов локального через ToGlobal (проект не «коробка по центру»). */
+  function worldBox(node) {
+    if (node.gabmin && node.gabmax) return { min: point(node.gabmin), max: point(node.gabmax) };
+    const b = localBox(node);
+    let min = { x: Infinity, y: Infinity, z: Infinity }, max = { x: -Infinity, y: -Infinity, z: -Infinity };
+    for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
+      const w = toGlobal(node, { x, y, z });
+      min = { x: Math.min(min.x, w.x), y: Math.min(min.y, w.y), z: Math.min(min.z, w.z) };
+      max = { x: Math.max(max.x, w.x), y: Math.max(max.y, w.y), z: Math.max(max.z, w.z) };
+    }
+    return { min, max };
+  }
+
+  /* ---------------- коллекции ---------------- */
+
+  function mkCollection(getItems, wrapItem, addItem) {
+    const cells = [];
+    const self = {};
+    const list = () => { const a = getItems(); return Array.isArray(a) ? a : []; };
+    const at = (i) => {
+      const raw = list()[i];
+      if (raw === undefined) return undefined;
+      if (cells[i] && cells[i].raw === raw) return cells[i].w;
+      const w = wrapItem ? wrapItem(raw, i) : raw;
+      cells[i] = { raw, w };
+      return w;
+    };
+    function install() {
+      const n = list().length;
+      for (let i = 0; i < n; i++) {
+        if (!Object.prototype.hasOwnProperty.call(self, i)) {
+          Object.defineProperty(self, i, { get: () => at(i), enumerable: false, configurable: true });
+        }
+      }
+      if (cells.length > n) cells.length = n;
+    }
+    Object.defineProperty(self, 'Count', { get: () => { install(); return list().length; }, enumerable: true, configurable: true });
+    Object.defineProperty(self, 'Items', { get: () => { install(); return self; }, enumerable: false, configurable: true });
+    Object.defineProperty(self, 'Objects', { get: () => { install(); return self; }, enumerable: false, configurable: true });
+    self.$list = list;
+    /* `Add` — для коллекций, которые скрипт наполняет сам (`panel.Butts.Add()`,
+       «НОВ/obl в b3d.js»:88-115; `panel.Cuts.Add()`, «ОБУЧЕНИЕ/Низ/…»:110).
+       Обёртка отдаётся из `at()` — та же, что и при чтении по индексу, иначе
+       скрипт получил бы два разных объекта на одну запись. */
+    if (addItem) {
+      self.Add = (...args) => {
+        const raw = addItem(...args);
+        install();
+        const idx = list().length - 1;
+        return wrapItem ? at(idx) : raw;
+      };
+    }
+    install();
+    /* Доступоры ставятся и ЗДЕСЬ, а не только в геттерах: в Базисе коллекция
+       доступна по индексу сразу, и скрипт вправе написать `info.Holes[0]`, не трогая
+       `Count` (замер Ф2: без этого `list[i]` на свежей коллекции давал
+       `undefined`, и потребитель спотыкался уже в чужом коде). Геттеры зовут
+       `install()` по-прежнему: список живёт в модели и мог вырасти после создания. */
+    return self;
+  }
+
+  /* ---------------- обёртки узлов ---------------- */
+
+  const baseFields = (node) => ({
+    UID: num(node.uid),
+    get Name() { return str(node.name); },
+    set Name(v) { node.name = str(v); },
+    get ArtPos() { return node.artPos === undefined ? '' : node.artPos; },
+    set ArtPos(v) { node.artPos = v; },
+    get Designation() { return str(node.desig); },
+    set Designation(v) { node.desig = str(v); },
+    get Owner() { const parent = sceneRoot() ? findParentOf(sceneRoot(), node) : null; return parent ? objectOf(parent) : null; },
+    set Owner(v) {
+      const newParent = nodeOfArg(v);
+      const oldParent = sceneRoot() ? findParentOf(sceneRoot(), node) : null;
+      if (!newParent || !newParent.children) return;
+      if (oldParent) {
+        const idx = oldParent.children.indexOf(node);
+        if (idx >= 0) oldParent.children.splice(idx, 1);
+      }
+      // Сохраняем мировую позицию: пересчитываем локальную в новом родителе
+      const wPos = toGlobal(node, { x: 0, y: 0, z: 0 });
+      const newFrame = worldFrame(newParent, sceneRoot());
+      const inv = quatConj(newFrame.quat);
+      const d = [wPos.x - newFrame.pos[0], wPos.y - newFrame.pos[1], wPos.z - newFrame.pos[2]];
+      const r = quatRot(inv, d);
+      node.pos = { x: r[0], y: r[1], z: r[2] };
+      newParent.children.push(node);
+    },
+    get AsPanel() { return false; },
+    get Selected() { return selected().has(String(node.uid)); },
+    set Selected(v) { select(String(node.uid), !!v); },
+    get Highlighted() { return highlighted().has(String(node.uid)); },
+    set Highlighted(v) { highlight(String(node.uid), !!v); },
+    ToGlobal: (v) => toGlobal(node, v),
+    ToObject: (v) => toObject(node, v),
+    NToObject: (v) => nToObject(node, v),
+    NToGlobal: (v) => nToGlobal(node, v),
+    GlobalToObject: (v) => toObject(node, v),
+    ObjectToGlobal: (v) => toGlobal(node, v),
+    ObjectToObject: (srcObj, v) => {
+      const srcNode = nodeOfArg(srcObj);
+      if (!srcNode) return { x: 0, y: 0, z: 0 };
+      // Точка v в ЛСК srcObj -> мировой -> ЛСК this
+      const w = toGlobal(srcNode, v);
+      return toObject(node, w);
+    },
+    ObjectToLocal: (v) => {
+      // Точка v в ЛСК this -> ЛСК владельца
+      const parent = sceneRoot() ? findParentOf(sceneRoot(), node) : null;
+      if (!parent) return { x: 0, y: 0, z: 0 };
+      const w = toGlobal(node, v);
+      return toObject(parent, w);
+    },
+    ReTransform: (oldOwner, newOwner) => {
+      const oldNode = nodeOfArg(oldOwner);
+      const newNode = nodeOfArg(newOwner);
+      if (!oldNode || !newNode) return;
+      // Мировая позиция узла перед сменой
+      const wPos = toGlobal(node, { x: 0, y: 0, z: 0 });
+      // Перевешиваем на нового владельца
+      const oldParent = sceneRoot() ? findParentOf(sceneRoot(), node) : null;
+      if (oldParent) {
+        const idx = oldParent.children.indexOf(node);
+        if (idx >= 0) oldParent.children.splice(idx, 1);
+      }
+      // Сохраняем мировую позицию: пересчитываем локальную в новом родителе
+      const newFrame = worldFrame(newNode, sceneRoot());
+      const inv = quatConj(newFrame.quat);
+      const d = [wPos.x - newFrame.pos[0], wPos.y - newFrame.pos[1], wPos.z - newFrame.pos[2]];
+      const r = quatRot(inv, d);
+      node.pos = { x: r[0], y: r[1], z: r[2] };
+      newNode.children.push(node);
+    },
+    get PositionX() { return num(node.pos && node.pos.x); },
+    set PositionX(v) { setPos(node, 'x', v); },
+    get PositionY() { return num(node.pos && node.pos.y); },
+    set PositionY(v) { setPos(node, 'y', v); },
+    get PositionZ() { return num(node.pos && node.pos.z); },
+    set PositionZ(v) { setPos(node, 'z', v); },
+  });
+
+  /* Копируются ДЕСКРИПТОРЫ, а не значения: `Object.entries` вызывает каждый
+     геттер — обёртка превратилась бы в снимок (`p.Selected = true` писал бы своё
+     поле вместо выбора, `Owner` зависал бы на моменте сборки, а `Model.Count`
+     считался бы до готовности индекса). */
+  function merge(target, extras) {
+    for (const k of Reflect.ownKeys(extras)) {
+      const d = Object.getOwnPropertyDescriptor(extras, k);
+      if (d.get || d.set) Object.defineProperty(target, k, { get: d.get, set: d.set, enumerable: true, configurable: true });
+      else Object.defineProperty(target, k, { value: d.value, enumerable: true, writable: true, configurable: true });
+    }
+    return target;
+  }
+
+  /* ---------------- objectTypeChecker, StartEditing ---------------- */
+
+  /**
+   * Тип объекта по API Базиса — `objectTypeChecker` (bazis-api.d.ts:11644-11694).
+   *
+   * Пространство имён СВОБОДНЫМ глобалом: `Lite_Check:1135` —
+   * `objectTypeChecker.ObjectIsPanel(obj)`; в корпусе `Bazis8\Скрипты` —
+   * 62 обращения к `ObjectIsPanel`, 17 к `ObjectTypeValue`, 10 к
+   * `ObjectIsFastener`, 8 к `ObjectIsExtrusionBody`, 7 к `ObjectIsTrajectoryBody`.
+   *
+   * Идентификация — по узлу вьювера: панель (`node.panel`), крепёж (`node.fast`),
+   * тело-экструзия (`type: 'extrusion'`), тело по траектории (`type: 'trajbody'`),
+   * габаритная рамка (`type: 'limits'`), объект-размер (`type: 'size3d'`),
+   * чертёжный контур (`type: 'contour3d'`), блок (`type: 'block'`), сборка
+   * (`type: 'asm'`/`'asmkit'`). Значения — строки `ObjectTypeValue`.
+   */
+  const OBJECT_TYPE_VALUES = {
+    contour: 'contour', draftBlock: 'draftBlock', extrusion: 'extrusion',
+    fastener: 'fastener', furnAsm: 'furnAsm', furnBlock: 'furnBlock',
+    importedMesh: 'importedMesh', layer: 'layer', limits: 'limits',
+    panel: 'panel', rotationBody: 'rotationBody', size: 'size',
+    structObject: 'structObject', trajectoryBody: 'trajectoryBody',
+  };
+
+  /** Тип объекта скрипта ⇒ строка `ObjectTypeValue` ('' — тип не распознан). */
+  function typeOfObject(obj) {
+    const node = nodeOfArg(obj);
+    if (node) {
+      if (node.panel) return OBJECT_TYPE_VALUES.panel;
+      if (node.fast) return OBJECT_TYPE_VALUES.fastener;
+      const t = str(node.type);
+      if (t === 'extrusion') return OBJECT_TYPE_VALUES.extrusion;
+      if (t === 'trajbody') return OBJECT_TYPE_VALUES.trajectoryBody;
+      if (t === 'limits') return OBJECT_TYPE_VALUES.limits;
+      if (t === 'size3d') return OBJECT_TYPE_VALUES.size;
+      if (t === 'contour3d' || t === 'line3d' || t === 'auxline') return OBJECT_TYPE_VALUES.contour;
+      if (t === 'block') return OBJECT_TYPE_VALUES.structObject; // блок — структурный объект
+      if (t === 'asm' || t === 'asmkit') return OBJECT_TYPE_VALUES.furnAsm;
+      if (t === 'model') return OBJECT_TYPE_VALUES.structObject;
+      if (Array.isArray(node.children) && node.children.length) return OBJECT_TYPE_VALUES.structObject;
+      return '';
+    }
+    // Объект без узла — по признакам обёртки (панель отдаёт `AsPanel`,
+    // крепёж — метод `IsFastener`).
+    if (obj && typeof obj === 'object') {
+      if (obj.AsPanel) return OBJECT_TYPE_VALUES.panel;
+      if (typeof obj.IsFastener === 'function') return OBJECT_TYPE_VALUES.fastener;
+    }
+    return '';
+  }
+
+  /** Структурный объект (списком вложенных объектов) — блок/сборка/модель. */
+  function isStructObject(obj) {
+    const node = nodeOfArg(obj);
+    if (!node) return false;
+    const t = str(node.type);
+    if (t === 'block' || t === 'asm' || t === 'asmkit' || t === 'model') return true;
+    return Array.isArray(node.children) && node.children.length > 0;
+  }
+
+  const objectTypeChecker = {
+    ObjectTypeValue: OBJECT_TYPE_VALUES,
+    /** Проверить, что объект — одного из типов (список или множество). */
+    ObjectIsAnyTypeOf(obj, types) {
+      const t = typeOfObject(obj);
+      if (!t) return false;
+      const list = types instanceof Set ? [...types]
+        : (Array.isArray(types) ? types : (types === undefined || types === null ? [] : [types]));
+      return list.some((x) => String(x) === t);
+    },
+    ObjectIsBlock: (obj) => str((nodeOfArg(obj) || {}).type) === 'block',
+    ObjectIsContour3D: (obj) => typeOfObject(obj) === OBJECT_TYPE_VALUES.contour,
+    ObjectIsCustomGroove: () => false,          // многофункциональный вырез в модели нет
+    ObjectIsDraftBlock: () => false,            // полуфабрикатов в модели нет
+    ObjectIsExtrusionBody: (obj) => typeOfObject(obj) === OBJECT_TYPE_VALUES.extrusion,
+    ObjectIsFastener: (obj) => typeOfObject(obj) === OBJECT_TYPE_VALUES.fastener,
+    ObjectIsFurnAsm: (obj) => {
+      const t = str((nodeOfArg(obj) || {}).type);
+      return t === 'asm' || t === 'asmkit';
+    },
+    ObjectIsImportedMesh: () => false,          // импортированных полигональных нет
+    ObjectIsLayer: () => false,                 // слоёв в модели нет
+    ObjectIsLimits: (obj) => typeOfObject(obj) === OBJECT_TYPE_VALUES.limits,
+    ObjectIsPanel: (obj) => typeOfObject(obj) === OBJECT_TYPE_VALUES.panel,
+    ObjectIsRotationBody: () => false,          // тел вращения в модели нет
+    ObjectIsSize3D: (obj) => typeOfObject(obj) === OBJECT_TYPE_VALUES.size,
+    ObjectIsStructObject: (obj) => isStructObject(obj),
+    ObjectIsTrajectoryBody: (obj) => typeOfObject(obj) === OBJECT_TYPE_VALUES.trajectoryBody,
+  };
+
+  /**
+   * `StartEditing(obj)` — глобаль Базиса: перевести объект в режим редактирования.
+   *
+   * Замер по корпусу (`Bazis8\Скрипты`): `StartEditing(Model)` — Lite_Check:17353,
+   * `StartEditing(Panel)` — «Редактирование контура панели.js»:46, «Облицовка
+   * кромкой.js»:68, `StartEditing(p)` — «Изменение размера выделенных панелей.js»:71.
+   * Возвращаемое значение нигде не используется, парного `StopEditing` в корпусе
+   * нет ⇒ контракт «вызвать и продолжить».
+   *
+   * В Базисе объект на время правки блокируется. В движке модель ЖИВАЯ: панели и
+   * крепёж правятся сразу, блокировки нет ⇒ вызов ничего не меняет, но и не
+   * ломает скрипт.
+   */
+  function StartEditing() {
+    return true;
+  }
+
+  /* ---------------- коллекции узлов ---------------- */
+
+  /* Коллекция отдаётся ОДИН раз на (узел, имя). `mkCollection` навешивает
+     числовые доступоры лениво — только на тот экземпляр, с которого прочитали
+     `Count`/`Items`/`Objects`. Геттер, который пересоздаёт коллекцию на каждое
+     обращение, поэтому ломает штатный цикл скрипта:
+
+       for (var ic = 0; ic < p.Cuts.Count; ic++) { var cut = p.Cuts[ic]; … }
+                                              ↑ экземпляр №1   ↑ экземпляр №2
+
+     на втором индексов нет ⇒ `cut === undefined`, а `cutAnalysis` падает на
+     `cut.CutType` (DXF_to_CNC.js:783). Кэш живёт вместе с обёртками и снимается
+     в `reset()`. */
+  const collCache = new Map();          // узел/Model → Map<имя, коллекция>
+  function coll(owner, key, getItems, wrapItem, addItem) {
+    let byKey = collCache.get(owner);
+    if (!byKey) { byKey = new Map(); collCache.set(owner, byKey); }
+    let c = byKey.get(key);
+    if (!c) { c = mkCollection(getItems, wrapItem, addItem); byKey.set(key, c); }
+    return c;
+  }
+
+  function panelNode(node) {
+    const p = node.panel || (node.panel = { contour: null, cuts: [], butts: [], holes: [], plastics: [] });
+    /* Синтетическая «пласть» для панели без `<plastics>` в файле: элемент
+       создаётся ОДИН раз — иначе `mkCollection` каждый раз видит новый `raw`
+       и перевыпускает обёртку, а скрипт держит её как ключ. Толщина читается
+       геттером, поэтому не устаревает при правке. */
+    let synthPlastic = null;
+    const plasticsItems = () => (p.plastics && p.plastics.length)
+      ? p.plastics
+      : (synthPlastic || (synthPlastic = [{ get thickness() { return thicknessOf(node); }, side: 1 }]));
+    /* Новые записи для `Add()` — те же поля, что читает .b3d-ридер
+       (roles.js → buildPanel: панель → пазы/кромки/пластины). */
+    const addCut = () => {
+      if (!Array.isArray(p.cuts)) p.cuts = [];
+      const c = { name: '', sign: '', type: '0', thick: 0, front: 0, w: 0, d: 0, ptype: '0', prof: { ccw: true, elems: [] } };
+      p.cuts.push(c);
+      return c;
+    };
+    const addButt = () => {
+      if (!Array.isArray(p.butts)) p.butts = [];
+      const b = { mat: str(p.mat), sign: '', thick: 0, width: -1, elem: -1, over: 0, allow: 0, clip: false, cutIndex: -1 };
+      p.butts.push(b);
+      return b;
+    };
+    const addPlastic = () => {
+      if (!Array.isArray(p.plastics)) p.plastics = [];
+      const pl = { thickness: thicknessOf(node), side: 1, mat: str(p.mat) };
+      p.plastics.push(pl);
+      return pl;
+    };
+    const src = {
+      get AsPanel() { return this; },              // свойство, НЕ метод (:1776, :5020, :5203)
+      get Type() { return str(p.type || node.type); },
+      get FrontFace() { return enumVal(p.front, 2); },                 // default Базиса — 2
+      set FrontFace(v) { p.front = frontVal(v); },
+      get TextureOrientation() { return enumVal(p.tex, 0); },
+      set TextureOrientation(v) { p.tex = v; },
+      /* `MaterialName` — ПОЛНОЕ имя материала «Имя\rАртикул» (d.ts:852-853).
+         Сеттер понимает и полное имя («Изменение параметров материала.js»:130),
+         и только наименование («Изменить материал v.9.js»:139-141) — во втором
+         случае артикул очищается: имя материала задаётся целиком. */
+      get MaterialName() { return materialNameOf(p); },
+      set MaterialName(v) {
+        const m = splitMaterialName(v);
+        p.mat = m.name;
+        p.matArt = m.art;
+      },
+      /* `Material.Name` — наименование БЕЗ артикула (DXF_to_CNC.js:3220),
+         `Material.MaterialName` — полное имя (d.ts `TMaterial`:8473-8486;
+         fallback Lite_Check:1212-1217). */
+      get Material() {
+        const m = materialParts(p);
+        return {
+          Name: m.name,
+          Article: m.art,
+          Thickness: thicknessOf(node),
+          MaterialName: materialNameOf(p),
+        };
+      },
+      get Thickness() { return thicknessOf(node); },
+      set Thickness(v) { p.thickness = num(v); },
+      get ZThickness() { const v = num(p.zthick, 0); return v > 0 ? v : thicknessOf(node); },
+      get LowZ() { return zLow(node); },
+      set LowZ(v) { p.lowZ = num(v); },
+      get HighZ() { return zHigh(node); },
+      set HighZ(v) { p.highZ = num(v); },
+      /* Контур привязывается к панели ПЕРВЫМ ЖЕ обращением: контур, созданный
+         вне панели (`NewContour()`), иначе терялся бы — обёртка пишет в объект,
+         а панель его не видит. */
+      get Contour() { if (!p.contour) p.contour = { ccw: true, elems: [] }; return wrap(p.contour); },
+      get ContourWidth() { const b = localBox(node); return b.max.x - b.min.x; },
+      get ContourHeight() { const b = localBox(node); return b.max.y - b.min.y; },
+      get GSize() { return { x: this.ContourWidth, y: this.ContourHeight, z: zHigh(node) - zLow(node) }; },
+      get GMin() { return localBox(node).min; },
+      get GMax() { return localBox(node).max; },
+      get GabMin() { return worldBox(node).min; },
+      get GabMax() { return worldBox(node).max; },
+      get Cuts() { return coll(node, 'Cuts', () => p.cuts, cutObject, addCut); },
+      get Holes() { return coll(node, 'Holes', () => p.holes, holeObject); },
+      get Butts() { return coll(node, 'Butts', () => p.butts, buttObject, addButt); },
+      get Plastics() { return coll(node, 'Plastics', plasticsItems, plasticObject, addPlastic); },
+      // Ф2: крепёж, сверлящийся в панель. Вызывается ДВУМЯ способами
+      // (DXF_to_CNC.js:4063-4064, CNC DXF.js:450-451, CNC EXC.js:1008-1009):
+      // `panel.FindConnectedFasteners(panel)` и, если пусто,
+      // `panel.FindConnectedFasteners()` ⇒ без аргументов принимаем саму панель.
+      FindConnectedFasteners: (...args) => mkCollection(() => connectedFasteners(args, node), objectOf),
+      /* Геометрия панели в записи собирается из контура/толщины при записи .b3d,
+         отдельного пересчёта не требуется ⇒ Build — успешный no-op. */
+      Build: () => true,
+    };
+    return merge(merge(Object.create(null), baseFields(node)), src);
+  }
+
+  function fastenerNode(node) {
+    const f = node.fast || {};
+    /* Список отверстий — САМА деталь формы (`f.drill` в .b3d, `f.holes` в
+       model.xml): список стабилен по ссылке, а обёртка правит деталь НА МЕСТЕ.
+       Раньше детали копировались, и правка отверстия скриптом терялась —
+       «Фасады_мастер.js»:374-380 правит существующее отверстие. */
+    const xmlHoles = () => Array.isArray(f.holes);
+    const holes = () => (xmlHoles() ? f.holes : (Array.isArray(f.drill) ? f.drill : []));
+    const addHole = () => {
+      if (!Array.isArray(f.drill)) f.drill = [];
+      const d = { x: 0, y: 0, z: 0, r: 1.5, depth: 1, axis: 2, sign: 1, mode: 0 };
+      f.drill.push(d);
+      return d;
+    };
+    const src = {
+      IsFastener: () => true,                       // МЕТОД: isFastenerObject (:3979-3986)
+      get Holes() {
+        const c = coll(node, 'Holes', holes, xmlHoles() ? holeObject : drillDetailObject, addHole);
+        /* `NewHole()` — как в боевом скрипте (Sudden/Фасады_мастер.js:374:
+           `if (!hole) hole = fast.Holes.NewHole();`). Открытое отверстие создаётся
+           тем же способом, что и через Add(). */
+        if (!c.NewHole) c.NewHole = (...args) => c.Add(...args);
+        return c;
+      },
+      get Type() { return str(node.type); },
+      get MaterialName() { return str(f.mat); },
+      set MaterialName(v) { f.mat = str(v); },
+      get ArtPos() { return node.artPos === undefined ? str(f.art) : node.artPos; },
+      get UseInCNC() { return f.useInCnc !== false; },
+      set UseInCNC(v) { f.useInCnc = !!v; },
+      get UseInCutting() { return f.useInCutting !== false; },
+      set UseInCutting(v) { f.useInCutting = !!v; },
+      get UseInDocs() { return f.useInDocs !== false; },
+      set UseInDocs(v) { f.useInDocs = !!v; },
+      /* Хеш формы считает писатель .b3d при записи (model-writer.js → formHash),
+         отдельного пересчёта в движке нет. */
+      Build: () => true,
+      GenerateNewId: () => true,
+    };
+    return merge(merge(Object.create(null), baseFields(node)), src);
+  }
+
+  /** Деталь формы сверления (`.b3d`): направление хранится парой axis/sign. */
+  function drillDetailObject(d) {
+    const src = {
+      get Position() { return { x: num(d.x), y: num(d.y), z: num(d.z) }; },
+      set Position(v) { d.x = num(v && v.x); d.y = num(v && v.y); d.z = num(v && v.z); },
+      get Direction() {
+        const ax = num(d.axis, -1), sg = num(d.sign, 1) < 0 ? -1 : 1;
+        return ax === 0 ? { x: sg, y: 0, z: 0 } : ax === 1 ? { x: 0, y: sg, z: 0 }
+          : ax === 2 ? { x: 0, y: 0, z: sg } : { x: 0, y: 0, z: -1 };
+      },
+      set Direction(v) {
+        const dir = dirOf(v);
+        const ax = Math.abs(dir.x) >= Math.abs(dir.y) && Math.abs(dir.x) >= Math.abs(dir.z) ? 0
+          : Math.abs(dir.y) >= Math.abs(dir.z) ? 1 : 2;
+        d.axis = ax;
+        d.sign = (ax === 0 ? dir.x : ax === 1 ? dir.y : dir.z) < 0 ? -1 : 1;
+      },
+      get Diameter() { return num(d.r) * 2; },
+      set Diameter(v) { d.r = num(v) / 2; },
+      get Radius() { return num(d.r); },
+      set Radius(v) { d.r = num(v); },
+      get Depth() { return num(d.depth); },
+      set Depth(v) { d.depth = num(v); },
+      get DrillMode() { return d.mode === undefined ? '' : d.mode; },
+      set DrillMode(v) { d.mode = drillModeVal(v, 0); },
+      get Contour() { return d.contour ? wrap(d.contour) : null; },
+      get Owner() { return null; },
+    };
+    return merge(Object.create(null), src);
+  }
+
+  function otherNode(node) {
+    const base = merge(merge(Object.create(null), baseFields(node)), { get Type() { return str(node.type); } });
+    if (node.type !== 'block') return base;
+
+    // Block-specific fields - use getter for children to always get current array
+    const getKids = () => node.children || [];
+    let childrenCollection = null;
+    const mkCollection = (getItems) => {
+      const self = {};
+      const list = () => Array.isArray(getItems()) ? getItems() : [];
+      const at = (i) => {
+        const raw = list()[i];
+        if (raw === undefined) return undefined;
+        return objectOf(raw);
+      };
+      function install() {
+        const n = list().length;
+        for (let i = 0; i < n; i++) {
+          if (!Object.prototype.hasOwnProperty.call(self, i)) {
+            Object.defineProperty(self, i, { get: () => at(i), enumerable: false, configurable: true });
+          }
+        }
+      }
+      Object.defineProperty(self, 'Count', { get: () => { install(); return list().length; }, enumerable: true, configurable: true });
+      Object.defineProperty(self, 'Items', { get: () => { install(); return self; }, enumerable: false, configurable: true });
+      Object.defineProperty(self, 'Objects', { get: () => { install(); return self; }, enumerable: false, configurable: true });
+      install();
+      return self;
+    };
+
+    // Create collection lazily so it always uses current children
+    const makeChildrenCollection = () => {
+      if (!childrenCollection) {
+        childrenCollection = mkCollection(getKids);
+      }
+      return childrenCollection;
+    };
+
+    const blockExtras = {
+      get List() { return true; },
+      get Type() { return 'structObject'; }, // ObjectTypeValue для структурных объектов
+      get GMin() { const b = localBox(node); return { x: b.min.x, y: b.min.y, z: b.min.z }; },
+      get GMax() { const b = localBox(node); return { x: b.max.x, y: b.max.y, z: b.max.z }; },
+      get GabMin() { const b = worldBox(node); return { x: b.min.x, y: b.min.y, z: b.min.z }; },
+      get GabMax() { const b = worldBox(node); return { x: b.max.x, y: b.max.y, z: b.max.z }; },
+      get GSize() { const b = localBox(node); return { x: b.max.x - b.min.x, y: b.max.y - b.min.y, z: b.max.z - b.min.z }; },
+      get GCenter() { const b = localBox(node); return { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 }; },
+      get Count() { return makeChildrenCollection().Count; },
+      get Objects() { return makeChildrenCollection().Objects; },
+      AsList: () => objectOf(node), // сам блок является списком
+      Build: () => { /* no-op для блока */ },
+      IsOwner: (obj) => {
+        const other = nodeOfArg(obj);
+        if (!other || other === node) return false; // не владеет самим собой
+        let cur = other;
+        while (cur) {
+          const parent = sceneRoot() ? findParentOf(sceneRoot(), cur) : null;
+          if (parent === node) return true;
+          cur = parent;
+        }
+        return false;
+      },
+    };
+    return merge(base, blockExtras);
+  }
+
+  function objectOf(node) {
+    if (!node) return null;
+    const hit = cache.get(node);
+    if (hit) return hit;
+    const w = node.type === 'panel' ? panelNode(node)
+      : node.type === 'fastener' ? fastenerNode(node)
+        : otherNode(node);
+    cache.set(node, w);
+    nodeOfWrapper.set(w, node);
+    return w;
+  }
+
+  /* ---------------- обёртки операций ---------------- */
+
+  function cutObject(c) {
+    const src = {
+      get Name() { return str(c.name); },
+      set Name(v) { c.name = str(v); },
+      get Sign() { return str(c.sign); },
+      set Sign(v) { c.sign = str(v); },
+      get CutType() { return num(c.type); },
+      set CutType(v) { c.type = num(v); },
+      get Thickness() { return num(c.thick); },
+      set Thickness(v) { c.thick = num(v); },
+      get Width() { return num(c.w); },
+      set Width(v) { c.w = num(v); },
+      get Depth() { return num(c.d); },
+      set Depth(v) { c.d = num(v); },
+      get FrontSide() { return !!num(c.front); },
+      set FrontSide(v) { c.front = v ? 1 : 0; },
+      /* Профиль и траектория привязываются к пазу первым же обращением — иначе
+         контур, созданный скриптом, терялся бы (обёртка пишет в объект, а паз
+         его не видит). */
+      get Contour() { if (!c.prof) c.prof = { ccw: true, elems: [] }; return wrap(c.prof); },
+      get Trajectory() { if (!c.traj) c.traj = { ccw: true, elems: [] }; return wrap(c.traj); },
+      get Params() {
+        return {
+          get CutType() { return num(c.ptype); },
+          set CutType(v) { c.ptype = num(v); },
+          get Depth() { return num(c.d); },
+          set Depth(v) { c.d = num(v); },
+          get Width() { return num(c.w); },
+          set Width(v) { c.w = num(v); },
+          get Angle() { return num(c.ang); },
+          set Angle(v) { c.ang = num(v); },
+          get R() { return num(c.r); },
+          get Radius() { return num(c.r); },
+          set Radius(v) { c.r = num(v); },
+          get Offset() { return num(c.off); },
+          set Offset(v) { c.off = num(v); },
+          get Offset2() { return num(c.off2); },
+          set Offset2(v) { c.off2 = num(v); },
+        };
+      },
+    };
+    return merge(Object.create(null), src);
+  }
+
+  function holeObject(h) {
+    const src = {
+      get Position() { return { x: num(h.x), y: num(h.y), z: num(h.z) }; },
+      set Position(v) { h.x = num(v && v.x); h.y = num(v && v.y); h.z = num(v && v.z); },
+      get Direction() { return { x: num(h.dx), y: num(h.dy), z: num(h.dz) }; },
+      set Direction(v) { const d = dirOf(v); h.dx = d.x; h.dy = d.y; h.dz = d.z; },
+      get Diameter() { return num(h.d); },
+      set Diameter(v) { h.d = num(v); },
+      get Radius() { return num(h.r, num(h.d) / 2); },
+      set Radius(v) { h.r = num(v); },
+      get Depth() { return num(h.depth); },
+      set Depth(v) { h.depth = num(v); },
+      get DrillMode() { return h.mode === undefined ? '' : h.mode; },
+      set DrillMode(v) { h.mode = drillModeVal(v, 0); },
+      get Contour() { return h.contour ? wrap(h.contour) : null; },   // отверстие может нести контур (:1325)
+      get Owner() { return null; },
+    };
+    return merge(Object.create(null), src);
+  }
+
+  function buttObject(b) {
+    const src = {
+      get ElemIndex() { return num(b.elem); },
+      set ElemIndex(v) { b.elem = num(v); },
+      get ElementIndex() { return num(b.elem); },
+      set ElementIndex(v) { b.elem = num(v); },
+      get CutIndex() { return num(b.cutIndex, -1); },
+      get Thickness() { return num(b.thick); },
+      set Thickness(v) { b.thick = num(v); },
+      get Width() { return num(b.width); },
+      set Width(v) { b.width = num(v); },
+      get Allowance() { return num(b.allow); },
+      set Allowance(v) { b.allow = num(v); },
+      get Overhung() { return num(b.over); },
+      set Overhung(v) { b.over = num(v); },
+      get ClipPanel() { return !!b.clip; },
+      set ClipPanel(v) { b.clip = !!v; },
+      get Clip() { return !!b.clip; },
+      set Clip(v) { b.clip = !!v; },
+      get Material() { return str(b.mat); },                          // записываемый (Фасады_мастер.js:284)
+      set Material(v) { b.mat = str(v); },
+      get MaterialName() { return str(b.mat); },
+      set MaterialName(v) { b.mat = str(v); },
+      get Sign() { return str(b.sign); },
+      set Sign(v) { b.sign = str(v); },
+    };
+    return merge(Object.create(null), src);
+  }
+
+  function plasticObject(pl) {
+    const src = {
+      get Thickness() { return num(pl.thickness ?? pl.t); },
+      set Thickness(v) { pl.thickness = num(v); },
+      get Side() { return num(pl.side, 1); },
+      set Side(v) { pl.side = num(v); },
+    };
+    return merge(Object.create(null), src);
+  }
+
+  /* ---------------- выделение ---------------- */
+
+  function selected() {
+    if (selOverride) return selOverride;
+    return new Set((state().selected || []).map(String));
+  }
+  function select(uid, on) {
+    if (!selOverride) selOverride = new Set(selected());
+    if (on) selOverride.add(uid); else selOverride.delete(uid);
+  }
+  function highlighted() { return hiSet || new Set(); }
+  function highlight(uid, on) {
+    if (!hiSet) hiSet = new Set();
+    if (on) hiSet.add(uid); else hiSet.delete(uid);
+  }
+
+  /* ---------------- обход дерева ---------------- */
+
+  function walk(node, visit) {
+    if (!node) return;
+    visit(node);
+    for (const c of (node.children || [])) walk(c, visit);
+  }
+  function allNodes() {
+    const out = [];
+    walk(root(), (n) => { if (n.type !== 'model') out.push(n); });
+    return out;
+  }
+
+  /** Поддерево узла (включая сам узел) — для рекурсивных `AddBodies`/`AddFasteners` (Ф2). */
+  function descendants(node) {
+    const out = [];
+    walk(node, (n) => { if (n.type !== 'model') out.push(n); });
+    return out;
+  }
+
+  /* ---------------- индекс uid → узел ---------------- */
+
+  // Ключ — строка: uid в `.b3d` число, в `model.xml` строка, а Map различает типы
+  // (тот же класс ошибок, что разбирался в AGENTS §22 про `objByUid`).
+  let uidIndex = null;
+  let uidIndexRoot = null;
+  function buildUidIndex() {
+    const r = root();
+    if (!r) { uidIndex = new Map(); uidIndexRoot = null; return uidIndex; }
+    if (uidIndex !== null && uidIndexRoot === r) return uidIndex;
+    uidIndex = new Map();
+    uidIndexRoot = r;
+    walk(r, (n) => {
+      if (n.type === 'model' || n.uid === undefined || n.uid === null) return;
+      const k = String(n.uid);
+      if (!uidIndex.has(k)) uidIndex.set(k, n);        // первый узел выигрывает: uid в дереве уникален
+    });
+    return uidIndex;
+  }
+  function nodeByUid(uid) {
+    if (uid === undefined || uid === null || uid === '') return null;
+    return buildUidIndex().get(String(uid)) || null;
+  }
+  /** Аргумент скрипта — обёртка, uid или сырой узел вьюера → узел. */
+  function nodeOfArg(arg) {
+    if (!arg || typeof arg !== 'object') {
+      return (arg === 0 || arg) ? nodeByUid(String(arg)) : null;
+    }
+    const wrapped = nodeOfWrapper.get(arg);
+    if (wrapped) return wrapped;
+    if (arg.type && (arg.panel || arg.fast || arg.children)) return arg;
+    const uid = arg.UID;
+    if (uid !== undefined && uid !== null && uid !== '') return nodeByUid(String(uid));
+    return null;
+  }
+
+  /* ---------------- крепёж, сверлящийся в заданные узлы (Ф2) ---------------- */
+
+  /**
+   * Привязка «фурнитура → панель» в `.b3d` НЕ хранится (AGENTS §5.5.1: ни одно
+   * числовое поле записи крепёжа не равно uid панели), но она есть в самих
+   * отверстиях: запись `<h fast="…">` и `mkHole(…, fp.uid)` (`adapter.js:877`).
+   * Поэтому список крепежа панели строим по полю `fast` её отверстий — это ровно
+   * те пары, которые эталонный экспорт даёт в `<holes>`.
+   */
+  function fastenersInto(nodes) {
+    const sets = [];
+    for (const n of nodes) {
+      const s = new Set();
+      for (const h of ((n.panel || {}).holes) || []) {
+        const k = h && h.fast !== undefined && h.fast !== null && h.fast !== '' ? String(h.fast) : '';
+        if (!k) continue;
+        const f = nodeByUid(k);
+        if (f && f.type === 'fastener') s.add(f);
+      }
+      sets.push(s);
+    }
+    if (!sets.length) return [];
+    let out = [...sets[0]];
+    // «сверлятся во ВСЕ заданные объекты» (bazis-api.d.ts:11300) — пересечение
+    for (let i = 1; i < sets.length; i++) out = out.filter((n) => sets[i].has(n));
+    return out;
+  }
+  function connectedFasteners(args, self) {
+    const nodes = [];
+    for (const a of (args || [])) { const n = nodeOfArg(a); if (n) nodes.push(n); }
+    if (!nodes.length && self) nodes.push(self);
+    return fastenersInto(nodes);
+  }
+
+  /* ---------------- Model ---------------- */
+
+  const nodeItems = () => allNodes();
+
+  const Model = merge(Object.create(null), {
+    get Count() { const c = nodeItems(); indexInstall(c); return c.length; },
+    get Objects() { return coll(Model, 'Objects', () => { const c = nodeItems(); indexInstall(c); return c; }, (n) => objectOf(n)); },
+    get SelectionCount() { return selectionItems().length; },
+    get Selections() { return coll(Model, 'Selections', selectionItems, (n) => objectOf(n)); },
+    // `Selected`/`SelectedObj` по API-описанию — ОДИН объект, и только когда
+    // выделен ровно один (:8677-8681 «Выделенный объект модели (если количество
+    // выделенных объектов = 1)»); список — `Selections`. Замер по корпусу
+    // подтверждает: `Model.Selected` везде читается как объект —
+    // «Изменение размера детали.js:1» (`let pan = Model.Selected`),
+    // NormalizeSelectedObjectPosition20.js:45, MoveTrajectoryBody…:19,
+    // пример БазисЦентра :51 (`AddBody(selectedObject)`). Прежняя коллекция
+    // ломала бы и то, и другое: `if (selectedObject)` было бы истинно всегда.
+    get Selected() { const c = selectionItems(); return c.length === 1 ? objectOf(c[0]) : null; },
+    get SelectedObj() { const c = selectionItems(); return c.length === 1 ? objectOf(c[0]) : null; },
+    get HighlightCount() { const c = highlightItems(); return c.length; },
+    get HighlightedObj() { const c = highlightItems(); return c.length === 1 ? objectOf(c[0]) : null; },
+    get Highlights() { return coll(Model, 'Highlights', highlightItems, (n) => objectOf(n)); },
+    forEachPanel(cb) { for (const n of allNodes()) if (n.type === 'panel') cb(objectOf(n), n); },
+    forEach(cb) { for (const n of allNodes()) cb(objectOf(n), n); },
+    /** Сбросить выделение; `ExceptObj` — не сбрасывать выделение этого объекта (:8691). */
+    UnSelectAll(except) {
+      const keep = except ? nodeOfArg(except) : null;
+      selOverride = keep ? new Set([String(keep.uid)]) : new Set();
+    },
+    // В bazis-api.d.ts нет, но зовут боевые скрипты: пример БазисЦентра
+    // «Работа с объектом для сверления отверстий.js» (:14/:43/:53/:72 — сброс
+    // выделения перед выбором крепежа) и AF-Soft/FindObjectByUID20.js:53.
+    // По описанию TModel3D (`UnPickAll` :8689) снимает и выделение, и подсветку.
+    UnPickAll(except) {
+      const keep = except ? nodeOfArg(except) : null;
+      selOverride = keep ? new Set([String(keep.uid)]) : new Set();
+      hiSet = new Set();
+    },
+    UnHighlightAll() { hiSet = new Set(); },
+    // В bazis-api.d.ts их НЕТ, но боевые скрипты их зовут: UpdateScene —
+    // РедактПарКрепежа.js:220, FullBuild — Lite_Check_7.3.6_by_kaban21.js:4380/17392/17458.
+    // FullBuild обязан НЕ бросать: Lite_Check помечает проверку провалом, если вызов упал.
+    UpdateScene() { return undefined; },
+    FullBuild() { return undefined; },
+  });
+
+  let modelIndex = null;
+  function indexInstall(items) {
+    if (modelIndex === items) return;
+    modelIndex = items;
+    for (let i = 0; i < items.length; i++) {
+      const idx = i;
+      Object.defineProperty(Model, i, { get: () => objectOf(items[idx]), enumerable: false, configurable: true });
+    }
+  }
+
+  function selectionItems() {
+    const sel = selected();
+    return allNodes().filter((n) => sel.has(String(n.uid)));
+  }
+
+  function highlightItems() {
+    const hi = highlighted();
+    return allNodes().filter((n) => hi.has(String(n.uid)));
+  }
+
+  /* ---------------- Action, currentFileData, article ---------------- */
+
+  /**
+   * Параметры изделия (TFurnArticle) — ЖИВОЙ объект.
+   *
+   * Замер по боевым скриптам (папка `Bazis8\Скрипты`):
+   * * `Lite_Check_7.3.6_by_kaban21.js:13793` читает `Article[...]` как
+   *   СВОБОДНЫЙ глобал (не `currentFileData.article`) — глобал в Базисе есть;
+   * * `Lite_Check:13650` (`setArticleTextParam`) его ПИШЕТ: `Article[prop] = v`;
+   * * `Фасады_мастер.js:410-436` берёт `article = currentFileData.article` и
+   *   пишет в него `article.Name/Code/OrderName/OrderNumber/Order/ArticleNumber`
+   *   ⇒ `currentFileData.article` обязан быть живым объектом, иначе запись
+   *   теряется (снимок её не сохраняет);
+   * * `ModelNameSyncFromFilename20.js:28-31` зовёт `article.NameWithCode()` —
+   *   функцию; результат разбирается `materialData.ExtractMaterialName`
+   *   (делит по \r) ⇒ формат «Имя\rАртикул».
+   *
+   * Источник значений — `state().article` (его задаёт хост через `setModel`).
+   * Ключи состояния — нижний регистр (`name`/`code`/`order`/`shortSign`/…),
+   * прописные тоже принимаются. Чтение по цепочке `??`, а не `||`: явно
+   * записанная пустая строка — это ЗНАЧЕНИЕ, иначе запись `Article.Name = ''`
+   * не читалась бы обратно (а `Фасады_мастер.js` пишет имена пакетами).
+   */
+  const ARTICLE_FIELDS = {
+    Name: ['name', 'Name', 'order', 'Order', 'code', 'Code'],
+    Code: ['code', 'Code', 'name', 'Name'],
+    ArticleNumber: ['articleNumber', 'ArticleNumber', 'code', 'Code', 'name', 'Name'],
+    Order: ['order', 'Order', 'name', 'Name'],
+    OrderNumber: ['orderNumber', 'OrderNumber', 'order', 'Order', 'name', 'Name'],
+    OrderName: ['orderName', 'OrderName', 'order', 'Order', 'name', 'Name'],
+    ShortSign: ['shortSign', 'ShortSign', 'name', 'Name'],
+  };
+  /** Ключ состояния, в который пишет сеттер (первый в цепочке чтения). */
+  const ARTICLE_STATE_KEY = {
+    Name: 'name', Code: 'code', ArticleNumber: 'articleNumber', Order: 'order',
+    OrderNumber: 'orderNumber', OrderName: 'orderName', ShortSign: 'shortSign',
+  };
+
+  function articleState() {
+    const st = state();
+    if (!st.article || typeof st.article !== 'object') st.article = {};
+    return st.article;
+  }
+
+  function articleValue(field) {
+    const a = articleState();
+    for (const key of ARTICLE_FIELDS[field]) {
+      const v = a[key];
+      if (v !== undefined && v !== null) return str(v);
+    }
+    return '';
+  }
+
+  const Article = Object.create(null);
+  for (const field of Object.keys(ARTICLE_FIELDS)) {
+    Object.defineProperty(Article, field, {
+      enumerable: true,
+      configurable: true,
+      get() { return articleValue(field); },
+      set(v) { articleState()[ARTICLE_STATE_KEY[field]] = str(v); },
+    });
+  }
+  /** «Имя\rАртикул» — полное имя в формате Базиса (его разбирает ExtractMaterialName). */
+  Object.defineProperty(Article, 'NameWithCode', {
+    enumerable: true,
+    configurable: true,
+    writable: true,
+    value() {
+      const name = Article.Name;
+      const code = Article.Code;
+      return code ? `${name}\r${code}` : name;
+    },
+  });
+
+  const Hint = (v) => { if (typeof v === 'string') actionHint = v; return actionHint; };
+  const Action = merge(Object.create(null), {
+    get ModelFilename() { return actionFile !== null ? actionFile : str(state().file); },
+    set ModelFilename(v) { actionFile = str(v); },      // $$FileName читается СРАЗУ (:238-243)
+    get Hint() { return Hint; },
+    set Hint(v) { actionHint = v == null ? '' : str(v); },  // присваивание свойства (:5039)
+    Finish() { return undefined; },
+    Continue() { return undefined; },
+    Commit() { return undefined; },
+    get Control() { return { Owner: { get Article() { return Article; } } }; },
+  });
+
+  const currentFileData = merge(Object.create(null), {
+    get article() { return Article; },
+    // `filename` — имя поля по спеке (:11245); в скриптах корпуса `.filename` 25
+    // вхождений против 1 `.fileName` ⇒ читают оба, отдаём одно и то же.
+    get filename() { return str(state().file); },
+    get fileName() { return str(state().file); },
+    get model() { return Model; },
+  });
+
+  /** Сброс кэшей при смене модели (обёртки замыкаются на узлы конкретного дерева). */
+  function reset() {
+    cache.clear();
+    collCache.clear();
+    selOverride = null;
+    hiSet = null;
+    modelIndex = null;
+    uidIndex = null;
+    uidIndexRoot = null;
+  }
+
+  return {
+    Model,
+    Action,
+    currentFileData,
+    Article,
+    objectTypeChecker,
+    StartEditing,
+    NewContour: contours.NewContour,
+    reset,
+    // Механизм для Ф2 (`./drilling.js`) — те же помощники, что у Ф1, иначе
+    // два словаря обёрток разойдутся (идентичность нужна `Map<TFastener, …>`).
+    mkCollection,
+    merge,
+    objectOf,
+    allNodes,
+    descendants,
+    nodeByUid,
+    nodeOfArg,
+    // Тип объекта (`ObjectTypeValue`) — нужен классам Базиса (§instanceof)
+    // и фильтру типов в `batchProcessing.ForEachObjectInList`.
+    typeOfObject,
+    // Корень дерева модели — `batchProcessing.ForEachObjectInList(Model, …)`
+    // обходит модель целиком, а `Model` в движке — не узел, а API-объект.
+    rootNode: () => root(),
+    // Выделенные объекты (узлы) — источник для `GetObject`.
+    selectionItems,
+    toGlobal,
+    toObject,
+    nToGlobal,
+    nToObject,
+    holeObject,
+    cutObject,
+    buttObject,
+    plasticObject,
+    drillDetailObject,
+    wrapContour: wrap,
+    connectedFasteners,
+  };
+}

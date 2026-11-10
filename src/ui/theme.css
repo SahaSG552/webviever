@@ -1,0 +1,1217 @@
+/* Дизайн-система «paper and ink with one red» — по мотивам грамматики rcad.
+   Токены живут на :root, тема переключается через [data-theme] или prefers-color-scheme. */
+
+:root {
+  /* --- чернила: основной тон, вторичный, третичный (серый «сделанное») --- */
+  --rcad-ink: #1b1f27;
+  --rcad-ink-2: #4a5260;
+  --rcad-ink-3: #8b94a3;
+
+  /* --- бумага: фон приложения, фон панелей, холст --- */
+  --rcad-paper: #f4f5f7;
+  --rcad-panel: #ffffff;
+  --rcad-canvas: #e9ebef;
+
+  /* --- акцент: один красный --- */
+  --rcad-accent: #e7000b;
+  --rcad-accent-soft: #ff5a60;
+
+  /* --- служебные --- */
+  --rcad-border: #d3d7de;
+  --rcad-border-strong: #b4bac4;
+  --rcad-shadow: 0 6px 24px rgba(20, 24, 32, 0.14);
+
+  /* --- метрики --- */
+  --rcad-sp-1: 4px;
+  --rcad-sp-2: 8px;
+  --rcad-sp-3: 14px;
+  --rcad-radius: 7px;
+  --rcad-icon: 20px;
+  --rcad-btn: 30px;
+
+  /* --- шрифты --- */
+  --rcad-font-ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --rcad-font-mono: "JetBrains Mono", "SF Mono", "Cascadia Mono", Consolas, monospace;
+
+  --rcad-fg: var(--rcad-ink);
+  --rcad-fg-dim: var(--rcad-ink-2);
+  --rcad-bg: var(--rcad-paper);
+  --rcad-bg-raised: var(--rcad-panel);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"],
+:root:not([data-theme="light"]) {
+  /* тёмная тема — по умолчанию (текущий вид 2D-режима и 3D-просмотрщика) */
+  --rcad-ink: #e8eef6;
+  --rcad-ink-2: #b3bdcc;
+  --rcad-ink-3: #73849a;
+
+  --rcad-paper: #151a20;
+  --rcad-panel: #20242b;
+  --rcad-canvas: #10141a;
+
+  --rcad-accent: #ff4d52;
+  --rcad-accent-soft: #ff8a8e;
+
+  --rcad-border: #333c48;
+  --rcad-border-strong: #4a5260;
+  --rcad-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --rcad-ink: #1b1f27;
+    --rcad-ink-2: #4a5260;
+    --rcad-ink-3: #8b94a3;
+
+    --rcad-paper: #f4f5f7;
+    --rcad-panel: #ffffff;
+    --rcad-canvas: #e9ebef;
+
+    --rcad-accent: #e7000b;
+    --rcad-accent-soft: #ff5a60;
+
+    --rcad-border: #d3d7de;
+    --rcad-border-strong: #b4bac4;
+    --rcad-shadow: 0 6px 24px rgba(20, 24, 32, 0.14);
+
+    color-scheme: light;
+  }
+}
+
+/* ===================== иконки ===================== */
+
+.rcad-icon {
+  width: var(--rcad-icon);
+  height: var(--rcad-icon);
+  display: block;
+  overflow: visible;
+  flex: none;
+}
+
+/* толщина линии — в px на экране, --w задаётся при сборке знака */
+.rcad-icon path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--w, 1.5);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* перо: серый — «то, над чем сделано» / «что было раньше» */
+.rcad-icon [data-t="sub"] { stroke: var(--rcad-ink-3); }
+/* перо: штрих чернилами */
+.rcad-icon [data-t="dash"] { stroke-dasharray: 2.4 1.8; }
+/* перо: серый штриховой — скрытое, снятое */
+.rcad-icon [data-t="sub-dash"] { stroke: var(--rcad-ink-3); stroke-dasharray: 2.4 1.8; }
+/* перо: ось — серый цепочечный штрих */
+.rcad-icon [data-t="axis"] { stroke: var(--rcad-ink-3); stroke-dasharray: 3 1 1 1; }
+/* перо: заливка чернилами — точка */
+.rcad-icon [data-t="fill"] path { fill: currentColor; stroke: none; }
+/* перо: заливка серым */
+.rcad-icon [data-t="sub-fill"] path { fill: var(--rcad-ink-3); stroke: none; }
+/* перо: тон чернил — грань того, о чём знак */
+.rcad-icon [data-t="tone"] path { fill: currentColor; fill-opacity: 0.14; stroke: none; }
+/* перо: линия в цвете своей оси */
+.rcad-icon [data-t="x"] { stroke: #e2574c; }
+.rcad-icon [data-t="y"] { stroke: #5fa85f; }
+.rcad-icon [data-t="z"] { stroke: #4f7fd4; }
+
+/* наконечники стрелок и прочие заливки — в тон своей линии */
+.rcad-icon [data-solid] { fill: currentColor; stroke: none; }
+.rcad-icon [data-t="sub"] [data-solid],
+.rcad-icon [data-t="sub-dash"] [data-solid] { fill: var(--rcad-ink-3); }
+.rcad-icon [data-t="sub-fill"] [data-solid] { fill: var(--rcad-ink-3); }
+
+/* ===================== палитра инструментов ===================== */
+
+.rcad-palette {
+  position: absolute;
+  left: 12px;
+  top: 64px;
+  /* низ — 96px, а не 58px: в левом нижнем углу висит чип «Скрипты»
+     (src/scripts/panel.js, z-index 519) — он перекрывал нижние кнопки
+     палитры (fillet/edge/cons) и глушил клики. Палитра уступает ему
+     полосу; сдвинуть вправо нельзя — там строка состояния (left:96px). */
+  bottom: 100px;
+  width: 72px;
+  padding: var(--rcad-sp-1) 0;
+  background: color-mix(in srgb, var(--rcad-panel) 92%, transparent);
+  border: 1px solid var(--rcad-border);
+  border-radius: var(--rcad-radius);
+  box-shadow: var(--rcad-shadow);
+  overflow-y: auto;
+  overflow-x: hidden;
+  pointer-events: auto;
+  scrollbar-width: thin;
+}
+
+.rcad-palette-group {
+  padding: var(--rcad-sp-1) 0 var(--rcad-sp-2);
+  border-bottom: 1px solid var(--rcad-border);
+}
+
+.rcad-palette-group:last-child { border-bottom: 0; }
+
+.rcad-palette-label {
+  font: 500 8px/1 var(--rcad-font-ui);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--rcad-ink-3);
+  text-align: center;
+  padding: 2px 0 4px;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.rcad-tool {
+  width: var(--rcad-btn);
+  height: var(--rcad-btn);
+  margin: 1px auto;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--rcad-ink);
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.rcad-tool:hover { background: color-mix(in srgb, var(--rcad-ink) 8%, transparent); }
+.rcad-tool:focus-visible { outline: 2px solid var(--rcad-accent); outline-offset: -2px; }
+
+.rcad-tool[aria-pressed="true"] {
+  background: var(--rcad-accent);
+  border-color: var(--rcad-accent);
+  color: #fff;
+}
+
+.rcad-tool[disabled] { opacity: 0.35; cursor: default; }
+.rcad-tool[disabled]:hover { background: transparent; }
+
+/* кнопка с выпадающим набором (как caret у rcad) */
+.rcad-tool-caret { position: relative; }
+
+/* кнопка семейства инструментов: основная + шеврон со списком вариантов
+   (solidcraft: family button + chevron, toolbar.rs:1732-1759) */
+.rcad-tool-wrap { position: relative; width: var(--rcad-btn); margin: 1px auto; }
+.rcad-tool-wrap > .rcad-tool { margin: 0; }
+.rcad-tool-caret-btn {
+  position: absolute;
+  right: 0; bottom: 0;
+  width: 11px; height: 11px;
+  padding: 0;
+  border: none;
+  border-radius: 0 0 4px 0;
+  background: transparent;
+  color: var(--rcad-ink-2);
+  font: 8px/9px var(--rcad-font-ui);
+  cursor: pointer;
+}
+.rcad-tool-caret-btn:hover { background: color-mix(in srgb, var(--rcad-ink) 16%, transparent); }
+.rcad-variant-menu {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  padding: 4px;
+  background: var(--rcad-panel);
+  border: 1px solid var(--rcad-border);
+  border-radius: var(--rcad-radius);
+  box-shadow: var(--rcad-shadow);
+}
+.rcad-variant-menu button {
+  text-align: left;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--rcad-ink);
+  font: 11px var(--rcad-font-ui);
+  cursor: pointer;
+}
+.rcad-variant-menu button:hover { background: color-mix(in srgb, var(--rcad-ink) 10%, transparent); }
+
+/* ===================== верхняя панель ===================== */
+
+.rcad-topbar {
+  position: absolute;
+  left: 96px;
+  top: 12px;
+  display: flex;
+  align-items: center;
+  gap: var(--rcad-sp-1);
+  padding: 4px 6px;
+  background: color-mix(in srgb, var(--rcad-panel) 92%, transparent);
+  border: 1px solid var(--rcad-border);
+  border-radius: var(--rcad-radius);
+  box-shadow: var(--rcad-shadow);
+  pointer-events: auto;
+}
+
+.rcad-topbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--rcad-border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--rcad-ink);
+  font: 12px/1 var(--rcad-font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rcad-topbar button:hover { background: color-mix(in srgb, var(--rcad-ink) 8%, transparent); }
+.rcad-topbar button:focus-visible { outline: 2px solid var(--rcad-accent); outline-offset: -2px; }
+
+.rcad-topbar button.rcad-primary {
+  background: var(--rcad-accent);
+  border-color: var(--rcad-accent);
+  color: #fff;
+}
+
+.rcad-topbar button.rcad-primary:hover { filter: brightness(1.08); }
+
+.rcad-topbar .rcad-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--rcad-border);
+  margin: 0 2px;
+}
+
+/* навигация вида: показать всё / + / − и переключатель авторазмера */
+.rcad-topbar button.rcad-nav {
+  padding: 0 7px;
+  color: var(--rcad-ink-2);
+}
+
+.rcad-topbar button.rcad-nav:hover { color: var(--rcad-ink); }
+
+.rcad-topbar button.rcad-on {
+  background: color-mix(in srgb, var(--rcad-accent) 22%, transparent);
+  border-color: var(--rcad-accent);
+  color: var(--rcad-ink);
+}
+
+/* ===================== панели ===================== */
+
+.rcad-panel {
+  position: absolute;
+  right: 12px;
+  top: 64px;
+  width: 300px;
+  max-height: 62vh;
+  overflow: auto;
+  padding: var(--rcad-sp-2);
+  background: color-mix(in srgb, var(--rcad-panel) 94%, transparent);
+  border: 1px solid var(--rcad-border);
+  border-radius: var(--rcad-radius);  box-shadow: var(--rcad-shadow);
+  color: var(--rcad-ink);
+  font: 12px/1.45 var(--rcad-font-ui);
+  pointer-events: auto;
+}
+
+/* таблицы отверстий и кромок — шире: колонок много */
+.rcad-panel-wide { width: 366px; }
+
+.rcad-panel h4 {
+  margin: 0 0 6px;
+  font: 600 11px/1 var(--rcad-font-ui);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--rcad-ink-2);
+}
+
+.rcad-panel-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+}
+
+.rcad-panel-row > span:first-child {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* --- операции: десятки сверлений -> компактная сетка, а не столбец --- */
+.rcad-subhead {
+  margin: 8px 0 4px;
+  font: 500 10px/1 var(--rcad-font-ui);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--rcad-ink-3);
+}
+
+.rcad-ops-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 3px 6px;
+}
+
+.rcad-ops-cell {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--rcad-canvas) 60%, transparent);
+}
+
+.rcad-ops-cell > span:first-child {
+  color: var(--rcad-ink-3);
+  font: 10px/1 var(--rcad-font-mono);
+  min-width: 24px;
+}
+
+.rcad-ops-unit {
+  color: var(--rcad-ink-3);
+  font: 10px/1 var(--rcad-font-mono);
+}
+
+.rcad-panel input[type="number"],
+.rcad-panel input[type="text"] {
+  width: 64px;
+  background: var(--rcad-canvas);
+  color: var(--rcad-ink);
+  border: 1px solid var(--rcad-border);
+  border-radius: 4px;
+  padding: 1px 4px;
+  font: 11px/1.4 var(--rcad-font-mono);
+}
+
+/* в сетке операций поле уже — иначе ячейка не влезает в колонку */
+.rcad-ops-cell input[type="number"] {
+  width: 44px;
+}
+
+.rcad-panel input:focus {
+  outline: none;
+  border-color: var(--rcad-accent);
+}
+
+.rcad-panel-empty { color: var(--rcad-ink-3); font-style: italic; }
+
+/* ===================== таблицы отверстий и кромок ===================== */
+
+.rcad-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font: 11px/1.35 var(--rcad-font-mono);
+}
+
+/* ширины колонок: таблица отверстий — №/Ø/Гл/X/Y/Тип */
+.rcad-holes th:nth-child(1) { width: 28px; }
+.rcad-holes th:nth-child(2) { width: 48px; }
+.rcad-holes th:nth-child(3) { width: 54px; }
+.rcad-holes th:nth-child(4) { width: 48px; }
+.rcad-holes th:nth-child(5) { width: 48px; }
+.rcad-holes th:nth-child(6) { width: 54px; }
+
+/* таблица кромок — №/материал/толщина/ширина/длина */
+.rcad-edges th:nth-child(1) { width: 28px; }
+.rcad-edges th:nth-child(3) { width: 32px; }
+.rcad-edges th:nth-child(4) { width: 32px; }
+.rcad-edges th:nth-child(5) { width: 56px; }
+
+.rcad-table th {
+  padding: 2px 3px;
+  text-align: left;
+  font: 600 9px/1 var(--rcad-font-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--rcad-ink-3);
+  border-bottom: 1px solid var(--rcad-border);
+  white-space: nowrap;
+}
+
+.rcad-table td {
+  padding: 1px 3px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rcad-border) 45%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 74px;
+}
+
+.rcad-table tr.is-other td { color: var(--rcad-ink-3); }
+
+.rcad-table-group td {
+  padding: 4px 3px 2px;
+  font: 500 9px/1 var(--rcad-font-ui);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--rcad-ink-3);
+  border-bottom: none;
+}
+
+/* подгруппа по виду крепежа — «4отв ⌀3×1» (как в БАЗИС) */
+.rcad-table-subgroup td {
+  padding: 2px 3px 1px 10px;
+  font: 500 10px/1.2 var(--rcad-font-mono);
+  color: var(--rcad-ink-2);
+  border-bottom: none;
+}
+
+.rcad-td-num { text-align: right; }
+.rcad-td-type { text-align: center; overflow: visible !important; }
+.rcad-td-mat { max-width: 96px; }
+
+/* меню привязок (БАЗИС: состав привязок) */
+.rcad-snapmenu {
+  position: fixed;
+  z-index: 40;
+  min-width: 190px;
+  padding: 6px 8px;
+  background: var(--rcad-panel);
+  border: 1px solid var(--rcad-border);
+  border-radius: 6px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+  font: 400 11px/1.5 var(--rcad-font-ui);
+  color: var(--rcad-ink);
+}
+.rcad-snaprow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rcad-snaprow:hover { color: var(--rcad-accent); }
+.rcad-snaprow input { margin: 0; accent-color: var(--rcad-accent); }
+
+/* панель «Контур и вырезы»: строка контура */
+.rcad-contour-row {
+  padding: 6px 0 7px;
+  border-bottom: 1px solid var(--rcad-border);
+}
+.rcad-contour-row:last-child { border-bottom: none; }
+.rcad-contour-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.rcad-contour-name {
+  cursor: pointer;
+  font: 600 11px/1.3 var(--rcad-font-ui);
+  color: var(--rcad-ink);
+}
+.rcad-contour-name:hover { color: var(--rcad-accent); }
+.rcad-contour-info {
+  font: 500 10px/1.3 var(--rcad-font-mono);
+  color: var(--rcad-ink-3);
+  text-align: right;
+}
+.rcad-contour-dist {
+  width: 56px;
+  padding: 2px 4px;
+  border: 1px solid var(--rcad-border);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--rcad-canvas) 70%, transparent);
+  color: var(--rcad-ink);
+  font: 500 10px/1.4 var(--rcad-font-mono);
+  text-align: right;
+}
+
+.rcad-cell-in {
+  width: 38px !important;
+  padding: 0 2px !important;
+  text-align: right;
+}
+
+/* бейджи типа отверстия / стороны */
+.rcad-badge {
+  display: inline-block;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--rcad-canvas) 70%, transparent);
+  color: var(--rcad-ink-2);
+  font: 9px/1.4 var(--rcad-font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  vertical-align: middle;
+}
+
+.rcad-badge-through { color: var(--rcad-ink-3); }
+.rcad-badge-end { color: #e2a03f; }
+
+.rcad-badge-btn {
+  cursor: pointer;
+  border: 1px solid var(--rcad-border);
+  background: color-mix(in srgb, var(--rcad-canvas) 70%, transparent);
+  color: var(--rcad-ink-2);
+  font: 9px/1.5 var(--rcad-font-mono);
+  text-transform: uppercase;
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.rcad-badge-btn:hover { border-color: var(--rcad-accent); color: var(--rcad-ink); }
+
+.rcad-mini-btn {
+  border: 1px solid var(--rcad-border);
+  background: transparent;
+  color: var(--rcad-ink-2);
+  border-radius: 3px;
+  padding: 0 4px;
+  font: 10px/1.5 var(--rcad-font-ui);
+  cursor: pointer;
+}
+
+.rcad-mini-btn:hover { border-color: var(--rcad-accent); color: var(--rcad-ink); }
+
+.rcad-check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 6px;
+  color: var(--rcad-ink-2);
+  font: 11px/1.3 var(--rcad-font-ui);
+  cursor: pointer;
+}
+
+.rcad-panel-foot {
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid var(--rcad-border);
+  color: var(--rcad-ink-3);
+  font: 10px/1.4 var(--rcad-font-ui);
+  overflow-wrap: anywhere;
+}
+
+/* ===================== пазы: траектория и сечение ===================== */
+
+.rcad-cut {
+  margin-bottom: 8px;
+  padding: 4px 5px;
+  border: 1px solid color-mix(in srgb, var(--rcad-border) 60%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--rcad-canvas) 40%, transparent);
+}
+
+.rcad-cut-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.rcad-cut-title {
+  color: var(--rcad-ink);
+  font: 600 11px/1.3 var(--rcad-font-ui);
+}
+
+.rcad-cut-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 0;
+}
+
+.rcad-cut-row > span:first-child {
+  flex: 0 0 62px;
+  color: var(--rcad-ink-3);
+  font: 10px/1.4 var(--rcad-font-ui);
+}
+
+.rcad-cut-val {
+  flex: 1;
+  color: var(--rcad-ink-2);
+  font: 10px/1.4 var(--rcad-font-mono);
+}
+
+/* ===================== редактор сечения (профиля) паза ===================== */
+
+.rcad-sk-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rcad-sk-section-canvas {
+  display: block;
+  width: 100%;
+  height: 240px;
+  border: 1px solid var(--rcad-border);
+  border-radius: 4px;
+  background: var(--rcad-canvas);
+  touch-action: none;
+}
+
+.rcad-sk-section.is-disabled {
+  opacity: 0.55;
+}
+
+.rcad-sk-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 11px/1.4 var(--rcad-font-mono);
+}
+
+.rcad-sk-row > span:first-child {
+  min-width: 96px;
+  color: var(--rcad-ink-3);
+}
+
+.rcad-sk-val {
+  font: 11px/1.4 var(--rcad-font-mono);
+}
+
+.rcad-sk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* ===================== константы и выражения ===================== */
+
+.rcad-params {
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rcad-border) 55%, transparent);
+}
+
+.rcad-name-in,
+.rcad-expr-in {
+  background: var(--rcad-canvas);
+  color: var(--rcad-ink);
+  border: 1px solid var(--rcad-border);
+  border-radius: 4px;
+  padding: 1px 4px;
+  font: 11px/1.4 var(--rcad-font-mono);
+  min-width: 0;
+}
+
+.rcad-name-in { width: 76px; }
+.rcad-expr-in { width: 118px; }
+
+.rcad-name-in:focus,
+.rcad-expr-in:focus {
+  outline: none;
+  border-color: var(--rcad-accent);
+}
+
+.rcad-dim-row > .rcad-cut-val {
+  flex: 0 0 52px;
+  text-align: right;
+}
+
+.rcad-panel-err {
+  margin-top: 6px;
+  padding: 4px 6px;
+  border: 1px solid color-mix(in srgb, #ff7b7b 45%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, #ff7b7b 10%, transparent);
+  color: #ff9d9d;
+  font: 10px/1.4 var(--rcad-font-ui);
+}
+
+/* ===================== строка состояния ===================== */
+
+.rcad-status {
+  position: absolute;
+  left: 96px;
+  bottom: 58px;
+  display: flex;
+  align-items: center;
+  gap: var(--rcad-sp-2);
+  padding: 5px 10px;
+  background: color-mix(in srgb, var(--rcad-panel) 92%, transparent);
+  border: 1px solid var(--rcad-border);
+  border-radius: var(--rcad-radius);
+  color: var(--rcad-ink-2);
+  font: 11px/1 var(--rcad-font-mono);
+  /* строка статуса — только текст: клики сквозь неё идут в чертёж */
+  pointer-events: none;
+}
+
+.rcad-status b { color: var(--rcad-ink); font-weight: 600; }
+.rcad-status .rcad-warn { color: var(--rcad-accent); }
+
+/* ===================== панель параметров (консоль инструмента) ===================== */
+
+/* Отдельная строка под чертежом — как «Панель параметров» в БАЗИС: её место
+   не участвует в чертеже, поэтому клики по нему не теряются. */
+.rcad-cmdbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  background: var(--rcad-panel);
+  border: 1px solid var(--rcad-border);
+  border-bottom: none;
+  box-shadow: 0 -2px 12px #0007;
+  color: var(--rcad-ink-2);
+  font: 12px/1.3 var(--rcad-font-ui);
+  pointer-events: auto;
+  min-height: 44px;
+}
+
+.rcad-cmd-left { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.rcad-cmd-right { display: flex; align-items: center; gap: 10px; flex: none; }
+
+.rcad-cmd-tool {
+  color: var(--rcad-ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rcad-cmd-active .rcad-cmd-tool::before {
+  content: '▸ ';
+  color: var(--rcad-accent);
+}
+.rcad-cmd-prompt {
+  color: var(--rcad-ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rcad-cmd-msg { color: var(--rcad-ink-2); max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rcad-cmd-msg.rcad-err { color: var(--rcad-accent); font-weight: 600; }
+.rcad-cmd-msg.rcad-ok { color: #2f9e57; }
+.rcad-cmd-coords { font: 11px/1 var(--rcad-font-mono); color: var(--rcad-ink-2); white-space: nowrap; }
+
+.rcad-cmd-param { display: inline-flex; align-items: center; gap: 4px; }
+.rcad-cmd-plabel { font: 11px/1 var(--rcad-font-mono); color: var(--rcad-ink-2); white-space: nowrap; }
+.rcad-cmd-in {
+  width: 68px;
+  padding: 2px 4px;
+  font: 11px/1.2 var(--rcad-font-mono);
+  color: var(--rcad-ink);
+  background: var(--rcad-panel);
+  border: 1px solid var(--rcad-border);
+  border-radius: 4px;
+}
+.rcad-cmd-in:focus { outline: 1px solid var(--rcad-accent); }
+
+.rcad-cmd-acts { display: inline-flex; align-items: center; gap: 4px; }
+.rcad-cmd-btn {
+  padding: 3px 8px;
+  font: 11px/1.2 var(--rcad-font-ui);
+  color: var(--rcad-ink);
+  background: color-mix(in srgb, var(--rcad-panel) 80%, transparent);
+  border: 1px solid var(--rcad-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.rcad-cmd-btn:hover:not(:disabled) { border-color: var(--rcad-accent); }
+.rcad-cmd-btn:disabled { opacity: 0.4; cursor: default; }
+.rcad-cmd-ok { border-color: var(--rcad-accent); }
+.rcad-cmd-help { padding: 3px 7px; }
+
+/* ===================== 2D-режим: панели в общих колонках ===================== */
+
+/* колонки панелей поднимаем над холстом редактора — панели сворачиваются
+   кликом по заголовку и стыкуются перетаскиванием, как в основном интерфейсе.
+   В 2D-режиме колонки скрыты правилом index.html (body.sk2d .dockcol) —
+   здесь возвращаем их: панели редактора живут в тех же колонках. */
+body.sk2d .dockcol { display: flex !important; z-index: 72; }
+body.sk2d .drop-edge { z-index: 71; }
+
+/* содержимое панели внутри .pbody — без собственного позиционирования */
+.panel .pbody > .rcad-panel {
+  position: static;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  max-height: none;
+  overflow: visible;
+  padding: var(--rcad-sp-2);
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+
+/* ===================== инлайн-редактор размера ===================== */
+
+.rcad-dim-edit {
+  position: absolute;
+  z-index: 70;
+  padding: 2px 4px;
+  background: var(--rcad-panel);
+  color: var(--rcad-ink);
+  border: 1px solid var(--rcad-accent);
+  border-radius: 4px;
+  box-shadow: var(--rcad-shadow);
+  font: 12px/1.3 var(--rcad-font-mono);
+  outline: none;
+  min-width: 72px;
+}
+
+.rcad-dim-edit.is-error { border-color: var(--rcad-accent); background: color-mix(in srgb, var(--rcad-accent) 12%, var(--rcad-panel)); }
+/* --- командная строка, палитра команд и блок параметров у курсора --- */
+.rcad-cmd-line {
+  width: 190px;
+  padding: 2px 4px;
+  font: 11px/1.2 var(--rcad-font-mono);
+  color: var(--rcad-ink);
+  background: var(--rcad-panel);
+  border: 1px solid var(--rcad-border);
+  border-radius: 4px;
+}
+.rcad-cmd-line:focus { outline: 1px solid var(--rcad-accent); }
+.rcad-cmd-variant {
+  padding: 2px 4px;
+  font: 11px/1.2 var(--rcad-font-ui);
+  color: var(--rcad-ink);
+  background: var(--rcad-panel);
+  border: 1px solid var(--rcad-border);
+  border-radius: 4px;
+  max-width: 190px;
+}
+.rcad-cmd-palette {
+  position: fixed;
+  transform: translateY(-100%);
+  min-width: 260px;
+  max-height: 280px;
+  overflow: auto;
+  background: var(--rcad-panel);
+  color: var(--rcad-ink);
+  border: 1px solid var(--rcad-border-strong);
+  border-radius: 6px;
+  box-shadow: var(--rcad-shadow);
+  z-index: 600;
+}
+.rcad-cmd-pitem {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--rcad-ink);
+  cursor: pointer;
+}
+.rcad-cmd-pitem:hover { background: color-mix(in srgb, var(--rcad-ink) 8%, transparent); }
+.rcad-cmd-pitem.is-active { background: var(--rcad-accent); color: #fff; }
+.rcad-cmd-pname { flex: 1 1 auto; }
+.rcad-cmd-pid { flex: 0 0 auto; font: 11px/1.2 var(--rcad-font-mono); color: var(--rcad-ink-3); }
+.rcad-cmd-pitem.is-active .rcad-cmd-pid { color: #fff; opacity: 0.85; }
+
+/* блок у курсора: подсказка шага + поля параметров */
+.rcad-cmd-dyn {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 9px;
+  background: color-mix(in srgb, var(--rcad-panel) 94%, transparent);
+  color: var(--rcad-ink);
+  border: 1px solid var(--rcad-border-strong);
+  border-radius: 6px;
+  box-shadow: var(--rcad-shadow);
+  z-index: 20;
+  pointer-events: none;
+}
+.rcad-cmd-dyn .rcad-cmd-in, .rcad-cmd-dyn select { pointer-events: auto; }
+.rcad-cmd-dynprompt { font-size: 11px; color: var(--rcad-ink-2); white-space: nowrap; }
+.rcad-cmd-field { display: inline-flex; align-items: center; gap: 4px; }
+.rcad-cmd-field .rcad-cmd-in { width: 74px; }
+
+/* --- панель «Кромки»: материал правится прямо в строке --- */
+.rcad-edges th:nth-child(1), .rcad-edges td:nth-child(1) { width: 20px; }
+.rcad-edges th:nth-child(2) { width: auto; }
+.rcad-edges th:nth-child(3), .rcad-edges td:nth-child(3) { width: 32px; }
+.rcad-edges th:nth-child(4), .rcad-edges td:nth-child(4) { width: 32px; }
+.rcad-edges th:nth-child(5), .rcad-edges td:nth-child(5) { width: 46px; }
+.rcad-edges th:nth-child(6), .rcad-edges td:nth-child(6) { width: 22px; }
+.rcad-edges input[type="text"] {
+  width: 100%;
+  min-width: 0;
+  padding: 1px 3px;
+  font: 400 10px/1.2 var(--rcad-font-ui);
+  color: var(--rcad-ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+}
+.rcad-edges input[type="text"]:hover { border-color: var(--rcad-border); }
+.rcad-edges input[type="text"]:focus { border-color: var(--rcad-accent); outline: none; }
+.rcad-edges td:last-child { width: 22px; text-align: center; }
+.rcad-edges td:last-child .rcad-mini-btn { width: 18px; padding: 0; line-height: 1.2; }
+
+/* --- текстовые поля в панелях редактора --- */
+.rcad-panel-row input[type="text"] {
+  min-width: 0;
+  flex: 1 1 90px;
+  padding: 2px 4px;
+  font: 400 10px/1.2 var(--rcad-font-ui);
+  color: var(--rcad-ink);
+  background: transparent;
+  border: 1px solid var(--rcad-border);
+  border-radius: 3px;
+}
+.rcad-panel-row input[type="text"]:focus { border-color: var(--rcad-accent); outline: none; }
+.rcad-panel-row select {
+  flex: 0 1 auto;
+  max-width: 130px;
+  font: 400 10px/1.2 var(--rcad-font-ui);
+  color: var(--rcad-ink);
+  background: transparent;
+  border: 1px solid var(--rcad-border);
+  border-radius: 3px;
+}
+
+/* --- панель-хаб «Редактирование детали» --- */
+.rcad-hub {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 6px;
+}
+.rcad-hub-btn {
+  min-width: 0;
+  padding: 7px 4px;
+  text-align: center;
+  font: 500 11px/1.1 var(--rcad-font-ui);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rcad-hub-btn:hover { border-color: var(--rcad-accent); color: var(--rcad-ink); }
+
+/* --- панели редактора живут в ТЁМНОЙ колонке приложения ---
+   Палитра скетча (--rcad-*) рассчитана на светлый холст, поэтому в колонке
+   панелей чернила берём у самой колонки — иначе текст не читается. */
+body.sk2d .rcad-panel { color: #dfe3e8; }
+body.sk2d .rcad-panel h4 { color: #e8ecf1; }
+body.sk2d .rcad-panel h5,
+body.sk2d .rcad-subhead { color: #8b94a3; }
+body.sk2d .rcad-table th { color: #8b94a3; }
+body.sk2d .rcad-table td { color: #dfe3e8; }
+body.sk2d .rcad-panel input,
+body.sk2d .rcad-panel select,
+body.sk2d .rcad-panel textarea { color: #e8ecf1; }
+body.sk2d .rcad-panel input[type="number"],
+body.sk2d .rcad-panel input[type="text"] {
+  background: transparent;
+  border: 1px solid #3a4150;
+  border-radius: 3px;
+}
+body.sk2d .rcad-panel input[type="number"]:focus,
+body.sk2d .rcad-panel input[type="text"]:focus { border-color: #4a90d9; outline: none; }
+body.sk2d .rcad-edges input[type="text"] { color: #e8ecf1; }
+body.sk2d .rcad-mini-btn { color: #b3bdcc; }
+body.sk2d .rcad-panel-empty,
+body.sk2d .rcad-panel-foot { color: #8b94a3; }
+body.sk2d .rcad-badge { color: #b3bdcc; }
+body.sk2d .rcad-panel-row > span:first-child { color: #8b94a3; }
+
+/* --- панель «Сущности»: дерево детали --- */
+.rcad-tree { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; }
+.rcad-tree-head {
+  margin: 8px 0 2px;
+  font: 600 11px/1.2 var(--rcad-font-ui);
+  color: #8b94a3;
+}
+.rcad-tree-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 3px;
+  cursor: pointer;
+  font: 400 12px/1.3 var(--rcad-font-ui);
+  color: #dfe3e8;
+}
+.rcad-tree-item:hover { background: rgba(255, 255, 255, 0.06); }
+.rcad-tree-item.active { background: rgba(255, 176, 32, 0.18); color: #ffd08a; }
+/* Выделенная единица (итерация 44) — синяя подсветка (активная сущность — оранжевая) */
+.rcad-tree-item.sel { background: rgba(74, 163, 255, 0.16); color: #cfe6ff; }
+/* Операция на другой стороне детали (итерация A) — бледная строка: видна, но не правится */
+.rcad-tree-item.other-side { opacity: .55; color: #a7b0bd; }
+.rcad-tree-item.other-side .rcad-tree-dot { opacity: .5; }
+.rcad-tree-item.other-side.active { opacity: .8; }
+.rcad-tree-note {
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  font: 400 11px/1.35 var(--rcad-font-ui);
+  color: #a7b0bd;
+  background: rgba(255, 255, 255, .05);
+  border-radius: 4px;
+}
+.rcad-tree-note.other-side { border-left: 2px solid #8b94a3; }
+.rcad-tree-item.lvl1 { padding-left: 18px; }
+.rcad-tree-item.lvl2 { padding-left: 32px; }
+.rcad-tree-item.rcad-tree-cat { font-weight: 600; }
+.rcad-tree-item.rcad-tree-cat .rcad-tree-label { flex: 1; }
+.rcad-tree-item.rcad-tree-param { cursor: default; gap: 8px; }
+.rcad-tree-field {
+  margin-left: auto;
+  width: 88px;
+  padding: 2px 4px;
+  font: 400 12px/1.2 var(--rcad-font-ui);
+  color: #dfe3e8;
+  background: #171b21;
+  border: 1px solid #333a44;
+  border-radius: 3px;
+}
+.rcad-tree-field:focus { border-color: var(--rcad-accent); outline: none; }
+.rcad-tree-field:disabled { color: #8b94a3; background: #1d222a; }
+.rcad-tree-item .rcad-tree-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.rcad-tree-count { margin-left: auto; color: #8b94a3; font-size: 11px; }
+/* Действия над сечением операции (панель «Сущности», итерация 47). */
+.rcad-tree-item.rcad-tree-actions { cursor: default; }
+.rcad-tree-btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  font: 400 12px/1.4 var(--rcad-font-ui);
+  color: #dfe3e8;
+  background: #1d222a;
+  border: 1px solid #333a44;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.rcad-tree-btn:hover { border-color: var(--rcad-accent); color: #ffd08a; }
+.rcad-tree-btn:disabled { color: #8b94a3; cursor: default; }
+.rcad-tree-btn:disabled:hover { border-color: #333a44; color: #8b94a3; }
+/* Группа кнопок управления библиотекой профилей (итерация 51). */
+.rcad-tree-btngroup { margin-left: auto; display: flex; gap: 4px; align-items: center; }
+.rcad-tree-btngroup .rcad-tree-btn { margin-left: 0; }
+
+/* --- карточка «Sketch Options» (solidcraft: панель опций эскиза) --- */
+.rcad-skoptions {
+  position: absolute;
+  left: 92px;
+  top: 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  max-width: 320px;
+  background: color-mix(in srgb, var(--rcad-panel) 92%, transparent);
+  border: 1px solid var(--rcad-border);
+  border-radius: var(--rcad-radius);
+  box-shadow: var(--rcad-shadow);
+  font-size: 12px;
+  color: var(--rcad-fg);
+  /* карточка не должна перехватывать клики по холсту — только её кнопки */
+  pointer-events: none;
+}
+.rcad-skoptions button { pointer-events: auto; }
+.rcad-skopt-fam, .rcad-skopt-type, .rcad-skopt-dof {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rcad-skopt-label {
+  color: var(--rcad-fg-dim);
+  white-space: nowrap;
+}
+.rcad-skopt-btns { display: flex; gap: 4px; flex-wrap: wrap; }
+.rcad-skopt-btn {
+  padding: 2px 7px;
+  font-size: 11px;
+  color: var(--rcad-fg);
+  background: var(--rcad-bg);
+  border: 1px solid var(--rcad-border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.rcad-skopt-btn:hover { border-color: var(--rcad-accent, #4a90d9); }
+.rcad-skopt-btn.is-on {
+  color: #fff;
+  background: var(--rcad-accent, #4a90d9);
+  border-color: var(--rcad-accent, #4a90d9);
+}
+.rcad-skopt-bar {
+  position: relative;
+  display: inline-block;
+  width: 110px;
+  height: 8px;
+  background: var(--rcad-bg);
+  border: 1px solid var(--rcad-border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.rcad-skopt-bar i {
+  display: block;
+  height: 100%;
+  background: var(--rcad-accent, #4a90d9);
+  transition: width .12s linear;
+}
+.rcad-skopt-bar i.is-zero { background: #d16a5a; }
+.rcad-skopt-dof b { font-weight: 600; min-width: 18px; }
+
+/* --- контекстное меню 2D-редактора (итерация 45) --- */
+.rcad-ctxmenu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 190px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  background: #1e232b;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  font: 400 12px/1.35 var(--rcad-font-ui);
+  color: #dfe3e8;
+  user-select: none;
+}
+.rcad-ctxmenu-title {
+  padding: 5px 8px 6px;
+  font: 600 11px/1.25 var(--rcad-font-ui);
+  color: #8b94a3;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+  margin-bottom: 3px;
+  white-space: nowrap;
+}
+.rcad-ctxmenu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #dfe3e8;
+  font: 400 12px/1.3 var(--rcad-font-ui);
+  cursor: pointer;
+}
+.rcad-ctxmenu-item:hover:not([disabled]),
+.rcad-ctxmenu-item:focus:not([disabled]) {
+  background: var(--rcad-accent, #4a90d9);
+  color: #fff;
+  outline: none;
+}
+.rcad-ctxmenu-item[disabled] { color: #6d7683; cursor: default; }
+.rcad-ctxmenu-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: rgba(255, 255, 255, 0.10);
+}
+
+/* Превью сечения операции (итерация 44) */
+.rcad-tree-section {
+  display: block;
+  margin: 6px 0 2px;
+  border: 1px solid #2b3340;
+  border-radius: 4px;
+  background: #12161c;
+}

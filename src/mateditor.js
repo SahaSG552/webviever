@@ -1,0 +1,110 @@
+// mateditor.js — окно замены материала (листовые из БД) + правка-всем при мультивыборе.
+// Правила смены толщины (БАЗИС-практика): толщина детали = толщине листа; кромки должны
+// покрывать новую толщину; глубинные обработки от противоположной пласти пересчитываются;
+// сквозные сохраняются. BREP панели пересобирается, всё — одной записью истории.
+import { loadMaterials, searchSheets, thickList, rowGet, tcolorCss, groupTree, TYPENAMES } from './materials.js';
+
+let modal = null;
+
+export function openMatEditor(nodes, api) {
+  nodes = (nodes || []).filter(n => n && n.panel);
+  if (!nodes.length) { alert('Выбери панель (панели)'); return; }
+  closeMatEditor();
+  modal = document.createElement('div');
+  modal.id = 'matmodal';
+  modal.innerHTML =
+    '<div class="matbox">' +
+    '<div class="mathead"><span>Замена материала (' + nodes.length + ' пн.)</span><button class="matx" title="Закрыть">×</button></div>' +
+    '<div class="mattools"><input id="matq" placeholder="Поиск: имя или артикул…"/><select id="matth"><option value="">толщина…</option></select></div>' +
+    '<div class="matmain"><div class="mattree"></div><div class="matlist"></div></div>' +
+    '<div class="matwarn"></div>' +
+    '<div class="matfoot"><span class="matcur"></span><button class="matapply" disabled>Применить</button></div>' +
+    '</div>';
+  document.body.appendChild(modal);
+  modal.querySelector('.matx').addEventListener('click', closeMatEditor);
+  modal.addEventListener('pointerdown', e => { if (e.target === modal) closeMatEditor(); });
+  const q = modal.querySelector('#matq'), th = modal.querySelector('#matth');
+  const list = modal.querySelector('.matlist'), warn = modal.querySelector('.matwarn');
+  const apply = modal.querySelector('.matapply'), cur = modal.querySelector('.matcur');
+  let db = null, picked = null;
+  let selType = '2', selGroup = ''; // дерево: по умолчанию листовые (панели)
+  loadMaterials().then(d => {
+    db = d;
+    th.innerHTML = '<option value="">толщина…</option>' + thickList(db).map(t => '<option>' + t + '</option>').join('');
+    buildTree();
+    cur.textContent = 'Сейчас: ' + nodes.map(n => (n.artPos || n.name || '') + ' ' + (n.panel.mat || '') + ' ' + (n.panel.thickness || '')).slice(0, 3).join(' · ') + (nodes.length > 3 ? ' (+' + (nodes.length - 3) + ')' : '');
+    render();
+  }).catch(() => { list.innerHTML = '<div class="matempty">БД не загрузилась: public/db/materials.json</div>'; });
+  const tree = modal.querySelector('.mattree');
+  const buildTree = () => {
+    tree.innerHTML = '';
+    const gt = groupTree(db);
+    const item = (label, active, fn, indent) => {
+      const d = document.createElement('div');
+      d.className = 'matnode' + (active ? ' sel' : '');
+      d.style.paddingLeft = (6 + indent * 12) + 'px';
+      d.textContent = label;
+      d.addEventListener('click', () => { fn(); buildTree(); render(); });
+      tree.appendChild(d);
+    };
+    item('Все материалы', !selType, () => { selType = ''; selGroup = ''; }, 0);
+    for (const t of Object.keys(gt).sort()) {
+      item(gt[t].name, selType === t && !selGroup, () => { selType = t; selGroup = ''; }, 0);
+      if (selType === t) {
+        const gs = Object.entries(gt[t].groups).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
+        for (const [gid, g] of gs) item(g.name + ' (' + g.count + ')', selGroup === gid, () => { selGroup = gid; }, 1);
+      }
+    }
+  };
+  const render = () => {
+    if (!db) return;
+    const rows = searchSheets(db, q.value, th.value, selType, selGroup);
+    list.innerHTML = '';
+    if (!rows.length) { list.innerHTML = '<div class="matempty">Ничего не найдено</div>'; return; }
+    for (const r of rows) {
+      const d = document.createElement('div');
+      d.className = 'matrow' + (picked === r ? ' sel' : '');
+      const col = tcolorCss(rowGet(db, r, 'COLOR'));
+      d.innerHTML = '<span class="csw"></span><span class="matname"></span><span class="matart"></span><span class="matth"></span>';
+      d.querySelector('.csw').style.background = col;
+      d.querySelector('.matname').textContent = rowGet(db, r, 'NAME') || '';
+      d.querySelector('.matart').textContent = rowGet(db, r, 'ARTICLE') || '';
+      d.querySelector('.matth').textContent = rowGet(db, r, 'THICKNESS') || '';
+      d.title = (rowGet(db, r, 'NAME') || '') + ' · ' + (rowGet(db, r, 'ARTICLE') || '');
+      d.addEventListener('click', () => { picked = r; apply.disabled = false; render(); showWarn(); });
+      list.appendChild(d);
+    }
+  };
+  const showWarn = () => {
+    if (!picked || !db) { warn.innerHTML = ''; return; }
+    const nt = parseFloat(rowGet(db, picked, 'THICKNESS')) || 0;
+    const lines = [];
+    const diff = nodes.filter(n => Math.abs((parseFloat(n.panel.thickness) || 0) - nt) > 0.01);
+    if (diff.length) {
+      lines.push('Толщина изменится у ' + diff.length + ' пн.: ' + diff.slice(0, 4).map(n => (n.artPos || n.name || '') + ' ' + (n.panel.thickness || '?') + '→' + (rowGet(db, picked, 'THICKNESS') || '?')).join(', '));
+      lines.push('Правила: толщина детали = толщине листа; кромки должны покрывать новую толщину; обработки от противоположной пласти пересчитаются; сквозные сохранятся.');
+      for (const n of diff.slice(0, 6)) {
+        for (const b of (n.panel.butts || [])) {
+          if (b.thick && parseFloat(b.thick) < nt - 0.01) { lines.push('! Кромка ' + (n.artPos || n.name || '') + ' эл.' + (b.elem || '?') + ' (' + b.thick + ') тоньше панели (' + nt + ')'); break; }
+        }
+      }
+      // предпросмотр миграции обработок (dry-run, без мутации)
+      if (api.migratePreview) {
+        const seen = new Set();
+        for (const n of diff.slice(0, 4)) {
+          for (const s of api.migratePreview(n.panel, parseFloat(n.panel.thickness) || 0, nt)) {
+            if (!seen.has(s)) { seen.add(s); lines.push('↳ ' + s); }
+          }
+        }
+      }
+    } else lines.push('Толщина совпадает — меняются только наименование/артикул/цвет.');
+    lines.push('BREP пересоберётся у ' + nodes.length + ' пн. одной записью истории.');
+    warn.innerHTML = lines.map(escapeHtml).join('<br>');
+  };
+  q.addEventListener('input', render);
+  th.addEventListener('change', render);
+  apply.addEventListener('click', () => { if (picked && db) { api.applyMaterial(nodes, picked, db); closeMatEditor(); } });
+  setTimeout(() => q.focus(), 50);
+}
+function escapeHtml(s) { return String(s).split('&').join('&amp;').split('<').join('&lt;'); }
+export function closeMatEditor() { if (modal) { modal.remove(); modal = null; } }

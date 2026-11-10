@@ -1,0 +1,172 @@
+import { sketchToXml } from './sketch/persist.js';
+// modelxml.js — модель (после правок в дереве) → model.xml в формате parse.js.
+// Круг: parse → правки (имя/позиция/видимость/edgeColor/параметры) → serialize → снова открыть.
+// Кодировка cp1251 (парсер читает windows-1251); символы вне cp1251 → '?' (как CP1251_FIX в bz_lib).
+const E38 = String.fromCharCode(38);
+const XA = s => String(s).split(E38).join(E38 + 'amp;').split('<').join(E38 + 'lt;').split('>').join(E38 + 'gt;').split('"').join(E38 + 'quot;');
+const A = (k, v) => (v === null || v === undefined || v === '') ? '' : ' ' + k + '="' + XA(v) + '"';
+const f = v => String(Math.round(v * 1000) / 1000);
+const v3 = p => p ? f(p.x) + ';' + f(p.y) + ';' + f(p.z) : null;
+const v2 = p => p ? f(p.x) + ';' + f(p.y) : null;
+
+// производные ключи parse.js — в атрибуты не пишутся (собираются вручную)
+const DERIVED = new Set(['pos', 'quat', 'gmin', 'gmax', 'gsize', 'gabmin', 'gabmax', 'children', 'panel', 'fast', 'body', 'mesh', 'notes', 'props', 'addm', 'contour', 'bend', 'butts', 'cuts', 'plastics', 'holes', 'elastic', 'extra', 'sketch']);
+
+function passthrough(o) {
+  let s = '';
+  for (const k in o) {
+    if (DERIVED.has(k)) continue;
+    const v = o[k];
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') s += A(k, v);
+  }
+  return s;
+}
+
+function serContour(c, ind, tag) {
+  if (!c || !c.elems || !c.elems.length) return '';
+  let s = ind + '<' + tag + A('ccw', c.ccw ? '1' : '0') + '>\n';
+  for (const e of c.elems) {
+    if (e.t === 'line') s += ind + ' <e t="line"' + A('p1', v2(e.p1)) + A('p2', v2(e.p2)) + '/>\n';
+    else if (e.t === 'arc') s += ind + ' <e t="arc"' + A('c', v2(e.c)) + A('p1', v2(e.p1)) + A('p2', v2(e.p2)) + A('dir', e.dir ? '1' : '0') + A('r', f(e.r)) + A('a1', e.a1) + A('a2', e.a2) + '/>\n';
+    else if (e.t === 'circle') s += ind + ' <e t="circle"' + A('c', v2(e.c)) + A('r', f(e.r)) + '/>\n';
+    else if (e.t === 'list') s += ind + ' <e t="list">\n' + serContour(e.contour, ind + '  ', 'contour') + ind + ' </e>\n';
+  }
+  return s + ind + '</' + tag + '>\n';
+}
+
+/**
+ * Атрибуты отверстия (<h>): 'fast' — UID крепежа (число), а НЕ производный
+ * ключ узла (в DERIVED 'fast' значит объект <fast>), поэтому пишем его явно.
+ */
+function holeAttrs(h) {
+  let s = '';
+  for (const k in h) {
+    if (DERIVED.has(k) && k !== 'fast') continue;
+    const v = h[k];
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') s += A(k, v);
+  }
+  return s;
+}
+
+function serHoles(arr, ind) {
+  if (!arr || !arr.length) return '';
+  let s = ind + '<holes>\n';
+  for (const h of arr) s += ind + ' <h' + holeAttrs(h) + '/>\n';
+  return s + ind + '</holes>\n';
+}
+
+function serPanel(p, ind) {
+  let s = ind + '<panel' + passthrough(p) + '>\n';
+  s += serContour(p.contour, ind + ' ', 'contour');
+  if (p.bend) s += serContour(p.bend, ind + ' ', 'bend');
+  if (p.sketch) s += sketchToXml(p.sketch, ind + ' ');
+  if (p.butts && p.butts.length) {
+    s += ind + ' <butts>\n';
+    for (const b of p.butts) s += ind + '  <butt' + passthrough(b) + '/>\n';
+    s += ind + ' </butts>\n';
+  }
+  if (p.cuts && p.cuts.length) {
+    s += ind + ' <cuts>\n';
+    for (const c of p.cuts) {
+      s += ind + '  <cut' + passthrough(c) + '>\n';
+      s += serContour(c.traj, ind + '   ', 'traj');
+      s += serContour(c.prof, ind + '   ', 'prof');
+      s += ind + '  </cut>\n';
+    }
+    s += ind + ' </cuts>\n';
+  }
+  if (p.plastics && p.plastics.length) {
+    s += ind + ' <plastics>\n';
+    for (const q of p.plastics) s += ind + '  <plastic' + passthrough(q) + '/>\n';
+    s += ind + ' </plastics>\n';
+  }
+  s += serHoles(p.holes, ind + ' ');
+  return s + ind + '</panel>\n';
+}
+
+function serNode(n, ind) {
+  let s = ind + '<node' + passthrough(n)
+    + A('pos', v3(n.pos)) + A('quat', n.quat ? v3(n.quat) + ';' + f(n.quat.w) : null)
+    + A('gmin', v3(n.gmin)) + A('gmax', v3(n.gmax)) + A('gsize', v3(n.gsize))
+    + A('gabmin', v3(n.gabmin)) + A('gabmax', v3(n.gabmax)) + '>\n';
+  if (n.notes) s += ind + ' <notes>' + XA(n.notes) + '</notes>\n';
+  if (n.props && n.props.length) {
+    s += ind + ' <props>\n';
+    for (const p of n.props) s += ind + '  <p' + A('n', p.n) + A('v', p.v) + '/>\n';
+    s += ind + ' </props>\n';
+  }
+  if (n.addm && n.addm.length) {
+    s += ind + ' <addm>\n';
+    for (const m of n.addm) s += ind + '  <m' + passthrough(m) + '/>\n';
+    s += ind + ' </addm>\n';
+  }
+  if (n.panel) s += serPanel(n.panel, ind + ' ');
+  if (n.elastic) {
+    const e = n.elastic;
+    const v3s = p => p ? f(p.x) + ';' + f(p.y) + ';' + f(p.z) : null;
+    s += ind + ' <elastic' + A('min', v3s(e.min)) + A('max', v3s(e.max)) + A('step', v3s(e.step)) + '>\n';
+    for (const p of (e.planes || [])) {
+      const w = p.weight != null ? p.weight : (p.w != null ? p.w : 1);
+      s += ind + '  <plane' + A('axis', p.axis) + A('pos', f(p.pos)) + A('w', f(w)) + '/>\n';
+    }
+    s += ind + ' </elastic>\n';
+  }
+  if (n.fast) { s += ind + ' <fast' + passthrough(n.fast) + '>\n' + serHoles(n.fast.holes, ind + '  ') + ind + ' </fast>\n'; }
+  if (n.body) {
+    const b = n.body;
+    s += ind + ' <body' + passthrough(b) + '>\n';
+    s += serContour(b.contour, ind + '  ', 'contour');
+    s += serContour(b.prof, ind + '  ', 'prof');
+    s += serContour(b.traj, ind + '  ', 'traj');
+    if (b.groove) s += ind + '  <groove' + passthrough(b.groove) + '/>\n';
+    if (b.line) s += ind + '  <line' + A('p1', v3(b.line.p1)) + A('p2', v3(b.line.p2)) + '/>\n';
+    s += ind + ' </body>\n';
+  }
+  if (n.mesh && n.mesh.length) {
+    s += ind + ' <mesh>\n';
+    for (const t of n.mesh) s += ind + '  <t' + A('v1', v3(t.v1)) + A('v2', v3(t.v2)) + A('v3', v3(t.v3)) + '/>\n';
+    s += ind + ' </mesh>\n';
+  }
+  // инфо-база: неизвестные теги — обратно как были (не теряем данные)
+  if (n.extra && n.extra.length) {
+    for (const x of n.extra) {
+      if (!x.kids || !x.kids.length) s += ind + ' <' + x.tag + passthrough({ ...x.attrs }) + '>' + XA(x.text || '') + '</' + x.tag + '>\n';
+      else {
+        s += ind + ' <' + x.tag + passthrough({ ...x.attrs }) + '>\n';
+        for (const k of x.kids) s += ind + '  <' + k.tag + passthrough({ ...k.attrs }) + '>' + XA(k.text || '') + '</' + k.tag + '>\n';
+        s += ind + ' </' + x.tag + '>\n';
+      }
+    }
+  }
+  if (n.children && n.children.length) {
+    s += ind + ' <children>\n';
+    for (const c of n.children) s += serNode(c, ind + '  ');
+    s += ind + ' </children>\n';
+  }
+  return s + ind + '</node>\n';
+}
+
+export function serializeModel(model) {
+  let s = '<?xml version="1.0" encoding="windows-1251"?>\n<bazis' + A('file', model.file || '') + '>\n';
+  if (model.article) s += '<article' + passthrough(model.article) + '/>\n';
+  if (model.root) s += serNode(model.root, '');
+  return s + '</bazis>\n';
+}
+
+// UTF-16 → cp1251 байты (потери: вне cp1251 → '?')
+export function cp1251(str) {
+  const out = new Uint8Array(str.length * 2);
+  let len = 0;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.codePointAt(i);
+    let b = 0x3F;
+    if (c < 0x80) b = c;
+    else if (c === 0x401) b = 0xA8;
+    else if (c === 0x451) b = 0xB8;
+    else if (c >= 0x410 && c <= 0x44F) b = c - 0x410 + 0xC0;
+    else if (c >= 0xA0 && c <= 0xBF) b = c; // неразрывный пробел, тире и пр. из cp1252-совместимой зоны
+    if (c > 0xFFFF) i++;
+    out[len++] = b;
+  }
+  return out.subarray(0, len);
+}

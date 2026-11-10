@@ -1,0 +1,212 @@
+[
+ {
+  "name": "MEBCOM1169.model.xml",
+  "kb": 4300,
+  "panels": 281,
+  "holes": 3115,
+  "cuts": 88
+ },
+ {
+  "name": "MEBKOMS1001.model.xml",
+  "kb": 1499,
+  "panels": 231,
+  "holes": 1687,
+  "cuts": 45
+ },
+ {
+  "name": "LERCOM1058.model.xml",
+  "kb": 947,
+  "panels": 172,
+  "holes": 1285,
+  "cuts": 38
+ },
+ {
+  "name": "MEBCOM1233.model.xml",
+  "kb": 1518,
+  "panels": 168,
+  "holes": 2562,
+  "cuts": 28
+ },
+ {
+  "name": "LMRF191D1.model.xml",
+  "kb": 1316,
+  "panels": 148,
+  "holes": 1402,
+  "cuts": 32
+ },
+ {
+  "name": "MEBCOM1222.model.xml",
+  "kb": 1391,
+  "panels": 147,
+  "holes": 2302,
+  "cuts": 30
+ },
+ {
+  "name": "MEBCOM1245.model.xml",
+  "kb": 1221,
+  "panels": 143,
+  "holes": 2044,
+  "cuts": 15
+ },
+ {
+  "name": "MEBCOM1217.model.xml",
+  "kb": 1228,
+  "panels": 137,
+  "holes": 1782,
+  "cuts": 19
+ },
+ {
+  "name": "LERCOM1055.model.xml",
+  "kb": 877,
+  "panels": 124,
+  "holes": 1329,
+  "cuts": 18
+ },
+ {
+  "name": "NOR411.model.xml",
+  "kb": 908,
+  "panels": 102,
+  "holes": 938,
+  "cuts": 0
+ },
+ {
+  "name": "МЕБКОМ1228.model.xml",
+  "kb": 552,
+  "panels": 90,
+  "holes": 610,
+  "cuts": 25
+ },
+ {
+  "name": "LMRF204.model.xml",
+  "kb": 796,
+  "panels": 89,
+  "holes": 912,
+  "cuts": 14
+ },
+ {
+  "name": "MEBCOM1246.model.xml",
+  "kb": 581,
+  "panels": 71,
+  "holes": 895,
+  "cuts": 8
+ },
+ {
+  "name": "LMMFG449_R1.model.xml",
+  "kb": 587,
+  "panels": 59,
+  "holes": 669,
+  "cuts": 11
+ },
+ {
+  "name": "MEBCOM1243.model.xml",
+  "kb": 495,
+  "panels": 57,
+  "holes": 824,
+  "cuts": 0
+ },
+ {
+  "name": "MEBCOM1239.model.xml",
+  "kb": 415,
+  "panels": 53,
+  "holes": 646,
+  "cuts": 3
+ },
+ {
+  "name": "MEBCOM1223.model.xml",
+  "kb": 429,
+  "panels": 49,
+  "holes": 608,
+  "cuts": 0
+ },
+ {
+  "name": "MEBCOM1224.model.xml",
+  "kb": 308,
+  "panels": 42,
+  "holes": 503,
+  "cuts": 19
+ },
+ {
+  "name": "MEBCOM1221.model.xml",
+  "kb": 331,
+  "panels": 41,
+  "holes": 470,
+  "cuts": 8
+ },
+ {
+  "name": "LLENF207d1.model.xml",
+  "kb": 242,
+  "panels": 39,
+  "holes": 284,
+  "cuts": 8
+ },
+ {
+  "name": "MEBCOM1193.model.xml",
+  "kb": 362,
+  "panels": 39,
+  "holes": 511,
+  "cuts": 6
+ },
+ {
+  "name": "MEBCOM1240.model.xml",
+  "kb": 274,
+  "panels": 36,
+  "holes": 408,
+  "cuts": 6
+ },
+ {
+  "name": "MEBCOM1197.model.xml",
+  "kb": 283,
+  "panels": 30,
+  "holes": 405,
+  "cuts": 8
+ },
+ {
+  "name": "LRAYF914.model.xml",
+  "kb": 345,
+  "panels": 29,
+  "holes": 379,
+  "cuts": 4
+ },
+ {
+  "name": "LPPF503.model.xml",
+  "kb": 266,
+  "panels": 26,
+  "holes": 194,
+  "cuts": 6
+ },
+ {
+  "name": "LERCOM1053.model.xml",
+  "kb": 101,
+  "panels": 24,
+  "holes": 75,
+  "cuts": 12
+ },
+ {
+  "name": "LGKFG360.model.xml",
+  "kb": 281,
+  "panels": 24,
+  "holes": 382,
+  "cuts": 0
+ },
+ {
+  "name": "MEBCOM1241.model.xml",
+  "kb": 195,
+  "panels": 21,
+  "holes": 344,
+  "cuts": 0
+ },
+ {
+  "name": "LCHKH1060.model.xml",
+  "kb": 53,
+  "panels": 9,
+  "holes": 62,
+  "cuts": 0
+ },
+ {
+  "name": "LRAYA886.model.xml",
+  "kb": 100,
+  "panels": 8,
+  "holes": 0,
+  "cuts": 0
+ }
+]

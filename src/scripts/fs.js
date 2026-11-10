@@ -1,0 +1,136 @@
+// fs.js — виртуальная файловая система скриптов (синхронный API Базиса).
+//
+// Скрипты читают/пишут конфиги, `.bxf2` и DXF через глобальный `fs` — синхронно,
+// с путями Windows. В браузере настоящей ФС нет, поэтому содержимое живёт в памяти
+// под нормализованным регистронезависимым ключом (см. ./paths.js), а оригинальное
+// написание пути сохраняется — его логируют скрипты и показывает панель.
+//
+// Набор методов — ровно тот, который встречается в скриптах (замер по Sudden):
+// existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync
+// (в т.ч. `{withFileTypes: true}`), renameSync.
+//
+// Файлы, добавленные пользователем, должны быть видны скрипту под тем путём, под
+// которым он их ищет (абсолютный `E:\...\Sudden\bz_lib.js`), поэтому у хранилища
+// есть `put()` — положить байты по любому пути.
+
+import { normalizePath, pathKey, parentDir, baseName, isAbsolute, joinPath } from './paths.js';
+import { decodeScriptBytes } from './encoding.js';
+
+function fsError(code, message) {
+  const e = new Error(code + ': ' + message);
+  e.code = code;
+  e.name = code;   // скрипты пишут `catch (e) { … e.name }` и ждут «ENOENT»
+  return e;
+}
+
+// Байты хранилища → строка/Uint8Array по запрашиваемой кодировке.
+function decode(bytes, enc) {
+  if (!enc) return bytes.slice();
+  const name = /^(utf-?8|)$/i.test(enc) ? 'utf-8' : enc;
+  // UTF-8 — с запасным вариантом: файл НЕ в UTF-8 читаем как системную ANSI
+  // (cp1251), как это делает Базис (см. ./encoding.js).
+  if (name === 'utf-8') return decodeScriptBytes(bytes);
+  return new TextDecoder(name).decode(bytes);
+}
+
+function toBytes(data) {
+  if (typeof data === 'string') return new TextEncoder().encode(data);
+  if (data instanceof Uint8Array) return data;
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  return new Uint8Array(data);
+}
+
+export function createVfs() {
+  const entries = new Map();   // key → { path: 'E:/Работа/…', bytes: Uint8Array }
+  const dirs = new Map();      // key → original написанный путь
+  let hooks = { onWrite: null, onRename: null, resolveMissing: null };
+
+  function mkdirp(p) {
+    const n = normalizePath(p);
+    if (n === '.') return n;
+    dirs.set(pathKey(n), n);
+    if (isAbsolute(n)) {
+      let cur = parentDir(n);
+      while (cur !== n && cur !== '.' && cur !== '/' && !dirs.has(pathKey(cur))) {
+        dirs.set(pathKey(cur), cur);
+        cur = parentDir(cur);
+      }
+      dirs.set('/', '/');
+    }
+    return n;
+  }
+
+  function exists(p) {
+    const k = pathKey(p);
+    if (entries.has(k) || dirs.has(k)) return true;
+    return !!(hooks.resolveMissing && hooks.resolveMissing(p));
+  }
+
+  const fs = {
+    existsSync(p) { return exists(p); },
+
+    readFileSync(p, enc) {
+      const e = entries.get(pathKey(p));
+      const encoding = typeof enc === 'string' ? enc : (enc && enc.encoding);
+      if (!e) {
+        const alt = hooks.resolveMissing && hooks.resolveMissing(p);
+        if (!alt) throw fsError('ENOENT', `no such file: ${normalizePath(p)}`);
+        return decode(alt, encoding);
+      }
+      return decode(e.bytes, encoding);
+    },
+
+    writeFileSync(p, data) {
+      const n = normalizePath(p);
+      mkdirp(parentDir(n));
+      const bytes = toBytes(data);
+      entries.set(pathKey(n), { path: n, bytes });
+      if (hooks.onWrite) hooks.onWrite(n, bytes);
+      return true;
+    },
+
+    mkdirSync(p) { mkdirp(p); return true; },
+
+    readdirSync(p, opts) {
+      const k = pathKey(p);
+      if (!dirs.has(k)) throw fsError('ENOENT', `no such directory: ${normalizePath(p)}`);
+      const found = [];
+      // у `entries` значения — объекты {path, bytes}, у `dirs` — написанный путь строкой
+      const collect = (map, isDir) => {
+        for (const v of map.values()) {
+          const path = isDir ? v : v.path;
+          if (pathKey(parentDir(path)) !== k) continue;
+          found.push({ name: baseName(path), dir: isDir });
+        }
+      };
+      collect(entries, false);
+      collect(dirs, true);
+      return found.map((it) => (opts && opts.withFileTypes
+        ? { name: it.name, isDirectory: () => it.dir, isFile: () => !it.dir }
+        : it.name));
+    },
+
+    renameSync(src, dst) {
+      const e = entries.get(pathKey(src));
+      if (!e) throw fsError('ENOENT', `no such file: ${normalizePath(src)}`);
+      const n = normalizePath(dst);
+      mkdirp(parentDir(n));
+      entries.set(pathKey(n), { path: n, bytes: e.bytes });
+      entries.delete(pathKey(src));
+      if (hooks.onRename) hooks.onRename(normalizePath(src), n);
+      return true;
+    },
+  };
+
+  return {
+    fs,
+    setHooks(h) { hooks = { ...hooks, ...(h || {}) }; },
+    put(p, data) { return fs.writeFileSync(p, data); },
+    has: (p) => entries.has(pathKey(p)),
+    bytes: (p) => { const e = entries.get(pathKey(p)); return e ? e.bytes : null; },
+    text: (p) => { const e = entries.get(pathKey(p)); return e ? decodeScriptBytes(e.bytes) : null; },
+    listFiles: () => [...entries.values()].map((e) => e.path),
+    listDirs: () => [...dirs.values()],
+    resolve: (base, p) => joinPath(base, p),
+  };
+}

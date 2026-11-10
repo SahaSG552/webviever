@@ -1,0 +1,252 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<bazis ver="2.0" enc-test="тест" file="E:\Работа\YandexDisk\Bazis8\Скрипты\Кабанизм\AGENTS\Test.b3d" exported="2026-10-13T17:19:52.885Z">
+<article name="АР243" order="АР243" fileType="1"/>
+<node type="model" uid="1" name="Model" desig="00" visible="1" asmUnit="1" pos="0;0;0" quat="0;0;0;1" gmin="0;-32.289;0" gmax="5287.821;2000;700" gsize="5287.821;2032.289;700" gabmin="0;-32.289;0" gabmax="5287.821;2000;700">
+ <props>
+  <p n="WebViewerModelIdentifier" v="356a392a9ae5497ead97161663243501"/>
+ </props>
+ <children>
+  <node type="limits" uid="1584" name="Габаритная рамка" visible="0" pos="0;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="1100;2000;700" gsize="1100;2000;700" gabmin="0;0;0" gabmax="1100;2000;700">
+   <body mat="~$$$ModelLimits" matColor="ff00" w="1100" h="2000" d="700">
+   </body>
+  </node>
+  <node type="TAuxLine3D" uid="2101" name="Параллельная линия" visible="1" pos="275;1000;0" quat="0;0.707;0;0.707" gmin="0;0;0" gmax="0;0;0" gsize="0;0;0" gabmin="275;1000;0" gabmax="275;1000;0">
+  </node>
+  <node type="TAuxLine3D" uid="2102" name="Параллельная линия" visible="1" pos="550;148;0" quat="-0.707;0;0;0.707" gmin="0;0;0" gmax="0;0;0" gsize="0;0;0" gabmin="550;148;0" gabmax="550;148;0">
+  </node>
+  <node type="panel" uid="3985" name="Фронтальная1" artPos="4" desig="04" visible="1" pos="142.564;-32.289;0" quat="0;0;0;1" gmin="0;0;0" gmax="1100;2000;19" gsize="1100;2000;19" gabmin="142.564;-32.289;0" gabmax="1242.564;1967.711;19">
+   <panel thickness="19" front="2" tex="2" mat="Фасад клиента 19мм" matWidth="0" matColor="80ff80" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="1100;0"/>
+     <e t="line" p1="1100;0" p2="1100;2000"/>
+     <e t="line" p1="1100;2000" p2="0;2000"/>
+     <e t="line" p1="0;2000" p2="0;0"/>
+    </contour>
+    <cuts>
+     <cut name="Goove in slot 4x10" sign="Groove
+" type="0" front="1" thick="0" ptype="1" w="10" d="4" ang="0" r="0" off="0" off2="0">
+      <traj ccw="0">
+       <e t="line" p1="0;2000" p2="0;0"/>
+      </traj>
+      <prof ccw="0">
+       <e t="line" p1="0;19" p2="10;19"/>
+       <e t="line" p1="10;19" p2="10;15"/>
+       <e t="line" p1="10;15" p2="0;15"/>
+       <e t="line" p1="0;15" p2="0;19"/>
+      </prof>
+     </cut>
+     <cut name="Goove in slot 4x10" sign="Groove
+" type="0" front="0" thick="0" ptype="1" w="10" d="4" ang="0" r="0" off="0" off2="0">
+      <traj ccw="0">
+       <e t="line" p1="942.351;2000" p2="205.807;2000"/>
+      </traj>
+      <prof ccw="1">
+       <e t="line" p1="0;0" p2="10;0"/>
+       <e t="line" p1="10;0" p2="10;4"/>
+       <e t="line" p1="10;4" p2="0;4"/>
+       <e t="line" p1="0;4" p2="0;0"/>
+      </prof>
+     </cut>
+     <cut name="Goove in slot 4x6" sign="GR4x6" type="0" front="1" thick="0" ptype="2" w="4" d="6" ang="0" r="0" off="10" off2="0">
+      <traj ccw="0">
+       <e t="line" p1="239.802;0" p2="843.201;0"/>
+      </traj>
+      <prof ccw="1">
+       <e t="line" p1="10;13" p2="14;13"/>
+       <e t="line" p1="14;13" p2="14;19"/>
+       <e t="line" p1="14;19" p2="10;19"/>
+       <e t="line" p1="10;19" p2="10;13"/>
+      </prof>
+     </cut>
+     <cut name="Goove in slot 4x6" sign="GR4x6" type="0" front="0" thick="0" ptype="2" w="4" d="6" ang="0" r="0" off="10" off2="0">
+      <traj ccw="0">
+       <e t="line" p1="1100;0" p2="1100;2000"/>
+      </traj>
+      <prof ccw="0">
+       <e t="line" p1="10;6" p2="14;6"/>
+       <e t="line" p1="14;6" p2="14;0"/>
+       <e t="line" p1="14;0" p2="10;0"/>
+       <e t="line" p1="10;0" p2="10;6"/>
+      </prof>
+     </cut>
+    </cuts>
+    <holes>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="3989" name="Фронтальная1" artPos="3" desig="03" visible="1" pos="1486.558;-32.289;0" quat="0;0;0;1" gmin="0;0;0" gmax="1100;2000;19" gsize="1100;2000;19" gabmin="1486.558;-32.289;0" gabmax="2586.558;1967.711;19">
+   <panel thickness="19" front="2" tex="2" mat="Фасад клиента 19мм" matWidth="0" matColor="80ff80" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="1100;0"/>
+     <e t="line" p1="1100;0" p2="1100;2000"/>
+     <e t="line" p1="1100;2000" p2="0;2000"/>
+     <e t="line" p1="0;2000" p2="0;0"/>
+    </contour>
+    <cuts>
+     <cut name="паз для профиля" sign="Паз 4х10 тор" type="0" front="1" thick="0" ptype="3" w="3" d="10" ang="0" r="0" off="8" off2="0">
+      <traj ccw="0">
+       <e t="line" p1="0;2000" p2="0;0"/>
+      </traj>
+      <prof ccw="0">
+       <e t="line" p1="10;8" p2="0;8"/>
+       <e t="line" p1="0;8" p2="0;11"/>
+       <e t="line" p1="0;11" p2="10;11"/>
+       <e t="line" p1="10;11" p2="10;8"/>
+      </prof>
+     </cut>
+     <cut name="паз для профиля" sign="Паз 4х10 тор" type="0" front="0" thick="0" ptype="3" w="3" d="10" ang="0" r="0" off="8" off2="0">
+      <traj ccw="0">
+       <e t="line" p1="1100;0" p2="1100;2000"/>
+      </traj>
+      <prof ccw="1">
+       <e t="line" p1="10;11" p2="0;11"/>
+       <e t="line" p1="0;11" p2="0;8"/>
+       <e t="line" p1="0;8" p2="10;8"/>
+       <e t="line" p1="10;8" p2="10;11"/>
+      </prof>
+     </cut>
+     <cut name="паз для профиля" sign="Паз 4х10 тор" type="0" front="0" thick="0" ptype="3" w="3" d="10" ang="0" r="0" off="8" off2="0">
+      <traj ccw="0">
+       <e t="line" p1="786.544;2000" p2="293.626;2000"/>
+      </traj>
+      <prof ccw="1">
+       <e t="line" p1="10;11" p2="0;11"/>
+       <e t="line" p1="0;11" p2="0;8"/>
+       <e t="line" p1="0;8" p2="10;8"/>
+       <e t="line" p1="10;8" p2="10;11"/>
+      </prof>
+     </cut>
+     <cut name="паз для профиля" sign="Паз 4х10 тор" type="0" front="1" thick="0" ptype="3" w="3" d="10" ang="0" r="0" off="8" off2="0">
+      <traj ccw="0">
+       <e t="line" p1="310.623;0" p2="809.207;0"/>
+      </traj>
+      <prof ccw="0">
+       <e t="line" p1="10;8" p2="0;8"/>
+       <e t="line" p1="0;8" p2="0;11"/>
+       <e t="line" p1="0;11" p2="10;11"/>
+       <e t="line" p1="10;11" p2="10;8"/>
+      </prof>
+     </cut>
+    </cuts>
+    <holes>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="3991" name="Фронтальная1" artPos="2" desig="02" visible="1" pos="2840.737;-32.289;0" quat="0;0;0;1" gmin="0;0;0" gmax="1100;2000;19" gsize="1100;2000;19" gabmin="2840.737;-32.289;0" gabmax="3940.737;1967.711;19">
+   <panel thickness="19" front="2" tex="2" mat="Фасад клиента 19мм" matWidth="0" matColor="80ff80" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="1100;0"/>
+     <e t="line" p1="1100;0" p2="1100;2000"/>
+     <e t="line" p1="1100;2000" p2="0;2000"/>
+     <e t="line" p1="0;2000" p2="0;0"/>
+    </contour>
+    <cuts>
+     <cut name="19.616" sign="30" type="0" front="1" thick="0" ptype="4" w="0" d="0" ang="30" r="0" off="0" off2="0">
+      <traj ccw="0">
+       <e t="line" p1="0;1558.074" p2="0;291.785"/>
+      </traj>
+      <prof ccw="1">
+       <e t="line" p1="0;19" p2="0;0"/>
+       <e t="line" p1="0;0" p2="10.97;19"/>
+       <e t="line" p1="10.97;19" p2="0;19"/>
+      </prof>
+     </cut>
+     <cut name="скос 45гр" sign="45_14" type="0" front="0" thick="0" ptype="5" w="0" d="0" ang="45" r="0" off="14" off2="0">
+      <traj ccw="0">
+       <e t="line" p1="871.53;2000" p2="200.142;2000"/>
+      </traj>
+      <prof ccw="0">
+       <e t="line" p1="0;0" p2="0;14"/>
+       <e t="line" p1="0;14" p2="14;0"/>
+       <e t="line" p1="14;0" p2="0;0"/>
+      </prof>
+     </cut>
+     <cut name="скос 22,5" sign="Скос" type="0" front="1" thick="0" ptype="6" w="0" d="0" ang="0" r="0" off="14" off2="6">
+      <traj ccw="0">
+       <e t="line" p1="1100;368.272" p2="1100;1368.272"/>
+      </traj>
+      <prof ccw="1">
+       <e t="line" p1="0;19" p2="0;5"/>
+       <e t="line" p1="0;5" p2="6;19"/>
+       <e t="line" p1="6;19" p2="0;19"/>
+      </prof>
+     </cut>
+     <cut name="R5" sign="R5" type="0" front="1" thick="0" ptype="7" w="0" d="0" ang="0" r="5" off="0" off2="0">
+      <traj ccw="0">
+       <e t="line" p1="183.144;0" p2="916.856;0"/>
+      </traj>
+      <prof ccw="0">
+       <e t="line" p1="0;19" p2="5;19"/>
+       <e t="arc" c="5;14" p1="5;19" p2="0;14" dir="1" r="5" a1="90" a2="180"/>
+       <e t="line" p1="0;14" p2="0;19"/>
+      </prof>
+     </cut>
+    </cuts>
+    <holes>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="3993" name="Фронтальная1" artPos="1" desig="01" visible="1" pos="4187.821;-32.289;0" quat="0;0;0;1" gmin="0;0;0" gmax="1100;2000;19" gsize="1100;2000;19" gabmin="4187.821;-32.289;0" gabmax="5287.821;1967.711;19">
+   <panel thickness="19" front="2" tex="2" mat="Фасад клиента 19мм" matWidth="0" matColor="80ff80" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="1100;0"/>
+     <e t="line" p1="1100;0" p2="1100;2000"/>
+     <e t="line" p1="1100;2000" p2="0;2000"/>
+     <e t="line" p1="0;2000" p2="0;0"/>
+    </contour>
+    <cuts>
+     <cut name="Groove2" sign="Groove2" type="0" front="1" thick="0">
+      <traj ccw="1">
+       <e t="line" p1="1100;2000" p2="281.475;1216.644"/>
+       <e t="arc" c="565.281;1010.432" p1="281.475;1216.644" p2="776.691;730.476" dir="1" r="350.812" a1="143.998" a2="307.058"/>
+      </traj>
+      <prof ccw="0">
+       <e t="arc" c="-15;19" p1="-15.241;16.01" p2="-18;19" dir="0" r="3" a1="180" a2="265.397"/>
+       <e t="line" p1="-18;19" p2="-18;21"/>
+       <e t="arc" c="-15.207;4.01" p1="-15.207;16.01" p2="-6.083;11.804" dir="0" r="12" a1="40.505" a2="90"/>
+       <e t="line" p1="-15.241;16.01" p2="-15.207;16.01"/>
+       <e t="arc" c="0;17" p1="0;9" p2="-6.083;11.804" dir="0" r="8" a1="220.505" a2="270"/>
+       <e t="arc" c="15;19" p1="15.241;16.01" p2="18;19" dir="1" r="3" a1="274.603" a2="0"/>
+       <e t="line" p1="18;19" p2="18;21"/>
+       <e t="arc" c="15.207;4.01" p1="15.207;16.01" p2="6.083;11.804" dir="1" r="12" a1="90" a2="139.495"/>
+       <e t="line" p1="15.241;16.01" p2="15.207;16.01"/>
+       <e t="arc" c="0;17" p1="0;9" p2="6.083;11.804" dir="1" r="8" a1="270" a2="319.495"/>
+       <e t="line" p1="-18;21" p2="18;21"/>
+      </prof>
+     </cut>
+     <cut name="Frax 19 PVC" sign="Frax 10" type="0" front="1" thick="0" ptype="8" w="0" d="0" ang="0" r="0" off="-10" off2="0" frag="C:\Users\User\OneDrive\Documents\Bazis\Fragments\Mills\Mill contour9.frw">
+      <traj ccw="0">
+       <e t="line" p1="0;0" p2="1100;0"/>
+      </traj>
+      <prof ccw="0">
+       <e t="arc" c="-15;19" p1="-15.241;16.01" p2="-18;19" dir="0" r="3" a1="180" a2="265.397"/>
+       <e t="line" p1="-18;19" p2="-18;21"/>
+       <e t="arc" c="-15.207;4.01" p1="-15.207;16.01" p2="-6.083;11.804" dir="0" r="12" a1="40.505" a2="90"/>
+       <e t="line" p1="-15.241;16.01" p2="-15.207;16.01"/>
+       <e t="arc" c="0;17" p1="0;9" p2="-6.083;11.804" dir="0" r="8" a1="220.505" a2="270"/>
+       <e t="arc" c="15;19" p1="15.241;16.01" p2="18;19" dir="1" r="3" a1="274.603" a2="0"/>
+       <e t="line" p1="18;19" p2="18;21"/>
+       <e t="arc" c="15.207;4.01" p1="15.207;16.01" p2="6.083;11.804" dir="1" r="12" a1="90" a2="139.495"/>
+       <e t="line" p1="15.241;16.01" p2="15.207;16.01"/>
+       <e t="arc" c="0;17" p1="0;9" p2="6.083;11.804" dir="1" r="8" a1="270" a2="319.495"/>
+       <e t="line" p1="-18;21" p2="18;21"/>
+      </prof>
+     </cut>
+     <cut name="Выборка 3" sign="Выборка 3" type="2" front="0" thick="3">
+      <prof ccw="0">
+       <e t="line" p1="693.038;861.19" p2="472.096;861.19"/>
+       <e t="line" p1="472.096;861.19" p2="472.096;1195.008"/>
+       <e t="arc" c="583.65;1423.616" p1="693.038;1193.963" p2="472.096;1195.008" dir="1" r="254.374" a1="295.469" a2="243.989"/>
+       <e t="line" p1="693.038;1193.963" p2="693.038;861.19"/>
+      </prof>
+     </cut>
+    </cuts>
+    <holes>
+    </holes>
+   </panel>
+  </node>
+ </children>
+</node>
+<stats nodes="8" panels="4" fasteners="0" holes="0" ownholes="0" butts="0" cuts="15" bodies="1" drill="ok">
+</stats>
+</bazis>

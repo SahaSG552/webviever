@@ -1,0 +1,30 @@
+# Зависимости и сборка
+node_modules/
+dist/
+
+# Локальные рабочие каталоги (воспроизводятся по журналам, в репозиторий не нужны)
+dev/
+tmp/
+scratch/
+
+# Артефакты graphify
+graphify-out/
+
+# Логи и рантайм-состояние
+*.log
+*.err
+tools/.viewer-*.jsonl
+
+# Служебное состояние инструментов
+.opencode/
+.superpowers/
+
+# Артефакты ошибочных редиректов Windows
+/nul
+/nul-
+
+# Временные файлы
+*.bak.js
+*.tmp
+Thumbs.db
+.DS_Store

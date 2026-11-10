@@ -1,0 +1,4365 @@
+// main.js — сцена, загрузка, выбор
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { parseBazisXml } from './parse.js';
+import { setSuppressed, featuresOfNode, panelForBuild, carrySuppressed } from './features/model.js';
+import { cutProfileName } from './profiles.js';
+import { isB3d } from './b3d/readb3d.js';
+import { readB3dSmart } from './b3d/readb3d-async.js';
+import { buildScene, buildNode, highlight, selectionMaterial, applyModeProps, shapeFromContour, setDraftVisible, setDraftBaseVisible, draftSelMaterial, applyMaterialTextures } from './build.js';
+import { styleOf, edgePlan, SEL_EDGE_COLOR, modeMaterialProps, applyModePropsTo, kindOfSceneObject, kindOfNode, NODE_KIND } from './viewmodes.js';
+import { collectSceneNodes, cameraOf, sceneSignature, normalizeNode, occludes, xrayMaterialState, applyXrayMaterial } from './xray.js';
+import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, meshOf } from './scene-sync.js';
+import { parseContainer, inflatePayload } from './b3d/container.js';
+import { parseRecords } from './b3d/records.js';
+import { toViewerModel } from './b3d/adapter.js';
+import { planElasticResize } from './b3d/elastic.js';
+import { ElasticHandles } from './elastic-handles.js';
+import { mountDraft3DToolbar as mountDraft3D } from './draft3d/index.js';
+import { planElasticResizeModel, planElasticMinResizeModel, applyElasticPlanModel, modelElasticPlanes, modelWorldBBox, modelWorldFrame, planDrivingDimensionResize, drivingDimensionOwner, planNodeRotate, axisIndex, planeWeight, AUTO_PLANE_GAP, subtreeBBoxLocal } from './b3d/elastic-model.js';
+import { quatRot } from './b3d/xform.js';
+import { loadFurniture } from './furn/catalog.js';
+import { openFurnitureModal } from './furn/ui.js';
+import { buildPanelPart, partGeometry, worldMatrixArray, exportStepWorld, exportMeshWorld, brepDispose, brepClear, warmWorker, cutDebug, panelDebug } from './brep.js';
+import { renderTree, treeHighlight, refreshRow, expandedUids, getSelected, isHidden, visState, revealUid, tcolorHex, paintVisBulk, setSelectedFeature } from './tree.js';
+import { sortChildren, unparentNode, reparentNode, moveNode, createBlock, explodeBlock } from './treeops.js';
+import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
+import { createHistory } from './history.js';
+import { mountPanels, addPanel, resetLayout, chromeInsets } from './panels.js';
+import { onLayout } from './panels.js';
+import { mountViewsToolbar, mountFileToolbar, mountEditToolbar, toolbarLayout, mountToolbarsDone } from './toolbar.js';
+import { serializeModel, cp1251 } from './modelxml.js';
+import { snapSave, snapLoad, snapDrop } from './modeldb.js';
+import { initShortcuts, showShortcutsHelp } from './shortcuts.js';
+import { buildCommands, openPalette, closePalette, paletteOpen } from './commands.js';
+import { openMatEditor } from './mateditor.js';
+import { openEdgeEditor } from './edgeeditor.js';
+import { openOpsEditor } from './opseditor.js';
+import { edgeGroups, assignButtsTo, replaceButts, clearButts, normalizePanelContour } from './sketch/edgeops.js';
+import { tcolorHexStr } from './materials.js';
+import { mountAgentPanel } from './agentpanel.js';
+import { createScriptRuntime } from './scripts/runtime.js';
+import { mountScriptPanel } from './scripts/panel.js';
+import { cutMetrics, holeMetrics, resizeCut, editHole, groupCuts, groupHoles, flipHoleSide, addHole, addCut, contourBBox, holeCylinder } from './panelops.js';
+import { profBBox, loftStations, profPolygon } from './opgeom.js';
+import { openSketchMode } from './sketch/ui.js';
+import { faceOfNormal } from './sketch/frames.js';
+import { initMcpBridge } from './mcpbridge.js';
+import { openDrawings } from './draw/ui.js';
+import {
+  partBasis, localBounds, drawingView, captureCamera, restoreCamera, applyCamera, partVisibleFace,
+  faceCamera, flipCamera, alignCameraToArea, fitCameraToBox, zoomCameraAt, cameraState,
+} from './part-drawing-mode.js';
+
+const app = document.getElementById('app');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14161a);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x555a66, 1.15));
+const dir = new THREE.DirectionalLight(0xffffff, 1.6);
+dir.position.set(1, 2, 1.5);
+scene.add(dir);
+const dir2 = new THREE.DirectionalLight(0xffffff, 0.5);
+dir2.position.set(-1.5, -0.5, -1);
+scene.add(dir2);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 1, 100000);
+camera.position.set(3000, 2000, 3000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 400, 0);
+// зум к курсору (solidcraft: навигация — точка под курсором остаётся на месте)
+controls.zoomToCursor = true;
+
+// камеры/режимы/куб (виды как в БАЗИС: проекции + орто/персп + MMB-меню)
+let orthoCam = null;
+let activeCam = camera;
+let sketchMode = null;
+let viewMode = 'shade';
+let orthoHalf = 2000;
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: 0.55 });
+
+// живой цвет линий в каркасном режиме (без переключения рендера)
+// живой цвет линий в каркасном режиме (без переключения рендера)
+function wireColorLive(n, hex) {
+  if (viewMode !== 'wire' || !n || !n.uid) return;
+  const o = objByUid.get(String(n.uid));
+  if (!o) return;
+  const ms = [];
+  if (o.isMesh) ms.push(o); else o.traverse(d => { if (d.isMesh) ms.push(d); });
+  for (const m of ms) {
+    if (m.userData.op || m.userData.origMat) continue; // подсвечен/оверлей — не трогаем
+    if (m.userData.baseColor === undefined) m.userData.baseColor = m.material.color.getHex();
+    m.material.color.set(hex || m.userData.baseColor);
+  }
+}
+
+// рёбра элемента в его цвете из таблицы структуры (по умолчанию чёрный).
+// Перестраиваются по правилам ТЕКУЩЕГО режима отображения (см. viewmodes.js):
+// в «Гранях» — цвет ребра детали, в рентгене — сплошные видимые + пунктир
+// скрытых, у выделенного — свой цвет.
+function refreshEdgesFor(n) {
+  if (!n || !n.uid) return;
+  const o = objByUid.get(String(n.uid));
+  if (!o) return;
+  const ms = [];
+  if (o.isMesh) ms.push(o); else o.traverse(d => { if (d.isMesh) ms.push(d); });
+  for (const m of ms) refreshEdges(m);
+}
+const perEdgeMats = new Map();
+function perEdgeMat(hex) {
+  let mt = perEdgeMats.get(hex);
+  if (!mt) {
+    mt = new THREE.LineBasicMaterial({ color: new THREE.Color(hex), transparent: true, opacity: 0.9 });
+    perEdgeMats.set(hex, mt);
+  }
+  return mt;
+}
+
+// рёбра для рентгена: читают z-буфер, но не пишут — иначе пунктир GreaterDepth
+// совпадает с z сплошных рёбер и никогда не проходит
+const xEdgeMats = new Map();
+function xEdgeMat(hex) {
+  let mt = xEdgeMats.get(hex || 'def');
+  if (!mt) {
+    mt = new THREE.LineBasicMaterial({ color: hex ? new THREE.Color(hex) : new THREE.Color(0x0a0a0a), transparent: true, opacity: 0.9, depthTest: true, depthWrite: false });
+    xEdgeMats.set(hex || 'def', mt);
+  }
+  return mt;
+}
+
+// рёбра ВЫДЕЛЕННОГО объекта — свой цвет (ярче цвета детали)
+let selEdgeMatCache = null;
+function selEdgeMat() {
+  if (!selEdgeMatCache) {
+    selEdgeMatCache = new THREE.LineBasicMaterial({
+      color: SEL_EDGE_COLOR, transparent: true, opacity: 0.95,
+      depthTest: true, depthWrite: false,
+    });
+  }
+  return selEdgeMatCache;
+}
+
+function ensureOrtho() {
+  if (!orthoCam) {
+    const a = innerWidth / innerHeight;
+    orthoCam = new THREE.OrthographicCamera(-orthoHalf * a, orthoHalf * a, orthoHalf, -orthoHalf, 1, 400000);
+    orthoCam.position.copy(activeCam.position);
+    orthoCam.up.copy(activeCam.up);
+  }
+  return orthoCam;
+}
+
+// пунктир без LineDashedMaterial (в этом стенде он не даёт фрагментов):
+// режем рёбра на dash/gap подотрезки, красим LineBasic
+function dashedSegsFromEdges(srcGeo, dash, gap) {
+  const pos = srcGeo.attributes.position;
+  const out = [];
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i += 2) {
+    a.fromBufferAttribute(pos, i);
+    b.fromBufferAttribute(pos, i + 1);
+    const len = a.distanceTo(b);
+    if (!(len > 1e-6)) continue;
+    let t = 0;
+    while (t < len) {
+      const t2 = Math.min(t + dash, len);
+      out.push(a.clone().lerp(b, t / len), a.clone().lerp(b, t2 / len));
+      t = t2 + gap;
+    }
+  }
+  return new THREE.BufferGeometry().setFromPoints(out);
+}
+
+function dashedPolyline(pts, dash, gap) {
+  const out = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const len = a.distanceTo(b);
+    if (!(len > 1e-6)) continue;
+    let t = 0;
+    while (t < len) {
+      const t2 = Math.min(t + dash, len);
+      out.push(a.clone().lerp(b, t / len), a.clone().lerp(b, t2 / len));
+      t = t2 + gap;
+    }
+  }
+  return out;
+}
+
+/**
+ * Рёбра меша — по правилам ТЕКУЩЕГО режима отображения (src/viewmodes.js).
+ *
+ * Политика:
+ *   • 'none'    — рёбер нет (заливка, каркас);
+ *   • 'visible' — сплошные рёбра (цвет ребра детали; у выделенного — свой);
+ *   • 'xray'    — сплошные ВИДИМЫЕ рёбра (z-тест по препроходу) + пунктир
+ *     СКРЫТЫХ рёбер (GreaterDepth). Пунктир и сплошные рёбра НЕ пишут глубину
+ *     в основном проходе — иначе они ломают проверку GreaterDepth друг у друга.
+ */
+function refreshEdges(mesh) {
+  for (const k of ['edges', 'edgesDash']) {
+    const e = mesh.userData[k];
+    if (e) { mesh.remove(e); e.geometry.dispose(); if (k === 'edgesDash') e.material.dispose(); mesh.userData[k] = null; }
+  }
+  const n = mesh.userData.node;
+  // Рёбра строятся для ВСЕХ объёмных узлов (тела, фурнитура, блоки) — иначе
+  // в режиме «С гранями» панели и прочее выглядели по-разному.
+  const withEdges = n && kindOfNode(n) === NODE_KIND.SOLID;
+  if (!withEdges) return;
+  const selected = !!mesh.userData.origMat;
+  const plan = edgePlan(viewMode, selected, n.edgeColor);
+  if (!plan.solid) return;
+  const eGeo = new THREE.EdgesGeometry(mesh.geometry, 25);
+  const mat = (viewMode === 'xray')
+    ? xEdgeMat(plan.color)
+    : (selected ? selEdgeMat() : (n.edgeColor ? perEdgeMat(n.edgeColor) : edgeMat));
+  const eg = new THREE.LineSegments(eGeo, mat);
+  mesh.add(eg);
+  mesh.userData.edges = eg;
+  if (plan.hidden) {
+    const dg = new THREE.LineSegments(dashedSegsFromEdges(eGeo, 10, 7), new THREE.LineBasicMaterial({
+      color: plan.hiddenColor, transparent: true, opacity: 0.9,
+      depthTest: true, depthFunc: THREE.GreaterDepth, depthWrite: false,
+    }));
+    mesh.add(dg);
+    mesh.userData.edgesDash = dg;
+  }
+}
+
+/**
+ * Применить режим отображения.
+ *
+ * У каждого режима СВОЙ стиль выделения (src/viewmodes.js): выделенный объект
+ * получает материал режима (цвет/прозрачность/каркасность), а не тот, что
+ * остался от прошлого режима. Поэтому переключение «рентген → каркас» больше
+ * не оставляет выделение в стиле рентгена.
+ */
+function applyViewMode() {
+  if (!modelGroup) return;
+  modelGroup.traverse(o => {
+    if (o.userData.op) return;               // overlay-операции живут со своими материалами
+    const mt = o.material;
+    if (!mt) return;
+    // ЕДИНОЕ ПРАВИЛО (src/viewmodes.js → modeMaterialProps): режим задаёт
+    // заливку/каркас/прозрачность/глубину ОДИНАКОВО для всех типов узлов —
+    // и для объёмных, и для чертёжных линий, и для подписей. Раньше линии
+    // (limits/line3d/size3d) вообще пропускались (`!o.isMesh`), поэтому
+    // в рентгене они оставались со своей заливкой.
+    const kind = kindOfSceneObject(o);
+    if (o.userData.origMat) {
+      // выделенный объект: материал выделения ТЕКУЩЕГО режима
+      // (у чертёжного узла — свой: общий материал режима для линий не годится)
+      o.material = o.userData.draft ? draftSelMaterial(o) : selectionMaterial(viewMode);
+    } else {
+      applyModePropsTo(mt, modeMaterialProps(viewMode, kind));
+      if (mt.color) {
+        if (viewMode === 'wire') {
+          const n = o.userData.node;
+          if (o.userData.baseColor === undefined) o.userData.baseColor = mt.color.getHex();
+          mt.color.set(n && n.edgeColor ? n.edgeColor : o.userData.baseColor);
+        } else if (o.userData.baseColor !== undefined) {
+          mt.color.set(o.userData.baseColor); // лица — из материала/БД, не из цвета рёбер
+        }
+      }
+    }
+    if (o.isMesh) refreshEdges(o);
+  });
+  xrayFacets.invalidate();
+}
+
+document.querySelectorAll('#vbar [data-view]').forEach(b => {
+  b.title = VIEW_TITLES[b.dataset.view] || b.dataset.view;
+  b.addEventListener('click', () => setView(activeCam, controls, b.dataset.view));
+});
+document.querySelectorAll('#vbar [data-mode]').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('#vbar [data-mode]').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    viewMode = b.dataset.mode;
+    applyViewMode();
+  });
+});
+document.getElementById('proj').addEventListener('click', e => {
+  const btn = e.currentTarget;
+  if (activeCam === camera) {
+    ensureOrtho();
+    activeCam = orthoCam;
+    controls.object = orthoCam;
+    btn.classList.add('on');
+    btn.title = 'Ортогональная (вкл) — клик: перспектива';
+  } else {
+    activeCam = camera;
+    controls.object = camera;
+    btn.classList.remove('on');
+    btn.title = 'Перспектива/Ортогональная';
+  }
+  controls.update();
+});
+
+function showVMenu(x, y) {
+  let m = document.getElementById('vmenu');
+  if (m) m.remove();
+  m = document.createElement('div');
+  m.id = 'vmenu';
+  m.style.left = x + 'px';
+  m.style.top = y + 'px';
+  Object.keys(VIEW_TITLES).forEach(k => {
+    const d = document.createElement('div');
+    d.className = 'tmenu-item';
+    d.textContent = VIEW_TITLES[k];
+    d.addEventListener('click', ev => { ev.stopPropagation(); m.remove(); setView(activeCam, controls, k); });
+    m.appendChild(d);
+  });
+  document.body.appendChild(m);
+  const hide = () => { m.remove(); document.removeEventListener('click', hide); };
+  setTimeout(() => document.addEventListener('click', hide), 0);
+}
+
+buildCube(document.getElementById('vcube'), v => setView(activeCam, controls, v));
+
+// ---------- навигация: одна кнопка zoom-fit (выделенное, иначе всё), проекция не меняется ----------
+{
+  document.getElementById('navZoom').innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
+  const zoomBox = box => {
+    if (!box || box.isEmpty() || !modelGroup) return;
+    const c = box.getCenter(new THREE.Vector3());
+    const size = Math.max(box.getSize(new THREE.Vector3()).length(), 1);
+    const dir = activeCam.position.clone().sub(controls.target);
+    if (dir.lengthSq() < 1e-6) dir.set(0.7, 0.55, 0.7);
+    dir.normalize();
+    controls.target.copy(c);
+    if (activeCam.isOrthographicCamera) {
+      orthoHalf = size * 0.62;
+      const a = innerWidth / innerHeight;
+      activeCam.left = -orthoHalf * a; activeCam.right = orthoHalf * a;
+      activeCam.top = orthoHalf; activeCam.bottom = -orthoHalf;
+      activeCam.updateProjectionMatrix();
+      activeCam.position.copy(c).addScaledVector(dir, size * 3);
+    } else {
+      activeCam.position.copy(c).addScaledVector(dir, size * 1.25);
+    }
+    controls.update();
+  };
+  document.getElementById('navZoom').addEventListener('click', () => {
+    const picked = window.__picked || [];
+    if (picked.length) {
+      const box = new THREE.Box3();
+      for (const m of picked) box.expandByObject(m);
+      zoomBox(box);
+    } else if (modelGroup) {
+      zoomBox(new THREE.Box3().setFromObject(modelGroup));
+    }
+  });
+}
+
+let modelGroup = null;
+let currentModel = null;
+let b3dBuf = null;          // буфер открытого .b3d — нужен для ресайза эластичного блока
+let loadSeq = 0; // отмена фонового BREP при новой загрузке
+const brepByUid = new Map(); // uid -> smlibwasm Part (ЛСК панели) — ядро модели для редактирования
+let brepErrors = [];
+const objByUid = new Map(); // uid -> THREE.Object3D (группа или меш)
+// Ключ карты — ВСЕГДА строка: в .model.xml uid — строка, а в .b3d — ЧИСЛО.
+// Раньше карта клалась «как есть», а часть кода искала по String(uid) ⇒ в .b3d-заказах
+// не находился объект панели: не работала подсветка пазов/отверстий из панели свойств,
+// правка свойств обработки и обводка рёбер.
+const uk = uid => String(uid);
+let opOverlay = null; // временный маркер подсвеченной обработки (Task 3)
+let selOp = null; // {kind, i} — активная строка (primary, overlay); восстанавливается после showInfo
+let selOps = []; // мультивыбор строк (Ctrl/Shift), все {kind,i}
+let infoNode = null; // узел, показанный в #info (silent-выбор строки без перерендера)
+const treeEl = document.getElementById('tree');
+const hist = createHistory(document.getElementById('hist'));
+// хром вокруг канваса: тулбар у края смещает колонки, куб видов уезжает от правой колонки
+function updateChrome() {
+  // колонки смещаются за полосами тулбаров — по РЕАЛЬНОЙ геометрии полос:
+  // счётчик полос давал неверный отступ, и полоса накрывала заголовки панелей
+  // (панель нельзя было ни свернуть, ни закрыть).
+  const L = chromeInsets();
+  const dockL = document.getElementById('dockL');
+  const dockR = document.getElementById('dockR');
+  if (dockL) {
+    dockL.style.left = L.left + 'px';
+    dockL.style.top = L.top + 'px';
+    dockL.style.bottom = (26 + L.bottom) + 'px';
+  }
+  if (dockR) {
+    dockR.style.right = L.right + 'px';
+    dockR.style.top = L.top + 'px';
+    dockR.style.bottom = (26 + L.bottom) + 'px';
+  }
+  const vc = document.getElementById('vcube');
+  if (vc && dockR) {
+    const hasR = dockR.querySelectorAll('.panel').length > 0;
+    vc.style.right = (14 + (hasR ? dockR.offsetWidth : 0) + L.right) + 'px';
+  }
+  const ns = document.getElementById('navstack');
+  if (ns && vc) ns.style.right = vc.style.right;
+}
+onLayout(updateChrome);
+addEventListener('bv-layout', updateChrome);
+addEventListener('resize', updateChrome);   // окно сузили — колонки пересчитываем
+// стыкуемые панели: структура слева, свойства+история справа (как в БАЗИС)
+mountPanels([
+  { id: 'tree', title: 'Структура модели', el: treeEl },
+  { id: 'info', title: 'Свойства', el: document.getElementById('info') },
+  { id: 'hist', title: 'История', el: document.getElementById('hist') },
+  { id: 'agent', title: 'Агент', el: document.getElementById('agent') }
+]);
+mountAgentPanel(document.getElementById('agent'), { model: () => currentModel });
+mountViewsToolbar();
+mountFileToolbar();
+mountEditToolbar();
+mountToolbarsDone();
+
+// ── Скрипты Базиса (Ф0): движок + панель «Скрипты» ─────────────────────────
+// Движок синхронный, realm — скрытый iframe (своя глобальная область, см.
+// src/scripts/realm.js). Файлы добавляются в панель; виртуальная ФС живёт в
+// памяти, записи скрипта видны как файлы вьювера (rt.vfs). Доступ из консоли
+// и из автотестов — window.__viewer.scripts.
+// Состояние модели движок тянет **провайдером** в момент запуска скрипта, а не
+// толчками из мест правки: выделение меняется и мимо нашего кода (клик по сцене,
+// «выбрать всё», откат истории), а `selectByUids` зовёт `showInfo()` РАНЬШЕ
+// `treeHighlight()` — любой толчок отсюда читал бы ПРЕЖНЕЕ выделение.
+const scriptsRt = createScriptRuntime({
+  document,
+  getModelState: () => ({
+    root: currentModel && currentModel.root,
+    file: currentModel && currentModel.file,
+    article: currentModel && currentModel.article,
+    selected: getSelected(),
+  }),
+  // Ф7: скрипт может загрузить модель из файла (`modelIOOperations.
+  // LoadModelFromFile`) — сцена вьювера подменяется целиком, как в Базисе.
+  loadModel: (model, name) => loadModel(model, name),
+});
+// Проекция камеры для скриптов (`SetCamera(p3dFront)`) — вид меняет вьювер.
+scriptsRt.camera.setProvider((name) => setView(activeCam, controls, name));
+const scriptsPanel = mountScriptPanel({ runtime: scriptsRt, document });
+// Панель «Скрипты» — ПЛАВАЮЩАЯ (как «Структура»/«Свойства»/«История», но
+// поверх холста): нужна рядом со сценой, в колонке ей не место. Система
+// панелей рисует рамку/заголовок/крестик и умеет стыковать её перетаскиванием.
+addPanel('scripts', 'Скрипты', scriptsPanel.el, 'right', { float: true });
+hist.render();
+updateChrome();
+let userInteracting = false; // пауза фонового BREP пока крутят сцену
+controls.addEventListener('start', () => { userInteracting = true; });
+controls.addEventListener('end', () => { userInteracting = false; });
+
+// обёртка правки в команду истории: treeApi операции → undo/redo
+function histOp(name, apply, revert) {
+  hist.push(name, apply, revert);
+}
+
+function findNode(uid) {
+  let found = null;
+  const walk = n => {
+    if (String(n.uid) === String(uid)) { found = n; return; }
+    for (const c of n.children || []) { if (!found) walk(c); }
+  };
+  if (currentModel && currentModel.root) walk(currentModel.root);
+  return found;
+}
+
+function findParent(root, uid) {
+  for (const c of root.children || []) {
+    if (String(c.uid) === String(uid)) return root;
+    const p = findParent(c, uid);
+    if (p) return p;
+  }
+  return null;
+}
+
+function rerenderTree() {
+  const keep = expandedUids(treeEl);
+  renderTree(currentModel.root, treeEl, treeApi, keep);
+}
+
+const treeApi = {
+  container: treeEl,
+  findNode,
+  onSelect: n => n.uid && selectByUids([n.uid]),
+  onSelectMulti: uids => selectByUids(uids),
+  onToggleVis: n => {
+    // если узел среди нескольких выделенных — операция ко всему выделению (как в БАЗИС)
+    const sel = getSelected().map(String);
+    const hidden = isHidden(n.visible);
+    if (sel.length > 1 && sel.includes(String(n.uid))) setVisOp(sel.map(findNode), hidden);
+    else setVisOp([n], hidden);
+  },
+  onShowAll: () => setVisOp(allNodes(), true),
+  onHideUnselected: () => {
+    const sel = getSelected().map(findNode).filter(Boolean);
+    if (!sel.length) return;
+    const cover = selCover(sel);
+    setVisOp(allNodes().filter(n => !cover.has(String(n.uid))), false);
+  },
+  onSelMode: deep => { selDeep = deep; },
+  onSetEdgeColor: (n, v) => {
+    // цвет РЁБЕР элемента из таблицы структуры (в «Грани»/«Каркас»; лица — материал из БД)
+    const before = n.edgeColor || '';
+    if (before.toLowerCase() === String(v).toLowerCase()) return;
+    histOp('Цвет рёбер: ' + (n.artPos || n.name || n.uid), () => {
+      n.edgeColor = v;
+      refreshEdgesFor(n);
+      wireColorLive(n, v);
+      refreshRow(treeEl, n);
+    }, () => {
+      n.edgeColor = before || null;
+      refreshEdgesFor(n);
+      wireColorLive(n, before || null);
+      refreshRow(treeEl, n);
+    });
+  },
+  onToggleFlag: (n, key) => {
+    const attr = key === 'asm' ? 'asmUnit' : key;
+    const before = n[attr];
+    const off = before === 0 || before === '0' || before === false;
+    const after = off ? 1 : 0;
+    histOp('Флаг ' + key + ': ' + (n.artPos || n.name || n.uid), () => {
+      n[attr] = after;
+      refreshRow(treeEl, n);
+      if (pickedNodes().includes(n)) showInfo(n);
+    }, () => {
+      n[attr] = before;
+      refreshRow(treeEl, n);
+      if (pickedNodes().includes(n)) showInfo(n);
+    });
+  },
+  onRename: (n, v) => {
+    const before = n.name;
+    if ((before || '') === (v || '')) { refreshRow(treeEl, n); return; } // пустая правка — не история
+    histOp('Переименовать: ' + (n.artPos || before || n.uid) + ' → ' + v, () => {
+      n.name = v;
+      const o = objByUid.get(uk(n.uid));
+      if (o) o.name = (n.artPos || '') + ' ' + v;
+      refreshRow(treeEl, n);
+      if (pickedNodes().includes(n)) showInfo(n);
+    }, () => {
+      n.name = before;
+      const o = objByUid.get(uk(n.uid));
+      if (o) o.name = (n.artPos || '') + ' ' + before;
+      refreshRow(treeEl, n);
+      if (pickedNodes().includes(n)) showInfo(n);
+    });
+  },
+  onSetPos: (n, v) => {
+    const before = n.artPos;
+    if ((before || '') === (v || '')) { refreshRow(treeEl, n); return; } // пустая правка — не история
+    histOp('Позиция: ' + (n.name || n.uid) + ' → ' + v, () => {
+      n.artPos = v;
+      const o = objByUid.get(uk(n.uid));
+      if (o) o.name = v + ' ' + (n.name || '');
+      refreshRow(treeEl, n);
+      if (pickedNodes().includes(n)) showInfo(n);
+    }, () => {
+      n.artPos = before;
+      const o = objByUid.get(uk(n.uid));
+      if (o) o.name = before + ' ' + (n.name || '');
+      refreshRow(treeEl, n);
+      if (pickedNodes().includes(n)) showInfo(n);
+    });
+  },
+  onDelete: n => {
+    const uids = new Set(getSelected().map(String));
+    if (n && n.uid) uids.add(String(n.uid));
+    if (!uids.size) return;
+    // снапшот для undo: узел+родитель+индекс+сцена
+    const removed = [];
+    for (const uid of uids) {
+      const target = findNode(uid);
+      if (!target) continue;
+      const parent = findParent(currentModel.root, uid);
+      if (!parent) continue;
+      const index = parent.children.indexOf(target);
+      removed.push({ target, parent, index, obj: objByUid.get(uk(uid)) });
+      parent.children = (parent.children || []).filter(c => String(c.uid) !== String(uid));
+      const o = objByUid.get(uk(uid));
+      if (o) {
+        if (o.parent) o.parent.remove(o);
+        const purge = x => { if (x.userData.node && x.userData.node.uid) { objByUid.delete(uk(x.userData.node.uid)); brepByUid.delete(uk(x.userData.node.uid)); } (x.children || []).forEach(purge); };
+        purge(o);
+      }
+    }
+    const apply = () => {
+      for (const r of removed) {
+        r.parent.children = (r.parent.children || []).filter(c => String(c.uid) !== String(r.target.uid));
+        const o = objByUid.get(uk(r.target.uid)) || r.obj;
+        if (o && o.parent) o.parent.remove(o);
+        objByUid.delete(uk(r.target.uid));
+        brepByUid.delete(uk(r.target.uid));
+      }
+      highlight(null); showInfo(null);
+      treeHighlight(treeEl, null);
+      refreshHiddenBox();
+      rebuildScene();                 // удалённое содержимое (детали слоя) не должно остаться в сцене
+      rerenderTree();
+      setStats();
+    };
+    const revert = () => {
+      for (const r of removed) {
+        if (r.index >= (r.parent.children || []).length) r.parent.children.push(r.target);
+        else r.parent.children.splice(Math.min(r.index, r.parent.children.length), 0, r.target);
+        if (r.obj && r.obj.parent) r.obj.parent.add(r.obj);
+        objByUid.set(uk(r.target.uid), r.obj);
+      }
+      highlight(null); showInfo(null);
+      treeHighlight(treeEl, null);
+      refreshHiddenBox();
+      rebuildScene();
+      rerenderTree();
+      setStats();
+    };
+    histOp('Удалить: ' + removed.map(r => (r.target.artPos || '') + ' ' + (r.target.name || r.target.uid)).join(', '), apply, revert);
+  },
+  onMove: (n, dir) => {
+    if (!n || !n.uid) return;
+    const parent = findParent(currentModel.root, n.uid);
+    if (!parent || !parent.children) return;
+    const i = parent.children.findIndex(c => String(c.uid) === String(n.uid));
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= parent.children.length) return;
+    const doSwap = () => {
+      const tmp = parent.children[i];
+      parent.children[i] = parent.children[j];
+      parent.children[j] = tmp;
+      const pObj = parent === currentModel.root ? modelGroup : objByUid.get(uk(parent.uid));
+      if (pObj) {
+        const order = new Map(parent.children.map((c, k) => [String(c.uid), k]));
+        [...pObj.children].sort((a, b) => {
+          const au = a.userData.node && a.userData.node.uid, bu = b.userData.node && b.userData.node.uid;
+          const ai = au !== undefined ? (order.has(String(au)) ? order.get(String(au)) : 1e9) : 1e9;
+          const bi = bu !== undefined ? (order.has(String(bu)) ? order.get(String(bu)) : 1e9) : 1e9;
+          return ai - bi;
+        }).forEach(ch => pObj.add(ch));
+      }
+      rerenderTree();
+      treeHighlight(treeEl, n.uid);
+    };
+    histOp((dir < 0 ? 'Выше: ' : 'Ниже: ') + (n.artPos || n.name || n.uid), doSwap, doSwap);
+  },
+  // операции над структурой (панель «Структура модели»): создать/разрушить блок,
+  // сортировка, извлечение из вложенности и вложение в другой узел.
+  // ОБРАБОТКИ (features): подавление и удаление — как в solidcraft.
+  onToggleFeature: (node, fid) => {
+    if (!node || !node.panel || !fid) return;
+    const cur = featuresOfNode(node).find(f => f.id === String(fid));
+    if (!cur) { setStats('обработка не найдена'); return; }
+    const to = !cur.suppressed;
+    editNode(node, (to ? 'Подавить: ' : 'Восстановить: ') + cur.name, nn => { setSuppressed(nn, fid, to); });
+    rerenderTree();
+  },
+  onDeleteFeature: (node, fid) => {
+    if (!node || !node.panel || !fid) return;
+    const f = featuresOfNode(node).find(x => x.id === String(fid));
+    if (!f) { setStats('обработка не найдена'); return; }
+    editNode(node, 'Удалить обработку: ' + f.name, nn => {
+      const arr = f.source === 'cut' ? nn.panel.cuts : nn.panel.holes;
+      const old = arr.slice();
+      arr.splice(f.index, 1);
+      // подавление привязано к индексу ⇒ переносим его на те же операции
+      carrySuppressed(nn, f.source, old, arr);
+    });
+    rerenderTree();
+  },
+  // ВЫДЕЛЕНИЕ ОБРАБОТКИ из структуры: двусторонняя связь с таблицей операций
+  // в панели «Свойства» и с подсветкой на канвасе.
+  onSelectFeature: (node, fid) => {
+    if (!node || !fid) return;
+    const f = featuresOfNode(node).find(x => x.id === String(fid));
+    if (!f) { setStats('обработка не найдена'); return; }
+    selectOpRow(node, f.source, f.index);
+  },
+  // РЕЖИМ ЧЕРТЕЖА: проекция сцены на плоскость детали (по текущему повороту камеры)
+  onPartDrawing: node => openPartDrawing(node),
+  // РЕДАКТИРОВАТЬ ЧЕРТЁЖ (2D): грань выбирается по камере (partVisibleFace),
+  // 2D-редактор рисует в локальных XY панели в своей ортокамере — проекция 3D
+  // на него не влияет, поэтому наследовать нечего.
+  onEditSketch: node => editSketchFor(node),
+  onTreeOp: (name, payload) => {
+    const root = currentModel && currentModel.root;
+    if (!root) return;
+    const p = payload || {};
+    const ops = [];
+    let title = '';
+    if (name === 'create-block') {
+      const op = createBlock(root, { name: p.name, nodes: p.nodes || [], parent: p.parent });
+      if (!op) { setStats('создать блок не удалось'); return; }
+      ops.push(op);
+      title = 'Создать блок: ' + (p.name || '');
+    } else if (name === 'explode-block') {
+      const op = explodeBlock(root, p.node);
+      if (!op) { setStats('разрушить блок не удалось'); return; }
+      ops.push(op);
+      title = 'Разрушить блок: ' + ((p.node && p.node.name) || (p.node && p.node.uid));
+    } else if (name === 'explode-group') {
+      // СЛОЙ/СБОРКА: «разгруппировать» — поднять содержимое к родителю контейнера.
+      const op = explodeBlock(root, p.node);
+      if (!op) { setStats('разгруппировать не удалось'); return; }
+      ops.push(op);
+      title = 'Разгруппировать: ' + ((p.node && p.node.name) || (p.node && p.node.uid));
+    } else if (name === 'sort') {
+      const op = sortChildren(p.parent || root, p.mode, { desc: !!p.desc, root });
+      if (!op) { setStats('сортировка не выполнена'); return; }
+      ops.push(op);
+      title = 'Сортировка: ' + ((p.parent && p.parent.name) || 'корень модели');
+    } else if (name === 'unparent') {
+      for (const n of p.nodes || []) {
+        const op = unparentNode(n, root);
+        if (op) ops.push(op);
+      }
+      title = 'Извлечь из вложенности: ' + (p.nodes || []).length;
+    } else if (name === 'reparent') {
+      for (const n of p.nodes || []) {
+        const op = reparentNode(n, p.parent, { root });
+        if (op) ops.push(op);
+      }
+      title = 'Вложить в: ' + ((p.parent && p.parent.name) || (p.parent && p.parent.uid));
+    } else if (name === 'move') {
+      // ПЕРЕТАСКИВАНИЕ ЭЛЕМЕНТА СТРУКТУРЫ: изменить порядок или перенести в
+      // другой узел (например — деталь из одного блока в другой).
+      const node = p.node, target = p.target;
+      if (!node || !target || node === target) { setStats('перенос: нет элемента или приёмника'); return; }
+      let parent = target, index = null;
+      if (p.mode === 'before' || p.mode === 'after') {
+        parent = findParent(root, target.uid);
+        if (!parent) { setStats('перенос: у приёмника нет родителя'); return; }
+        index = parent.children.findIndex(x => String(x.uid) === String(target.uid));
+        if (index < 0) { setStats('перенос: приёмник не найден среди детей'); return; }
+        if (p.mode === 'after') index++;
+      }
+      const op = moveNode(root, node, parent, index);
+      if (!op) { setStats('перенос невозможен: цикл или тот же родитель'); return; }
+      ops.push(op);
+      title = 'Перенести: ' + (node.name || node.artPos || node.uid)
+        + ' → ' + (parent.name || parent.artPos || 'корень');
+    } else if (name === 'move-feature') {
+      // ПЕРЕТАСКИВАНИЕ ОБРАБОТКИ в другой узел: операция меняет владельца,
+      // координаты остаются локальными (как в API Базиса: операция принадлежит
+      // панели и задаётся в её системе координат).
+      const op = moveFeatureOp(p.node, p.fid, p.target);
+      if (!op) { setStats('перенос обработки невозможен'); return; }
+      ops.push(op);
+      title = 'Перенести обработку: ' + (op.name || p.fid);
+    } else {
+      setStats('операция недоступна');
+      return;
+    }
+    if (!ops.length) { setStats('операция не выполнена'); return; }
+    const apply = () => { ops.forEach(o => o.apply()); rebuildScene(); };
+    const revert = () => { ops.slice().reverse().forEach(o => o.revert()); rebuildScene(); };
+    histOp(title, apply, revert);
+    if (name === 'create-block' && ops[0].node) {
+      const nb = ops[0].node;
+      selectByUids([uk(nb.uid)]);
+    }
+    setStats(title);
+  }
+};
+
+/**
+ * ПЕРЕНОС ОБРАБОТКИ (паза/отверстия) в другой узел структуры.
+ *
+ * Операция меняет ВЛАДЕЛЬЦА: массив операций источника теряет элемент, массив
+ * получателя его получает. Координаты остаются ЛОКАЛЬНЫМИ получателя (как в
+ * API Базиса: операция принадлежит панели и задаётся в её системе координат).
+ * Состояние подавления переносится на ту же операцию (индексы сдвигаются).
+ *
+ * @returns {null|{apply, revert, name}}
+ */
+function moveFeatureOp(src, fid, dst) {
+  if (!src || !dst || src === dst) return null;
+  if (!src.panel || !dst.panel) return null;
+  const f = featuresOfNode(src).find(x => x.id === String(fid));
+  if (!f) return null;
+  const source = f.source;                       // 'cut' | 'hole'
+  const raw = f.raw;
+  const srcArr = source === 'cut' ? src.panel.cuts : src.panel.holes;
+  const dstArr = source === 'cut' ? dst.panel.cuts : dst.panel.holes;
+  if (srcArr.indexOf(raw) < 0) return null;
+  const oldSrc = srcArr.slice();
+  const oldDst = dstArr.slice();
+  return {
+    name: f.name,
+    apply() {
+      const a = source === 'cut' ? src.panel.cuts : src.panel.holes;
+      const i = a.indexOf(raw);
+      if (i >= 0) a.splice(i, 1);
+      carrySuppressed(src, source, oldSrc, a);
+      const b = source === 'cut' ? dst.panel.cuts : dst.panel.holes;
+      b.push(raw);
+    },
+    revert() {
+      const b = source === 'cut' ? dst.panel.cuts : dst.panel.holes;
+      const i = b.indexOf(raw);
+      if (i >= 0) b.splice(i, 1);
+      const a = source === 'cut' ? src.panel.cuts : src.panel.holes;
+      a.push(raw);
+      carrySuppressed(src, source, oldSrc, a);
+    }
+  };
+}
+
+function findMesh(o) {
+  if (o.isMesh) return o;
+  for (const c of o.children || []) { const m = findMesh(c); if (m) return m; }
+  return null;
+}
+
+// режим выделения: блок целиком (по умолчанию, как в БАЗИС) или отдельные элементы
+let selDeep = localStorage.getItem('bv.selDeep') !== '0';
+
+// верхний узел (прямой потомок корня) — владелец uid в режиме «блок целиком»
+function topUid(uid) {
+  let cur = findNode(uid);
+  if (!cur) return uid;
+  while (true) {
+    const p = findParent(currentModel.root, cur.uid);
+    if (!p || p === currentModel.root) return cur.uid;
+    cur = p;
+  }
+}
+
+// uid → список мешей: в режиме блока раскрывается во всё вложенное, иначе — сам узел
+function expandUid(uid) {
+  if (!selDeep) return [uid];
+  const n = findNode(uid);
+  if (!n) return [uid];
+  const out = [];
+  const walk = x => { out.push(x.uid); for (const c of x.children || []) walk(c); };
+  walk(n);
+  return out;
+}
+
+// эффективная видимость (флаг свой + все предки) — скрытые не кликаются
+function isShown(o) { let x = o; while (x) { if (!x.visible) return false; x = x.parent; } return true; }
+
+// пунктирные bbox выделенных, но эффективно скрытых (как в БАЗИС)
+const hiddenBoxGroup = new THREE.Group();
+scene.add(hiddenBoxGroup);
+const dashMat = new THREE.LineBasicMaterial({ color: 0x9fb4d8 });
+function refreshHiddenBox() {
+  for (const c of [...hiddenBoxGroup.children]) { hiddenBoxGroup.remove(c); c.geometry.dispose(); }
+  for (const uid of getSelected()) {
+    const o = objByUid.get(String(uid));
+    if (!o || isShown(o)) continue;
+    const box = new THREE.Box3().setFromObject(o);
+    if (box.isEmpty()) continue;
+    const sz = box.getSize(new THREE.Vector3());
+    const seg = new THREE.LineSegments(dashedSegsFromEdges(new THREE.EdgesGeometry(new THREE.BoxGeometry(sz.x, sz.y, sz.z)), 12, 8), dashMat);
+    seg.position.copy(box.getCenter(new THREE.Vector3()));
+    hiddenBoxGroup.add(seg);
+  }
+}
+
+function pickedNodes() {
+  return (window.__picked || []).map(m => m.userData.node).filter(Boolean);
+}
+
+// выделение хранит «чистые» uid (что кликнули); расширение — только для 3D-подсветки.
+// Иначе Shift-диапазон ломается: anchor после expansion указывал в глубину.
+// opts.silent — не перерендеривать #info: клик по строке обработки не должен убивать
+// dblclick (первый клик иначе уничтожает элемент → второй клик мимо).
+function selectByUids(uids, opts) {
+  const meshes = [];
+  for (const u of uids) {
+    for (const x of expandUid(u)) {
+      const o = objByUid.get(uk(x));
+      if (!o) continue;
+      if (o.isMesh) meshes.push(o);
+      else o.traverse(d => {
+        if (d.userData.op) return;                    // overlay-операции не подсвечиваем
+        if (d.isMesh) meshes.push(d);
+        else if (d.userData.draft) meshes.push(d);    // ЧЕРТЁЖНЫЙ узел (линия/спрайт)
+      });
+    }
+  }
+  highlight(meshes);
+  if (!(opts && opts.silent)) {
+    const nodes = uids.map(findNode).filter(Boolean);
+    showInfo(nodes.length === 1 ? nodes[0] : (nodes.length ? nodes : null));
+  }
+  treeHighlight(treeEl, uids);
+  for (const u of uids) revealUid(treeEl, u); // выбор на канвасе раскрывает структуру
+  refreshHiddenBox();
+}
+
+// покрытие выделения: сами узлы + все потомки + все предки (скрытие/показ не должны
+// задевать выбранное: скрытый потомок выбранного блока и скрытый предок выбранного — рассинхрон)
+function selCover(nodes) {
+  const set = new Set();
+  const markDown = n => { set.add(String(n.uid)); (n.children || []).forEach(markDown); };
+  nodes.forEach(markDown);
+  for (const n of nodes) {
+    let cur = n;
+    while (true) {
+      const p = findParent(currentModel.root, cur.uid);
+      if (!p) break;
+      set.add(String(p.uid));
+      cur = p;
+    }
+  }
+  return set;
+}
+
+function allNodes() {
+  const out = [];
+  const walk = n => { for (const c of n.children || []) { out.push(c); walk(c); } };
+  if (currentModel && currentModel.root) walk(currentModel.root);
+  return out;
+}
+
+// групповая операция видимости → одна запись истории
+function setVisOp(nodes, vis) {
+  nodes = nodes.filter(Boolean);
+  if (!nodes.length) return;
+  const before = nodes.map(n => !isHidden(n.visible));
+  const name = (vis ? 'Показать: ' : 'Скрыть: ') + (nodes.length > 1 ? nodes.length + ' эл.' : (nodes[0].artPos || nodes[0].name || nodes[0].uid));
+  histOp(name, () => {
+    for (const n of nodes) {
+      const i = nodes.indexOf(n);
+      if (before[i] === vis) continue;
+      n.visible = vis ? 1 : 0;
+      const o = objByUid.get(uk(n.uid));
+      if (o) o.visible = vis;
+    }
+    paintVisBulk(treeEl, withAncestors(nodes)); // один проход: узлы + глаза ◐ у предков
+    if (pickedNodes().some(n => nodes.includes(n))) showInfo(pickedNodes().length === 1 ? pickedNodes()[0] : pickedNodes());
+    refreshHiddenBox();
+    xrayFacets.invalidate();   // состав сцены изменился ⇒ пересчёт видимости граней
+  }, () => {
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      n.visible = before[i] ? 1 : 0;
+      const o = objByUid.get(uk(n.uid));
+      if (o) o.visible = before[i];
+    }
+    paintVisBulk(treeEl, withAncestors(nodes));
+    if (pickedNodes().some(n => nodes.includes(n))) showInfo(pickedNodes().length === 1 ? pickedNodes()[0] : pickedNodes());
+    refreshHiddenBox();
+  });
+}
+
+// узлы + все их предки (для ◐) одним списком
+function withAncestors(nodes) {
+  const out = [...nodes];
+  const seen = new Set(nodes.map(n => String(n.uid)));
+  for (const n of nodes) {
+    let cur = n;
+    while (true) {
+      const p = currentModel && currentModel.root && findParent(currentModel.root, cur.uid);
+      if (!p || p === currentModel.root || seen.has(String(p.uid))) break;
+      seen.add(String(p.uid));
+      out.push(p);
+      cur = p;
+    }
+  }
+  return out;
+}
+
+function refreshAncestors(nodes) {
+  paintVisBulk(treeEl, withAncestors(nodes));
+}
+
+// Ошибки приложения: пишем в консоль И в строку состояния (подсказка) —
+// раньше часть ошибок глоталась молча (пропавшее отверстие, сорванная операция).
+const appErrors = [];
+function logError(scope, err, extra) {
+  const msg = err && err.message ? err.message : String(err);
+  appErrors.push({ scope, msg: String(msg).slice(0, 200), extra: extra ? String(extra).slice(0, 120) : '' });
+  if (appErrors.length > 60) appErrors.shift();
+  console.error('[' + scope + ']', err, extra || '');
+  const el = document.getElementById('stStats');
+  if (el) {
+    el.setAttribute('title', 'Ошибки (' + appErrors.length + '), последние:\n' +
+      appErrors.slice(-12).map(e => e.scope + ': ' + e.msg + (e.extra ? ' — ' + e.extra : '')).join('\n'));
+  }
+}
+
+function setStats(extra) {
+  const st = currentModel && currentModel.stats || {};
+  document.getElementById('stStats').textContent =
+    `панелей ${st.panels || 0} · фурнитуры ${st.fasteners || 0} · отверстий ${st.holes || 0} · ` +
+    `кромок ${st.butts || 0} · пазов ${st.cuts || 0} · мешей ${(() => { let n = 0; modelGroup && modelGroup.traverse(o => { if (o.isMesh) n++; }); return n; })()}` +
+    (appErrors.length ? ` · ошибок ${appErrors.length}` : '') +
+    (extra ? ' · ' + extra : '');
+}
+
+async function brepMesh(mesh, node) {
+  if (mesh.userData.brep) await brepDispose(node.uid);
+  const res = await buildPanelPart(node.uid, panelForBuild(node) || node.panel);
+  mesh.geometry.dispose();
+  mesh.geometry = partGeometry(res.verts, res.tris);
+  mesh.userData.brep = true;
+  mesh.userData.brepVol = res.volume;
+  if (res.valid === false) brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || ''), err: 'isValid=false' });
+  for (const cf of (res.cutFails || [])) {
+    brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || '') + ' — паз «' + cf.name + '»', err: cf.err });
+    logError('BREP паз', cf.err, (node.artPos || '') + ' ' + (node.name || '') + ' «' + cf.name + '»');
+  }
+  for (const hf of (res.holeFails || [])) {
+    brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || '') + ' — отв. Ø' + (hf.d || '?') + ' @' + hf.x + ',' + hf.y, err: hf.err });
+    logError('BREP отверстие', hf.err, (node.artPos || '') + ' ' + (node.name || '') + ' Ø' + (hf.d || '?') + ' @' + hf.x + ',' + hf.y);
+  }
+  if (node.uid) brepByUid.set(uk(node.uid), true);
+  refreshEdges(mesh);
+}
+
+async function buildAllBrep(auto) {
+  if (!modelGroup) return;
+  const myLoad = loadSeq;
+  setStats('BREP: прогрев движка...');
+  try {
+    await warmWorker();
+  } catch (e) {
+    try { await warmWorker(); }
+    catch (e2) { setStats('BREP: движок не стартовал: ' + e2.message); console.error('[brep] warm failed', e2); return; }
+  }
+  const meshes = [];
+  modelGroup.traverse(o => { if (o.isMesh && o.userData.node && o.userData.node.panel && !o.userData.brep) meshes.push(o); });
+  console.log('[brep] start: meshes=' + meshes.length + ' auto=' + auto + ' load=' + myLoad);
+  if (!meshes.length) { if (!auto) setStats('BREP: все панели уже точные'); return; }
+  const t0 = performance.now();
+  let done = 0, failed = 0;
+  for (const m of meshes) {
+    while (userInteracting && myLoad === loadSeq) await new Promise(r => setTimeout(r, 300)); // не строим пока крутят сцену
+    if (myLoad !== loadSeq) return; // загрузили новую модель — стоп
+    try { await brepMesh(m, m.userData.node); done++; }
+    catch (e) {
+      failed++;
+      const n = m.userData.node;
+      brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message });
+    }
+    if (done % 10 === 0) setStats(`BREP ${done}/${meshes.length}...`);
+    await new Promise(r => setTimeout(r, 0)); // дать отрисоваться
+  }
+  if (myLoad !== loadSeq) return;
+  setStats(`BREP готово: ${done} панелей, ошибок ${failed}, ${(performance.now() - t0).toFixed(0)} мс`);
+  if (brepErrors.length) console.warn('BREP ошибки:', brepErrors);
+}
+
+document.getElementById('brepSel').addEventListener('click', async () => {
+  const nodes = pickedNodes().filter(n => n.panel);
+  if (!nodes.length) { alert('Кликни на панель сначала'); return; }
+  const t0 = performance.now();
+  try {
+    for (const node of nodes) {
+      const mesh = (window.__picked || []).find(m => m.userData.node === node);
+      if (mesh) await brepMesh(mesh, node);
+    }
+    setStats(`BREP панелей: ${nodes.length}, ${(performance.now() - t0).toFixed(0)} мс`);
+  } catch (e) { alert('BREP ошибка: ' + e.message); }
+});
+
+document.getElementById('brepAll').addEventListener('click', async () => { await buildAllBrep(false); });
+
+document.getElementById('stepOut').addEventListener('click', async () => {
+  if (!modelGroup) return;
+  const items = [];
+  modelGroup.traverse(o => { if (o.isMesh && o.userData.brep) items.push({ uid: o.userData.node.uid, matrix: worldMatrixArray(o) }); });
+  if (!items.length) { alert('Собери BREP хотя бы одной панели'); return; }
+  // STEP в мировом расположении собирается в воркере (движок), сюда возвращается текст
+  const t0 = performance.now();
+  const { step, count } = await exportStepWorld(items);
+  const blob = new Blob([step], { type: 'application/STEP' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (currentModel && currentModel.file || 'model').split('\\').pop().replace(/\.[^.]+$/, '') + '_world.step';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  setStats(`STEP: ${count} деталей в мировом расположении, ${(step.length / 1024).toFixed(0)} KB, ${((performance.now() - t0) / 1000).toFixed(1)} с`);
+});
+
+async function exportMesh(format) {
+  if (!modelGroup) return;
+  const items = [];
+  modelGroup.traverse(o => { if (o.isMesh && o.userData.brep) items.push({ uid: o.userData.node.uid, matrix: worldMatrixArray(o) }); });
+  if (!items.length) { alert('Собери BREP хотя бы одной панели'); return; }
+  const t0 = performance.now();
+  const { data, mime, count } = await exportMeshWorld(format, items);
+  const blob = new Blob([data], { type: mime });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (currentModel && currentModel.file || 'model').split('\\').pop().replace(/\.[^.]+$/, '') + '_world.' + (format === 'glb' ? 'glb' : 'stl');
+  a.click();
+  URL.revokeObjectURL(a.href);
+  setStats(`${format.toUpperCase()}: ${count} деталей, ${(data.length / 1024).toFixed(0)} KB, ${((performance.now() - t0) / 1000).toFixed(1)} с`);
+}
+document.getElementById('stlOut').addEventListener('click', () => exportMesh('stl'));
+document.getElementById('glbOut').addEventListener('click', () => exportMesh('glb'));
+
+// Каталог параметрической фурнитуры + схемы крепежа (как в Базисе):
+// модальное окно с деревом групп, поиском, параметрами позиции и таблицей
+// «длина → количество фурнитуры» из параметрической таблицы Fasteners.config.
+document.getElementById('furnCat').addEventListener('click', async () => {
+  const sel = await pickFurniture({});
+  if (!sel) return;
+  const msg = [sel.fastenerName, sel.groupName, sel.schemeName].filter(Boolean).join(' · ');
+  setStats('выбрано: ' + msg + (sel.length ? ' · длина ' + sel.length + ' мм' : '')
+    + (sel.furnCount != null ? ' · фурнитуры ' + sel.furnCount : ''));
+});
+
+// правило экспорта: есть выделение → только оно; иначе всё видимое; скрытое — никогда
+function collectBrepItems() {
+  const items = [];
+  if (!modelGroup) return items;
+  const sel = getSelected().map(String);
+  const useSel = sel.length > 0;
+  const selSet = new Set(sel);
+  modelGroup.traverse(o => {
+    if (!(o.isMesh && o.userData.brep && o.userData.node)) return;
+    if (useSel && !selSet.has(String(o.userData.node.uid))) return;
+    if (!useSel && !isShown(o)) return;
+    if (useSel && !isShown(o)) return; // и в выделении скрытые не сохраняем
+    items.push({ uid: o.userData.node.uid, matrix: worldMatrixArray(o) });
+  });
+  return items;
+}
+
+// смена толщины панели: обработки едут за пластинами (глубина от лица сохраняется).
+// Призмовые пазы: от нижней — стоят; от верхней — сдвиг на Δ; сквозные — растянуть ×k;
+// середина — сдвиг на Δ/2; фрезерные (профиль вне [0,thk]) — посадка от лица, без изменений.
+// Отверстия: сквозные — depth=newT; от верхней — z+=Δ; от нижней — стоят; торцевые — z+=Δ/2.
+// Выборки type=2: от HighZ — автомат при сборке; сквозные — растянуть. dry=true — только отчёт.
+function migratePanelThickness(p, oldT, newT, dry) {
+  const notes = [];
+  if (!(newT > 0) || Math.abs(newT - oldT) < 0.01) return notes;
+  const d = newT - oldT, k = newT / oldT;
+  const nm = c => '«' + (c.name || c.sign || 'паз') + '»';
+  const shiftY = (elems, dy) => { for (const e of elems) for (const q of [e.p1, e.p2, e.c]) if (q) q.y += dy; };
+  const scaleY = (elems, kk) => { for (const e of elems) for (const q of [e.p1, e.p2, e.c]) if (q) q.y *= kk; };
+  for (const cut of (p.cuts || [])) {
+    if (String(cut.type) === '2') {
+      if (Math.abs(cut.thick || 0) >= oldT - 0.5) {
+        notes.push('Выборка ' + nm(cut) + ': сквозная → ' + newT.toFixed(1));
+        if (!dry) cut.thick = (cut.thick < 0 ? -1 : 1) * newT;
+      }
+      continue;
+    }
+    const pr = cut.prof && cut.prof.elems;
+    if (!pr || !pr.length) continue;
+    let y0 = Infinity, y1 = -Infinity;
+    for (const e of pr) for (const q of [e.p1, e.p2]) { if (!q) continue; if (q.y < y0) y0 = q.y; if (q.y > y1) y1 = q.y; }
+    if (!(y1 > y0)) continue;
+    if (y0 < -0.5 || y1 > oldT + 0.5) continue; // фрезерный профиль: посадка верхом на пласть — глубина сама сохранится
+    const low = y0 < 0.5, high = y1 > oldT - 0.5;
+    if (low && high) { notes.push('Паз ' + nm(cut) + ': сквозной, растянут ×' + k.toFixed(3)); if (!dry) scaleY(pr, k); }
+    else if (!low && high) { notes.push('Паз ' + nm(cut) + ': от верхней пласти, сдвинут на ' + d.toFixed(1)); if (!dry) shiftY(pr, d); }
+    else if (!low && !high) { notes.push('Паз ' + nm(cut) + ': в середине, сдвинут на ' + (d / 2).toFixed(1)); if (!dry) shiftY(pr, d / 2); }
+  }
+  for (const h of (p.holes || [])) {
+    const alongZ = (h.dz || 0) !== 0;
+    // through только вертикальные: торцевое depth=34 ≥ oldT не значит сквозное
+    const through = String(h.mode) === '0' || (alongZ && Math.abs(h.depth) >= oldT - 0.5);
+    if (through) {
+      if (Math.abs(h.depth) >= oldT - 0.5) { notes.push('Отверстие Ø' + (h.d || '?') + ': сквозное → глубина ' + newT.toFixed(1)); if (!dry) h.depth = (h.depth < 0 ? -1 : 1) * newT; }
+      continue;
+    }
+    if (!alongZ) { notes.push('Отверстие торцевое: сдвинуто на ' + (d / 2).toFixed(1)); if (!dry) h.z += d / 2; continue; }
+    const fromTop = (h.z + Math.abs(h.depth)) >= oldT - 0.5 || h.z > oldT / 2;
+    if (fromTop) { notes.push('Отверстие Ø' + (h.d || '?') + ': от верхней пласти, сдвинуто на ' + d.toFixed(1)); if (!dry) h.z += d; }
+  }
+  return notes;
+}
+
+// замена материала всем выделенным (одна запись истории + пересборка BREP)
+async function applyMaterial(nodes, pickedRow, db) {
+  const F = db.F;
+  const mat = {
+    name: pickedRow[F.NAME] || '', art: pickedRow[F.ARTICLE] || '',
+    thick: parseFloat(pickedRow[F.THICKNESS]) || 0, color: tcolorHexStr(pickedRow[F.COLOR])
+  };
+  const items = nodes.map(n => {
+    const o = objByUid.get(String(n.uid));
+    const ms = [];
+    if (o) { if (o.isMesh) ms.push(o); else o.traverse(d => { if (d.isMesh) ms.push(d); }); }
+    return { n, ms, prevMats: ms.map(m => m.material.color.getHexString()), snap: { mat: n.panel.mat, art: n.panel.matArt, thick: n.panel.thickness, mc: n.panel.matColor }, cuts: JSON.stringify(n.panel.cuts || null), holes: JSON.stringify(n.panel.holes || null) };
+  });
+  const paint = (it, toNew) => {
+    const src = toNew ? { mat: mat.name, art: mat.art, thick: mat.thick > 0 ? mat.thick : it.snap.thick, mc: mat.color } : it.snap;
+    it.n.panel.mat = src.mat; it.n.panel.matArt = src.art;
+    it.n.panel.thickness = src.thick;
+    it.n.panel.matColor = src.mc;
+    it.ms.forEach((m, i) => m.material.color.set(toNew && mat.color ? '#' + mat.color : '#' + it.prevMats[i]));
+    refreshRow(treeEl, it.n);
+  };
+  const rebuild = async it => {
+    const mesh = it.ms.find(m => m.userData.node && m.userData.node.panel) || it.ms[0];
+    if (mesh && it.n.panel) {
+      try { await brepMesh(mesh, it.n); }
+      catch (e) { brepErrors.push({ uid: it.n.uid, name: (it.n.artPos || '') + ' ' + (it.n.name || ''), err: e.message }); }
+    }
+  };
+  const reshow = () => {
+    const pk = pickedNodes();
+    showInfo(pk.length === 1 ? pk[0] : (pk.length ? pk : null));
+    // маркер обработки — по новым данным после rebuild (правка координат/толщины/undo)
+    if (selOps.length && pk.length === 1 && pk[0] && pk[0].panel) markOps(pk[0], selOps.map(s => ({ kind: s.kind, i: s.i })));
+    else if (pk.length !== 1) clearSelOp();
+  };
+  histOp('Материал: ' + nodes.length + ' пн. → ' + (mat.name || mat.art), async () => {
+    for (const it of items) {
+      paint(it, true);
+      if (mat.thick > 0) migratePanelThickness(it.n.panel, it.snap.thick, mat.thick, false);
+    }
+    for (const it of items) await rebuild(it);
+    reshow();
+  }, async () => {
+    for (const it of items) {
+      paint(it, false);
+      it.n.panel.cuts = JSON.parse(it.cuts);
+      it.n.panel.holes = JSON.parse(it.holes);
+    }
+    for (const it of items) await rebuild(it);
+    reshow();
+  });
+}
+
+// правка одной панели: mutate снапшот → пересборка BREP → reshow; undo через JSON-снапшот panel+узла
+function editNode(n, label, mutate) {
+  if (!n || !n.panel) return;
+  const o = objByUid.get(String(n.uid));
+  const ms = [];
+  if (o) { if (o.isMesh) ms.push(o); else o.traverse(d => { if (d.isMesh) ms.push(d); }); }
+  const snapPanel = JSON.stringify(n.panel);
+  const snapNode = { name: n.name, artPos: n.artPos, desig: n.desig, pos: n.pos ? { ...n.pos } : null, quat: n.quat ? { ...n.quat } : null };
+  const snapFeatures = n.features ? JSON.parse(JSON.stringify(n.features)) : null;
+  const rebuild = async () => {
+    const mesh = ms.find(m => m.userData.node && m.userData.node.panel) || ms[0];
+    if (mesh) {
+      try { await brepMesh(mesh, n); }
+      catch (e) { brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message }); logError('пересборка', e, (n.artPos || '') + ' ' + (n.name || '')); }
+    }
+    if (o && n.pos) o.position.set(n.pos.x || 0, n.pos.y || 0, n.pos.z || 0);
+    refreshRow(treeEl, n);
+  };
+  const reshow = () => {
+    const pk = pickedNodes();
+    showInfo(pk.length === 1 ? pk[0] : (pk.length ? pk : null));
+    // маркер обработки — по новым данным после rebuild (правка координат/undo)
+    if (selOps.length && pk.length === 1 && pk[0] && pk[0].panel) markOps(pk[0], selOps.map(s => ({ kind: s.kind, i: s.i })));
+    else if (pk.length !== 1) clearSelOp();
+  };
+  mutate(n);
+  histOp(label, async () => { await rebuild(); reshow(); }, async () => {
+    Object.assign(n, snapNode);
+    n.panel = JSON.parse(snapPanel);
+    if (snapFeatures) n.features = JSON.parse(JSON.stringify(snapFeatures));
+    else delete n.features;
+    await rebuild();
+    reshow();
+  });
+}
+
+function downloadBlob(data, mime, name) {
+  const blob = new Blob([data], { type: mime });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+const baseName = () => (currentModel && currentModel.file || 'model').split('\\').pop().replace(/\.[^.]+$/, '');
+
+async function exportDoc(format) {
+  if (!modelGroup) return;
+  const items = collectBrepItems();
+  if (!items.length) { alert('Нет подходящих BREP-панелей (собери точную геометрию)'); return; }
+  const what = getSelected().length ? 'выделенное: ' + items.length : 'видимое: ' + items.length;
+  const t0 = performance.now();
+  if (format === 'step') {
+    const { step, count } = await exportStepWorld(items);
+    downloadBlob(step, 'application/STEP', baseName() + '_world.step');
+    setStats(`STEP (${what}), ${(step.length / 1024).toFixed(0)} KB, ${((performance.now() - t0) / 1000).toFixed(1)} с`);
+  } else {
+    const { data, mime, count } = await exportMeshWorld(format, items);
+    downloadBlob(data, mime, baseName() + '_world.' + (format === 'glb' ? 'glb' : 'stl'));
+    setStats(`${format.toUpperCase()} (${what}), ${(data.length / 1024).toFixed(0)} KB, ${((performance.now() - t0) / 1000).toFixed(1)} с`);
+  }
+}
+
+function clearModel() {
+  if (modelGroup) { scene.remove(modelGroup); modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  modelGroup = null;
+  highlight(null);
+  objByUid.clear();
+  brepByUid.clear();
+  brepErrors = [];
+  loadSeq++;
+  brepClear();
+  currentModel = { file: '', article: {}, stats: {}, root: { type: 'model', uid: '1', name: 'Model', children: [] } };
+  renderTree(currentModel.root, treeEl, treeApi);
+  showInfo(null);
+  hist.clear();
+  const modelEl = document.getElementById('modelname');
+  if (modelEl) modelEl.textContent = '';
+  document.getElementById('stModel').textContent = '—';
+  document.title = 'БАЗИС WebViewer';
+  setStats('документ закрыт');
+}
+
+let currentName = '';
+
+function pushRecent(name, snap) {
+  if (!name) return;
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('bv.recent')) || []; } catch (e) {}
+  list = [{ name, kind: /\.model\.xml$/i.test(name) ? 'sample' : 'upload', snap: !!snap }, ...list.filter(x => x.name !== name)].slice(0, 10);
+  try { localStorage.setItem('bv.recent', JSON.stringify(list)); } catch (e) {}
+}
+
+function showRecent(x, y) {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('bv.recent')) || []; } catch (e) {}
+  const m = document.createElement('div');
+  m.id = 'tmenu';
+  m.style.left = Math.min(x, innerWidth - 260) + 'px';
+  m.style.top = Math.min(y, innerHeight - 40 - Math.max(list.length, 1) * 30) + 'px';
+  if (!list.length) { const d = document.createElement('div'); d.className = 'tmenu-item'; d.style.color = '#5a6270'; d.textContent = 'Пока пусто'; m.appendChild(d); }
+  for (const r of list) {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+    const d = document.createElement('div');
+    d.className = 'tmenu-item';
+    d.style.flex = '1';
+    d.textContent = (r.snap ? '● ' : '') + r.name;
+    d.title = r.snap ? 'Есть сохранённые изменения — откроются они' : (r.kind === 'sample' ? 'Образец' : 'Файл с диска');
+    d.addEventListener('click', async () => {
+      m.remove();
+      if (r.snap) { await loadSnapshot(r.name); return; }
+      if (r.kind !== 'sample') { alert('«' + r.name + '» был загружен с диска — открой его снова (Файл → Открыть)'); return; }
+      const sel = document.getElementById('samples');
+      if ([...sel.options].some(o => o.value === r.name)) { sel.value = r.name; sel.dispatchEvent(new Event('change')); }
+    });
+    const x = document.createElement('div');
+    x.className = 'tmenu-item';
+    x.textContent = '×';
+    x.title = 'Убрать из списка';
+    x.addEventListener('click', async ev => {
+      ev.stopPropagation();
+      // удаляем запись; если это текущий грязный файл — сначала предлагаем сохранить
+      if (r.name === currentName && hist.isDirty()) {
+        if (confirm('«' + r.name + '» изменён. Сохранить изменения перед удалением из списка?')) await saveChanges();
+      }
+      await snapDrop(r.name).catch(() => {});
+      pushRecentDrop(r.name);
+      m.remove();
+    });
+    row.appendChild(d); row.appendChild(x);
+    m.appendChild(row);
+  }
+  document.body.appendChild(m);
+  const hide = () => { m.remove(); document.removeEventListener('click', hide); };
+  setTimeout(() => document.addEventListener('click', hide), 0);
+}
+function pushRecentDrop(name) {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('bv.recent')) || []; } catch (e) {}
+  try { localStorage.setItem('bv.recent', JSON.stringify(list.filter(x => x.name !== name))); } catch (e) {}
+}
+
+/**
+ * Применить правки открытого 2D-режима к модели перед сохранением.
+ * Иначе правки скетча остаются в редакторе и в файл/снапшот не попадают.
+ */
+function applySketchEdits() {
+  if (!sketchMode || typeof sketchMode.applyEdits !== 'function') return false;
+  try { return !!sketchMode.applyEdits(); }
+  catch (e) { logError('применение правок скетча', e); return false; }
+}
+
+/**
+ * Сохранение по Ctrl+S / «Сохранить» — из ЛЮБОГО режима:
+ *   • в 3Д — выгрузка model.xml в файл;
+ *   • в 2Д — правки применяются к детали, редактор закрывается, ФАЙЛ НЕ
+ *     ПИШЕТСЯ (правило согласовано с 2D-сессией: выгрузка — только из 3Д).
+ */
+function saveFromAnyMode() {
+  if (!sketchMode) { window.__fileops.saveFile(); return false; }
+  if (typeof sketchMode.saveModel === 'function') { sketchMode.saveModel(); return true; }
+  applySketchEdits();
+  if (typeof sketchMode.dispose === 'function') sketchMode.dispose();
+  return true;
+}
+
+async function saveChanges(silent) {
+  if (!currentModel) return;
+  applySketchEdits();
+  const name = currentName || (currentModel.article && currentModel.article.name) || (currentModel.file || 'безымянный');
+  const xml = serializeModel(currentModel);
+  await snapSave(name, cp1251(xml), { file: currentModel.file });
+  hist.checkpoint(); // точка «сохранено»: undo ниже неё = отмена несохранённого
+  pushRecent(name, true);
+  if (!silent) setStats('Изменения сохранены (снапшот «' + name + '»), ' + (xml.length / 1024).toFixed(0) + ' KB');
+}
+
+async function loadSnapshot(name) {
+  const r = await snapLoad(name).catch(() => null);
+  if (!r) { alert('Снапшот «' + name + '» не найден'); return; }
+  loadText(new TextDecoder('windows-1251').decode(r.xml), name);
+  hist.checkpoint();
+}
+
+// Снимок 3D-сцены (для титульного листа чертежей) — на белом фоне
+function sceneSnapshot() {
+  const oldBg = scene.background;
+  try { scene.background = new THREE.Color(0xffffff); } catch (e) { /* фон не задаётся */ }
+  renderer.render(scene, activeCam);
+  const url = renderer.domElement.toDataURL('image/png');
+  scene.background = oldBg;
+  renderer.render(scene, activeCam);
+  return url;
+}
+
+// Панель выгрузки чертежей (листы, спецификация, PDF/SVG)
+function openDrawingPanel() {
+  if (!currentModel || !currentModel.root) { setStats('Сначала откройте модель'); return null; }
+  return openDrawings({ model: currentModel, snapshot: sceneSnapshot });
+}
+
+// Панель правки модели (тулбар «Редактирование»): материалы, кромки,
+// фурнитура, пазы. Работают по ВЫДЕЛЕНИЮ — как в БАЗИС.
+window.__editops = {
+  materials: () => {
+    const ns = editTargets();
+    if (!ns.length) { setStats('выделите детали для замены материала'); return; }
+    openMatEditor(ns, matEditorApi());
+  },
+  edges: () => {
+    const ns = editTargets();
+    if (!ns.length) { setStats('выделите детали для правки кромок'); return; }
+    openEdgeEditor(ns, edgeEditorApi());
+  },
+  furniture: async () => {
+    const ns = editTargets();
+    const sel = await pickFurniture({});
+    if (!sel) return;
+    const msg = [sel.fastenerName, sel.groupName, sel.schemeName].filter(Boolean).join(' · ');
+    setStats('выбрано: ' + msg + (sel.length ? ' · длина ' + sel.length + ' мм' : '')
+      + (sel.furnCount != null ? ' · фурнитуры ' + sel.furnCount : ''));
+    if (!ns.length) { setStats('выбрана фурнитура ' + (sel.fastenerName || '') + ' — деталь не выбрана'); return; }
+    setStats('фурнитура ' + (sel.fastenerName || '') + ' выбрана; установка по схеме — в следующем шаге');
+  },
+  cuts: () => {
+    const ns = editTargets();
+    if (!ns.length) { setStats('выделите детали для правки пазов и отверстий'); return; }
+    openOpsEditor(ns, {
+      addCut: (p) => editNode(p, 'Добавить паз', nn => { addCut(nn.panel); }),
+      addHole: (p) => editNode(p, 'Добавить отверстие', nn => { addHole(nn.panel); }),
+      delCut: (p, i) => editNode(p, 'Удалить паз', nn => { nn.panel.cuts.splice(i, 1); }),
+      delHole: (p, i) => editNode(p, 'Удалить отверстие', nn => { nn.panel.holes.splice(i, 1); }),
+      setCutSize: (p, i, w, d) => editNode(p, 'Паз: ширина/глубина', nn => { resizeCut(nn.panel.cuts[i], Math.abs(nn.panel.thickness || 16), w, d); }),
+      setCutOffset: (p, i, off) => editNode(p, 'Паз: смещение', nn => { nn.panel.cuts[i].off = off; }),
+      setHole: (p, i, o) => editNode(p, 'Отверстие', nn => { editHole(nn.panel.holes[i], Math.abs(nn.panel.thickness || 16), o); }),
+    });
+  }
+};
+
+window.__fileops = {  newDoc: () => { if (currentModel && currentModel.root && (currentModel.root.children || []).length && hist.isDirty() && !confirm('Создать новый документ? Несохранённые правки будут потеряны.')) return; currentName = ''; clearModel(); },
+  openDoc: () => document.getElementById('file').click(),
+  openMenu: () => {
+    const items = [{ icon: 'open', title: 'Файл с диска…', onClick: () => document.getElementById('file').click() }];
+    for (const o of document.getElementById('samples').options) {
+      if (!o.value) continue;
+      items.push({ icon: 'open', title: 'Образец: ' + o.textContent, onClick: () => { const s = document.getElementById('samples'); s.value = o.value; s.dispatchEvent(new Event('change')); } });
+    }
+    return items;
+  },
+  saveFile: () => {
+    if (!currentModel) return;
+    // ПРАВИЛО (согласовано с 2D-сессией, итерация 50): файл model.xml
+    // пишется ТОЛЬКО из 3Д. В 2Д-режиме «Сохранить» только применяет правки
+    // к детали и возвращает в 3Д — файл не трогаем.
+    if (sketchMode) { saveFromAnyMode(); return; }
+    applySketchEdits();
+    writeModelFile();
+  },
+  saveChanges: () => saveChanges(false),
+  exportDoc,
+  drawings: () => openDrawingPanel(),
+  recent: e => showRecent((e && e.clientX || 100) + 6, (e && e.clientY || 100) + 6),
+  closeDoc: () => { if (hist.isDirty() && !confirm('Закрыть документ? Несохранённые правки будут потеряны.')) return; currentName = ''; clearModel(); }
+};
+addEventListener('beforeunload', e => { if (hist.isDirty()) e.preventDefault(); });
+
+// Space/Esc/Ctrl+S (библиотека описаний — shortcuts.js, помощь — в тулбаре «Файл»)
+function toggleSelDeep() {
+  selDeep = !selDeep;
+  try { localStorage.setItem('bv.selDeep', selDeep ? '1' : '0'); } catch (e) {}
+  const b = document.getElementById('tseldeep');
+  if (b) {
+    b.textContent = selDeep ? '▣' : '□';
+    b.classList.toggle('on', selDeep);
+    b.title = selDeep ? 'Выделение: блок целиком (Space — отдельные)' : 'Выделение: отдельные элементы (Space — блок)';
+  }
+  setStats(selDeep ? 'Выделение: блок целиком' : 'Выделение: отдельные элементы');
+}
+initShortcuts({
+  toggleSelDeep,
+  resetPanels: () => { resetLayout(); setStats('Раскладка панелей сброшена'); },
+  clearSel: () => { clearSelOp(); highlight(null); showInfo(null); treeHighlight(treeEl, null); refreshHiddenBox(); },
+  save: () => saveFromAnyMode()
+});
+window.__help = showShortcutsHelp;
+
+// командная палитра у курсора: печатаешь без выделения — строка команд (AutoCAD-стиль)
+const cmds = buildCommands({
+  hideSel: vis => { const s = getSelected().map(findNode).filter(Boolean); if (s.length) setVisOp(s, vis); },
+  hideRest: () => treeApi.onHideUnselected(),
+  showAll: () => setVisOp(allNodes(), true),
+  zoomFit: () => document.getElementById('navZoom').click(),
+  view: v => setView(activeCam, controls, v),
+  mode: m => window.__viewer.setMode(m),
+  saveFile: () => window.__fileops.saveFile(),
+  saveChanges: () => window.__fileops.saveChanges(),
+  exportDoc: f => window.__fileops.exportDoc(f),
+  undo: () => hist.undo(),
+  redo: () => hist.redo(),
+  brepAll: () => document.getElementById('brepAll').click(),
+  brepSel: () => document.getElementById('brepSel').click(),
+  matReplace: () => openMatEditor(getSelected().map(findNode).filter(Boolean), matEditorApi()),
+  help: () => window.__help(lastMouse.x + 6, lastMouse.y + 6)
+});
+const lastMouse = { x: 300, y: 300 };
+addEventListener('pointermove', e => { lastMouse.x = e.clientX; lastMouse.y = e.clientY; });
+document.addEventListener('keydown', e => {
+  if (paletteOpen()) return;
+  // в 2D-режиме редактора своя командная строка и палитра инструментов —
+  // палитра команд 3D здесь только мешает (перехватывала ввод параметров)
+  if (document.body.classList.contains('sk2d')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!e.key || e.key.length !== 1 || e.key === ' ') return;
+  const tag = document.activeElement && document.activeElement.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (!currentModel || !currentModel.root) return;
+  e.preventDefault();
+  openPalette(cmds, lastMouse.x, lastMouse.y, e.key);
+});
+
+// ── 3D-ручки ресайза эластичного блока ───────────────────────────────────
+const elasticHandles = new ElasticHandles(scene, {
+  getCamera: () => activeCam,
+  onResize: (node, axes) => handleElasticResize(node, axes),
+  onMove: (node, delta) => handleElasticMove(node, delta),
+  onRotate: (node, rot) => handleElasticRotate(node, rot),
+  onPlaneMove: (node, pl) => handleElasticPlaneMove(node, pl),
+});
+elasticHandles.attach(renderer.domElement);
+window.__elasticHandles = elasticHandles;   // доступ из e2e/отладки
+
+// ── НАСТРОЙКИ МАНИПУЛЯТОРА (gumball) ─────────────────────────────────────
+// По умолчанию манипулятор ВЫКЛЮЧЕН (кнопка в панели «Редактирование»).
+// anchor — опорная точка (якорь) манипулятора: {kind:'center'|'corner'|'face'}.
+// snap — шаг привязки поворота, ° (0 — без привязки).
+const GUM_LS = 'bv.gumball';
+const gumballState = { on: false, anchor: { kind: 'center' }, snap: 0 };
+try {
+  const v = JSON.parse(localStorage.getItem(GUM_LS) || '{}');
+  if (typeof v.on === 'boolean') gumballState.on = v.on;
+  if (v.anchor && v.anchor.kind) gumballState.anchor = v.anchor;
+  if (v.snap) gumballState.snap = Number(v.snap) || 0;
+} catch (e) {}
+function saveGumballState() {
+  try { localStorage.setItem(GUM_LS, JSON.stringify(gumballState)); } catch (e) {}
+}
+/** Включить/выключить манипулятор и пересоздать его под текущее выделение. */
+function setGumballOn(on) {
+  gumballState.on = !!on;
+  saveGumballState();
+  refreshElasticHandles();
+  setStats(gumballState.on ? 'манипулятор включён' : 'манипулятор выключен');
+}
+function setGumballAnchor(anchor) {
+  gumballState.anchor = anchor;
+  saveGumballState();
+  refreshElasticHandles();
+}
+function setGumballSnap(deg) {
+  gumballState.snap = Number(deg) || 0;
+  saveGumballState();
+  refreshElasticHandles();
+}
+// меню кнопки gumball (выпадающий список вариантов привязки и шага)
+const CORNER_NAMES = [
+  '−X −Y −Z', '+X −Y −Z', '−X +Y −Z', '+X +Y −Z',
+  '−X −Y +Z', '+X −Y +Z', '−X +Y +Z', '+X +Y +Z',
+];
+const FACE_NAMES = ['−X', '+X', '−Y', '+Y', '−Z', '+Z'];
+function gumballMenuItems() {
+  const out = [
+    { icon: gumballState.on ? 'moveOn' : 'move', title: gumballState.on ? 'Скрыть манипулятор' : 'Показать манипулятор', onClick: () => setGumballOn(!gumballState.on) },
+    { sep: 1 },
+    { icon: 'panel', title: 'Привязка: центр объекта', onClick: () => setGumballAnchor({ kind: 'center' }) },
+  ];
+  for (let i = 0; i < 8; i++) {
+    const a = gumballState.anchor;
+    const on = a.kind === 'corner' && a.idx === i;
+    out.push({ icon: on ? 'moveOn' : 'move', title: 'Привязка: угол ' + CORNER_NAMES[i], onClick: () => setGumballAnchor({ kind: 'corner', idx: i }) });
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = gumballState.anchor;
+    const ax = i >> 1, side = i & 1;
+    const on = a.kind === 'face' && a.axis === ax && a.side === side;
+    out.push({ icon: on ? 'moveOn' : 'move', title: 'Привязка: центр грани ' + FACE_NAMES[i], onClick: () => setGumballAnchor({ kind: 'face', axis: ax, side }) });
+  }
+  out.push({ sep: 1 });
+  for (const s of [0, 15, 45, 90]) {
+    out.push({
+      icon: gumballState.snap === s ? 'moveOn' : 'move',
+      title: 'Шаг поворота: ' + (s ? s + '°' : 'без привязки'),
+      onClick: () => setGumballSnap(s),
+    });
+  }
+  return out;
+}
+window.__gumballMenu = gumballMenuItems;
+
+/** Округление до 0.001 мм — как в движке ресайза. */
+const round3 = (v) => Math.round(v * 1000) / 1000;
+
+/**
+ * Мировой габарит узла.
+ * Для блока берём габарит МОДЕЛИ (modelWorldBBox) — он совпадает с тем, на
+ * котором считает движок ресайза, иначе рамка манипулятора «не совпадает» с
+ * реальным размером блока. Для прочих узлов — по объектам сцены.
+ */
+function worldBoxOf(node) {
+  if (!node) return null;
+  // для блока — габарит МОДЕЛИ (совпадает с тем, на котором считает движок
+  // ресайза); для прочих узлов — по объектам сцены. Формат: {min:[x,y,z],max:[x,y,z]}
+  if (node.type === 'block') {
+    try {
+      const bb = modelWorldBBox(currentModel.root, node.uid);
+      if (bb && Array.isArray(bb.min)) return { min: bb.min.slice(), max: bb.max.slice() };
+    } catch (e) { /* к модели нет — считаем по сцене */ }
+  }
+  const o = objByUid.get(uk(node.uid));
+  if (!o) return null;
+  o.updateWorldMatrix(true, true);
+  const box = new THREE.Box3();
+  let any = false;
+  o.traverse(d => {
+    // ЧЕРТЁЖНЫЕ узлы рисуются линиями/спрайтами (габаритная рамка, отрезок) —
+    // без них у манипулятора не было бы габарита (жалоба: рамки не выделяются
+    // и не двигаются).
+    if (!d.geometry) return;
+    if (!d.isMesh && !d.isLine && !d.isSprite) return;
+    if (typeof d.geometry.computeBoundingBox === 'function') d.geometry.computeBoundingBox();
+    if (!d.geometry.boundingBox) return;
+    const b = d.geometry.boundingBox.clone().applyMatrix4(d.matrixWorld);
+    if (b.isEmpty()) return;
+    box.union(b);
+    any = true;
+  });
+  if (!any) return null;
+  return { min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] };
+}
+
+/**
+ * Габарит объекта сцены в ЕГО ЛСК (по геометрии) — для чертёжных узлов:
+ * рамка манипулятора должна вращаться вместе с объектом (пункт 4).
+ */
+function localBoxOfObject(o) {
+  if (!o || !o.traverse) return null;
+  const box = new THREE.Box3();
+  let any = false;
+  o.traverse(d => {
+    if (!d.geometry) return;
+    if (!d.isMesh && !d.isLine && !d.isSprite) return;
+    if (typeof d.geometry.computeBoundingBox === 'function') d.geometry.computeBoundingBox();
+    if (!d.geometry.boundingBox) return;
+    box.union(d.geometry.boundingBox);
+    any = true;
+  });
+  if (!any) return null;
+  return {
+    min: [box.min.x, box.min.y, box.min.z],
+    max: [box.max.x, box.max.y, box.max.z],
+  };
+}
+
+/**
+ * Показать манипулятор по выделенному узлу.
+ * Для блока: грань/угол = ресайз, ось = перемещение, секущие плоскости — свои
+ * манипуляторы. Для прочих узлов — только перемещение.
+ */
+function updateElasticHandles(n) {
+  if (!n || n.uid === undefined || n.uid === null) { elasticHandles.hide(); return; }
+  if (!gumballState.on) { elasticHandles.hide(); return; }
+  const box = worldBoxOf(n);
+  if (!box) { elasticHandles.hide(); return; }
+  // секущие плоскости блока (места разрыва, в которых идёт растяжение)
+  const planes = n.type === 'block' ? elasticPlanesForInfo(n) : [];
+  // ЛСК объекта: оси манипулятора = локальные оси узла; текущий поворот по осям
+  const frame = modelWorldFrame(currentModel.root, n.uid);
+  const quat = frame ? frame.quat : [0, 0, 0, 1];
+  const rot = { 0: 0, 1: 0, 2: 0 };
+  for (let a = 0; a < 3; a++) rot[a] = 2 * Math.atan2(quat[a], quat[3]);
+  // ОРИЕНТИРОВАННЫЙ габарит: содержимое узла в ЕГО ЛСК (начало — мировая
+  // позиция узла, оси — его поворот). Манипулятор строится в этой рамке ⇒
+  // рамка, углы, грани и секущие плоскости ВРАЩАЮТСЯ ВМЕСТЕ С ОБЪЕКТОМ.
+  let localBox = null;
+  try { localBox = subtreeBBoxLocal(n); } catch (e) { localBox = null; }
+  if (!localBox) {
+    // ЧЕРТЁЖНЫЙ узел (габаритная рамка, отрезок): ориентированный габарит —
+    // по СОБСТВЕННОЙ геометрии в ЛСК узла ⇒ рамка вращается вместе с объектом.
+    try { localBox = localBoxOfObject(objByUid.get(uk(n.uid))); } catch (e) { localBox = null; }
+  }
+  if (localBox) {
+    const bad = !isFinite(localBox.min[0]) || !isFinite(localBox.max[0])
+      || (localBox.max[0] - localBox.min[0]) <= 0 && (localBox.max[1] - localBox.min[1]) <= 0;
+    if (bad) localBox = null;
+  }
+  elasticHandles.show(n, {
+    planes,
+    bbox: {
+      min: [box.min[0], box.min[1], box.min[2]],
+      max: [box.max[0], box.max[1], box.max[2]],
+    },
+    localBox,
+    origin: frame ? frame.pos : null,
+    quat, rot,
+    anchor: gumballState.anchor,
+    snap: gumballState.snap,
+  });
+}
+
+/**
+ * Пересоздать манипулятор под ТЕКУЩЕЕ выделение (или скрыть его).
+ *
+ * Вызывается после каждой пересборки сцены: модель могла измениться (правка
+ * свойств, операция над структурой, откат/повтор) — манипулятор обязан
+ * соответствовать модели, иначе рамка/ручки висят в старых координатах.
+ * Несколько выделенных узлов / узел вне модели ⇒ манипулятор скрывается.
+ */
+function refreshElasticHandles() {
+  // Выделение берём из ДЕРЕВА (uid'ы): в window.__picked для блока лежат меши
+  // всех его панелей, и по нему «выделено» столько узлов, что манипулятор
+  // после отката прятался.
+  const sel = (getSelected() || []).map(x => String(x));
+  if (!sel.length) { elasticHandles.hide(); return; }
+  if (sel.length === 1) {
+    const n = findNode(sel[0]);
+    if (!n || n.uid === undefined || n.uid === null) { elasticHandles.hide(); return; }
+    updateElasticHandles(n);
+    return;
+  }
+  updateElasticHandlesMulti(sel);
+}
+
+/**
+ * МНОЖЕСТВЕННОЕ выделение: манипулятор работает на общем bbox выделенных
+ * узлов (перемещение/поворот — всех сразу; ресайз — только для одиночного
+ * выделения блока).
+ */
+function updateElasticHandlesMulti(sel) {
+  if (!gumballState.on) { elasticHandles.hide(); return; }
+  const nodes = sel.map(findNode).filter(n => n && n.uid !== undefined && n.uid !== null);
+  if (!nodes.length) { elasticHandles.hide(); return; }
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  let any = false;
+  for (const n of nodes) {
+    const b = worldBoxOf(n);
+    if (!b) continue;
+    for (let a = 0; a < 3; a++) {
+      if (b.min[a] < min[a]) min[a] = b.min[a];
+      if (b.max[a] > max[a]) max[a] = b.max[a];
+    }
+    any = true;
+  }
+  if (!any) { elasticHandles.hide(); return; }
+  const virt = {
+    uid: '__multi__', type: 'group', name: 'Выделение (' + nodes.length + ')',
+    uids: nodes.map(n => n.uid),
+  };
+  elasticHandles.show(virt, {
+    planes: [], bbox: { min, max },
+    quat: [0, 0, 0, 1], rot: { 0: 0, 1: 0, 2: 0 },
+    anchor: gumballState.anchor,
+    snap: gumballState.snap,
+  });
+}
+
+/**
+ * Ресайз по манипулятору.
+ * axes: [{axis, delta, side}] — знаковое смещение вдоль мировой оси и сторона
+ * грани (1 — дальняя/max, 0 — ближняя/min).
+ *
+ * Дальняя грань: работает механизм секущих плоскостей (плоскость блока едет
+ * на delta ⇒ содержимое за ней едет ⇒ размер блока меняется).
+ * Ближняя грань: обратный план — грань уходит внутрь (сжатие блока).
+ *
+ * Все оси применяются ПОДРЯД, но сцена пересобирается ОДИН раз — иначе
+ * пересборка рвёт перетаскивание.
+ */
+async function handleElasticResize(node, axes) {
+  if (!node || !axes || !axes.length) return;
+  const root = currentModel.root;
+  const plans = [];
+  for (const a of axes) {
+    const delta = Number(a.delta);
+    if (!delta || !isFinite(delta)) continue;
+    const isMin = a.side === 0;
+    const plan = isMin
+      ? planElasticMinResizeModel(root, { blockUid: node.uid, axis: a.axis, delta })
+      : planElasticResizeModel(root, { blockUid: node.uid, axis: a.axis, delta, autoPlanes: 'target' });
+    if (plan) plans.push({ plan, axis: a.axis, delta, isMin });
+  }
+  if (!plans.length) return;
+  const snap = snapshotElasticPlans(plans.map(p => p.plan));
+  for (const p of plans) applyElasticPlanModel(root, p.plan);
+  const reselect = () => {
+    applyPlansToScene(plans.map(p => p.plan));   // ТОЧЕЧНО: только изменённые узлы
+    const a2 = findNode(node.uid);
+    if (a2) { selectByUids([uk(a2.uid)]); updateElasticHandles(a2); }
+  };
+  const names = plans.map(p => AXIS_NAME[p.axis] + (p.delta > 0 ? '+' : '') + p.delta).join(', ');
+  histOp('Ресайз блока: ' + (node.name || node.uid) + ' ' + names,
+    () => { restoreElasticTree(snap); for (const p of plans) applyElasticPlanModel(root, p.plan); reselect(); },
+    () => { restoreElasticTree(snap); reselect(); });
+  setStats('ресайз: ' + names);
+}
+
+/**
+ * УПРАВЛЯЮЩИЙ РАЗМЕР: размер (класс 9000) внутри эластичного блока задаёт
+ * размер этого блока — новое значение ⇒ ресайз блока по оси размера.
+ *
+ * Размер — двусторонняя связь:
+ *   • значение размера → ресайз блока (движок подбирает Δ так, чтобы меряемый
+ *     отрезок стал нужной длины);
+ *   • ресайз блока → пересчёт значения размера (фактическая длина отрезка) —
+ *     это делает applyElasticPlanModel (updateDrivingDimensions).
+ */
+function applyDrivingDimension(node, value) {
+  if (!node || node.uid === undefined) return false;
+  const plan = planDrivingDimensionResize(currentModel.root, { dimUid: node.uid, value });
+  if (!plan) {
+    setStats('размер не управляет эластичным блоком');
+    return false;
+  }
+  const snap = snapshotElasticPlans([plan.plan]);
+  const applyAll = () => {
+    applyElasticPlanModel(currentModel.root, plan.plan);
+    // значение размера пересчитано движком (фактическая длина меряемого отрезка)
+    const upd = (plan.plan.dims || []).find(d => String(d.uid) === String(node.uid));
+    if (upd && node.body) {
+      node.body.size = upd.size;
+      node.body.val = upd.val;
+    } else if (node.body) {
+      node.body.val = round3(plan.value);
+      node.body.size = round3(plan.value);
+    }
+  };
+  const reselect = () => {
+    applyPlansToScene([plan.plan]);               // ТОЧЕЧНО: только изменённые узлы
+    const a2 = findNode(node.uid);
+    if (a2) selectByUids([uk(a2.uid)]);
+  };
+  const actual = (plan.plan.dims || []).find(d => String(d.uid) === String(node.uid));
+  histOp('Управляющий размер: ' + (node.name || node.uid) + ' = ' + plan.value + ' мм',
+    () => { restoreElasticTree(snap); applyAll(); reselect(); },
+    () => { restoreElasticTree(snap); reselect(); });
+  setStats('размер блока «' + (plan.blockName || '') + '»: ' + (actual ? actual.val : plan.value) + ' мм');
+  return true;
+}
+
+/** Поле ввода значения рядом с подписью 3D-размера (клик по значению). */
+function openDimInput(node, x, y) {
+  const b = node.body || {};
+  const val = Number(b.val !== undefined ? b.val : b.size) || 0;
+  const box = document.createElement('div');
+  box.className = 'bv-gumball-input';
+  box.innerHTML = '<span style="color:#9aa3b0">Размер</span>'
+    + '<input type="number" step="1" value="' + val + '"/> <span>мм</span>'
+    + '<button title="Применить">↵</button><button title="Отмена">✕</button>';
+  box.style.cssText = 'position:fixed;z-index:400;display:flex;gap:4px;align-items:center;'
+    + 'background:#1b1e24;border:1px solid #4a90d9;border-radius:6px;padding:3px 6px;'
+    + 'font:12px sans-serif;color:#dfe3e8;box-shadow:0 6px 18px #000a';
+  box.style.left = Math.round(x + 12) + 'px';
+  box.style.top = Math.round(y - 12) + 'px';
+  document.body.appendChild(box);
+  const inp = box.querySelector('input');
+  inp.style.cssText = 'width:74px;background:#23262d;border:1px solid #333945;border-radius:4px;color:#dfe3e8;padding:2px 5px';
+  inp.focus(); inp.select();
+  const apply = () => {
+    const v = Number(inp.value);
+    box.remove();
+    if (!isFinite(v)) return;
+    applyDrivingDimension(node, v);
+  };
+  inp.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Enter') apply();
+    else if (e.key === 'Escape') box.remove();
+  });
+  box.querySelectorAll('button')[0].addEventListener('click', apply);
+  box.querySelectorAll('button')[1].addEventListener('click', () => box.remove());
+}
+
+/**
+ * Поворот узла манипулятором (кольцо gumball).
+ *
+ * Ось поворота — МИРОВАЯ (как нарисованное кольцо), точка опоры — центр
+ * габарита узла (там же, где стоят стрелки осей). Угол приходит в радианах.
+ */
+async function handleElasticRotate(node, rot) {
+  if (!node || !rot) return;
+  const angle = Number(rot.angle);
+  if (!angle || !isFinite(angle)) return;
+  const o = objByUid.get(uk(node.uid));
+  if (!o) return;
+  // точка опоры = ЯКОРЬ манипулятора (его выбрали в настройках), иначе — центр
+  const box = worldBoxOf(node);
+  const pivot = (rot.pivot && rot.pivot.length === 3)
+    ? rot.pivot.slice()
+    : (box ? [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2] : null);
+  // ось поворота — направление нормали кольца (у повёрнутого объекта ось
+  // манипулятора не совпадает с мировой X/Y/Z)
+  const plan = planNodeRotate(currentModel.root, {
+    uid: node.uid, axis: rot.axis, angle, pivot, axisDir: rot.axisDir || null,
+  });
+  if (!plan) return;
+  const before = {
+    pos: node.pos ? { ...node.pos } : { x: 0, y: 0, z: 0 },
+    quat: node.quat ? { ...node.quat } : null,
+  };
+  const reselect = () => {
+    syncNodeTransform(objByUid.get(uk(node.uid)), node);   // ТОЧЕЧНО: только трансформ
+    const a2 = findNode(node.uid);
+    if (a2) { selectByUids([uk(a2.uid)]); updateElasticHandles(a2); }
+  };
+  const apply = () => {
+    node.pos = { ...plan.pos };
+    node.quat = { ...plan.quat };
+    reselect();
+  };
+  const revert = () => {
+    node.pos = { ...before.pos };
+    if (before.quat) node.quat = { ...before.quat };
+    reselect();
+  };
+  const deg = Math.round(angle * 180 / Math.PI * 10) / 10;
+  histOp('Повернуть: ' + (node.name || node.uid) + ' ' + AXIS_NAME[rot.axis] + ' ' + deg + '°', apply, revert);
+  setStats('поворот: ' + AXIS_NAME[rot.axis] + ' ' + deg + '°');
+}
+
+/** Перемещение узла манипулятором (ось gumball): сдвиг в мировой системе. */
+async function handleElasticMove(node, delta) {
+  if (!node || !delta) return;
+  // МНОЖЕСТВЕННОЕ выделение: сдвигаем все выделенные узлы
+  if (Array.isArray(node.uids) && node.uids.length) {
+    const list = node.uids.map(findNode).filter(Boolean);
+    const before = list.map(n => ({ n, pos: n.pos ? { ...n.pos } : { x: 0, y: 0, z: 0 } }));
+    const apply = () => {
+      for (const b of before) {
+        b.n.pos = {
+          x: round3(b.pos.x + delta.x), y: round3(b.pos.y + delta.y), z: round3(b.pos.z + delta.z),
+        };
+        syncNodeTransform(objByUid.get(uk(b.n.uid)), b.n);   // ТОЧЕЧНО: только трансформ
+      }
+      refreshElasticHandles();
+    };
+    const revert = () => {
+      for (const b of before) {
+        b.n.pos = { ...b.pos };
+        syncNodeTransform(objByUid.get(uk(b.n.uid)), b.n);
+      }
+      refreshElasticHandles();
+    };
+    histOp('Сдвиг выделения', apply, revert);
+    setStats('сдвиг: ' + Math.round(delta.length() * 10) / 10 + ' мм');
+    return;
+  }
+  const o = objByUid.get(uk(node.uid));
+  if (!o) return;
+  // мировая система → система родителя узла
+  const parent = o.parent;
+  let local = delta.clone();
+  if (parent) {
+    const q = new THREE.Quaternion();
+    parent.getWorldQuaternion(q);
+    local.applyQuaternion(q.invert());
+  }
+  const before = node.pos ? { ...node.pos } : { x: 0, y: 0, z: 0 };
+  const apply = () => {
+    node.pos = {
+      x: round3(before.x + local.x),
+      y: round3(before.y + local.y),
+      z: round3(before.z + local.z),
+    };
+    syncNodeTransform(objByUid.get(uk(node.uid)), node);   // ТОЧЕЧНО: только трансформ
+    const a2 = findNode(node.uid);
+    if (a2) { selectByUids([uk(a2.uid)]); updateElasticHandles(a2); }
+  };
+  const revert = () => { node.pos = { ...before }; syncNodeTransform(objByUid.get(uk(node.uid)), node); };
+  histOp('Переместить: ' + (node.name || node.uid), apply, revert);
+  setStats('перемещение: ' + Math.round(delta.length() * 10) / 10 + ' мм');
+}
+
+/**
+ * Пересобрать сцену из текущей модели (после правки модели на месте).
+ * В отличие от loadModel — НЕ трогает историю и выделение.
+ */
+function rebuildScene() {
+  if (!currentModel || !modelGroup) return;
+  scene.remove(modelGroup);
+  modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+  modelGroup = buildScene(currentModel, scene);
+  modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
+  applyDraft();
+  clearDraftHover();         // маркеры наведения инструмента построений — к старой сцене
+  rerenderTree();
+  buildAllBrep(true);
+  refreshElasticHandles();   // манипулятор должен соответствовать новой сцене
+}
+
+/**
+ * ТОЧЕЧНОЕ обновление сцены по планам эластичного ресайза.
+ *
+ * Геометрию меняют только растянутые панели и выросшие рамки — у них
+ * пересобираются объект и BREP. Остальные узлы лишь сдвинулись — обновляется
+ * трансформ группы. Остальная сцена и её brep НЕ трогаются: полная
+ * пересборка пересчитывала brep ВСЕХ панелей (секунды на больших моделях)
+ * и «всплывала» скрытые элементы.
+ */
+function applyPlansToScene(plans) {
+  const list = (plans || []).filter(Boolean);
+  if (!list.length) return;
+  const geom = new Set(), moved = new Set();
+  for (const plan of list) {
+    const c = planChangedNodes(plan);
+    for (const k of c.geom) geom.add(k);
+    for (const k of c.moved) moved.add(k);
+    // РАЗМЕРЫ (управляющий размер): изменилась длина/значение ⇒ объект
+    // размера (линия + подпись) перестраивается, иначе подпись остаётся старой
+    for (const d of (plan.dims || [])) geom.add(String(d.uid));
+  }
+  const panels = [];
+  for (const plan of list) {
+    for (const n of (plan.tree ? plan.tree.nodes : [])) {
+      const key = String(n.uid);
+      const node = n.node;
+      if (!node) continue;
+      if (geom.has(key)) {
+        const fresh = rebuildNodeInPlace(node, objByUid);
+        if (fresh && node.panel) panels.push({ node, mesh: meshOf(fresh) });
+      } else if (moved.has(key)) {
+        const o = objByUid.get(key);
+        if (o) syncNodeTransform(o, node);
+      }
+    }
+  }
+  // BREP — только у изменившихся панелей, в фоне (геометрия уже в сцене)
+  for (const p of panels) {
+    if (!p.mesh) continue;
+    brepDispose(p.node.uid).catch(() => {});
+    brepMesh(p.mesh, p.node).catch(e => logError('BREP', e.message, (p.node.artPos || '') + ' ' + (p.node.name || '')));
+  }
+  applyDraft();
+  rerenderTree();
+  setStats('точечная пересборка: ' + panels.length + ' пан.');
+}
+
+/**
+ * Снимок поддерева блока для отката ресайза.
+ * Снимются ТОЛЬКО изменяемые поля (pos, контур, габариты, плоскости) —
+ * объекты узлов и их дети сохраняют идентичность (иначе план перестаёт
+ * ссылаться на живые узлы после отката).
+ */
+function snapshotElasticTree(plan) {
+  const out = [];
+  for (const n of ((plan && plan.tree && plan.tree.nodes) || [])) {
+    const nd = n.node;
+    if (!nd || nd.uid === undefined) continue;
+    out.push({
+      node: nd,
+      pos: nd.pos ? { ...nd.pos } : null,
+      contour: nd.panel && nd.panel.contour ? JSON.stringify(nd.panel.contour) : null,
+      holes: nd.panel && nd.panel.holes ? JSON.stringify(nd.panel.holes) : null,
+      cuts: nd.panel && nd.panel.cuts ? JSON.stringify(nd.panel.cuts) : null,
+      gsize: nd.gsize ? { ...nd.gsize } : null,
+      gmin: nd.gmin ? { ...nd.gmin } : null,
+      gmax: nd.gmax ? { ...nd.gmax } : null,
+      body: nd.body ? JSON.parse(JSON.stringify(nd.body)) : null,
+      planes: nd.elastic && nd.elastic.planes ? JSON.parse(JSON.stringify(nd.elastic.planes)) : null,
+    });
+  }
+  return out;
+}
+/**
+ * Снимок по нескольким планам сразу (ресайз по 2-3 осям одним действием):
+ * узлы собираются из всех планов, повторы отбрасываются.
+ */
+function snapshotElasticPlans(plans) {
+  const out = [];
+  const seen = new Set();
+  for (const plan of plans || []) {
+    for (const s of snapshotElasticTree(plan)) {
+      const k = String(s.node.uid);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+/** Откат поддерева блока к снимку. */
+function restoreElasticTree(snap) {
+  for (const s of snap || []) {
+    const nd = s.node;
+    if (s.pos) nd.pos = { ...s.pos };
+    if (s.contour && nd.panel) nd.panel.contour = JSON.parse(s.contour);
+    if (s.holes && nd.panel) nd.panel.holes = JSON.parse(s.holes);
+    if (s.cuts && nd.panel) nd.panel.cuts = JSON.parse(s.cuts);
+    if (s.gsize) nd.gsize = { ...s.gsize };
+    if (s.gmin) nd.gmin = { ...s.gmin };
+    if (s.gmax) nd.gmax = { ...s.gmax };
+    if (s.body) nd.body = JSON.parse(JSON.stringify(s.body));
+    if (s.planes && nd.elastic) nd.elastic.planes = JSON.parse(JSON.stringify(s.planes));
+  }
+}
+
+const raycaster = new THREE.Raycaster();
+let downX = 0, downY = 0, downBtn = 0;
+renderer.domElement.addEventListener('pointerdown', e => { if (sketchMode) return; downX = e.clientX; downY = e.clientY; downBtn = e.button; });
+renderer.domElement.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
+renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+// нативное меню выключено везде, кроме полей ввода (иначе всплывает поверх нашего)
+document.addEventListener('contextmenu', e => {
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+  e.preventDefault();
+});
+let lastCanvasClick = null;
+renderer.domElement.addEventListener('pointerup', e => {
+  if (sketchMode) return;
+  if (elasticHandles.blockSelect) { lastCanvasClick = { x: e.clientX, y: e.clientY, blocked: 'blockSelect' }; return; }   // тянем ручку ресайза — не выбор
+  const moved = Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY);
+  if (e.button === 1 && moved <= 4) { showVMenu(e.clientX, e.clientY); return; } // СКМ-клик — выбор проекции (как в БАЗИС)
+  if (e.button === 2 && moved <= 4) { canvasMenu(e.clientX, e.clientY); return; } // ПКМ-клик — контекстное меню
+  if (e.button !== 0 || moved > 4) return; // drag = орбита, не выбор
+  if (!modelGroup) return;
+  const ndc = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, activeCam);
+  const hits = raycaster.intersectObject(modelGroup, true);
+  // клик по маркеру обработки → подсветить строку в таблице (двусторонняя связь)
+  const opHit = hits.find(h => h.object.userData.op);
+  if (opHit) {
+    const { node, kind, idx } = opHit.object.userData.op;
+    selectOpRow(node, kind, idx);
+    return;
+  }
+  // клик по подписи 3D-размера → ввод значения (управляющий размер)
+  const dimHit = hits.find(h => h.object.userData.node && h.object.userData.node.type === 'size3d' && isShown(h.object));
+  if (dimHit) {
+    openDimInput(dimHit.object.userData.node, e.clientX, e.clientY);
+    return;
+  }
+  const hit = hits.find(h => h.object.userData.node && isShown(h.object));
+  lastCanvasClick = { x: e.clientX, y: e.clientY, hit: hit ? String(hit.object.userData.node.uid) : null };
+  if (!hit) {
+    // клик в пустоту — снять всё (как в БАЗИС); clearSelOp вызовет showInfo(null) ниже сам
+    clearSelOp();
+    highlight(null);
+    showInfo(null);
+    treeHighlight(treeEl, null);
+    refreshHiddenBox();
+    return;
+  }
+  const uidRaw = hit.object.userData.node.uid;
+  const uid = selDeep ? (topUid(uidRaw) || uidRaw) : uidRaw; // блок целиком или отдельный элемент
+  if (e.ctrlKey || e.metaKey || e.shiftKey) {
+    // Ctrl/Shift+клик — добавить/убрать из выбора (двусторонняя связь со структурой)
+    const cur = new Set(getSelected().map(String));
+    if (cur.has(String(uid))) cur.delete(String(uid)); else cur.add(String(uid));
+    selectByUids([...cur]);
+  } else {
+    selectByUids([uid]);
+  }
+});
+
+// записать текущую модель в файл (без применения правок 2D-режима)
+function writeModelFile() {
+  if (!currentModel) return;
+  const xml = serializeModel(currentModel);
+  const nm = (currentModel.file || 'model.model.xml').replace(/\.xml$/, '') + '.model.xml';
+  downloadBlob(cp1251(xml), 'application/xml', nm.split('\\').pop());
+  setStats('Сохранено в файл: ' + nm.split('\\').pop() + ', ' + (xml.length / 1024).toFixed(0) + ' KB');
+}
+
+// ── РЕЖИМ ЧЕРТЕЖА ────────────────────────────────────────────────────────────
+// Проекция сцены на плоскость детали по текущему повороту камеры (как в БАЗИС
+// и в редакторе PartEdit): камера встаёт на нормаль панели, сторона — та же,
+// что была до перехода (иначе чертёж вышел бы зеркальным), крен камеры
+// сохраняется кратно 90°. Остальные детали скрыты. Esc — вернуть прежний вид.
+let partDrawing = null;
+
+/**
+ * Открыть 2D-редактор для детали: грань выбирается по текущему положению
+ * камеры (partVisibleFace). Режим чертежа 3D перед этим закрывается — у 2D-режима
+ * своя камера, и проекция 3D на него не влияет.
+ * @param {object} node узел-панель
+ */
+function editSketchFor(node) {
+  if (!node || !node.panel) { setStats('чертёж — только для детали (панели)'); return false; }
+  if (partDrawing) closePartDrawing();
+  const face = partVisibleFace(node, currentModel && currentModel.root, activeCam, controls);
+  openSketchFor(node, face);
+  return true;
+}
+
+/**
+ * Войти в режим чертежа для детали (панели).
+ * @param {object} n узел-панель
+ */
+function openPartDrawing(n) {
+  if (!n || !n.panel) { setStats('режим чертежа — только для детали (панели)'); return false; }
+  if (partDrawing) closePartDrawing();
+  const root = currentModel && currentModel.root;
+  const basis = partBasis(n, root);
+  const bounds = localBounds(n);
+  const view = drawingView(basis, bounds, activeCam, controls, {
+    orthoHalf: activeCam.isOrthographicCamera ? orthoHalf : 0,
+  });
+  const hidden = [];
+  const tuid = String(n.uid);
+  modelGroup.traverse(o => {
+    const uid = o.userData.node && String(o.userData.node.uid);
+    if (o.isMesh && uid && uid !== tuid && o.visible) { o.visible = false; hidden.push(o); }
+  });
+  const camSnap = captureCamera(activeCam, controls);
+  applyCamera(activeCam, controls, view);
+  partDrawing = { node: n, hidden, cam: camSnap, view };
+  const name = n.name || ('деталь ' + n.uid);
+  const h = document.getElementById('stHint');
+  if (h) {
+    h.textContent = 'Режим чертежа: ' + name + ' · Esc — выйти · ';
+    // прямо из режима чертежа — 2D-редактор на видимой грани
+    const b = document.createElement('button');
+    b.className = 'stlink';
+    b.type = 'button';
+    b.textContent = 'Редактировать чертёж (2D)';
+    b.title = 'Открыть 2D-редактор на грани, видимой по камере';
+    b.addEventListener('click', () => editSketchFor(n));
+    h.appendChild(b);
+  }
+  setStats('режим чертежа: ' + name);
+  return true;
+}
+
+/** Выйти из режима чертежа: вернуть видимость и прежний вид. */
+function closePartDrawing() {
+  if (!partDrawing) return;
+  partDrawing.hidden.forEach(o => { o.visible = true; });
+  restoreCamera(activeCam, controls, partDrawing.cam);
+  partDrawing = null;
+  const h = document.getElementById('stHint');
+  if (h) h.textContent = '';
+  setStats('выход из режима чертежа');
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !partDrawing) return;
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  e.preventDefault();
+  closePartDrawing();
+});
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   РЕЖИМ ПОВОРОТА ПРОЕКЦИИ (подпроект C): 2D-слой ПОВЕРХ 3D-детали.
+   Кадром 2D-редактора владеет камера 3D (ортокамера, развёрнутая на грань
+   детали; крен — текущий, без разворотов). Изолированного 2D-редактора
+   больше нет: все входы (даблклик, пункт меню, deep-link, MCP) ведут сюда.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/** Углы габарита детали в мире (8 углов) — для вписывания в кадр камеры. */
+function worldCornersOfPanel(node) {
+  const basis = partBasis(node, currentModel && currentModel.root);
+  const b = localBounds(node);
+  const t = Math.abs(node.panel.thickness) || 0;
+  const out = [];
+  for (const x of [b.minX, b.maxX])
+    for (const y of [b.minY, b.maxY])
+      for (const z of [0, t]) {
+        out.push(basis.origin.clone()
+          .addScaledVector(basis.u, x)
+          .addScaledVector(basis.v, y)
+          .addScaledVector(basis.n, z));
+      }
+  return out;
+}
+
+/**
+ * Открыть 2D-режим для узла и грани — режим поворота проекции:
+ * камера 3D встаёт на грань, чертёж ложится поверх самой детали.
+ * @param {object} n узел-панель
+ * @param {'top'|'bottom'} fname грань (пласть A / пласть B)
+ */
+function openSketchFor(n, fname) {
+  if (!n || !n.panel || sketchMode) return;
+  const face = fname === 'bottom' ? 'bottom' : 'top';
+  const root = currentModel && currentModel.root;
+
+  /* 1. КАМЕРА: ортографическая. Тип камеры и вид запоминаем — вернём при выходе. */
+  const wasPerspective = !activeCam.isOrthographicCamera;
+  if (wasPerspective) {
+    ensureOrtho();
+    activeCam = orthoCam;
+    controls.object = orthoCam;
+  }
+  const camSnap = captureCamera(activeCam, controls);
+  const targetSnap = controls.target.clone();
+  const frustumSnap = {
+    left: activeCam.left, right: activeCam.right,
+    top: activeCam.top, bottom: activeCam.bottom,
+    zoom: activeCam.zoom, orthoHalf
+  };
+
+  /* 2. КАМЕРА НА ГРАНЬ: направление — по нормали грани, крен — текущий,
+     сторона — по грани (иначе чертёж вышел бы зеркальным). */
+  const basis = partBasis(n, root);
+  const bounds = localBounds(n);
+  const center = basis.origin.clone()
+    .addScaledVector(basis.u, (bounds.minX + bounds.maxX) / 2)
+    .addScaledVector(basis.v, (bounds.minY + bounds.maxY) / 2);
+  const distance = Math.max(bounds.sizeX, bounds.sizeY, 1) * 3;
+  const fc = faceCamera(basis, activeCam, controls, { face, target: center, distance });
+  activeCam.position.copy(fc.position);
+  activeCam.up.copy(fc.up);
+  controls.target.copy(fc.target);
+  activeCam.lookAt(fc.target);
+  controls.update();
+
+  /* 3. ИЗОЛЯЦИЯ ДЕТАЛИ: остальные меши скрыты (как в режиме чертежа 3D). */
+  const hidden = [];
+  const tuid = String(n.uid);
+  modelGroup.traverse(o => {
+    const uid = o.userData.node && String(o.userData.node.uid);
+    if (o.isMesh && uid && uid !== tuid && o.visible) { o.visible = false; hidden.push(o); }
+  });
+
+  /* 4. МОСТ УПРАВЛЕНИЯ КАДРОМ: им пользуется 2D-редактор (вписывание, зум,
+     панорама, разворот на противоположную грань). Владелец камеры — 3D. */
+  const corners = worldCornersOfPanel(n);
+  const focus = center.clone();
+  const invMat = new THREE.Matrix4().compose(
+    n.pos ? new THREE.Vector3(n.pos.x, n.pos.y, n.pos.z) : new THREE.Vector3(),
+    n.quat ? new THREE.Quaternion(n.quat.x, n.quat.y, n.quat.z, n.quat.w) : new THREE.Quaternion(),
+    new THREE.Vector3(1, 1, 1)
+  ).invert();
+  const toPanelMm = w => { const p = w.clone().applyMatrix4(invMat); return { x: p.x, y: p.y }; };
+  let baseHalf = 0;
+  const canvasAspect = () => {
+    const r = renderer.domElement.getBoundingClientRect();
+    return Math.max(1e-6, (r.width || innerWidth) / Math.max(1, r.height || innerHeight));
+  };
+  const setHalf = h => {
+    const a = canvasAspect();
+    orthoHalf = h;
+    activeCam.zoom = 1;
+    activeCam.top = h; activeCam.bottom = -h;
+    activeCam.left = -h * a; activeCam.right = h * a;
+    activeCam.updateProjectionMatrix();
+    activeCam.updateMatrixWorld(true);
+  };
+  const view3d = {
+    camera: activeCam,
+    half: () => orthoHalf,
+    setHalf,
+    target: () => controls.target.clone(),
+    /** фрустум под текущий холст + ввод детали в зону чертежа */
+    layout: (area, cw, ch) => {
+      setHalf(orthoHalf);
+      if (!baseHalf) {
+        const r = fitCameraToBox(activeCam, controls, corners, area, cw, ch);
+        if (r) { setHalf(r.half); baseHalf = r.half; }
+      }
+      /* Центр детали (фиксированная точка мира) входит в зону чертежа. */
+      alignCameraToArea(activeCam, controls, area, cw, ch, focus);
+    },
+    /** вписать набор мировых точек в зону чертежа */
+    fit: (cs, area, cw, ch) => {
+      const r = fitCameraToBox(activeCam, controls, cs, area, cw, ch);
+      if (r) { setHalf(r.half); baseHalf = r.half; }
+      /* Фокус — середина ВПИСАННОГО габарита (r.target, фиксированная точка
+         мира): панорама приводит её в центр зоны. Фокусом детали здесь
+         нельзя — камера уехала бы вместе с ним, и кадр не сдвинулся бы. */
+      alignCameraToArea(activeCam, controls, area, cw, ch, r ? r.target : null);
+    },
+    /** зум с сохранением точки под курсором */
+    zoomAt: (px, py, factor, cw, ch) => {
+      const r = zoomCameraAt(activeCam, controls, px, py, factor, cw, ch);
+      if (r) setHalf(r.half);
+    },
+    /** панорама: сдвиг цели вдоль осей камеры (содержимое следует за курсором) */
+    pan: (dx, dy, cw, ch) => {
+      const k = 2 * orthoHalf / Math.max(1, ch);
+      activeCam.updateMatrixWorld(true);
+      const right = new THREE.Vector3().setFromMatrixColumn(activeCam.matrixWorld, 0).normalize();
+      const up = new THREE.Vector3().setFromMatrixColumn(activeCam.matrixWorld, 1).normalize();
+      const shift = right.multiplyScalar(-dx * k).add(up.multiplyScalar(dy * k));
+      controls.target.add(shift);
+      activeCam.position.add(shift);
+      activeCam.lookAt(controls.target);
+      activeCam.updateMatrixWorld(true);
+      controls.update();
+    },
+    /** разворот на противоположную грань: взгляд на 180°, up сохраняется */
+    flip: () => {
+      const f = flipCamera(activeCam, controls);
+      if (!f) return;
+      activeCam.position.copy(f.position);
+      activeCam.up.copy(f.up);
+      activeCam.lookAt(f.target);
+      controls.update();
+    },
+    /** состояние кадра для mode.view.state() */
+    state: () => cameraState(activeCam, controls, toPanelMm, {
+      halfW: baseHalf * canvasAspect(), halfH: baseHalf
+    })
+  };
+
+  controls.enabled = false;
+  sketchMode = openSketchMode(n, {
+    renderer, editNode, face,
+    camera3d: activeCam,
+    view3d,
+    toast: msg => { const h = document.getElementById('stHint'); if (h) h.textContent = msg; },
+    onDispose: () => {
+      hidden.forEach(o => { o.visible = true; });
+      /* 5. ВЫХОД: вернуть вид и ТИП камеры (перспектива ↔ орто). */
+      if (wasPerspective) {
+        activeCam = camera;
+        controls.object = camera;
+        controls.target.copy(targetSnap);
+      } else {
+        controls.target.copy(targetSnap);
+        activeCam.position.copy(camSnap.position);
+        activeCam.up.copy(camSnap.up);
+        activeCam.zoom = camSnap.zoom;
+        activeCam.lookAt(targetSnap);
+      }
+      const oc = ensureOrtho();
+      oc.left = frustumSnap.left; oc.right = frustumSnap.right;
+      oc.top = frustumSnap.top; oc.bottom = frustumSnap.bottom;
+      oc.zoom = frustumSnap.zoom;
+      oc.updateProjectionMatrix();
+      orthoHalf = frustumSnap.orthoHalf;
+      controls.enabled = true;
+      controls.update();
+      sketchMode = null;
+    }
+  });
+}
+
+// даблклик по панели → 2D-режим поверх 3D (режим поворота проекции)
+renderer.domElement.addEventListener('dblclick', e => {
+  if (sketchMode) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, activeCam);
+  const hits = raycaster.intersectObject(modelGroup, true);
+  const hit = hits.find(h => h.object.userData.node && isShown(h.object));
+  if (!hit) return;
+  const n = findNode(hit.object.userData.node.uid);
+  if (n && n.panel) {
+    let fname = 'top';
+    if (hit.face) {
+      const nrm = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize();
+      if (n.quat) {
+        const q = new THREE.Quaternion(n.quat.x, n.quat.y, n.quat.z, n.quat.w).invert();
+        nrm.applyQuaternion(q);
+      }
+      fname = faceOfNormal({ x: nrm.x, y: nrm.y, z: nrm.z });
+    }
+    /* РЕДАКТИРУЮТСЯ ТОЛЬКО ПЛАСТИ A и B: торец — просмотр (требование §2.8). */
+    if (fname !== 'top' && fname !== 'bottom') {
+      setStats('редактируются только пласти A и B');
+      return;
+    }
+    openSketchFor(n, fname);
+  }
+});
+
+// контекстное меню канваса: скрыть/показать выделенное, показать все, скрыть невыделенное
+function canvasMenu(x, y) {
+  let m = document.getElementById('vmenu');
+  if (m) m.remove();
+  m = document.createElement('div');
+  m.id = 'vmenu';
+  m.style.left = Math.min(x, innerWidth - 210) + 'px';
+  m.style.top = Math.min(y, innerHeight - 220) + 'px';
+  const sel = getSelected().map(findNode).filter(Boolean);
+  const item = (t, fn) => {
+    const d = document.createElement('div');
+    d.className = 'tmenu-item';
+    d.textContent = t;
+    d.addEventListener('click', ev => { ev.stopPropagation(); m.remove(); fn(); });
+    m.appendChild(d);
+  };
+  if (sel.length) {
+    const anyVis = sel.some(n => !isHidden(n.visible));
+    item(anyVis ? 'Скрыть выделенное' : 'Показать выделенное', () => setVisOp(sel, !anyVis));
+    // скрываем только то, что не покрывает выделение (ни сами, ни потомки, ни предки выбранных)
+    const cover = selCover(sel);
+    item('Скрыть невыделенное', () => setVisOp(allNodes().filter(n => !cover.has(String(n.uid))), false));
+  }
+  item('Показать все', () => setVisOp(allNodes(), true));
+  document.body.appendChild(m);
+  const hide = () => { m.remove(); document.removeEventListener('click', hide); };
+  setTimeout(() => document.addEventListener('click', hide), 0);
+}
+
+/**
+ * Секция «Эластичный блок»: секущие плоскости блока (Drawing→Elastic→ArtPos).
+ *
+ * СЕКУЩАЯ ПЛОСКОСТЬ — место «разрыва», в котором происходит растяжение/сжатие
+ * блока (документация Базиса: sapr.ru/article/24789, /25754). Плоскостей на
+ * ось может быть сколько угодно: они задают ЗОНЫ растяжения и заморозки.
+ * Вес плоскости = доля изменения размера, приходящаяся на неё.
+ *
+ * Правка ПОЛОЖЕНИЯ плоскости — только ПАРАМЕТР (партия 3, п.2): плоскость —
+ * якорь ресайза, она делит блок на секции (места растяжения) и задаёт, КАК
+ * изменится размер блока; сама размер блока не меняет. Размер меняют грани и
+ * углы манипулятора и строки «Размер по …».
+ * Правка ВЕСА — тоже только параметр (как доля изменения размера делится между
+ * плоскостями оси при ресайзе блока).
+ */
+function elasticHtml(n) {
+  const AX = ['X', 'Y', 'Z'];
+  const planes = elasticPlanesForInfo(n);
+  let h = secRow('Эластичный блок (секущие плоскости)');
+  const bb = modelWorldBBox(currentModel.root, n.uid);
+  if (bb) {
+    for (let a = 0; a < 3; a++) {
+      const sz = bb.max[a] - bb.min[a];
+      if (!(sz > 1e-6)) continue;
+      h += row('Размер по ' + AX[a],
+        '<input class="nin nin-num" id="elSize' + a + '" type="number" step="0.001" value="' + escA(round3(sz)) + '"/> мм');
+    }
+  }
+  const cnt = [0, 0, 0];
+  planes.forEach((p, i) => {
+    const ax = p.axis | 0;
+    cnt[ax]++;
+    const many = planes.filter((x) => (x.axis | 0) === ax).length > 1;
+    h += row('Плоскость ' + AX[ax] + (many ? ' #' + cnt[ax] : '') + (p.auto ? ' (авто)' : ''),
+      '<input class="nin nin-num" id="elPl' + i + '" type="number" step="0.001" value="' + escA(p.pos) + '" title="Положение плоскости по ' + AX[ax] + '"/> мм'
+      + ' <input class="nin nin-num" id="elPw' + i + '" type="number" step="0.1" min="0.1" value="' + escA(p.weight || 1) + '" title="Вес плоскости — доля изменения размера"/>'
+      + (p.auto ? '' : ' <button class="elDel" data-i="' + i + '" title="Удалить плоскость">✕</button>'));
+  });
+  h += '<tr><td class="label"></td><td class="value">'
+    + '<button id="elAdd0" title="Добавить секущую плоскость X">+ X</button> '
+    + '<button id="elAdd1" title="Добавить секущую плоскость Y">+ Y</button> '
+    + '<button id="elAdd2" title="Добавить секущую плоскость Z">+ Z</button>'
+    + ' <span id="elasticMsg" style="color:#888"></span></td></tr>';
+  return h;
+}
+
+/**
+ * Секущие плоскости блока для панели свойств и манипулятора (мировая СК).
+ * Явные (node.elastic.planes) — либо, если их нет, АВТО-плоскости: границы
+ * содержимого блока по осям (как в Базисе для блока без явных плоскостей).
+ */
+function elasticPlanesForInfo(n) {
+  const list = (n && n.elastic && n.elastic.planes) || [];
+  const frame = (n && n.uid !== undefined && n.uid !== null)
+    ? modelWorldFrame(currentModel.root, n.uid) : null;
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    const localAxis = axisIndex(p.axis);
+    const localPos = Number(p.pos) || 0;
+    let axis = localAxis, pos = localPos, sign = 1;
+    if (frame) {
+      const m = localAxisInWorld(frame, localAxis);
+      axis = m.axis;
+      sign = m.sign;
+      pos = frame.pos[axis] + localPos * sign;
+    }
+    out.push({
+      axis, pos, localAxis, localPos, sign,
+      weight: planeWeight(p.weight != null ? p.weight : p.w),
+      ownIdx: i,
+      auto: false,
+    });
+  }
+  if (out.length) return out;
+  const bb = modelWorldBBox(currentModel.root, n.uid);
+  if (!bb) return out;
+  for (let a = 0; a < 3; a++) {
+    if (!(bb.max[a] - bb.min[a] > 1e-9)) continue;
+    out.push({ axis: a, pos: round3(bb.max[a] - AUTO_PLANE_GAP), weight: 1, ownIdx: -1, auto: true });
+  }
+  return out;
+}
+
+/**
+ * Локальная ось узла в мире: {axis — ведущая мировая ось, sign — знак, dir}.
+ */
+function localAxisInWorld(frame, localAxis) {
+  const e = [0, 0, 0];
+  e[localAxis | 0] = 1;
+  const dir = quatRot(frame.quat, e);
+  let axis = 0;
+  if (Math.abs(dir[1]) > Math.abs(dir[0])) axis = 1;
+  if (Math.abs(dir[2]) > Math.abs(dir[0]) && Math.abs(dir[2]) > Math.abs(dir[1])) axis = 2;
+  return { axis, sign: dir[axis] >= 0 ? 1 : -1, dir };
+}
+
+/** Локальная ось узла, соответствующая мировой оси (для новых плоскостей). */
+function localAxisForWorld(n, worldAxis) {
+  const frame = (n && n.uid !== undefined && n.uid !== null)
+    ? modelWorldFrame(currentModel.root, n.uid) : null;
+  if (!frame) return axisIndex(worldAxis);
+  const w = axisIndex(worldAxis);
+  let best = 0, bestVal = -Infinity;
+  for (let la = 0; la < 3; la++) {
+    const m = localAxisInWorld(frame, la);
+    const v = Math.abs(m.dir[w]);
+    if (v > bestVal) { bestVal = v; best = la; }
+  }
+  return best;
+}
+
+/** Мировая позиция плоскости → её ЛОКАЛЬНОЕ значение (в системе владельца). */
+function worldToLocalPlanePos(n, p, worldPos) {
+  const frame = (n && n.uid !== undefined && n.uid !== null)
+    ? modelWorldFrame(currentModel.root, n.uid) : null;
+  if (!frame) return worldPos;
+  const m = localAxisInWorld(frame, axisIndex(p.axis));
+  return (worldPos - frame.pos[m.axis]) / (m.sign || 1);
+}
+
+/** Явные плоскости блока в модели (создаёт контейнер при отсутствии). */
+function elasticPlanesOf(n) {
+  if (!n.elastic) n.elastic = { planes: [] };
+  if (!Array.isArray(n.elastic.planes)) n.elastic.planes = [];
+  return n.elastic.planes;
+}
+
+/**
+ * Изменить параметр секущей плоскости (положение или вес).
+ * ownIdx < 0 ⇒ авто-плоскость: она превращается в явную.
+ * Геометрия модели НЕ меняется — меняется только параметр плоскости.
+ */
+function setElasticPlaneParam(n, ownIdx, axis, patch) {
+  const planes = elasticPlanesOf(n);
+  let idx = ownIdx;
+  if (idx < 0 || idx >= planes.length) {
+    // авто-плоскость превращается в явную: её локальная ось — по мировой оси
+    const la = localAxisForWorld(n, axis);
+    idx = planes.findIndex((p) => axisIndex(p.axis) === la);
+    if (idx < 0) {
+      const lb = subtreeBBoxLocal(n);
+      planes.push({ axis: la, pos: round3((lb.min[la] + lb.max[la]) / 2), weight: 1 });
+      idx = planes.length - 1;
+    }
+  }
+  const p = planes[idx];
+  if (patch.pos !== undefined) {
+    // patch.pos — МИРОВАЯ позиция плоскости; в модели хранится ЛОКАЛЬНАЯ
+    p.pos = round3(worldToLocalPlanePos(n, p, Number(patch.pos)));
+  }
+  if (patch.weight !== undefined) p.weight = planeWeight(patch.weight);
+  if (p.weight === undefined) p.weight = 1;
+  return idx;
+}
+
+/** Удалить секущую плоскость (индекс в списке показа). */
+function delElasticPlane(n, ownIdx) {
+  const planes = elasticPlanesOf(n);
+  if (ownIdx < 0 || ownIdx >= planes.length) return false;
+  planes.splice(ownIdx, 1);
+  return true;
+}
+
+/** Добавить секущую плоскость по оси (в середину габарита блока). */
+function addElasticPlane(n, axis) {
+  const planes = elasticPlanesOf(n);
+  const la = localAxisForWorld(n, axis);
+  const lb = subtreeBBoxLocal(n);
+  const pos = round3((lb.min[la] + lb.max[la]) / 2);
+  planes.push({ axis: la, pos, weight: 1 });
+  return planes.length - 1;
+}
+
+/**
+ * Правка секущих плоскостей с записью в историю.
+ * Геометрия модели не меняется — меняются только параметры плоскостей.
+ */
+function editElasticPlanes(n, name, mutate) {
+  const planes = elasticPlanesOf(n);
+  const before = JSON.stringify(planes);
+  mutate();
+  const after = JSON.stringify(planes);
+  if (before === after) return false;
+  const set = (json) => {
+    const l = elasticPlanesOf(n);
+    l.length = 0;
+    for (const p of JSON.parse(json)) l.push(p);
+  };
+  const reselect = () => {
+    // геометрия модели не меняется (меняются только параметры плоскостей) ⇒
+    // сцену пересобирать не нужно — обновляем манипулятор и панель свойств
+    const n2 = findNode(n.uid);
+    if (n2) { selectByUids([uk(n2.uid)]); updateElasticHandles(n2); showInfo(n2); }
+  };
+  // hist.push сам выполняет doFn ⇒ обновление происходит там
+  histOp(name, () => { set(after); reselect(); }, () => { set(before); reselect(); });
+  return true;
+}
+
+/**
+ * Перенос секущей плоскости манипулятором: меняется ТОЛЬКО её положение
+ * (параметр) — размер блока не трогаем.
+ *
+ * Секущая плоскость — якорь ресайза: она делит блок на секции (места, где
+ * происходит растяжение при изменении РАЗМЕРА блока). Само положение
+ * плоскости размер блока не меняет: размер меняют грани/углы блока
+ * (манипулятор) и строки «Размер по …» в свойствах.
+ */
+function handleElasticPlaneMove(node, info) {
+  if (!node || !info) return;
+  const axis = axisIndex(info.axis);
+  const newPos = Number(info.newPos);
+  if (!isFinite(newPos)) return;
+  const ok = editElasticPlanes(node, 'Плоскость ' + AXIS_NAME[axis] + ': ' + round3(newPos) + ' мм', () => {
+    setElasticPlaneParam(node, info.index, axis, { pos: newPos });
+  });
+  if (ok) setStats('положение секущей плоскости ' + AXIS_NAME[axis] + ': ' + round3(newPos) + ' мм');
+}
+
+/**
+ * НОВЫЙ РАЗМЕР блока по оси: ресайз через секущие плоскости (механизм Базиса).
+ * Δ = новый размер − текущий; Δ делится между плоскостями оси по весам.
+ */
+function resizeElasticBlockTo(node, axis, size) {
+  if (!node || node.uid === undefined) return false;
+  const bb = modelWorldBBox(currentModel.root, node.uid);
+  if (!bb) return false;
+  const cur = bb.max[axis] - bb.min[axis];
+  const delta = Number(size) - cur;
+  if (!isFinite(delta) || Math.abs(delta) < 1e-9) return false;
+  const root = currentModel.root;
+  const plan = planElasticResizeModel(root, { blockUid: node.uid, axis, delta, autoPlanes: 'target' });
+  if (!plan) { setStats('ресайз не применим'); return false; }
+  const snap = snapshotElasticPlans([plan]);
+  applyElasticPlanModel(root, plan);
+  const reselect = () => {
+    applyPlansToScene([plan]);                     // ТОЧЕЧНО: только изменённые узлы
+    const n2 = findNode(node.uid);
+    if (n2) { selectByUids([uk(n2.uid)]); updateElasticHandles(n2); showInfo(n2); }
+  };
+  histOp('Размер блока ' + (node.name || node.uid) + ' ' + AXIS_NAME[axis] + ': ' + round3(size) + ' мм',
+    () => { restoreElasticTree(snap); applyElasticPlanModel(root, plan); reselect(); },
+    () => { restoreElasticTree(snap); reselect(); });
+  setStats('размер блока по ' + AXIS_NAME[axis] + ': ' + round3(size) + ' мм');
+  return true;
+}
+
+const AXIS_NAME = ['X', 'Y', 'Z'];
+
+// ── Фурнитура в свойствах узла (деталь/блок): список, замена, удаление ───
+/** Крепёж, связанный с узлом: дети-крепёж блока + крепёж из отверстий панели. */
+function furnitureOf(n) {
+  const out = [];
+  const seen = new Set();
+  const add = (x) => {
+    if (!x || x.type !== 'fastener') return;
+    const k = uk(x.uid == null ? (x.name || '') : x.uid);
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(x);
+  };
+  for (const c of (n.children || [])) add(c);
+  for (const h of ((n.panel && n.panel.holes) || [])) {
+    if (h.fast == null) continue;
+    const fn = findNode(h.fast);
+    if (fn) add(fn);
+  }
+  return out;
+}
+
+/** Гармошка «Фурнитура»: список крепежа узла + кнопки замены/удаления. */
+function furnitureHtml(n) {
+  const list = furnitureOf(n);
+  let h = secRow('Фурнитура (' + list.length + ')');
+  if (!list.length) return h + '<tr><td class="label"></td><td class="value">нет</td></tr>';
+  const holes = (n.panel && n.panel.holes) || [];
+  for (const x of list) {
+    const id = uk(x.uid == null ? '' : x.uid);
+    const nh = holes.filter(hh => hh.fast != null && uk(hh.fast) === id).length;
+    h += '<tr><td class="label">' + esc(x.name || 'Фурнитура') + '</td><td class="value">'
+      + esc(x.artPos || '') + (nh ? ' · отв. ' + nh : '')
+      + ' <button class="furnRep" data-uid="' + escA(id) + '" title="Заменить на другую позицию каталога">Заменить…</button>'
+      + ' <button class="furnDel" data-uid="' + escA(id) + '" title="Удалить крепёж и его отверстия">Удалить</button>'
+      + '</td></tr>';
+  }
+  return h;
+}
+
+/**
+ * Пересобрать 3D-объект узла (после смены свойств крепежа) — ТОЧЕЧНО:
+ * остальная сцена не трогается.
+ */
+function rebuildNodeObject(node) {
+  const fresh = rebuildNodeInPlace(node, objByUid);
+  if (!fresh) return;
+  // BREP панели после пересборки объекта потерян (buildNode делает простую
+  // экструзию) — пересчитываем его в фоне, чтобы деталь осталась точной.
+  const mesh = meshOf(fresh);
+  if (mesh && node.panel) {
+    brepDispose(node.uid).catch(() => {});
+    brepMesh(mesh, node).catch(e => logError('BREP', e.message, (node.artPos || '') + ' ' + (node.name || '')));
+  }
+}
+
+/** Заменить крепёж: та же посадка, новая позиция каталога + её параметры. */
+async function replaceFurniture(uid) {
+  const node = findNode(uid);
+  if (!node) return;
+  const sel = await pickFurniture({ fastenerName: node.name });
+  if (!sel) return;
+  const before = { name: node.name, artPos: node.artPos, fast: node.fast ? JSON.parse(JSON.stringify(node.fast)) : null };
+  const apply = () => {
+    node.name = sel.fastenerName || node.name;
+    node.artPos = sel.fastenerName || node.artPos;
+    node.fast = Object.assign({}, node.fast || {}, {
+      mat: sel.fastenerName || '',
+      art: sel.fastenerId == null ? '' : String(sel.fastenerId),
+      scheme: sel.schemeName || '',
+      params: sel.params || {},
+    });
+    node.furnType = sel.groupName || node.furnType;
+    rebuildNodeObject(node);
+    const o = objByUid.get(uk(node.uid));
+    if (o) o.name = (node.artPos || '') + ' ' + node.name;
+    rerenderTree();
+    showInfo(node);
+  };
+  const revert = () => {
+    node.name = before.name;
+    node.artPos = before.artPos;
+    node.fast = before.fast;
+    rebuildNodeObject(node);
+    const o = objByUid.get(uk(node.uid));
+    if (o) o.name = (node.artPos || '') + ' ' + node.name;
+    rerenderTree();
+    showInfo(node);
+  };
+  histOp('Заменить фурнитуру: ' + (sel.fastenerName || ''), apply, revert);
+}
+
+/** Удалить крепёж: узел из дерева + его отверстия в панелях. */
+function removeFurniture(uid) {
+  const node = findNode(uid);
+  if (!node) return;
+  const id = uk(uid);
+  // отверстия крепежа снимаем с панелей (через editNode — с историей и BREP)
+  const panels = [];
+  const walk = (x) => {
+    if (x.panel && x.panel.holes && x.panel.holes.some(hh => hh.fast != null && uk(hh.fast) === id)) panels.push(x);
+    for (const c of (x.children || [])) walk(c);
+  };
+  if (currentModel && currentModel.root) walk(currentModel.root);
+  for (const p of panels) {
+    const keep = p.panel.holes.filter(hh => hh.fast == null || uk(hh.fast) !== id);
+    editNode(p, 'Снять отверстия крепежа ' + (node.name || ''), nn => { nn.panel.holes = keep; });
+  }
+  treeApi.onDelete(node);
+  setStats('Фурнитура удалена: ' + (node.name || ''));
+}
+
+/** Каталог фурнитуры + схемы крепежа (модальное окно). */
+async function pickFurniture(initial) {
+  setStats('каталог фурнитуры…');
+  let cat = null;
+  try { cat = await loadFurniture(); }
+  catch (e) { setStats('каталог фурнитуры недоступен: ' + (e && e.message ? e.message : e)); return null; }
+  const st = cat && cat.stats ? cat.stats : null;
+  setStats(st ? ('фурнитуры: ' + st.fasteners + ' в ' + st.groups + ' группах, схем: ' + st.schemes) : 'каталог фурнитуры загружен');
+  return openFurnitureModal({ catalog: cat, initial: initial || {} });
+}
+
+/** Выделенные детали (для редакторов материалов/кромок/пазов). */
+function editTargets() {
+  return getSelected().map(findNode).filter(n => n && n.panel);
+}
+
+function showInfo(n) {
+  // панель «Свойства» по спеке БАЗИС 3.3; массив = групповой выбор
+  const el = document.getElementById('info');
+  /* В 2D-режиме панель «Свойства» снята (её место — панели скетча) — писать
+     некуда, иначе падает «Cannot set properties of null». */
+  if (!el) { infoNode = null; clearSelOp(); elasticHandles.hide(); return; }
+  if (!n || (Array.isArray(n) && !n.length)) {
+    infoNode = null; clearSelOp();
+    // ВЫДЕЛЕНИЕ СНЯТО ⇒ манипулятор должен исчезнуть. Раньше здесь был
+    // ранний return, и elasticHandles.hide() (ниже по функции) не
+    // выполнялся — ручки «висели» в сцене после снятия выделения
+    // (жалоба пользователя).
+    elasticHandles.hide();
+    showProject(el); return;
+  }
+  if (Array.isArray(n)) {
+    infoNode = null;
+    clearSelOp();
+    showMulti(el, n);
+    // манипулятор при множественном выделении — на общем bbox выделенных
+    // (иначе оставался манипулятор одного узла — жалоба пользователя)
+    updateElasticHandlesMulti(n.map(x => String(x.uid)).filter(Boolean));
+    return;
+  }
+  if (infoNode !== n) clearSelOp(); // смена узла — строки чужой таблицы не переносим
+  infoNode = n;
+  const p = n.panel, f = n.fast, b = n.body;
+  const nk = (k, val, cls) => '<input class="nin ' + (cls || '') + '" data-nk="' + k + '" value="' + escA(val == null ? '' : val) + '"/>';
+  let h = '<table class="ptable"><colgroup><col style="width:40%"><col></colgroup>';
+  h += '<tr class="phead"><td colspan="2">' + esc(n.artPos || '') + ' ' + esc(n.name || '') + '</td></tr>';
+  h += row('Имя', nk('name', n.name)) + row('Позиция', nk('artPos', n.artPos)) + row('Обозначение', nk('desig', n.desig));
+  h += row('Тип объекта', esc(n.type || '') + (n.furnType ? ' / ' + esc(n.furnType) : ''));
+  h += row('Видимый', isHidden(n.visible) ? 'Нет' : 'Да');
+  if (n.panel && n.panel.matColor) {
+    const mc = tcolorHex(n.panel.matColor);
+    h += row('Цвет материала', '<span class="csw" style="background:' + mc + '"></span> ' + mc);
+  } else h += row('Цвет материала', '<span class="csw" style="background:#000000"></span> материал из БД');
+  if (n.panel && (n.panel.matArt || n.panel.tex)) h += row('Текстура', esc(n.panel.matArt || n.panel.tex || ''));
+  if (n.pos) h += secRow('Положение (ЛСК владельца)') + row('X', nk('pos.x', n.pos.x, 'nin-num')) + row('Y', nk('pos.y', n.pos.y, 'nin-num')) + row('Z', nk('pos.z', n.pos.z, 'nin-num'));
+  if (n.gsize && (n.gsize.x || n.gsize.y || n.gsize.z)) {
+    let gs = n.gsize, src = 'XML';
+    const o = n.uid && objByUid.get(uk(n.uid));
+    const mm = o && (o.isMesh ? o : (o.children || []).find(c => c.isMesh));
+    if (mm && mm.userData.brep && mm.geometry) {
+      mm.geometry.computeBoundingBox();
+      const s = mm.geometry.boundingBox.getSize(new THREE.Vector3());
+      if (s.x > 0 && s.y > 0 && s.z > 0) { gs = { x: +s.x.toFixed(1), y: +s.y.toFixed(1), z: +s.z.toFixed(1) }; src = 'BREP'; }
+    }
+    h += secRow('Габариты (' + src + ')') + row('Длина × Ширина × Толщина', gs.x + ' × ' + gs.y + ' × ' + gs.z + ' мм');
+  }
+  if (p) {
+    h += secRow('Материал') + row('Наименование', esc(p.mat || ''));
+    if (p.matArt) h += row('Артикул', p.matArt);
+    h += row('Толщина', nk('p.thickness', p.thickness, 'nin-num')) + row('Направление текстуры', nk('p.tex', p.tex, 'nin-num')) + row('Лицевая сторона', nk('p.front', p.front, 'nin-num'));
+    h += '<tr><td class="label"></td><td class="value"><button id="matReplaceBtn">Заменить…</button></td></tr>';
+    if (p.butts && p.butts.length) {
+      const gs = edgeGroups(p);
+      h += secRow('Облицовка кромки (' + p.butts.length + ')') + p.butts.map(x => {
+        const g = gs.find(y => y.idx.indexOf(Number(x.elem)) >= 0
+          && Number(y.cutIndex) === Number(x.cutIndex == null ? -1 : x.cutIndex));
+        return row('эл.' + x.elem + ' · ' + (g ? g.title : '') + ' · ' + x.len + ' мм',
+          esc(x.mat) + ' ' + x.thick + '×' + x.width);
+      }).join('');
+    }
+    h += '<tr><td class="label"></td><td class="value"><button id="edgeEditBtn">Кромки…</button></td></tr>';
+    if (p.plastics && p.plastics.length) h += secRow('Облицовка пласти (' + p.plastics.length + ')') + p.plastics.map(x => row(esc(x.mat || ''), x.thick + ' мм')).join('');
+    h += opTablesHtml(p);
+  }
+  if (f) {
+    h += secRow('Фурнитура');
+    if (f.art) h += row('Артикул', esc(f.art));
+    h += row('Базирование', f.datum || '');
+    if (f.holes && f.holes.length) h += row('Типов отверстий', f.holes.length);
+  }
+  h += furnitureHtml(n);
+  if (b) h += secRow('Тело') + row('Толщина/парам.', [b.thick, b.w, b.h, b.d, b.r].filter(v => v).join(' × '));
+  if (n.type === 'size3d' && b) {
+    const dval = b.val !== undefined ? b.val : b.size;
+    h += secRow('Размер 3D');
+    h += row('Значение', '<input class="nin nin-num" id="dimVal" type="number" step="0.001" value="' + escA(dval) + '"/> мм');
+    h += row('Длина базы', (b.size || 0) + ' мм');
+    h += row('Отвод размерной линии', (b.len || 0) + ' мм');
+    const own = drivingDimensionOwner(currentModel.root, n.uid);
+    h += row('Управляет блоком', own
+      ? esc((own.blockName || 'Блок ' + own.blockUid) + ' (ось ' + own.axisName + ')')
+      : 'нет — размер вне эластичного блока');
+  }
+  if (n.type === 'block') h += elasticHtml(n);
+  h += row('Учитывать в ЧПУ', n.cnc === 0 || n.cnc === '0' ? 'Нет' : 'Да');
+  if (n.props && n.props.length) h += secRow('Пользовательские свойства (' + n.props.length + ')') + n.props.map(x => row(esc(x.n), esc(x.v))).join('');
+  if (n.notes) h += secRow('Заметки') + '<tr><td class="label"></td><td class="value">' + esc(n.notes) + '</td></tr>';
+  if (n.addm && n.addm.length) h += secRow('Дополнительные материалы (' + n.addm.length + ')') + n.addm.map(x => row(esc(x.n), x.cnt + ' ' + esc(x.unit || ''))).join('');
+  h += row('UID', n.uid || '');
+  h += '</table>';
+  el.innerHTML = h;
+  setupPropColResize(el);
+  // выделение снято (n === null) — манипулятор должен исчезнуть, иначе он
+  // «висит» в сцене после снятия выделения (жалоба пользователя)
+  if (!n) elasticHandles.hide();
+  else updateElasticHandles(n);
+  const mb = el.querySelector('#matReplaceBtn');
+  if (mb) mb.addEventListener('click', () => openMatEditor([n], matEditorApi()));
+  const edgB = el.querySelector('#edgeEditBtn');
+  if (edgB) edgB.addEventListener('click', () => openEdgeEditor([n], edgeEditorApi()));
+  // управляющий размер: новое значение → размер блока
+  const dv = el.querySelector('#dimVal');
+  if (dv) {
+    const applyDim = () => {
+      const v = Number(dv.value);
+      if (!isFinite(v)) { showInfo(n); return; }
+      if (!applyDrivingDimension(n, v)) showInfo(n);
+    };
+    dv.addEventListener('change', applyDim);
+    dv.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); applyDim(); } });
+  }
+  el.querySelectorAll('button.furnRep').forEach(b => b.addEventListener('click', () => replaceFurniture(b.dataset.uid)));
+  el.querySelectorAll('button.furnDel').forEach(b => b.addEventListener('click', () => removeFurniture(b.dataset.uid)));
+  // ЭЛАСТИЧНЫЙ БЛОК: размеры (ресайз через плоскости) и параметры плоскостей.
+  const planes0 = n.type === 'block' ? elasticPlanesForInfo(n) : [];
+  const bindNum = (inp, apply) => {
+    inp.addEventListener('change', apply);
+    inp.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); apply(); }
+    });
+  };
+  el.querySelectorAll('input[id^="elSize"]').forEach(inp => {
+    const axis = Number(inp.id.slice(6));
+    bindNum(inp, () => {
+      const v = Number(inp.value);
+      if (!isFinite(v)) { showInfo(n); return; }
+      resizeElasticBlockTo(n, axis, v);
+    });
+  });
+  el.querySelectorAll('input[id^="elPl"]').forEach(inp => {
+    const p = planes0[Number(inp.id.slice(4))];
+    if (!p) return;
+    bindNum(inp, () => {
+      const v = Number(inp.value);
+      if (!isFinite(v)) { showInfo(n); return; }
+      editElasticPlanes(n, 'Плоскость ' + AXIS_NAME[p.axis] + ': ' + round3(v) + ' мм', () => {
+        setElasticPlaneParam(n, p.ownIdx, p.axis, { pos: v });
+      });
+    });
+  });
+  el.querySelectorAll('input[id^="elPw"]').forEach(inp => {
+    const p = planes0[Number(inp.id.slice(4))];
+    if (!p) return;
+    bindNum(inp, () => {
+      const v = Number(inp.value);
+      if (!isFinite(v)) { showInfo(n); return; }
+      editElasticPlanes(n, 'Вес плоскости ' + AXIS_NAME[p.axis] + ': ' + v, () => {
+        setElasticPlaneParam(n, p.ownIdx, p.axis, { weight: v });
+      });
+    });
+  });
+  el.querySelectorAll('button.elDel').forEach(b => b.addEventListener('click', () => {
+    const p = planes0[Number(b.dataset.i)];
+    if (!p) return;
+    editElasticPlanes(n, 'Удалена плоскость ' + AXIS_NAME[p.axis], () => { delElasticPlane(n, p.ownIdx); });
+  }));
+  el.querySelectorAll('button[id^="elAdd"]').forEach(b => b.addEventListener('click', () => {
+    const axis = Number(b.id.slice(5));
+    editElasticPlanes(n, 'Добавлена секущая плоскость ' + AXIS_NAME[axis], () => { addElasticPlane(n, axis); });
+  }));
+  bindPropEdit(el, n);
+  // восстановить подсветку строк после перерендера; невалидная (undo/del) → снять её
+  if (selOps.length && n.panel) {
+    selOps = selOps.filter(s => el.querySelector('tr.oprow[data-kind="' + s.kind + '"][data-i="' + s.i + '"]'));
+    if (selOps.length) { selOp = selOps[selOps.length - 1]; applyOpSel(); }
+    else clearSelOp();
+  } else clearSelOp();
+}
+
+// снять подсветку конкретной обработки (строки + overlay)
+function clearSelOp() {
+  selOp = null;
+  selOps = [];
+  markOp(null);
+  setSelectedFeature(null, null);
+}
+
+// применить .sel ко всем выбранным строкам таблицы обработок
+function applyOpSel() {
+  document.querySelectorAll('#info tr.oprow.sel').forEach(tr => tr.classList.remove('sel'));
+  for (const s of selOps) {
+    const tr = document.querySelector('#info tr.oprow[data-kind="' + s.kind + '"][data-i="' + s.i + '"]');
+    if (tr) tr.classList.add('sel');
+  }
+}
+
+// выбор конкретной обработки: строка(и) таблицы + overlay на канвасе (двусторонняя связь).
+// mode: null — заменить выбор; 'ctrl' — переключить строку; 'shift' — диапазон строк.
+// Если #info уже показывает этот узел — silent (без showInfo): иначе первый клик
+// убивает элемент до dblclick и правка даблкликом не работает.
+function selectOpRow(n, kind, i, mode) {
+  const item = { kind, i };
+  const key = s => s.kind + ':' + s.i;
+  // СПЕКТР ВЫБРАННЫХ ОПЕРАЦИЙ считаем ДО смены узла: showInfo при смене узла
+  // снимает выделение операций (clearSelOp), поэтому итоговое состояние
+  // восстанавливаем ПОСЛЕ показа узла.
+  let next = [item];
+  if (mode === 'ctrl') {
+    const cur = selOps.slice();
+    const at = cur.findIndex(s => key(s) === key(item));
+    if (at >= 0) cur.splice(at, 1); else cur.push(item);
+    next = cur;
+    if (!next.length) { clearSelOp(); selectByUids([String(n.uid)], { silent: true }); return; }
+  } else if (mode === 'shift' && selOps.length) {
+    const rows = [...document.querySelectorAll('#info tr.oprow')];
+    const kOf = tr => tr.dataset.kind + ':' + tr.dataset.i;
+    const a = rows.findIndex(tr => kOf(tr) === key(selOps[selOps.length - 1]));
+    const b = rows.findIndex(tr => kOf(tr) === key(item));
+    if (a >= 0 && b >= 0) {
+      const lo = Math.min(a, b), hi = Math.max(a, b);
+      next = rows.slice(lo, hi + 1).map(tr => ({ kind: tr.dataset.kind, i: +tr.dataset.i }));
+    } else next = [item];
+  }
+  selectByUids([String(n.uid)], { silent: infoNode === n });
+  selOps = next;
+  const last = selOps[selOps.length - 1];
+  selOp = last;
+  markOps(n, selOps.map(s => ({ kind: s.kind, i: s.i })));
+  applyOpSel();
+  // та же обработка подсвечивается и в структуре (двусторонняя связь).
+  // ВНИМАНИЕ: selectByUids мог снять выделение (clearSelOp) — берём обработку
+  // из локальной переменной, а не из selOp.
+  setSelectedFeature(n.uid, last.kind + ':' + last.i);
+}
+
+// секции «Пазы»/«Отверстия»: сворачиваемые группы, свои колонки, даблклик-правка
+// ponytail: секции с «+» рендерятся всегда (даже пустые) — иначе первую обработку не добавить
+function opTablesHtml(p) {
+  let h = '';
+  const cuts = p.cuts || [], holes = p.holes || [];
+  {
+    h += secRow('Пазы (' + cuts.length + ') <button class="opadd" data-kind="cut" title="Добавить паз">+</button>');
+    const groups = groupCuts(cuts);
+    for (const g of groups) {
+      h += '<tr class="opgroup"><td colspan="2">' + esc(g.title) + ' (' + g.indices.length + ')</td></tr>';
+      let hdr;
+      if (g.kind === 'straight') hdr = ['Имя', 'Ш', 'ГЛ', 'Смещ.', ''];
+      else if (g.kind === 'bevel') hdr = ['Имя', 'Угол', 'ГЛ', ''];
+      else if (g.kind === 'round') hdr = ['Имя', 'R', ''];
+      else if (g.kind === 'contour') hdr = ['Имя', 'Sign', 'Контур', ''];
+      else hdr = ['Имя', 'w', 'd', 'Угол', 'R', 'off', ''];
+      h += '<tr class="opgw"><td colspan="2"><table class="opgrid"><thead><tr>' + hdr.map(x => '<th>' + x + '</th>').join('') + '</tr></thead><tbody>';
+      for (const i of g.indices) {
+        const c = cuts[i], m = cutMetrics(c, p.thickness);
+        const pn = cutProfileName(c);
+        const nm = esc(c.name || c.sign || 'паз ' + (i + 1))
+          + (pn && pn !== c.name && pn !== c.sign ? '<span class="opprof"> · ' + esc(pn) + '</span>' : '');
+        h += '<tr class="oprow" data-kind="cut" data-i="' + i + '">';
+        if (g.kind === 'contour') {
+          h += '<td class="opnm">' + nm + '</td><td>' + esc(c.sign || '') + '</td>' +
+            '<td><a class="opcontour" data-oi="' + i + '" href="#">открыть</a></td>' +
+            '<td><button class="opdel" data-oi="' + i + '" title="Удалить">×</button></td>';
+        } else if (g.kind === 'straight') {
+          const w = c.w || (m ? +m.w.toFixed(1) : ''), d = c.d || (m ? +m.d.toFixed(1) : '');
+          h += '<td class="opnm">' + nm + '</td>' +
+            opCell('cut', i, 'w', w) + opCell('cut', i, 'd', d) + opCell('cut', i, 'off', c.off || 0) +
+            '<td><button class="opdel" data-oi="' + i + '" title="Удалить">×</button></td>';
+        } else if (g.kind === 'bevel') {
+          h += '<td class="opnm">' + nm + '</td>' + opCell('cut', i, 'ang', c.ang || 0) +
+            (m ? opCell('cut', i, 'd', c.d || +m.d.toFixed(1)) : '<td></td>') +
+            '<td><button class="opdel" data-oi="' + i + '" title="Удалить">×</button></td>';
+        } else if (g.kind === 'round') {
+          h += '<td class="opnm">' + nm + '</td>' + opCell('cut', i, 'r', c.r || 0) +
+            '<td><button class="opdel" data-oi="' + i + '" title="Удалить">×</button></td>';
+        } else {
+          h += '<td class="opnm">' + nm + '</td>' + opCell('cut', i, 'w', c.w || (m ? +m.w.toFixed(1) : '')) +
+            opCell('cut', i, 'd', c.d || (m ? +m.d.toFixed(1) : '')) + opCell('cut', i, 'ang', c.ang || 0) +
+            opCell('cut', i, 'r', c.r || 0) + opCell('cut', i, 'off', c.off || 0) +
+            '<td><button class="opdel" data-oi="' + i + '" title="Удалить">×</button></td>';
+        }
+        h += '</tr>';
+      }
+      h += '</tbody></table></td></tr>';
+    }
+  }
+  {
+    h += secRow('Отверстия (' + holes.length + ') <button class="opadd" data-kind="hole" title="Добавить отверстие">+</button>');
+    const groups = groupHoles(holes);
+    const bb = contourBBox(p.contour);
+    for (const g of groups) {
+      h += '<tr class="opgroup"><td colspan="2">' + esc(g.title) + ' (' + g.indices.length + ')</td></tr>';
+      const hdr = g.kind === 'vert'
+        ? ['X', 'Y', 'Ø', 'ГЛ', 'Режим', 'Сторона', '']
+        : ['X', 'Y', 'Z', 'Ось', 'Ø', 'ГЛ', 'Смещ.', ''];
+      h += '<tr class="opgw"><td colspan="2"><table class="opgrid"><thead><tr>' + hdr.map(x => '<th>' + x + '</th>').join('') + '</tr></thead><tbody>';
+      for (const i of g.indices) {
+        const x = holes[i], hm = holeMetrics(x, p.thickness);
+        h += '<tr class="oprow" data-kind="hole" data-i="' + i + '">';
+        if (g.kind === 'vert') {
+          const side = x.dz > 0 ? '1' : '2';
+          h += opCell('hole', i, 'x', x.x) + opCell('hole', i, 'y', x.y) + opCell('hole', i, 'd', hm.dia) +
+            opCell('hole', i, 'depth', hm.depth) + opCell('hole', i, 'mode', x.mode == null ? '0' : x.mode) +
+            '<td class="opside" data-hi="' + i + '" title="Сменить сторону">' + side + '</td>' +
+            '<td><button class="opdel" data-hi="' + i + '" title="Удалить">×</button></td>';
+        } else {
+          const len = Math.hypot(x.dx || 0, x.dy || 0, x.dz || 0) || 1;
+          const ax = Math.abs(x.dz) / len > 0.9 ? 'Z' : Math.abs(x.dx) / len >= Math.abs(x.dy) / len ? 'X' : 'Y';
+          const coord = ax === 'X' ? x.x : ax === 'Y' ? x.y : x.z;
+          const mid = ax === 'X' ? (bb.x1 - bb.x0) / 2 : ax === 'Y' ? (bb.y1 - bb.y0) / 2 : Math.abs(p.thickness || 16) / 2;
+          const from0 = ax === 'X' ? bb.x0 : ax === 'Y' ? bb.y0 : 0;
+          const offTxt = Math.abs(coord - (from0 + mid)) < 1 ? 'по центру' : String(Math.round(Math.min(Math.abs(coord - from0), Math.abs(coord - (from0 + 2 * mid)))));
+          h += opCell('hole', i, 'x', x.x) + opCell('hole', i, 'y', x.y) + opCell('hole', i, 'z', x.z) +
+            '<td class="opax">' + ax + '</td>' + opCell('hole', i, 'd', hm.dia) + opCell('hole', i, 'depth', hm.depth) +
+            '<td class="opro">' + offTxt + '</td>' +
+            '<td><button class="opdel" data-hi="' + i + '" title="Удалить">×</button></td>';
+        }
+        h += '</tr>';
+      }
+      h += '</tbody></table></td></tr>';
+    }
+  }
+  return h;
+}
+
+function opCell(kind, i, f, v) {
+  const data = kind === 'cut' ? 'data-oi="' + i + '"' : 'data-hi="' + i + '"';
+  return '<td class="opval" ' + data + ' data-f="' + f + '" data-v="' + escA(v) + '" title="Двойной клик — правка">' + esc(v) + '</td>';
+}
+
+// подсветка конкретной обработки: отверстие — цветная вкладка его стенки/дна (внутри
+// полости, видна через отверстие), паз — рамка bbox. ponytail: вершинный покрас грани
+// не берём — материал HIGHLIGHT (общий для выделения) ломает vertexColors на чужих мешах.
+function bboxOfElems(elems) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const e of elems) {
+    if (e.t === 'circle') { const c = e.c, r = e.r || 0; x0 = Math.min(x0, c.x - r); x1 = Math.max(x1, c.x + r); y0 = Math.min(y0, c.y - r); y1 = Math.max(y1, c.y + r); continue; }
+    for (const q of [e.p1, e.p2, e.c]) { if (!q) continue; x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+  }
+  return { x0, x1, y0, y1 };
+}
+
+// полигон профиля (линии/дуги) → THREE.Shape для экструзии вдоль Z
+// ponytail: shapeFromContour из build.js — умеет дуги (локальный shapeFromElems их терял →
+// для выборки с дугой рисовался «странный контур»)
+function shapeFromElems(elems) {
+  return shapeFromContour({ elems }, THREE.Shape);
+}
+
+// Призма профиля, протянутая по пути: реальные грани операции.
+// Раскладка как в BREP: X профиля → поперёк пути (N), Y → толщина (Z), станции — точки пути.
+function sweepPrism(profPts, stations, zoff) {
+  const n = profPts.length, m = stations.length;
+  if (n < 3 || m < 2) return null;
+  const V = (i, k) => {
+    const s = stations[i], p = profPts[k];
+    return { x: s.p.x - s.d.y * p.x, y: s.p.y + s.d.x * p.x, z: p.y + zoff };
+  };
+  const pos = [];
+  for (let i = 0; i < m - 1; i++) {
+    for (let k = 0; k < n; k++) {
+      const k2 = (k + 1) % n;
+      const a = V(i, k), b = V(i, k2), c = V(i + 1, k2), d = V(i + 1, k);
+      pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+      pos.push(a.x, a.y, a.z, c.x, c.y, c.z, d.x, d.y, d.z);
+    }
+  }
+  for (const i of [0, m - 1]) {                       // торцы: полигон профиля на станции
+    const poly = profPts.map((_, k) => V(i, k));
+    let tris = [];
+    try { tris = THREE.ShapeUtils.triangulateShape(poly, []); } catch (e) { tris = []; }
+    for (const t of tris) {
+      const a = poly[t[0]], b = poly[t[1]], c = poly[t[2]];
+      if (i === 0) pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+      else pos.push(a.x, a.y, a.z, c.x, c.y, c.z, b.x, b.y, b.z);
+    }
+  }
+  if (!pos.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildOpObj(n, kind, idx, mesh) {
+  if (kind === 'hole') {
+    const h = (n.panel.holes || [])[idx];
+    if (!h) return null;
+    // геометрия сверла — та же, что в BREP (panelops.holeCylinder): вход на грани, глубина в материал
+    const c = holeCylinder(h, n.panel.thickness);
+    const through = c.through;
+    const span = Math.max(0.5, c.depth);
+    const r = Math.max(1, c.r) * 0.96;
+    const p0 = new THREE.Vector3(c.entry.x, c.entry.y, c.entry.z);
+    const dir = new THREE.Vector3(c.dir.x, c.dir.y, c.dir.z);
+    if (dir.lengthSq() < 1e-9) dir.set(0, 0, 1);
+    dir.normalize();
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xff5a1f, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false, depthTest: false
+    });
+    const grp = new THREE.Group();
+    const sol = [], dash = [];
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(r, r, span, 24, 1, true), mat);
+    tube.position.copy(p0).addScaledVector(dir, span / 2);
+    tube.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    grp.add(tube); sol.push(tube);
+    if (!through) {
+      // дно слепого отверстия — круг на конце оси
+      const cap = new THREE.Mesh(new THREE.CircleGeometry(r, 24), mat);
+      cap.position.copy(p0).addScaledVector(dir, span);
+      cap.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      grp.add(cap); sol.push(cap);
+    }
+    // пунктир входа/выхода + ось (LineDashedMaterial в этом стенде не рендерится — режем вручную)
+    const dashMat = new THREE.LineBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.95, depthTest: false });
+    const u = Math.abs(dir.y) < 0.9 ? new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)) : new THREE.Vector3().crossVectors(dir, new THREE.Vector3(1, 0, 0));
+    const v = new THREE.Vector3().crossVectors(dir, u);
+    const ring = c => {
+      const pts = [];
+      for (let a = 0; a <= 32; a++) { const th = a / 32 * Math.PI * 2; pts.push(new THREE.Vector3().copy(c).addScaledVector(u, r * Math.cos(th)).addScaledVector(v, r * Math.sin(th))); }
+      const segs = dashedPolyline(pts, 10, 7);
+      if (!segs.length) return null;
+      return new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(segs), dashMat);
+    };
+    const r1 = ring(p0); if (r1) { grp.add(r1); dash.push(r1); }
+    const end = new THREE.Vector3().copy(p0).addScaledVector(dir, span);
+    const r2 = ring(end); if (r2) { grp.add(r2); dash.push(r2); }
+    const axisSegs = dashedPolyline([p0.clone(), end], 10, 7);
+    if (axisSegs.length) { const axis = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(axisSegs), dashMat); grp.add(axis); dash.push(axis); }
+    grp.userData.vis = { sol, dash, through, p0: p0.clone().applyMatrix4(mesh.matrixWorld), dir: dir.clone().transformDirection(mesh.matrixWorld).normalize() };
+    return grp;
+  }
+  const c = (n.panel.cuts || [])[idx];
+  if (!c) return null;
+  const t = Math.abs(n.panel.thickness || 16);
+  const prof = c.prof && c.prof.elems;
+  if (!prof || !prof.length) return null;
+  const pb = bboxOfElems(prof);
+  const grp = new THREE.Group();
+  const sol = [], dash = [];
+  const fillMat = new THREE.MeshBasicMaterial({ color: 0xff5a1f, side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false });
+  const dashMat = new THREE.LineDashedMaterial({ color: 0xffb347, dashSize: 12, gapSize: 8, transparent: true, opacity: 0.95, depthTest: false });
+  let geo, center = new THREE.Vector3(), quat = null, p0, through = false;
+
+  const traj = c.traj && c.traj.elems;
+  const isPocket = String(c.type) === '2' || !traj || !traj.length;
+  if (isPocket) {
+    // ВЫБОРКА/КАРМАН: prof — область в абсолютных XY панели, глубина |thick| вдоль Z.
+    // Профиль уже в координатах панели — сдвигать его по bbox нельзя (было: «контур не на месте»).
+    const d = Math.abs(c.thick || 0) || c.d || 0;
+    if (!d) return null;
+    through = d >= t - 0.5;
+    const span = through ? t : d;
+    const shape = shapeFromElems(prof);
+    if (!shape) return null;
+    geo = new THREE.ExtrudeGeometry(shape, { depth: span, bevelEnabled: false });
+    // Z: thick<0 → от HighZ (как в BREP), иначе от LowZ
+    const z0 = (c.thick || 0) < 0 ? t - d : 0;
+    geo.translate(0, 0, z0);
+    p0 = new THREE.Vector3((pb.x0 + pb.x1) / 2, (pb.y0 + pb.y1) / 2, z0);
+  } else {
+    // SWEEP-ПАЗ: prof — сечение (X=поперёк пути, Y=толщина), traj — путь на пласти.
+    // Строим ПРИЗМУ по станциям пути (как BREP) — это реальные грани операции, не bbox.
+    const stations = loftStations(traj);
+    if (stations.length < 2) return null;
+    const cbb = profBBox(prof);
+    const isMill = !!(cbb && (cbb.y0 < -0.5 || cbb.y1 > t + 0.5)); // профиль фрезы (вне толщины)
+    const faceZ = String(c.front) === '1' ? t : 0;
+    const zoff = isMill ? faceZ - cbb.y1 : 0;                     // верх профиля — на грани
+    through = !isMill && cbb && cbb.y0 <= 0.5 && cbb.y1 >= t - 0.5;
+    geo = sweepPrism(profPolygon(prof), stations, zoff);
+    if (!geo) return null;
+    p0 = new THREE.Vector3(stations[0].p.x, stations[0].p.y, zoff);
+  }
+  const fill = new THREE.Mesh(geo, fillMat);
+  fill.position.copy(center);
+  if (quat) fill.quaternion.copy(quat);
+  grp.add(fill); sol.push(fill);
+  const eg = new THREE.EdgesGeometry(geo, 20);
+  const solL = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0xff3333, depthTest: false }));
+  solL.position.copy(center);
+  if (quat) solL.quaternion.copy(quat);
+  grp.add(solL); sol.push(solL);
+  const dashL = new THREE.LineSegments(dashedSegsFromEdges(eg, 12, 8), dashMat);
+  dashL.position.copy(center);
+  if (quat) dashL.quaternion.copy(quat);
+  grp.add(dashL); dash.push(dashL);
+  // направление входа — вдоль +Z панели (вглубь), как у отверстий
+  grp.userData.vis = { sol, dash, through, p0: p0.clone().applyMatrix4(mesh.matrixWorld), dir: new THREE.Vector3(0, 0, 1).transformDirection(mesh.matrixWorld).normalize() };
+  return grp;
+}
+
+// выделить набор операций узла: одна группа-оверлей, у каждого объекта — своя видимость по стороне камеры
+function markOps(n, ops) {
+  if (opOverlay) {
+    if (opOverlay.parent) opOverlay.parent.remove(opOverlay);
+    const drop = o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); };
+    if (opOverlay.traverse) opOverlay.traverse(drop); else drop(opOverlay);
+    opOverlay = null;
+  }
+  if (!n || !n.panel || !ops || !ops.length) return;
+  const o = objByUid.get(String(n.uid));
+  const mesh = o && (o.isMesh ? o : (o.children || []).find(c => c.isMesh));
+  if (!mesh) return;
+  const grp = new THREE.Group();
+  for (const { kind, i } of ops) {
+    const obj = buildOpObj(n, kind, i, mesh);
+    if (!obj) continue;
+    obj.traverse(c => { c.renderOrder = 999; c.userData.op = { node: n, kind, idx: i }; });
+    grp.add(obj);
+  }
+  if (!grp.children.length) return;
+  mesh.add(grp);
+  opOverlay = grp;
+}
+
+function markOp(n, kind, idx) {
+  markOps(n, kind != null && idx != null && idx >= 0 ? [{ kind, i: idx }] : []);
+}
+
+// inline-правка свойств: change → editNode (история + пересборка BREP)
+function bindPropEdit(el, n) {
+  const num = v => { const x = parseFloat(String(v).replace(',', '.')); return Number.isFinite(x) ? x : null; };
+  el.querySelectorAll('input.nin').forEach(inp => {
+    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') showInfo(n); });
+    inp.addEventListener('change', () => {
+      const k = inp.dataset.nk;
+      if (k) {
+        // поля узла/панели
+        const val = inp.classList.contains('nin-num') ? num(inp.value) : inp.value;
+        if (val == null && inp.classList.contains('nin-num')) { showInfo(n); return; }
+        if (k.startsWith('pos.')) {
+          const ax = k.slice(4);
+          editNode(n, 'Позиция ' + ax + ' → ' + val, nn => { nn.pos = nn.pos || { x: 0, y: 0, z: 0 }; nn.pos[ax] = val; });
+        } else if (k.startsWith('p.')) {
+          const f = k.slice(2);
+          editNode(n, 'Панель: ' + f + ' → ' + val, nn => {
+            if (f === 'thickness') {
+              const oldT = nn.panel.thickness;
+              migratePanelThickness(nn.panel, oldT, val, false);
+            }
+            nn.panel[f] = val;
+          });
+        } else {
+          editNode(n, (k === 'name' ? 'Имя' : k === 'artPos' ? 'Позиция' : 'Обозн.') + ' → ' + val, nn => { nn[k] = val; });
+        }
+      }
+    });
+  });
+
+  // таблицы обработок: даблклик-правка, flip стороны, +/удаление, контур
+  el.querySelectorAll('td.opval').forEach(td => {
+    td.addEventListener('dblclick', () => {
+      if (td.querySelector('input')) return;
+      const raw = String(td.dataset.v != null ? td.dataset.v : td.textContent).trim();
+      const inp = document.createElement('input');
+      inp.className = 'nin nin-num opin';
+      inp.value = raw;
+      td.textContent = '';
+      td.appendChild(inp);
+      inp.focus(); inp.select();
+      inp.addEventListener('keydown', e => {
+        e.stopPropagation();
+        if (e.key === 'Escape') showInfo(n);
+        if (e.key === 'Enter') { inp.blur(); }
+      });
+      inp.addEventListener('change', () => {
+        const cv = num(inp.value);
+        if (cv == null) { showInfo(n); return; }
+        commitOpCell(n, td, cv);
+      });
+    });
+  });
+  el.querySelectorAll('td.opside').forEach(td => {
+    td.addEventListener('click', () => {
+      const i = +td.dataset.hi;
+      editNode(n, 'Отв. #' + (i + 1) + ': сторона → ' + (td.textContent.trim() === '1' ? '2' : '1'), nn => {
+        flipHoleSide(nn.panel.holes[i], nn.panel.thickness);
+      });
+    });
+  });
+  el.querySelectorAll('button.opdel').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const isCut = btn.dataset.oi != null;
+      const i = +(isCut ? btn.dataset.oi : btn.dataset.hi);
+      const arr = isCut ? n.panel.cuts : n.panel.holes;
+      const nm = isCut ? (arr[i].name || arr[i].sign || '#' + (i + 1)) : ('#' + (i + 1) + ' Ø' + (arr[i].d || ''));
+      editNode(n, (isCut ? 'Удалить паз ' : 'Удалить отв. ') + nm, nn => {
+        (isCut ? nn.panel.cuts : nn.panel.holes).splice(i, 1);
+      });
+    });
+  });
+  el.querySelectorAll('button.opadd').forEach(btn => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation(); // «+» внутри заголовка psec — не сворачивать секцию
+      const isCut = btn.dataset.kind === 'cut';
+      const kind = isCut ? 'cut' : 'hole';
+      let j = -1;
+      editNode(n, isCut ? 'Добавить паз' : 'Добавить отверстие', nn => {
+        j = isCut ? addCut(nn.panel) : addHole(nn.panel);
+      });
+      // editNode→reshow перерисует таблицу; маркер и строка — после этого
+      setTimeout(() => { if (j >= 0) selectOpRow(n, kind, j); }, 0);
+    });
+  });
+  el.querySelectorAll('a.opcontour').forEach(a => {
+    a.addEventListener('click', e => {
+      e.preventDefault();
+      alert('Редактор контуров — в разработке (задача 2 линейки)');
+    });
+  });
+  el.querySelectorAll('tr.oprow').forEach(tr => {
+    tr.addEventListener('click', e => {
+      if (e.target.closest('input,button,a,td.opside')) return;
+      const mode = (e.ctrlKey || e.metaKey) ? 'ctrl' : e.shiftKey ? 'shift' : null;
+      selectOpRow(n, tr.dataset.kind, +tr.dataset.i, mode);
+    });
+  });
+}
+
+// коммит даблклик-ячейки таблицы обработок
+function commitOpCell(n, td, v) {
+  const isCut = td.dataset.oi != null;
+  const i = +(isCut ? td.dataset.oi : td.dataset.hi);
+  const f = td.dataset.f;
+  if (isCut) {
+    const c = n.panel.cuts[i];
+    if (f === 'w' || f === 'd') {
+      const m = cutMetrics(c, n.panel.thickness);
+      const w = f === 'w' ? v : (c.w || (m ? +m.w.toFixed(1) : 0));
+      const d = f === 'd' ? v : (c.d || (m ? +m.d.toFixed(1) : 0));
+      if (!(w > 0) || !(d > 0)) { showInfo(n); return; }
+      editNode(n, 'Паз ' + (c.name || c.sign || '#' + (i + 1)) + ': Ш' + w + ' ГЛ' + d, nn => {
+        resizeCut(nn.panel.cuts[i], nn.panel.thickness, w, d);
+      });
+    } else {
+      editNode(n, 'Паз ' + (c.name || c.sign || '#' + (i + 1)) + ': ' + f + ' → ' + v, nn => { nn.panel.cuts[i][f] = v; });
+    }
+  } else {
+    const h = n.panel.holes[i];
+    if (f === 'mode') {
+      editNode(n, 'Отв. #' + (i + 1) + ': режим → ' + v, nn => { nn.panel.holes[i].mode = String(v); });
+    } else {
+      editNode(n, 'Отв. #' + (i + 1) + ': ' + f + ' → ' + v, nn => {
+        editHole(nn.panel.holes[i], nn.panel.thickness,
+          f === 'd' ? { dia: v } : f === 'depth' ? { depth: v } : f === 'x' ? { x: v } : { y: v });
+      });
+    }
+  }
+}
+function row(k, v) { return '<tr><td class="label">' + k + '</td><td class="value">' + (v == null ? '' : v) + '</td></tr>'; }
+
+// групповой выбор: общие свойства, несовпадения — прочерк (редактор «правка всем» — следующим этапом)
+function showMulti(el, nodes) {
+  const FIELDS = [
+    ['Позиция', n => n.artPos || ''],
+    ['Обозначение', n => n.desig || ''],
+    ['Тип объекта', n => (n.type || '') + (n.furnType ? ' / ' + n.furnType : '')],
+    ['Видимый', n => isHidden(n.visible) ? 'Нет' : 'Да'],
+    ['Материал', n => (n.panel && n.panel.mat) || (n.fast && n.fast.mat) || (n.body && n.body.mat) || ''],
+    ['Толщина', n => String((n.panel && n.panel.thickness) || (n.body && n.body.thick) || '')],
+    ['Габариты', n => n.gsize && (n.gsize.x || n.gsize.y || n.gsize.z) ? (n.gsize.x + ' × ' + n.gsize.y + ' × ' + n.gsize.z) : ''],
+    ['Цвет рёбер', n => n.edgeColor || ''],
+    ['Сб. ед.', n => (n.asmUnit === 1 || n.asmUnit === '1') ? '✓' : '—'],
+    ['Смета', n => (n.estimate === 0 || n.estimate === '0') ? '—' : '✓'],
+    ['Раскрой', n => (n.cutting === 0 || n.cutting === '0') ? '—' : '✓'],
+    ['ЧПУ', n => (n.cnc === 0 || n.cnc === '0') ? '—' : '✓']
+  ];
+  let h = '<table class="ptable"><colgroup><col style="width:40%"><col></colgroup>';
+  h += '<tr class="phead"><td colspan="2">Выбрано элементов: ' + nodes.length + '</td></tr>';
+  for (const [label, get] of FIELDS) {
+    const vals = nodes.map(get);
+    const same = vals.every(v => v === vals[0]);
+    h += row(label, same ? esc(vals[0] || '—') : '<span class="pdash" title="Значения различаются">—</span>');
+  }
+  h += secRow('Состав (' + Math.min(nodes.length, 60) + (nodes.length > 60 ? ' из ' + nodes.length : '') + ')');
+  h += nodes.slice(0, 60).map(x => row(esc(x.type || ''), esc(x.artPos || '') + ' ' + esc(x.name || ''))).join('');
+  const pn = nodes.filter(n => n && n.panel);
+  if (pn.length) h += '<tr><td class="label"></td><td class="value"><button id="matReplaceBtn">Заменить материал…</button></td></tr>';
+  if (pn.length) h += '<tr><td class="label"></td><td class="value"><button id="edgeEditBtn">Кромки…</button></td></tr>';
+  h += '</table>';
+  el.innerHTML = h;
+  setupPropColResize(el);
+  const mb2 = el.querySelector('#matReplaceBtn');
+  if (mb2) mb2.addEventListener('click', () => openMatEditor(nodes.filter(n => n && n.panel), matEditorApi()));
+  const eb2 = el.querySelector('#edgeEditBtn');
+  if (eb2) eb2.addEventListener('click', () => openEdgeEditor(nodes.filter(n => n && n.panel), edgeEditorApi()));
+}
+function edRow(k, val, key) { return '<tr><td class="label">' + k + '</td><td class="value"><input data-k="' + key + '" value="' + escA(val || '') + '"/></td></tr>'; }
+function secRow(title) { return '<tr class="psec"><td colspan="2">' + title + '</td></tr>'; }
+
+// Параметры изделия (БАЗИС: без выделения панель показывает свойства проекта, редактируемые)
+function showProject(el) {
+  const a = (currentModel && currentModel.article) || {};
+  const root = currentModel && currentModel.root;
+  const props = (root && root.props) || [];
+  const addm = (root && root.addm) || [];
+  let h = '<table class="ptable"><colgroup><col style="width:40%"><col></colgroup>';
+  h += '<tr class="phead"><td colspan="2">Параметры изделия</td></tr>';
+  h += edRow('Наименование', a.name, 'art:name');
+  h += edRow('Артикул', a.code, 'art:code');
+  h += edRow('Префикс обозначения', a.shortSign, 'art:shortSign');
+  h += edRow('Заказ', a.order, 'art:order');
+  h += secRow('Пользовательские (' + props.length + ' шт.)');
+  props.forEach((p, i) => { h += edRow(esc(p.n || ('Свойство ' + (i + 1))), p.v, 'prop:' + i); });
+  h += secRow('Дополнительные материалы (' + addm.length + ' шт.)');
+  addm.forEach((m, i) => {
+    h += '<tr><td class="label">' + esc(m.n || '') + (m.a ? ' · ' + esc(m.a) : '') + '</td><td class="value"><input data-k="addm:' + i + '" value="' + escA(m.cnt || '') + '" style="width:64px"/> ' + esc(m.unit || '') + '</td></tr>';
+  });
+  h += secRow('Заметки');
+  h += '<tr><td class="label"></td><td class="value"><textarea data-k="notes">' + esc((root && root.notes) || '') + '</textarea></td></tr>';
+  h += secRow('Кромки');
+  h += '<tr><td class="label"></td><td class="value"><button id="edgeAllBtn">Кромки (все детали)…</button></td></tr>';
+  h += '</table>';
+  el.innerHTML = h;
+  setupPropColResize(el);
+  el.querySelectorAll('[data-k]').forEach(inp => {
+    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { showProject(el); } });
+    inp.addEventListener('change', () => commitProject(inp.dataset.k, inp.value));
+  });
+  const eab = el.querySelector('#edgeAllBtn');
+  if (eab) eab.addEventListener('click', () => openEdgeEditor(allNodes().filter(n => n && n.panel), edgeEditorApi()));
+}
+
+function setupPropColResize(el) {
+  const t = el.querySelector('.ptable');
+  if (!t) return;
+  const col = t.querySelector('colgroup col');
+  if (!col) return;
+  const saved = localStorage.getItem('bv.propcol');
+  if (saved) col.style.width = saved;
+  const grip = document.createElement('div'); grip.className = 'colgrip';
+  el.appendChild(grip);
+  const place = () => {
+    const w = parseFloat(col.style.width || '40');
+    grip.style.left = Math.max(0, el.clientWidth * w / 100 - 4) + 'px';
+  };
+  requestAnimationFrame(place);
+  t.querySelectorAll('tr.psec').forEach(sec => {
+    sec.addEventListener('click', () => {
+      sec.classList.toggle('closed');
+      const hide = sec.classList.contains('closed');
+      let r = sec.nextElementSibling;
+      while (r && !r.classList.contains('psec') && !r.classList.contains('phead')) {
+        r.classList.toggle('prow-hidden', hide);
+        r = r.nextElementSibling;
+      }
+    });
+  });
+  grip.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = parseFloat(col.style.width || '40');
+    const mv = ev => { col.style.width = Math.max(15, Math.min(80, w0 + (ev.clientX - x0) / el.clientWidth * 100)) + '%'; place(); };
+    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); localStorage.setItem('bv.propcol', col.style.width); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up);
+  });
+}
+
+function commitProject(key, v) {
+  const a = (currentModel && currentModel.article) || {};
+  const root = currentModel && currentModel.root;
+  const [kind, idx] = key.split(':');
+  const get = () => kind === 'art' ? (a[idx] || '') : kind === 'prop' ? ((root.props[idx] || {}).v || '') : kind === 'addm' ? ((root.addm[idx] || {}).cnt || '') : ((root && root.notes) || '');
+  const before = get();
+  if ((before || '') === (v || '')) return;
+  const titles = { name: 'Наименование', code: 'Артикул', shortSign: 'Префикс', order: 'Заказ' };
+  const label = kind === 'art' ? ('Параметр: ' + (titles[idx] || idx)) : kind === 'prop' ? ('Свойство: ' + ((root.props[idx] || {}).n || idx)) : kind === 'addm' ? ('Доп. материал: ' + ((root.addm[idx] || {}).n || idx)) : 'Заметки';
+  histOp(label, () => {
+    if (kind === 'art') a[idx] = v;
+    else if (kind === 'prop') root.props[idx].v = v;
+    else if (kind === 'addm') root.addm[idx].cnt = v;
+    else if (root) root.notes = v;
+    showProject(document.getElementById('info'));
+  }, () => {
+    if (kind === 'art') a[idx] = before;
+    else if (kind === 'prop') root.props[idx].v = before;
+    else if (kind === 'addm') root.addm[idx].cnt = before;
+    else if (root) root.notes = before;
+    showProject(document.getElementById('info'));
+  });
+}
+const E38 = String.fromCharCode(38);
+function esc(s) { return String(s).split(E38).join(E38 + 'amp;').split('<').join(E38 + 'lt;').split('>').join(E38 + 'gt;'); }
+function escA(s) { return esc(s).split('"').join('&quot;'); }
+
+function loadText(text, name) {
+  loadModel(parseBazisXml(text), name);
+}
+
+// Загрузка разобранной модели (parse.js XML или readb3d.js .b3d) в сцену.
+function loadModel(model, name) {
+  const t0 = performance.now();
+  elasticHandles.hide();   // манипулятор прошлого проекта не должен висеть над новым
+  const tParse = 0; // парсинг уже выполнен вызывающим (XML-путь) либо входит в сборку (.b3d)
+  if (modelGroup) { scene.remove(modelGroup); modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  highlight(null); showInfo(null);
+  loadSeq++; // отмена фонового BREP прошлой модели
+  brepByUid.clear();
+  brepErrors = [];
+  objByUid.clear();
+  brepClear(); // чистим Parts в воркере (без ожидания)
+  hist.clear(); // новая модель — новая история
+  for (const c of [...hiddenBoxGroup.children]) { hiddenBoxGroup.remove(c); c.geometry.dispose(); }
+  currentModel = model;
+  if (!currentModel.file && name) currentModel.file = name;   // .b3d не несёт <article> — имя из файла
+  modelGroup = buildScene(model, scene);
+  modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
+  applyDraft();   // чертёжные элементы — по сохранённому состоянию переключателя
+  renderTree(model.root, treeEl, treeApi);
+  showInfo(null); // проект-панель после привязки currentModel (ранний вызов видел старую модель)
+  window.__viewer = {
+    get modelGroup() { return modelGroup; },
+    get scene() { return scene; },
+    get selected() { return getSelected().map(String); },
+    get lastClick() { return lastCanvasClick; },
+    // движок скриптов Базиса: rt.addScriptFile(name, text) → rt.run(name)
+    scripts: { runtime: scriptsRt, panel: scriptsPanel },
+    elasticPlan: planElasticResizeModel,
+    elasticApply: applyElasticPlanModel,
+    get model() { return currentModel; },
+    get brepByUid() { return brepByUid; },
+    get brepErrors() { return brepErrors; },
+    // диагностика BREP для автотестов: что вырезает каждая операция (объём/габарит)
+    brepDebug: { cutDebug, panelDebug },
+
+    get xrayFacets() { return xrayFacets; },    get viewMode() { return viewMode; },
+    get gumballOn() { return gumballState.on; },
+    setGumball: on => setGumballOn(on),
+    setGumballAnchor: a => setGumballAnchor(a),
+    setGumballSnap: d => setGumballSnap(d),
+    setMode: m => {
+      if (!['shade', 'edges', 'wire', 'xray'].includes(m)) return;
+      viewMode = m;
+      applyViewMode();
+    },
+    get draftOn() { return draftOn; },
+    get draftCount() { return draftCount; },
+    setDraft: on => { draftOn = !!on; applyDraft(); },
+    worldMatrixArray,
+    get camera() { return camera; },
+    get activeCam() { return activeCam; },
+    pickPoint: pickPointAt,
+    get draft3d() { return draft3dTool; },
+    rebuild: () => rebuildScene(),
+    // зум на ВЫДЕЛЕННЫЕ узлы: ручки манипулятора не уходят под панели
+    zoomSelected: () => {
+      const sel = getSelected().map(String);
+      const meshes = [];
+      modelGroup.traverse(o => {
+        const nd = o.userData && o.userData.node;
+        if (nd && nd.uid !== undefined && sel.includes(String(nd.uid))) meshes.push(o);
+      });
+      if (!meshes.length) { fitAll(camera, controls, [modelGroup]); return; }
+      zoomSelected(camera, controls, meshes);
+    },
+    get renderer() { return renderer; },
+    get controls() { return controls; },
+    get sketchMode() { return sketchMode; },
+    render: () => renderFrame(),
+    opVis: () => { if (!opOverlay) return null; return opOverlay.children.map(c => { const v = c.userData.vis; return v ? { sol: v.sol.map(o => o.visible), dash: v.dash.map(o => o.visible), through: !!v.through, front: !!v.front } : null; }); },
+    openDrawings: () => openDrawingPanel(),
+    stats: () => currentModel && currentModel.stats
+  };
+  const tBuild = performance.now() - t0 - tParse;
+  fitView();
+  // текстуры материалов (БД материалов → карта public/materials-tex.json):
+  // подмена заливки панелей; фолбэк — цвет материала
+  applyMaterialTextures(modelGroup).then(n => { if (n) setStats(`текстур материалов: ${n}`); }).catch(() => {});
+  const dispName = (name || model.file || '').split('\\').pop();
+  const modelEl = document.getElementById('modelname');
+  if (modelEl) modelEl.textContent = '· ' + dispName;
+  document.getElementById('stModel').textContent = dispName || '—';
+  document.title = dispName ? ('БАЗИС WebViewer · ' + dispName) : 'БАЗИС WebViewer';
+  currentName = name || model.file || '';
+  pushRecent(currentName, false);
+  let meshes = 0;
+  modelGroup.traverse(o => { if (o.isMesh) meshes++; });
+  setStats(`парсинг ${tParse | 0} мс · сборка ${tBuild | 0} мс`);
+  // BREP сразу: модель живёт в движке smlibwasm, three.js — только рендер тесселляции
+  buildAllBrep(true);
+  openSketchFromLink();
+}
+
+// Deep-link в 2D-редактор: ?sketch=<uid>&face=top|bottom — открыть чертёж панели сразу.
+// Нужен и для сценария «агент строит модель» (ссылка на конкретный чертёж), и для QA.
+function openSketchFromLink() {
+  const q = new URLSearchParams(location.search);
+  const uid = q.get('sketch');
+  if (!uid) return;
+  const n = findNode(uid);
+  if (!n || !n.panel) { setStats('Ссылка на скетч: панель ' + uid + ' не найдена'); return; }
+  const face = q.get('face') === 'bottom' ? 'bottom' : 'top';
+  openSketchFor(n, face);
+}
+
+function fitView() {
+  const box = new THREE.Box3().setFromObject(modelGroup);
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3()).length();
+  controls.target.copy(c);
+  camera.position.set(c.x + size * 0.7, c.y + size * 0.55, c.z + size * 0.7);
+  camera.near = Math.max(size / 1000, 0.1);
+  camera.far = size * 20;
+  camera.updateProjectionMatrix();
+  orthoHalf = size * 0.45;
+  if (orthoCam) {
+    const a = innerWidth / innerHeight;
+    orthoCam.left = -orthoHalf * a; orthoCam.right = orthoHalf * a;
+    orthoCam.top = orthoHalf; orthoCam.bottom = -orthoHalf;
+    orthoCam.updateProjectionMatrix();
+    orthoCam.position.copy(camera.position);
+  }
+  controls.update();
+}
+
+// загрузчики
+document.getElementById('file').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const buf = new Uint8Array(await f.arrayBuffer());
+  if (isB3d(buf)) {
+    setStats('читаю .b3d (' + Math.round(buf.byteLength / 1048576) + ' МБ)…');
+    b3dBuf = buf;
+    try {
+      const r = await readB3dSmart(buf);
+      loadModel(r.model, f.name);
+      setStats('.b3d: ' + r.stats.panels + ' панелей, ' + r.stats.records + ' записей'
+        + (r.stats.truncated ? ' ⚠ ' + r.stats.warning : ''));
+    }
+    catch (eb) { console.error(eb); setStats('ошибка чтения .b3d: ' + eb.message); }
+    return;
+  }
+  b3dBuf = null;
+  loadText(new TextDecoder('windows-1251').decode(buf), f.name);
+});
+
+// Образцы для проверки. MEBCOM12xx/MEBCOM1233 — боевые проекты с реальными
+// сверлениями (holes) и пазами (cuts): на них проверяется 2D-редактор.
+const SAMPLES = [
+  'Test.model.xml', 'MEBCOM1169.model.xml', 'MEBCOM1233.model.xml', 'MEBCOM1222.model.xml',
+  'MEBCOM1221.model.xml', 'Test.b3d', 'MEBCOM1217.b3d', 'MEBCOM1221.b3d'
+];
+const sel = document.getElementById('samples');
+for (const s of SAMPLES) {
+  const o = document.createElement('option');
+  o.value = s; o.textContent = s.replace('.model.xml', '');
+  sel.appendChild(o);
+}
+
+// Боевые проекты БАЗИС: лежат в рабочей папке рядом с .b3d. Открываем выгрузку
+// .model.xml прямо с диска (/@fs/) — файлы не копируются в репозиторий.
+// Индекс собирает tools/projects-index.mjs.
+const PROJECTS_DIR = 'E:\\Работа\\YandexDisk\\CNC\\- Projects\\----- В РАБОТУ';
+// двоеточие диска не кодируем — /@fs/ ждёт «E:/...», остальные сегменты кодируем
+const projectsUrl = '/@fs/' + PROJECTS_DIR.replace(/\\/g, '/').split('/')
+  .map((seg, i) => (i === 0 ? seg : encodeURIComponent(seg))).join('/');
+
+async function fetchSampleBytes(name) {
+  // Vite на неизвестный путь отдаёт index.html с кодом 200 — проверяем content-type,
+  // иначе вместо файла уедет HTML-заглушка.
+  const grab = async url => {
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const ct = (r.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html')) return null;
+    return r.arrayBuffer();
+  };
+  const a = await grab('/samples/' + encodeURIComponent(name));
+  if (a) return a;
+  const b = await grab(projectsUrl + '/' + encodeURIComponent(name));
+  if (b) return b;
+  throw new Error('файл не найден: ' + name);
+}
+
+async function loadSampleByName(name) {
+  try {
+    const buf = await fetchSampleBytes(name);
+    const u8 = new Uint8Array(buf);
+    if (isB3d(u8)) {
+      b3dBuf = u8;                       // исходный .b3d — для ресайза эластичных блоков
+      const r = await readB3dSmart(u8);
+      loadModel(r.model, name);
+      setStats('.b3d: ' + r.stats.panels + ' панелей, ' + r.stats.records + ' записей');
+      return;
+    }
+    loadText(new TextDecoder('windows-1251').decode(buf), name);
+  } catch (e) {
+    console.error(e);
+    setStats('ошибка загрузки: ' + e.message);
+  }
+}
+
+fetch('/samples/projects.json').then(r => (r.ok ? r.json() : [])).then(list => {
+  if (!list || !list.length) return;
+  const g = document.createElement('optgroup');
+  g.label = 'Проекты БАЗИС (рабочая папка)';
+  for (const p of list) {
+    const o = document.createElement('option');
+    o.value = p.name;
+    o.textContent = p.name.replace('.model.xml', '') + ' · ' + p.panels + ' пан.';
+    o.title = p.panels + ' панелей, сверлений ' + p.holes + ', пазов ' + p.cuts + ' (' + p.kb + ' КБ)';
+    g.appendChild(o);
+  }
+  sel.appendChild(g);
+});
+
+sel.addEventListener('change', () => {
+  if (sel.value) loadSampleByName(sel.value);
+});
+sel.value = SAMPLES[0];
+// ?sample=<имя файла> — открыть сразу нужный проект (для проверки и для ссылок агента)
+const qSample = new URLSearchParams(location.search).get('sample');
+if (qSample) loadSampleByName(qSample);
+else sel.dispatchEvent(new Event('change'));
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  if (orthoCam) {
+    const a = innerWidth / innerHeight;
+    orthoCam.left = -orthoHalf * a; orthoCam.right = orthoHalf * a;
+    orthoCam.top = orthoHalf; orthoCam.bottom = -orthoHalf;
+    orthoCam.updateProjectionMatrix();
+  }
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+document.addEventListener('keydown', e => {
+  if (sketchMode) return;
+  const tag = document.activeElement && document.activeElement.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if (e.key === 'Delete') {
+    const sel = getSelected();
+    if (sel.length) treeApi.onDelete(null);
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    if (e.shiftKey) hist.redo(); else hist.undo();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+    e.preventDefault();
+    hist.redo();
+  }
+});
+
+// сечение плоскостью (classcad.ai-style): клип по оси с ползунком
+const secbar = document.getElementById('secbar');
+let secOn = false, secAxis = 'y', secFlip = false;
+const clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+renderer.localClippingEnabled = true;
+document.getElementById('secbtn').addEventListener('click', () => {
+  secOn = !secOn;
+  secbar.classList.toggle('on', secOn);
+  document.getElementById('secbtn').classList.toggle('on', secOn);
+  updateSection();
+});
+document.getElementById('secaxis').addEventListener('change', e => { secAxis = e.target.value; updateSection(); });
+document.getElementById('secoff').addEventListener('input', e => { updateSection(); });
+document.getElementById('secflip').addEventListener('click', () => { secFlip = !secFlip; updateSection(); });
+
+// чертёжные элементы (габаритные рамки, размеры, отрезки, контуры-тексты):
+// в корпусе 4664 рамок — показываются только по запросу (тулбар «Виды»).
+// Состояние запоминается: «чертёж» обычно нужен на всей сессии работы.
+let draftOn = false;
+try { draftOn = localStorage.getItem('bv.draft') === '1'; } catch (e) {}
+let draftCount = 0;
+function applyDraft() {
+  draftCount = setDraftVisible(modelGroup, draftOn);
+  try { localStorage.setItem('bv.draft', draftOn ? '1' : '0'); } catch (e) {}
+}
+
+/**
+ * Точка под курсором в 3D: пересечение луча с моделью.
+ * Используется инструментами построения (src/draft3d) и манипулятором.
+ * @returns {null|{point: THREE.Vector3, node, face}}
+ */
+function pickPointAt(clientX, clientY) {
+  if (!modelGroup) return null;
+  const r = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(
+    ((clientX - r.left) / r.width) * 2 - 1,
+    -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, activeCam);
+  const hit = raycaster.intersectObject(modelGroup, true)
+    .find(h => h.object.userData.node && isShown(h.object));
+  if (!hit) return null;
+  return { point: hit.point, node: hit.object.userData.node, face: hit.face };
+}
+
+// ── ПОДСВЕТКА НАВЕДЕНИЯ (инструмент построений в 3D) ───────────────────────────
+// Отдельная от выделения (highlight): подсветка выделения снимает прежнюю,
+// поэтому наведение рисуем своими маркерами — сферой в точке и «пятном»
+// на грани (диск, ориентированный по нормали грани).
+let hoverPointMarker = null;
+let hoverFaceMarker = null;
+let hoverEdgeMarker = null;   // подсветка РЕБРА под курсором (основа построения)
+
+function clearDraftHover() {
+  if (hoverPointMarker) {
+    scene.remove(hoverPointMarker);
+    hoverPointMarker.geometry.dispose();
+    hoverPointMarker.material.dispose();
+    hoverPointMarker = null;
+  }
+  if (hoverFaceMarker) {
+    scene.remove(hoverFaceMarker);
+    hoverFaceMarker.geometry.dispose();
+    hoverFaceMarker.material.dispose();
+    hoverFaceMarker = null;
+  }
+  if (hoverEdgeMarker) {
+    scene.remove(hoverEdgeMarker);
+    hoverEdgeMarker.geometry.dispose();
+    hoverEdgeMarker.material.dispose();
+    hoverEdgeMarker = null;
+  }
+}
+
+function setDraftHover(hit) {
+  clearDraftHover();
+  if (!hit) return;
+  if (hit.point) {
+    const m = new THREE.Mesh(
+      new THREE.SphereGeometry(6, 14, 10),
+      new THREE.MeshBasicMaterial({ color: 0x62d996, depthTest: false, transparent: true, opacity: 0.95 })
+    );
+    m.position.set(hit.point.x || 0, hit.point.y || 0, hit.point.z || 0);
+    m.renderOrder = 1002;
+    scene.add(m);
+    hoverPointMarker = m;
+  }
+  // РЕБРО под курсором: подсвечиваем ломаную ребра (как в Базисе — «грань»
+  // элемента, от которой строится параллельная линия).
+  if (hit.kind === 'edge' && hit.edgePoly && hit.edgePoly.length >= 2) {
+    const pos = [];
+    for (let i = 0; i < hit.edgePoly.length - 1; i++) {
+      const a = hit.edgePoly[i], b = hit.edgePoly[i + 1];
+      if (!a || !b) continue;
+      pos.push(a.x || 0, a.y || 0, a.z || 0, b.x || 0, b.y || 0, b.z || 0);
+    }
+    if (pos.length >= 6) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      const ln = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+        color: 0x62d996, depthTest: false, transparent: true, opacity: 0.95,
+      }));
+      ln.renderOrder = 1003;
+      scene.add(ln);
+      hoverEdgeMarker = ln;
+    }
+  }
+  if (hit.kind === 'face' && hit.normal && hit.point) {
+    const n = new THREE.Vector3(hit.normal.x || 0, hit.normal.y || 0, hit.normal.z || 0);
+    if (n.lengthSq() < 1e-9) n.set(0, 0, 1); else n.normalize();
+    const d = new THREE.Mesh(
+      new THREE.CircleGeometry(26, 32),
+      new THREE.MeshBasicMaterial({ color: 0x62d996, depthTest: false, transparent: true, opacity: 0.35, side: THREE.DoubleSide })
+    );
+    d.position.set(hit.point.x || 0, hit.point.y || 0, hit.point.z || 0);
+    d.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+    d.renderOrder = 1001;
+    scene.add(d);
+    hoverFaceMarker = d;
+  }
+}
+
+// ── инструмент построения в 3D (размеры, параллель, перпендикуляр, угол, биссектриса)
+const draft3dTool = mountDraft3D({
+  getModel: () => currentModel,
+  getRoot: () => currentModel && currentModel.root,
+  getCamera: () => activeCam,
+  renderer, scene,
+  domElement: renderer.domElement,
+  pickPoint: pickPointAt,
+  addNode: (node, parent) => {
+    const p = parent || (currentModel && currentModel.root);
+    if (!p) return;
+    p.children = p.children || [];
+    p.children.push(node);
+  },
+  removeNode: (node) => {
+    const root = currentModel && currentModel.root;
+    if (!root) return;
+    const rm = n => {
+      const i = (n.children || []).indexOf(node);
+      if (i >= 0) n.children.splice(i, 1);
+      for (const c of n.children || []) rm(c);
+    };
+    rm(root);
+    const o = objByUid.get(uk(node.uid));
+    if (o && o.parent) o.parent.remove(o);
+    objByUid.delete(uk(node.uid));
+  },
+  histOp: (name, apply, revert) => histOp(name, apply, revert),
+  rebuildScene: () => rebuildScene(),
+  rerenderTree: () => rerenderTree(),
+  selectByUids: uids => selectByUids(uids),
+  setStats: t => setStats(t),
+  // чертёжные узлы по умолчанию скрыты — показываем их, чтобы новый размер был виден
+  setDraftVisible: on => { draftOn = !!on; applyDraft(); },
+  // ПОДСВЕТКА НАВЕДЕНИЯ (грань/узел объекта под курсором) — для инструмента
+  // построений в 3D: маркер в точке наведения и «пятно» на грани.
+  setHover: (hit) => { setDraftHover(hit); },
+});
+
+function updateSection() {
+  if (!secOn) {
+    renderer.clippingPlanes = [];
+    return;
+  }
+  const box = new THREE.Box3().setFromObject(modelGroup);
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3());
+  const s = box.getSize(new THREE.Vector3());
+  const off = (document.getElementById('secoff').value / 100) * (s[secAxis] / 2);
+  const base = c[secAxis] + off;
+  const n = new THREE.Vector3(secAxis === 'x' ? 1 : 0, secAxis === 'y' ? 1 : 0, secAxis === 'z' ? 1 : 0);
+  if (secFlip) { n.negate(); clipPlane.set(n, -base); } else clipPlane.set(n, base);
+  clipPlane.normal.negate();
+  renderer.clippingPlanes = [clipPlane];
+  document.getElementById('secval').textContent = Math.round(base);
+}
+
+let fpsFrames = 0, fpsT0 = performance.now();
+const vcubeEl = document.getElementById('vcube');
+// рентген с гранями: препрош — только глубина (colorWrite off), затем основной кадр.
+// сплошные рёбра проходят z-тест (видимые), серый пунктир с GreaterDepth — только скрытые.
+/**
+ * РЕНТГЕН: видимость граней пересчитывается, а не решается один раз.
+ *
+ * Перекрытый объект рисуется полупрозрачно (видны только его рёбра) — это
+ * и есть «скрытые грани». Когда перекрывающий элемент убирают (скрывают),
+ * подпись состава сцены меняется ⇒ пересчёт выполняется заново ⇒ грани
+ * объекта проявляются (жалоба пользователя: «скрыл все объекты кроме
+ * этого — грани остались невидимыми»).
+ *
+ * Считаем только для ВЫДЕЛЕННЫХ узлов (обычно 1) ⇒ стоимость O(узлы сцены)
+ * на пересчёт, а не O(n²). Пересчёт инициируется сменой состава сцены или
+ * движением камеры (не чаще раза в 150 мс).
+ */
+const xrayFacets = {
+  key: null,
+  last: 0,
+  dirty: true,
+  invalidate() { this.dirty = true; this.key = null; },
+  update(cam, now) {
+    const sel = pickedNodes();
+    if (!sel.length) { this.invalidate(); return; }
+    // ТРОТТЛИНГ: обход сцены на десятки тысяч объектов — не каждый кадр,
+    // а не чаще 6 раз в секунду (и сразу после смены состава сцены).
+    if (!this.dirty && now - this.last < 150) return;
+    this.dirty = false;
+    this.last = now;
+    const nodes = collectSceneNodes(modelGroup);
+    const camInfo = cameraOf(cam);
+    const sig = sceneSignature(nodes);
+    const key = sig + '|' + sel.map(n => String(n.uid)).join(',')
+      + '|' + camInfo.position.x.toFixed(1) + ',' + camInfo.position.y.toFixed(1) + ',' + camInfo.position.z.toFixed(1)
+      + '|' + camInfo.direction.x.toFixed(3) + ',' + camInfo.direction.y.toFixed(3) + ',' + camInfo.direction.z.toFixed(3);
+    if (key === this.key) return;
+    this.key = key;
+    // перекрытие: выделенный узел перекрыт ВИДИМЫМ непрозрачным узлом
+    const list = nodes.map(normalizeNode).filter(Boolean);
+    const selIds = new Set(sel.map(n => String(n.uid)));
+    const blockers = list.filter(x => x.visible && x.opaque && !selIds.has(x.id));
+    // МЕШИ выделения берём из ТЕКУЩЕЙ сцены: у узла карта objByUid может
+    // указывать на ГРУППУ (без материала), а window.__picked после
+    // перестроения сцены содержит уже удалённые объекты.
+    const entries = [];
+    modelGroup.traverse(o => {
+      if (!o.isMesh || !o.material) return;
+      const nd = o.userData && o.userData.node;
+      if (!nd) return;
+      const id = String(nd.uid);
+      if (!selIds.has(id)) return;
+      const a = list.find(x => x.id === id);
+      if (!a) return;
+      let covered = false;
+      for (const b of blockers) {
+        if (occludes(b, a, camInfo)) { covered = true; break; }
+      }
+      entries.push({ mesh: o, covered });
+    });
+    // материал выделения ОБЩИЙ (один на режим) ⇒ если состояния мешей разные,
+    // клонируем материал для этого меша (иначе «скрытый» узел красил бы всех).
+    const byMat = new Map();
+    for (const e of entries) {
+      const k = e.mesh.material;
+      if (!byMat.has(k)) byMat.set(k, []);
+      byMat.get(k).push(e);
+    }
+    for (const [mat, group] of byMat) {
+      const same = group.every(e => e.covered === group[0].covered);
+      if (same) {
+        applyXrayMaterial(mat, xrayMaterialState('xray', { hidden: group[0].covered, selected: true }));
+      } else {
+        for (const e of group) {
+          if (!e.mesh.userData.xrayMat) {
+            e.mesh.material = e.mesh.material.clone();
+            e.mesh.userData.xrayMat = true;
+          }
+          applyXrayMaterial(e.mesh.material, xrayMaterialState('xray', { hidden: e.covered, selected: true }));
+        }
+      }
+    }
+  },
+};
+
+function renderFrame() {
+  /* В 2D-режиме 3D-сцену рисуем: 2D-слой лежит ПОВЕРХ детали (режим поворота
+     проекции), а деталь в сцене изолирована — один меш, а не тысячи. */
+  const cam = activeCam;
+  if (viewMode !== 'xray') { renderer.render(scene, cam); return; }
+  // ПЕРЕСЧЁТ видимости граней (до препрохода: он читает z-буфер, а материалы
+  // уже должны быть с правильной прозрачностью).
+  try { xrayFacets.update(cam, performance.now()); } catch (e) { /* не ломаем рендер */ }
+  const touched = [];
+  const seenMat = new Set();
+  modelGroup.traverse(o => {
+    if ((o.isMesh || o.isLine) && !o.userData.op && o.material && o.material.colorWrite !== undefined) {
+      // общие материалы (edgeMat на 900+ объектов): исходное состояние — один раз, иначе
+      // поздние collect-проходы сохранят уже выключенный colorWrite и «восстановят» false
+      if (!seenMat.has(o.material)) { seenMat.add(o.material); touched.push([o.material, o.material.colorWrite, o.material.depthWrite]); }
+      o.material.colorWrite = false;
+      if (o.isMesh) o.material.depthWrite = true; // объём пишет глубину, линии — нет
+      else o.material.depthWrite = false;
+    }
+  });
+  renderer.autoClear = false;
+  renderer.clear();
+  // ПРЕПРОХОД: глубина с нуля — в неё пишутся объёмы.
+  renderer.autoClearDepth = true;
+  renderer.render(scene, cam); // препроход: только z-буфер
+  for (const [m, cw, dw] of touched) { m.colorWrite = cw; m.depthWrite = dw; }
+  // ОСНОВНОЙ КАДР: глубину очищать НЕЛЬЗЯ — в ней лежит z-буфер препрохода.
+  // Причина: у сцены есть scene.background (Color) ⇒ three.js принудительно
+  // чистит цвет+глубину в начале КАЖДОГО render() (forceClear) ⇒ без
+  // autoClearDepth=false препроход затирался, и:
+  //   • сплошные рёбра проходили z-тест ВЕЗДЕ (скрытые рёбра рисовались
+  //     цветом объекта — «дублирование», жалоба пользователя);
+  //   • серый пунктир скрытых (GreaterDepth) не рисовался вовсе.
+  renderer.autoClearDepth = false;
+  renderer.render(scene, cam); // рентген: полупрозрачные грани + рёбра по z-буферу
+  renderer.autoClearDepth = true;
+  renderer.autoClear = true;
+}
+renderer.setAnimationLoop(() => {
+  renderFrame();
+  updateCube(vcubeEl, activeCam);
+  fpsFrames++;
+  if (fpsFrames >= 60) {
+    const fps = Math.round(fpsFrames * 1000 / (performance.now() - fpsT0));
+    fpsFrames = 0; fpsT0 = performance.now();
+    document.getElementById('stFps').textContent = fps + ' FPS';
+  }
+});
+
+
+function matEditorApi() {
+  return { applyMaterial, migratePreview: (panel, oldT, newT) => migratePanelThickness(panel, oldT, newT, true) };
+}
+
+// --- пакетное редактирование кромок (облицовки) ---
+function edgeEditorApi() {
+  return { applyEdges: (nodes, opts) => applyEdgesToNodes(nodes, opts) };
+}
+
+/**
+ * Применить операцию с кромками к деталям (одна запись истории на деталь).
+ * • assign  — назначить кромку на рёбра выбранных граней;
+ * • replace — заменить облицовку (по текущему материалу или у всех);
+ * • clear   — снять кромки.
+ */
+function applyEdgesToNodes(nodes, opts) {
+  nodes = (nodes || []).filter(n => n && n.panel);
+  if (!nodes.length) return 0;
+  let total = 0;
+  for (const n of nodes) {
+    editNode(n, 'Кромки', nn => {
+      const p = nn.panel;
+      normalizePanelContour(p);
+      if (opts.mode === 'clear') {
+        total += clearButts(p).removed;
+        return;
+      }
+      if (opts.mode === 'replace') {
+        total += replaceButts(p, {
+          from: opts.from, mat: opts.mat, thick: opts.thick, width: opts.width
+        }).changed;
+        return;
+      }
+      const groups = edgeGroups(p);
+      const targets = [];
+      for (const g of groups) {
+        if (opts.scope === 'outer' && g.loop !== 0) continue;
+        if (opts.scope === 'holes' && g.loop === 0) continue;
+        for (const e of g.idx) targets.push({ elem: e, cutIndex: g.cutIndex });
+      }
+      total += assignButtsTo(p, targets, { mat: opts.mat, thick: opts.thick, width: opts.width }).added;
+    });
+  }
+  setStats('Кромки обновлены у ' + nodes.length + ' пн. (операций: ' + total + ')');
+  return total;
+}
+
+// --- MCP bridge api (?mcp=PORT → tools/viewer-mcp.mjs) ---
+function mcpApi() {
+  return {
+    model: () => currentModel,
+    findNode,
+    selectByUids,
+    setVisByUids: (uids, vis) => setVisOp(uids.map(findNode).filter(Boolean), vis),
+    treeCompact: () => {
+      const root = currentModel && currentModel.root;
+      if (!root) return null;
+      const kids = (root.children || []).map(c => ({ uid: String(c.uid), type: c.type, name: (c.artPos || '') + ' ' + (c.name || ''), kids: (c.children || []).length }));
+      return { kids, totalTop: kids.length, file: currentModel.file, stats: currentModel.stats };
+    },
+    nodeJson: n => ({
+      uid: n.uid, type: n.type, name: n.name, artPos: n.artPos, desig: n.desig, pos: n.pos, quat: n.quat,
+      gsize: n.gsize, visible: n.visible,
+      panel: n.panel ? { thickness: n.panel.thickness, mat: n.panel.mat, matArt: n.panel.matArt, matColor: n.panel.matColor, front: n.panel.front, tex: n.panel.tex, cuts: n.panel.cuts, holes: n.panel.holes, butts: n.panel.butts, contour: n.panel.contour } : null,
+      fast: n.fast || null, body: n.body || null
+    }),
+    openSketch: (n, face) => {
+      openSketchFor(n, face || 'top');
+      return { ok: true, uid: String(n.uid), face: face || 'top' };
+    },
+    // ВИДИМАЯ ГРАНЬ ДЕТАЛИ ПО КАМЕРЕ ('top' | 'bottom') — для 2D-редактора:
+    // сторона скетча выбирается так же, как деталь видит пользователь в 3Д.
+    partVisibleFace: n => partVisibleFace(n, currentModel && currentModel.root, activeCam, controls),
+    editPanelPatch: async (n, patch) => {
+      // patch: { thickness?, cuts?, holes?, mat?, matArt?, matColor?, front?, tex? }
+      editNode(n, 'MCP-правка панели ' + (n.artPos || n.uid), nn => {
+        for (const k of ['thickness', 'mat', 'matArt', 'matColor', 'front', 'tex']) if (patch[k] != null) nn.panel[k] = patch[k];
+        if (patch.cuts) nn.panel.cuts = patch.cuts;
+        if (patch.holes) nn.panel.holes = patch.holes;
+      });
+      // histOp → rebuild уже внутри editNode (async); дождаться можно только через reshow
+      await new Promise(r => setTimeout(r, 300));
+    },
+    snapshot: (w, h) => {
+      const oldW = renderer.domElement.width, oldH = renderer.domElement.height;
+      if (w && h) renderer.setSize(w, h, false);
+      renderer.render(scene, activeCam);
+      const url = renderer.domElement.toDataURL('image/png');
+      if (w && h) renderer.setSize(oldW, oldH, false);
+      return url; // data:image/png;base64,...
+    },
+    setDraft: on => { draftOn = !!on; applyDraft(); return { ok: true, draftOn, count: draftCount }; },
+    // БАЗОВЫЙ слой чертёжных элементов (габаритные рамки, параллельные линии):
+    // виден по умолчанию; этим выключается совсем.
+    setDraftBase: on => { const n = setDraftBaseVisible(modelGroup, !!on); return { ok: true, visible: n }; },
+    exportB64: async format => {
+      const items = collectBrepItems();
+      if (!items.length) throw new Error('Нет BREP-панелей для экспорта');
+      if (format === 'step') { const { step } = await exportStepWorld(items); return btoa(unescape(encodeURIComponent(step))); }
+      const { data } = await exportMeshWorld(format, items);
+      return typeof data === 'string' ? btoa(unescape(encodeURIComponent(data))) : btoa(String.fromCharCode(...new Uint8Array(data)));
+    },
+    importModelB64: b64 => {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      loadText(new TextDecoder('windows-1251').decode(bytes), 'mcp-import');
+      return { ok: true };
+    }
+  };
+}
+initMcpBridge(mcpApi());
+// debug hook (ponytail: временно для валидации скетча; убрать после QA)
+window.__sel = uid => selectByUids([String(uid)]);
+window.__markOp = (uid, kind, i) => { const n = findNode(uid); if (n) markOp(n, kind, i); };
+window.__openSketch = (uid, face) => { const n = findNode(uid); if (n) openSketchFor(n, face); return !!n; };
+

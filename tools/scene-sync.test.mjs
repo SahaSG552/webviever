@@ -1,0 +1,104 @@
+// scene-sync.test.mjs — точечная пересборка сцены (AGENTS.md §29).
+import test from 'node:test';
+import assert from 'node:assert';
+import * as THREE from 'three';
+import { buildNode } from '../src/build.js';
+import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, registerSubtree, meshOf } from '../src/scene-sync.js';
+
+function panelNode(uid, name) {
+  return {
+    uid, name: name || ('Панель ' + uid), type: 'panel',
+    pos: { x: 0, y: 0, z: 0 },
+    panel: {
+      thickness: 16, matColor: 'a0a6b0',
+      contour: { elems: [{ t: 'line', p1: { x: 0, y: 0 }, p2: { x: 100, y: 0 } }, { t: 'line', p1: { x: 100, y: 0 }, p2: { x: 100, y: 100 } }, { t: 'line', p1: { x: 100, y: 100 }, p2: { x: 0, y: 100 } }, { t: 'line', p1: { x: 0, y: 100 }, p2: { x: 0, y: 0 } }] },
+    },
+  };
+}
+
+test('syncNodeTransform: обновляет позицию и кватернион', () => {
+  const g = new THREE.Group();
+  const node = { pos: { x: 10, y: 20, z: 30 }, quat: { x: 0, y: 0, z: 0, w: 1 } };
+  assert.equal(syncNodeTransform(g, node), true);
+  assert.deepEqual([g.position.x, g.position.y, g.position.z], [10, 20, 30]);
+  assert.equal(g.quaternion.w, 1);
+  // повторный вызов с тем же значением — изменений нет
+  assert.equal(syncNodeTransform(g, node), false);
+});
+
+test('syncNodeTransform: не трогает геометрию', () => {
+  const g = new THREE.Group();
+  const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+  g.add(m);
+  const before = m.geometry;
+  syncNodeTransform(g, { pos: { x: 5, y: 0, z: 0 } });
+  assert.equal(m.geometry, before);
+});
+
+test('rebuildNodeInPlace: объект пересобирается на месте, карта uid обновлена', () => {
+  const root = new THREE.Group();
+  const a = panelNode(1, 'A');
+  const b = panelNode(2, 'B');
+  const ga = buildNode(a, root);
+  const gb = buildNode(b, root);
+  const map = new Map();
+  registerSubtree(root, map);
+  assert.equal(map.get('1'), ga);
+  assert.equal(root.children.length, 2);
+
+  // порядок детей: A, B — после пересборки A он должен остаться первым
+  const fresh = rebuildNodeInPlace(a, map);
+  assert.ok(fresh, 'объект перестроен');
+  assert.notEqual(fresh, ga, 'это новый объект');
+  assert.equal(root.children.length, 2, 'дублей в children нет');
+  assert.equal(root.children[0], fresh, 'порядок детей сохранён');
+  assert.equal(map.get('1'), fresh, 'карта uid обновлена');
+  assert.equal(map.get('2'), gb, 'соседний узел не тронут');
+});
+
+test('rebuildNodeInPlace: скрытый узел не строится (скрытые не всплывают)', () => {
+  const root = new THREE.Group();
+  const a = panelNode(1, 'A');
+  buildNode(a, root);
+  const map = new Map();
+  registerSubtree(root, map);
+  a.visible = 0;                       // дерево пишет число 0
+  const fresh = rebuildNodeInPlace(a, map);
+  assert.equal(fresh, null, 'скрытый узел не строит объект');
+  assert.equal(root.children.length, 0, 'объект убран из сцены');
+  assert.equal(map.has('1'), false, 'uid убран из карты');
+});
+
+test('rebuildNodeInPlace: узла нет в сцене — ничего не делаем', () => {
+  const root = new THREE.Group();
+  const a = panelNode(1, 'A');
+  buildNode(a, root);
+  const map = new Map();
+  registerSubtree(root, map);
+  const c = panelNode(3, 'C');
+  const fresh = rebuildNodeInPlace(c, map);
+  assert.equal(fresh, null, 'несуществующий объект не пересобирается');
+  assert.equal(root.children.length, 1, 'сцена не тронута');
+});
+
+test('planChangedNodes: растянутые — геометрия, сдвинутые — трансформ', () => {
+  const plan = {
+    scale: new Map([['10', { steps: [] }]]),
+    grow: new Map([['11', { d: 1 }]]),
+    shift: new Map([['12', [1, 0, 0]], ['13', [0, 2, 0]]]),
+    tree: { nodes: [{ uid: 10 }, { uid: 11 }, { uid: 12 }, { uid: 13 }, { uid: 14 }] },
+  };
+  const c = planChangedNodes(plan);
+  assert.ok(c.geom.has('10') && c.geom.has('11'), 'растянутые/выросшие — геометрия');
+  assert.ok(c.moved.has('12') && c.moved.has('13'), 'сдвинутые — трансформ');
+  assert.ok(!c.moved.has('14'), 'не тронутые — ни там, ни там');
+  assert.ok(!c.geom.has('14'));
+});
+
+test('meshOf: находит меш панели внутри группы узла', () => {
+  const root = new THREE.Group();
+  const a = panelNode(7, 'A');
+  const g = buildNode(a, root);
+  const m = meshOf(g);
+  assert.ok(m && m.isMesh);
+});

@@ -20,7 +20,7 @@
 // а не «донаращивается». Историю вызывает вызывающая сторона (main.js):
 //   hist.push('Создать блок', op.apply, op.revert);
 // (history.push вызывает doFn сразу — поэтому apply() и есть «сделать»).
-import { quatMul, quatRot, quatConj, quatArr } from './b3d/xform.js';
+import { quatMul, quatRot, quatConj, quatArr } from './geom/xform.js';
 
 /** Режимы сортировки (используются меню панели «Структура модели»). */
 export const SORT_MODES = [

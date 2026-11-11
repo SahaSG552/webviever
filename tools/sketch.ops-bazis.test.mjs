@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { holeType, holeAxis, buildHoleTable, holeDepthCell, HOLE } from '../src/sketch/holetable.js';
+import { holeType, holeAxis, buildHoleTable, holeDepthCell, HOLE } from '../src/ops/holetable.js';
 import { endHoleRect, opEditable, visibleOn } from '../src/sketch/ops.js';
 import { edgeRows, edgeSummary, edgeGeometry, elemLength } from '../src/sketch/edges.js';
 import { grooveInfo, profElems, trajElems, contourLength, elemsBBox } from '../src/sketch/grooves.js';

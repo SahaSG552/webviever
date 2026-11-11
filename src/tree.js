@@ -6,7 +6,7 @@
 // Операции над структурой (сортировка, вложенность, блоки) — чистая логика в
 // treeops.js, здесь только кнопки и вызов api.onTreeOp(имя, payload).
 import { SORT_MODES } from './treeops.js';
-import { featureCategories } from './features/model.js';
+import { featureCategories } from './ops/features.js';
 
 const COLS = [
   { id: 'label', title: 'Элемент', w: 0, fixed: true },

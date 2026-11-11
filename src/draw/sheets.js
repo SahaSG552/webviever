@@ -6,9 +6,9 @@
 import { line, rect, text, textWidth, circle } from './scene.js';
 import { fmtNum, sheetSize, scaleLabel } from './format.js';
 import { drawView, drawHoleTable, drawGrooveTable, drawEdgeTable, drawLsk, holeTableWidth, edgeTableWidth, viewScale } from './detail.js';
-import { holeFaceSide } from '../sketch/holetable.js';
+import { holeFaceSide } from '../ops/holetable.js';
 import { cutSide } from '../sketch/ops.js';
-import { contourBBox } from '../panelops.js';
+import { contourBBox } from '../ops/edit.js';
 
 /** Габарит контура панели (в системе панели). */
 function partBox(panel) {

@@ -26,7 +26,7 @@ function rawBBox(elems) {
 
 // ---------- разбивка элементов контура на замкнутые цепочки (общая с three-initial) ----------
 import { chainElems, chainArea, near, isCcw } from './contour.js';
-import { holeCylinder } from './panelops.js';
+import { holeCylinder } from './ops/edit.js';
 import { profBBox, loftStations } from './opgeom.js';
 
 // одна цепочка элементов → S.Wire (микроразрывы между элементами закрываются линиями).

@@ -9,7 +9,7 @@
 import { line, rect, text, textWidth, circle, poly } from './scene.js';
 import { fmtNum, sheetSize } from './format.js';
 import { drawFrame, drawTitleBlock, frameRect } from './sheets.js';
-import { contourBBox } from '../panelops.js';
+import { contourBBox } from '../ops/edit.js';
 
 /** Контур сечения → линии/дуги на листе. */
 function drawSection(scene, contour, xf, o) {

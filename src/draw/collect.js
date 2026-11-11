@@ -7,7 +7,7 @@
 // На выходе — позиции деталей (одинаковые панели сворачиваются в одну позицию
 // с количеством), профили и фурнитура.
 
-import { contourBBox } from '../panelops.js';
+import { contourBBox } from '../ops/edit.js';
 
 function walk(node, fn) {
   if (!node) return;

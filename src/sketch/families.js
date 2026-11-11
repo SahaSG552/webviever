@@ -16,7 +16,7 @@
  * в миллиметрах.
  */
 
-import { arcThrough3 as arc3Through3 } from './arc3.js';
+import { arcThrough3 as arc3Through3 } from '../geom/arc3.js';
 
 /* ------------------------------------------------------------------ */
 /* прямоугольник                                                       */

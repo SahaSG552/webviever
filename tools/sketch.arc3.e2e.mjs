@@ -13,7 +13,7 @@
  * Запуск:  node tools/sketch.arc3.e2e.mjs
  */
 import { chromium } from 'playwright-core';
-import { arcMidPoint, arcThrough3 } from '../src/sketch/arc3.js';
+import { arcMidPoint, arcThrough3 } from '../src/geom/arc3.js';
 import { existsSync } from 'node:fs';
 
 const BROWSERS = [

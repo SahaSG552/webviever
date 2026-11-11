@@ -18,7 +18,7 @@
 // только координаты концов и линии размера.
 
 import * as M from './model.js';
-import { HOLE, holeGroupLabel } from './holetable.js';
+import { HOLE, holeGroupLabel } from '../ops/holetable.js';
 
 export const AUTO_DIM_DEFAULTS = {
   face: 'top',          // сторона панели: top | bottom

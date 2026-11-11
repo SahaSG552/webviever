@@ -12,7 +12,7 @@
 
 import * as M from './model.js';
 import { contourArea } from '../contour.js';
-import { contourSign, cutMetrics, resizeCut } from '../panelops.js';
+import { contourSign, cutMetrics, resizeCut } from '../ops/edit.js';
 import {
   rectProfile, cornerProfile, chamferProfile, filletProfile,
   profileGeom, profileNormalize, mirrorProfileY, PROFILE_KIND_BY_OPERATION
@@ -20,7 +20,7 @@ import {
 import {
   profileByIdAny, geomOf, anchorProfile, sectionBounds, matchProfile, profileOptions
 } from './profilelib.js';
-import { cutSide, holeSide, sideState } from './side.js';
+import { cutSide, holeSide, sideState } from '../ops/side.js';
 
 export { rectProfile, cornerProfile, chamferProfile, filletProfile };
 

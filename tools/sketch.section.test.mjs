@@ -6,7 +6,7 @@ import {
   contourFromSketch, sectionBoundsOf, offsetContourX, createSectionEditor
 } from '../src/sketch/section-editor.js';
 import { createSketch, addPoint, addLine, addArc } from '../src/sketch/model.js';
-import { arcThrough3 } from '../src/sketch/arc3.js';
+import { arcThrough3 } from '../src/geom/arc3.js';
 import { slotStadium } from '../src/sketch/families.js';
 import { resolveSection, applySectionEdit, buildNewCut } from '../src/sketch/opassign.js';
 

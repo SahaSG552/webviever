@@ -6,7 +6,7 @@ import {
   isSuppressed, setSuppressed, suppressedSet,
   activeCuts, activeHoles, panelForBuild, holeName,
   featureCategories, holeTypeOf, HOLE_TYPES,
-} from '../src/features/model.js';
+} from '../src/ops/features.js';
 
 function panel() {
   return {

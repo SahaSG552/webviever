@@ -15,7 +15,7 @@ import {
   buildNewCut, buildNewHole, paramFields, applyParamTo,
   applyParamEdit, applyEditsToPanel, applySectionEdit, profileIdOf
 } from '../src/sketch/opassign.js';
-import { kindOfCut } from '../src/entities.js';
+import { kindOfCut } from '../src/ops/kinds.js';
 import * as M from '../src/sketch/model.js';
 
 // эталон из public/samples/Test.model.xml читаем через парсер проекта (linkedom — минимальный DOM)

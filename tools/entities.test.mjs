@@ -7,7 +7,7 @@ import {
   kindOfCut, kindOfHole, drillTypeOf, holeAxisOf, sideOfDrillType, hasCustomProfile,
   categoryOfCut, categoryOfHole, kindTitle, groupTitle, drillTypeTitle,
   paramsOfKind,
-} from '../src/entities.js';
+} from '../src/ops/kinds.js';
 
 test('словарь: у каждого вида есть группа, порядок и подпись', () => {
   for (const [id, k] of Object.entries(ENTITY_KINDS)) {

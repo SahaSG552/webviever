@@ -29,7 +29,7 @@ import * as M from '../src/sketch/model.js';
 import { opsToSketch } from '../src/sketch/ops.js';
 import { contourToSketchModel } from '../src/sketch/bazis.js';
 import { solve } from '../src/sketch/solver.js';
-import { arcMidPoint } from '../src/sketch/arc3.js';
+import { arcMidPoint } from '../src/geom/arc3.js';
 
 globalThis.DOMParser = DOMParser;
 const HERE = dirname(fileURLToPath(import.meta.url));

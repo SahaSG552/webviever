@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { parseBazisXml } from './parse.js';
-import { setSuppressed, featuresOfNode, panelForBuild, carrySuppressed } from './features/model.js';
+import { setSuppressed, featuresOfNode, panelForBuild, carrySuppressed } from './ops/features.js';
 import { cutProfileName } from './profiles.js';
 import { isB3d } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
@@ -41,7 +41,7 @@ import { mountAgentPanel } from './agentpanel.js';
 import { createScriptRuntime } from './scripts/runtime.js';
 import { mountScriptPanel } from './scripts/panel.js';
 import { createEdgePickController } from './edgepick.js';
-import { cutMetrics, holeMetrics, resizeCut, editHole, groupCuts, groupHoles, flipHoleSide, addHole, addCut, contourBBox, holeCylinder } from './panelops.js';
+import { cutMetrics, holeMetrics, resizeCut, editHole, groupCuts, groupHoles, flipHoleSide, addHole, addCut, contourBBox, holeCylinder } from './ops/edit.js';
 import { profBBox, loftStations, profPolygon } from './opgeom.js';
 import { openSketchMode } from './sketch/ui.js';
 import { faceOfNormal } from './sketch/frames.js';

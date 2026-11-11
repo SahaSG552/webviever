@@ -28,7 +28,7 @@ import {
   kindOfCut, kindOfHole, drillTypeOf, holeAxisOf, sideOfDrillType, hasCustomProfile,
   categoryOfCut, categoryOfHole, kindTitle, groupTitle, drillTypeTitle,
   paramsOfKind,
-} from '../entities.js';
+} from '../ops/kinds.js';
 // общий словарь профилей паза (2D ↔ 3D): имя профиля и его параметры
 import { cutProfileName, cutProfileText, profileMatches } from '../profiles.js';
 

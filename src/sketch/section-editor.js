@@ -28,7 +28,7 @@ import { chainElems, contourArea, near } from '../contour.js';
 import {
   createSketch, addPoint, pointOf, setPoint, setArcApex, syncArcDerived,
 } from './model.js';
-import { arcThrough3 } from './arc3.js';
+import { arcThrough3 } from '../geom/arc3.js';
 import { slotStadium, polygonPoints } from './families.js';
 import { TOOL_INFO } from './tools.js';
 

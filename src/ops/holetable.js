@@ -12,7 +12,7 @@
 // вид сверления и ось сверла считаются там, чтобы 2D и 3D не разошлись.
 // Здесь остались только таблица, группировка и форматирование.
 
-import { DRILL_TYPES, drillTypeOf, holeAxisOf } from '../entities.js';
+import { DRILL_TYPES, drillTypeOf, holeAxisOf } from './kinds.js';
 import { holeSide } from './side.js';
 
 export const HOLE = {

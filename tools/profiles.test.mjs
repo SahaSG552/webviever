@@ -12,7 +12,7 @@ import {
   profileBounds, cutProfileName, cutProfileText, cutProfileLabel,
   isStandardProfile, hasCustomProfileShape, profileNormalize, mirrorProfileY,
 } from '../src/profiles.js';
-import { hasCustomProfile } from '../src/entities.js';
+import { hasCustomProfile } from '../src/ops/kinds.js';
 
 test('словарь видов профиля: у каждого вида — подпись и дескрипторы полей', () => {
   for (const [id, k] of Object.entries(PROFILE_KINDS)) {

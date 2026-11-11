@@ -2,9 +2,11 @@
 // раздельные точки по мирам, склейка точек, дерево сущностей.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DRILL_TYPES, drillTypeOf, holeAxisOf } from '../src/entities.js';
-import { holeType, holeAxis, HOLE_LABEL } from '../src/sketch/holetable.js';
-import { worldKeyOf, worldsCompatible, splitSharedPoints, entityTree } from '../src/sketch/worlds.js';
+import { DRILL_TYPES, drillTypeOf, holeAxisOf } from '../src/ops/kinds.js';
+import { holeType, holeAxis, HOLE_LABEL } from '../src/ops/holetable.js';
+import { worldKeyOf, worldsCompatible } from '../src/ops/world-rules.js';
+import { splitSharedPoints } from '../src/ops/world-mutate.js';
+import { entityTree } from '../src/ops/entity-tree.js';
 import { contourToSketchModel } from '../src/sketch/bazis.js';
 import { opsToSketch } from '../src/sketch/ops.js';
 import * as M from '../src/sketch/model.js';

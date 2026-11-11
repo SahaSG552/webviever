@@ -2,15 +2,15 @@ import * as THREE from 'three';
 import * as M from './model.js';
 import { solve } from './solver.js';
 import { trimEntity, trimByBoundary, extendEntity, intersectEntities, removedPartByBoundary, extendPreview } from './interactions.js';
-import { fitArcs } from './curves.js';
+import { fitArcs } from '../geom/curves.js';
 import { sketchToContour, sketchToContourFlat, contourToSketchModel, sketchWithoutOps } from './bazis.js';
 import { remapButts, remapButtsBySource, assignButt, removeButt, buttAt, pickEdgeAt } from './edgeband.js';
 import { facesOfPanel, bindButts, loopTitle, panelLoops, flattenLoops } from './contours.js';
 import { assignButtsTo, flatContour } from './edgeops.js';
 import { frames, to2d, to3d } from './frames.js';
 import { opsToSketch, sketchToOps, visibleOn, solidOn, opEditable, endHoleRect, cutSide, holeSide, sideState } from './ops.js';
-import { arcThrough3, circumcircle3, arcMidPoint } from './arc3.js';
-import { buildHoleTable, holeAxis } from './holetable.js';
+import { arcThrough3, circumcircle3, arcMidPoint } from '../geom/arc3.js';
+import { buildHoleTable, holeAxis } from '../ops/holetable.js';
 import { edgeGeometry, edgeRows, edgeSummary, elemPoints, edgeFaces } from './edges.js';
 import { profElems, elemsBBox, grooveInfo } from './grooves.js';
 import { anchorCuts, remapGrooves } from './grooveanchor.js';
@@ -18,7 +18,7 @@ import { resolveExpressions, constList } from './consts.js';
 import { looksLikeExpr, evaluate } from './expr.js';
 // Модель вида 2D-редактора (src/sketch/nav.js) удалена (подпроект C): кадром
 // владеет камера 3D — 2D-слой проецируется той же камерой, что и сама деталь.
-import { resizeCut, editHole, flipHoleSide } from '../panelops.js';
+import { resizeCut, editHole, flipHoleSide } from '../ops/edit.js';
 import { createPalette, sketchPaletteGroups } from './ui/palette.js';
 import * as MOD from './modify.js';
 import * as FAM from './families.js';
@@ -28,7 +28,8 @@ import { drawDimensions, drawAutoDims, drawGlyphs, drawSnapIndicator, drawSnapGu
 import { buildOpsTable, buildEdgesTable, buildDetails, buildExpressions, buildAutoDims, buildContour, buildEditHub, buildMatPanel, buildFurnPanel, buildGapsPanel, buildConsPanel, conflictTitles } from './ui/panels.js';
 import { openCtxMenu, closeCtxMenu } from './ui/ctxmenu.js';
 import { buildEntitiesPanel } from './ui/entitiespanel.js';
-import { worldKeyOf, entityTree, worldMapOfPoints, WORLD_FREE } from './worlds.js';
+import { worldKeyOf, worldMapOfPoints, WORLD_FREE } from '../ops/world-rules.js';
+import { entityTree } from '../ops/entity-tree.js';
 import { unitOf, unitElements, selectUnit, selectElements, toggleElement, boxSelectUnits, unitKeyOf, makeUnitsCache } from './selection.js';
 import {
   geomKindOf, kindsFor, kindLabel, chainOf, chainContour, chainFromEntity,
@@ -42,7 +43,7 @@ import {
   profileOptions, addProfile, removeProfile, renameProfile, loadUser, profileByIdAny,
   toJson, importJson, geomOf, anchorProfile
 } from './profilelib.js';
-import { kindOfCut, paramsOfKind } from '../entities.js';
+import { kindOfCut, paramsOfKind } from '../ops/kinds.js';
 import { ENTITY_COLORS } from './colors.js';
 import { autoDims, AUTO_DIM_DEFAULTS } from './autodim.js';
 import {

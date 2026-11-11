@@ -1,7 +1,7 @@
 import * as M from './model.js';
-import { fitArcs } from './curves.js';
+import { fitArcs } from '../geom/curves.js';
 import { arcXmlAngles, contourArea } from '../contour.js';
-import { arcMidPoint } from './arc3.js';
+import { arcMidPoint } from '../geom/arc3.js';
 
 const CHAIN_TOL = 0.25;
 const ELLIPSE_TOL = 0.05;

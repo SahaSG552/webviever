@@ -10,10 +10,10 @@
 import { contourToSketchModel } from '../sketch/bazis.js';
 import { opsToSketch, endHoleRect, cutSide } from '../sketch/ops.js';
 import { autoDims, visibleHoles } from '../sketch/autodim.js';
-import { buildHoleTable, holeType, HOLE } from '../sketch/holetable.js';
+import { buildHoleTable, holeType, HOLE } from '../ops/holetable.js';
 import { edgeRows, edgeGeometry } from '../sketch/edges.js';
 import { isCcw } from '../contour.js';
-import { contourBBox } from '../panelops.js';
+import { contourBBox } from '../ops/edit.js';
 import { line, poly, circle, rect, text, arcToCubics, textWidth } from './scene.js';
 import { fmtNum, fitScale } from './format.js';
 import {

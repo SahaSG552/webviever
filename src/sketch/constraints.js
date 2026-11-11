@@ -1,5 +1,5 @@
 import { entityOf, pointOf, entityPoints, refPointId, refEntityId } from './model.js';
-import { arcThrough3 } from './arc3.js';
+import { arcThrough3 } from '../geom/arc3.js';
 
 const pt = (V, id) => ({ x: V({ kind: 'px', id }), y: V({ kind: 'py', id }) });
 const dir = (a, b) => ({ x: b.x - a.x, y: b.y - a.y });

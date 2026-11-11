@@ -1,10 +1,20 @@
 import { CHAIN_TOL } from '../contour.js';
-import { worldKeyOf, worldsCompatible, worldMapOfPoints } from './worlds.js';
-import { arcMidPoint, arcThrough3 } from './arc3.js';
+import { worldKeyOf, worldsCompatible, worldMapOfPoints } from '../ops/world-rules.js';
+import { arcMidPoint, arcThrough3 } from '../geom/arc3.js';
 
-export function createSketch() {
-  return { v: 1, points: [], entities: [], constraints: [], dims: [] };
-}
+// Чистые операции над точками/сущностями живут в L2 (src/ops/entity-geom.js):
+// на них не нужен ни решатель, ни дуги. Отсюда — и разрыв цикла
+// `model.js ⇄ worlds.js`: правила миров (ops/world-rules.js) смотрят только на
+// данные скетча, а не на сам скетч.
+import {
+  addPoint, pointOf, setPoint, entityOf, entityPoints, isDegenerate, removeEntity,
+  WELD_TOL, P, E, refPointId, refEntityId
+} from '../ops/entity-geom.js';
+
+export {
+  addPoint, pointOf, setPoint, entityOf, entityPoints, isDegenerate, removeEntity,
+  WELD_TOL, P, E, refPointId, refEntityId
+};
 
 function nextId(list) {
   let m = 0;
@@ -12,24 +22,8 @@ function nextId(list) {
   return m + 1;
 }
 
-export function addPoint(sk, x, y, { fixed } = {}) {
-  const id = nextId(sk.points);
-  sk.points.push(fixed ? { id, x, y, fixed: true } : { id, x, y });
-  return id;
-}
-
-export function pointOf(sk, id) {
-  return sk.points.find(p => p.id === id);
-}
-
-export function setPoint(sk, id, x, y) {
-  const p = pointOf(sk, id);
-  if (p) { p.x = x; p.y = y; }
-  return p;
-}
-
-export function entityOf(sk, id) {
-  return sk.entities.find(e => e.id === id);
+export function createSketch() {
+  return { v: 1, points: [], entities: [], constraints: [], dims: [] };
 }
 
 /**
@@ -92,22 +86,6 @@ export function addSpline(sk, pts, closed, meta) {
   return pushEntity(sk, { type: 'spline', pts: [...pts], closed: !!closed }, meta);
 }
 
-export function entityPoints(e) {
-  if (!e) return [];
-  if (e.type === 'line') return [e.p1, e.p2];
-  if (e.type === 'arc') {
-    /* Вершина дуги (итерация 46) — ТОЖЕ зависимая точка дуги: дуга задана
-       тремя точками (начало, вершина, конец), а центр/радиус — производные. */
-    const out = [e.c, e.p1, e.p2];
-    if (e.meta && e.meta.apex != null) out.push(e.meta.apex);
-    return out;
-  }
-  if (e.type === 'circle' || e.type === 'ellipse') return [e.c];
-  if (e.type === 'xline') return [e.p1];
-  if (e.type === 'spline') return [...e.pts];
-  return [];
-}
-
 export function arcAngles(sk, e) {
   const c = pointOf(sk, e.c), a = pointOf(sk, e.p1), b = pointOf(sk, e.p2);
   /* Радиус дуги ВЫВОДИТСЯ из ведущего конца (solidcraft: CurveKind::Arc { c, a, b },
@@ -162,18 +140,6 @@ export function sketchBounds(sk) {
   if (!isFinite(x0)) return { x0: 0, y0: 0, x1: 0, y1: 0 };
   return { x0, y0, x1, y1 };
 }
-
-export const P = id => "p" + id;
-export const E = id => "e" + id;
-export function refPointId(ref) { return typeof ref === "string" && ref[0] === "p" ? +ref.slice(1) : null; }
-export function refEntityId(ref) { return typeof ref === "string" && ref[0] === "e" ? +ref.slice(1) : null; }
-
-/**
- * Допуск совпадения точек, мм.
- * FluidCAD, `lib/sketch-solver/solve.ts`: `GLUE_TOL_MM = 1e-6`
- * («Points closer than this (both axes, in mm) coincide by value»).
- */
-export const WELD_TOL = 1e-6;
 
 /**
  * Кластеры СОВПАДАЮЩИХ по значению точек (FluidCAD §4.14): точки, совпавшие по
@@ -394,15 +360,6 @@ export function syncArcDeriveds(sk, before) {
   return n;
 }
 
-/** Элемент вырожден (нулевая длина / вырожденный радиус). */
-function isDegenerate(e) {
-  if (!e) return false;
-  if (e.type === 'line') return e.p1 === e.p2;
-  if (e.type === 'arc') return e.p1 === e.p2 || !(e.r > 0);
-  if (e.type === 'spline') return (e.pts || []).length < 2;
-  return false;
-}
-
 /**
  * Склейка совпадающих точек (FluidCAD §4.14): совпавшие точки становятся
  * ОДНОЙ точкой — ссылки перенаправляются, лишние точки удаляются, а
@@ -490,12 +447,6 @@ export function dimConstraint(sk, d) {
   const cons = sk && sk.constraints ? sk.constraints : [];
   if (typeof d.constraint === "number") return cons[d.constraint - 1] || null;
   return cons.find(c => c === d.constraint) || null;
-}
-
-function entityPointIds(sk) {
-  const used = new Set();
-  for (const e of sk.entities) for (const id of entityPoints(e)) used.add(id);
-  return used;
 }
 
 /**
@@ -592,43 +543,6 @@ export function removeConstraints(sk, hit) {
 /** Снять ограничение по id. */
 export function removeConstraint(sk, id) {
   return removeConstraints(sk, c => String(c.id) === String(id));
-}
-
-export function removeEntity(sk, id) {
-  const i = sk.entities.findIndex(e => e.id === id);
-  if (i < 0) return false;
-  const dead = sk.entities[i];
-  sk.entities.splice(i, 1);
-  // Удалённая сущность уносит и размеры, привязанные к её точкам (CAD-поведение:
-  // стерли ребро — его размер исчез), и управляющие ограничения на этих точках.
-  const deadPts = new Set(entityPoints(dead));
-  sk.constraints = sk.constraints.filter(c => {
-    if ((c.refs || []).includes(E(id))) return false;
-    if (!c.driving) return true;
-    const refsPts = (c.refs || []).map(refPointId).filter(x => x != null);
-    return !refsPts.some(pid => deadPts.has(pid));
-  });
-  const used = entityPointIds(sk);
-  for (const c of sk.constraints) for (const r of (c.refs || [])) {
-    const pid = refPointId(r);
-    if (pid != null) used.add(pid);
-  }
-  const gone = new Set();
-  for (const p of sk.points) if (!used.has(p.id)) gone.add(p.id);
-  sk.points = sk.points.filter(p => !gone.has(p.id));
-  if (gone.size) sk.constraints = sk.constraints.filter(c => !(c.refs || []).some(r => gone.has(refPointId(r))));
-  // Вспомогательное ограничение размера (auxOf) живёт, пока жив его размер.
-  const aliveOwners = new Set(sk.constraints.filter(c => c.driving).map(c => String(c.id)));
-  sk.constraints = sk.constraints.filter(c => c.auxOf == null || aliveOwners.has(String(c.auxOf)));
-  // dim.constraint: у параметричных размеров — ссылка на объект ограничения,
-  // у старых (авторазмеры/константы) — 1-based индекс в sk.constraints.
-  // Размер живёт, пока живо его ограничение.
-  sk.dims = sk.dims.filter(d => {
-    if (d.constraint == null) return true;
-    if (typeof d.constraint === 'number') return (sk.constraints || [])[d.constraint - 1] != null;
-    return (sk.constraints || []).includes(d.constraint);
-  });
-  return true;
 }
 
 export function replaceEntity(sk, id, prims) {

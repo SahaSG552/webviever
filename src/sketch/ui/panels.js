@@ -1,5 +1,5 @@
 import * as M from '../model.js';
-import { sideState, cutSide } from '../side.js';
+import { sideState, cutSide } from '../../ops/side.js';
 
 /**
  * Боковые панели редактора скетча: операции, кромки, детали, константы.

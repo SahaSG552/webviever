@@ -1,7 +1,7 @@
 // tools/panelops.test.mjs — smoke-тесты чистой логики panelops (node --test)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupCuts, groupHoles, flipHoleSide, addHole, addCut, resizeCut, cutMetrics, holeCylinder, holeMetrics, editHole } from '../src/panelops.js';
+import { groupCuts, groupHoles, flipHoleSide, addHole, addCut, resizeCut, cutMetrics, holeCylinder, holeMetrics, editHole } from '../src/ops/edit.js';
 
 test('groupCuts: типы ptype/type → группы с indices', () => {
   const cuts = [{ ptype: '3' }, { ptype: '5' }, { ptype: '7' }, { type: '2' }, { ptype: '8' }, { ptype: '1' }];

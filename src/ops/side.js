@@ -8,7 +8,7 @@
 // Модуль стоит в основании графа импортов: на нём — ops.js, worlds.js,
 // holetable.js. Импортирует только лист (panelops.js) — циклов нет.
 
-import { cutMetrics } from '../panelops.js';
+import { cutMetrics } from './edit.js';
 
 export const SIDE_TOP = 'top';
 export const SIDE_BOTTOM = 'bottom';

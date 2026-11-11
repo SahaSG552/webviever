@@ -1,13 +1,13 @@
 // Операции панели (отверстия, пазы) как сущности 2D-скетча.
 import * as M from './model.js';
-import { cutMetrics, contourSign } from '../panelops.js';
+import { cutMetrics, contourSign } from '../ops/edit.js';
 import { chainElems, arcXmlAngles, contourArea } from '../contour.js';
-import { holeAxis, holeType, HOLE } from './holetable.js';
-import { kindOfCut } from '../entities.js';
-import { arcMidPoint } from './arc3.js';
+import { holeAxis, holeType, HOLE } from '../ops/holetable.js';
+import { kindOfCut } from '../ops/kinds.js';
+import { arcMidPoint } from '../geom/arc3.js';
 import { placeSectionOnFace } from './opassign.js';
 import { anchorProfile } from './profilelib.js';
-import { cutSide, holeSide, opSide, sideState } from './side.js';
+import { cutSide, holeSide, opSide, sideState } from '../ops/side.js';
 
 /* ПРАВИЛО СТОРОНЫ живёт в side.js — здесь только реэкспорт (публичные имена
    прежние, код вызывающих не меняется). */

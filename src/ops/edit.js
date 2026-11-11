@@ -1,7 +1,7 @@
 // panelops.js — правки панели: метрики пазов, масштабирование prof, хелперы для inline-редактирования.
 // Геометрия паза живёт в prof (сечение: X=поперёк, Y=толщина 0..thk); w/d в XML — декларативные.
 // Правка w/d = перестроение prof как прямоугольника с сохранением привязки к грани.
-import { contourArea } from './contour.js';
+import { contourArea } from '../geom/contour.js';
 
 export function cutMetrics(cut, thk) {
   const pr = cut && cut.prof && cut.prof.elems;

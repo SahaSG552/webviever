@@ -17,7 +17,7 @@
 // на id точек, поэтому перемещение узла = перемещение точки.
 
 import * as M from './model.js';
-import { arcMidPoint } from './arc3.js';
+import { arcMidPoint } from '../geom/arc3.js';
 
 const TAU = Math.PI * 2;
 

@@ -4,7 +4,7 @@
 // и отверстия (Ø/глубина/X/Y). Правка идёт через api: главный модуль оборачивает
 // её в запись истории и пересобирает BREP панели.
 
-import { resizeCut, editHole } from './panelops.js';
+import { resizeCut, editHole } from './ops/edit.js';
 
 let modal = null;
 

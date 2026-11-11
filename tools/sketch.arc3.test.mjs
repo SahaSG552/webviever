@@ -8,14 +8,14 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { arcThrough3, circumcircle3, arcMidPoint } from '../src/sketch/arc3.js';
+import { arcThrough3, circumcircle3, arcMidPoint } from '../src/geom/arc3.js';
 import * as M from '../src/sketch/model.js';
 import { solve } from '../src/sketch/solver.js';
 import { opsToSketch } from '../src/sketch/ops.js';
 import { gripsOf, gripTarget, removeGrip, splitEntityAt } from '../src/sketch/grips.js';
 import { contourToSketchModel, sketchToContour, sketchToContourFlat } from '../src/sketch/bazis.js';
 import { snapCandidates } from '../src/sketch/snap.js';
-import { replacePointRef } from '../src/sketch/worlds.js';
+import { replacePointRef } from '../src/ops/world-rules.js';
 import { applyFillet } from '../src/sketch/shapeops.js';
 
 test('окружность через три точки', () => {

@@ -21,7 +21,7 @@ const ROOT = join(HERE, '..');
 const { parseBazisXml } = await import('../src/parse.js');
 const { buildDrawing, drawingFileName, renderSvg, DEFAULT_FORMAT, mergeFormat } = await import('../src/draw/index.js');
 const { renderPdf } = await import('../src/draw/pdf.js');
-const { buildHoleTable } = await import('../src/sketch/holetable.js');
+const { buildHoleTable } = await import('../src/ops/holetable.js');
 const { collectDrawing } = await import('../src/draw/collect.js');
 const { partSides } = await import('../src/draw/sheets.js');
 
@@ -200,7 +200,7 @@ ok(outside === 0, 'все элементы внутри листа', outside + '
  * торцевое отверстие (ось сверла в плоскости пласти) принималось за
  * «обратное» и рисовалось кругом, хотя таблица сверления писала «торц.». */
 {
-  const { holeType, HOLE } = await import('../src/sketch/holetable.js');
+  const { holeType, HOLE } = await import('../src/ops/holetable.js');
   let checked = 0, bad = [];
   for (const sh of detailSheets) {
     const p = (sh.parts || [])[0];

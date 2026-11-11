@@ -8,7 +8,7 @@
 // Правим их по отдельности: траекторию — на чертеже (канвас 2D-режима),
 // профиль — в отдельном мини-виде «Сечение» панели операций.
 
-import { cutMetrics } from '../panelops.js';
+import { cutMetrics } from '../ops/edit.js';
 
 /** Разворачивает <list> в плоский список элементов. */
 export function flatElems(contour) {

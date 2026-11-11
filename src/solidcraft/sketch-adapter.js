@@ -9,6 +9,8 @@
 // Модуль ничего не знает про наш решатель и ограничения: он только даёт
 // кандидатов и геометрию для снаппинга.
 
+import { distToSegArr, projectOnSegArr } from '../geom/segment.js';
+
 /** Точка эскиза в формате solidcraft. */
 function pt(p) { return { id: p.id, pos: [p.x, p.y] }; }
 
@@ -136,7 +138,7 @@ function projectOnEllipse(p, c, rx, ry) {
 function distToPolyline(p, pts) {
   let best = Infinity;
   for (let i = 0; i + 1 < pts.length; i++) {
-    const d = distToSeg(p, [pts[i].x, pts[i].y], [pts[i + 1].x, pts[i + 1].y]);
+    const d = distToSegArr(p, [pts[i].x, pts[i].y], [pts[i + 1].x, pts[i + 1].y]);
     if (d < best) best = d;
   }
   return best;
@@ -146,22 +148,9 @@ function projectOnPolyline(p, pts) {
   let best = Infinity, at = [pts[0].x, pts[0].y];
   for (let i = 0; i + 1 < pts.length; i++) {
     const a = [pts[i].x, pts[i].y], b = [pts[i + 1].x, pts[i + 1].y];
-    const q = projectOnSeg(p, a, b);
+    const q = projectOnSegArr(p, a, b);
     const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
     if (d < best) { best = d; at = q; }
   }
   return at;
-}
-
-function projectOnSeg(p, a, b) {
-  const dx = b[0] - a[0], dy = b[1] - a[1];
-  const L2 = dx * dx + dy * dy;
-  let t = L2 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2 : 0;
-  t = Math.max(0, Math.min(1, t));
-  return [a[0] + t * dx, a[1] + t * dy];
-}
-
-function distToSeg(p, a, b) {
-  const q = projectOnSeg(p, a, b);
-  return Math.hypot(q[0] - p[0], q[1] - p[1]);
 }

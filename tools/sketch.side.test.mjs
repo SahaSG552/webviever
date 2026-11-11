@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   sideState, cutSide, holeSide, opSide,
   SIDE_TOP, SIDE_BOTTOM, SIDE_BOTH, SIDE_EDGE
-} from '../src/sketch/side.js';
+} from '../src/ops/side.js';
 import { visibleOn, opEditable, solidOn } from '../src/sketch/ops.js';
 import { applyEditsToPanel } from '../src/sketch/opassign.js';
 

@@ -10,7 +10,7 @@
 // восстанавливаются обратно функцией fitArcs.
 
 import polygonClipping from 'polygon-clipping';
-import { fitArcs } from './curves.js';
+import { fitArcs } from '../geom/curves.js';
 import { offsetChainPrims, filletCornerSeg } from './smlib2d.js';
 
 const TAU = 2 * Math.PI;

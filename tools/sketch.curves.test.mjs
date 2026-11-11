@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fitArcs } from '../src/sketch/curves.js';
+import { fitArcs } from '../src/geom/curves.js';
 /* Смещение теперь одно — на плоской геометрии SMLib (`geom2d.js → offsetLoop`),
  * тесты на него — в `sketch.smlib2d.test.mjs`. Прежний `offsetPrims`
  * (вторая реализация, с противоположным знаком смещения) удалён. */

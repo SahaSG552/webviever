@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as M from '../src/sketch/model.js';
-import { kindOfCut } from '../src/entities.js';
+import { kindOfCut } from '../src/ops/kinds.js';
 import { opsToSketch, sketchToOps, holeSide, cutSide, visibleOn, solidOn } from '../src/sketch/ops.js';
 
 const rect = (x0, y0, x1, y1) => ({

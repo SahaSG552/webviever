@@ -48,7 +48,13 @@ export function createMounts({ vfs, host, put } = {}) {
   const mounts = new Map();     // key(префикс) → mount
   const dirty = new Map();      // key(путь) → { path, bytes }
   const deletes = new Map();    // key(путь) → { path } — файлы, переименованные скриптом
-  const putFile = put || ((p, data) => vfs.put(p, data));
+  // Глушилка «грязности»: файлы, которые кладёт сам монтаж (чтение папки на диск),
+  // не считаются изменёнными скриптом — иначе flush записал бы их обратно.
+  let quiet = 0;
+  const putFile = (p, data) => {
+    quiet++;
+    try { return (put || ((pp, dd) => vfs.put(pp, dd)))(p, data); } finally { quiet--; }
+  };
 
   /** Монтирование, покрывающее путь (самый длинный префикс). */
   function mountFor(path) {
@@ -105,10 +111,10 @@ export function createMounts({ vfs, host, put } = {}) {
 
   const manager = {
     /** Подключить папку по File System Access API. */
-    async addFsa(prefix, handle) {
+    async addFsa(prefix, handle, options = {}) {
       const p = normPrefix(prefix);
       if (!handle) throw new Error('не передан handle папки');
-      const mount = { prefix: p, kind: 'fsa', handle, files: new Map() };
+      const mount = { prefix: p, kind: 'fsa', handle, writable: options.writable !== false, files: new Map() };
       mounts.set(pathKey(p), mount);
       await manager.refresh(p);
       return mount;
@@ -141,13 +147,20 @@ export function createMounts({ vfs, host, put } = {}) {
       return !!m;
     },
 
+    /** Файлы подключённой папки с путями относительно её префикса. */
+    files(prefix) {
+      const m = mounts.get(pathKey(normPrefix(prefix)));
+      if (!m) return [];
+      return [...m.files.values()].map((f) => ({ rel: f.rel, path: f.path, bytes: f.bytes }));
+    },
+
     /** Список подключённых папок (для панели). */
     list() {
       return [...mounts.values()].map((m) => ({
         prefix: m.prefix,
         kind: m.kind,
         count: m.files.size,
-        writable: m.kind === 'fsa',
+        writable: m.kind === 'fsa' && m.writable !== false,
       }));
     },
 
@@ -213,7 +226,7 @@ export function createMounts({ vfs, host, put } = {}) {
       const skipped = [];
       for (const d of dirty.values()) {
         const m = mountFor(d.path);
-        if (!m || m.kind !== 'fsa') { skipped.push(d.path); continue; }
+        if (!m || m.kind !== 'fsa' || m.writable === false) { skipped.push(d.path); continue; }
         const rel = relativeTo(m.prefix, d.path);
         if (!rel) { skipped.push(d.path); continue; }
         try {
@@ -226,7 +239,7 @@ export function createMounts({ vfs, host, put } = {}) {
       }
       for (const d of deletes.values()) {
         const m = mountFor(d.path);
-        if (!m || m.kind !== 'fsa') continue;
+        if (!m || m.kind !== 'fsa' || m.writable === false) continue;
         const rel = relativeTo(m.prefix, d.path);
         if (!rel) continue;
         try {
@@ -253,6 +266,18 @@ export function createMounts({ vfs, host, put } = {}) {
       return null;
     },
   };
+
+  // Менеджер сам следит за записью в виртуальную ФС: без этого монтирование,
+  // созданное вне движка (в тестах или в отдельном скрипте), не знало бы, какие
+  // файлы изменил скрипт. Движок переопределяет хуки своими (см. runtime.js) —
+  // там они ведут себя так же, но с общей «тихой» фазой.
+  if (vfs && typeof vfs.setHooks === 'function') {
+    vfs.setHooks({
+      onWrite: (p, bytes) => { if (!quiet) manager.markDirty(p, bytes); },
+      onRename: (src, dst) => { if (!quiet) manager.markRename(src, dst); },
+      resolveMissing: (p) => manager.resolveMissing(p),
+    });
+  }
 
   return manager;
 }

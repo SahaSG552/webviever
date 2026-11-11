@@ -160,6 +160,15 @@ test('edgepick: контроллер — клик мимо ребра не пр�
   assert.equal(ctl.active(), true, 'режим выбора остался');
 });
 
+test('edgepick: clear сбрасывает визуальное состояние без повторной отмены runtime', () => {
+  const rt = fakeRuntime();
+  const ctl = createEdgePickController({ runtime: rt, project: projectXY });
+  ctl.begin({ hint: 'любую', axis: null, candidates: [bottom()] });
+  assert.equal(ctl.clear(), null);
+  assert.equal(ctl.active(), false);
+  assert.equal(rt.calls.cancel, 0, 'runtime не отменяется повторно');
+});
+
 test('edgepick: контроллер — отмена выбора останавливает скрипт', () => {
   const rt = fakeRuntime();
   const ctl = createEdgePickController({ runtime: rt, project: projectXY });

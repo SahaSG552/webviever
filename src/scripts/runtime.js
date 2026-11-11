@@ -52,6 +52,7 @@ export function createScriptRuntime(opts = {}) {
   const lines = [];
   const listeners = new Set();
   const pickListeners = new Set();   // состояние выбора ребра для вьювера
+  const folderListeners = new Set(); // состояние запроса папки для панели
   const dirStack = [];
   const scripts = new Map();          // имя → путь в виртуальной ФС
   let comWarned = false;
@@ -62,6 +63,12 @@ export function createScriptRuntime(opts = {}) {
     writeFile(path, text) { vfs.put(path, text); emit('log', `→ файл записан: ${path}`); },
     writeFileBytes(path, bytes) { vfs.put(path, bytes); emit('log', `→ файл записан: ${path}`); },
     includeScript(path) { includePath(path); },
+
+    /**
+     * Запрос папки у пользователя (`system.requestFolder`) — см. сессию
+     * запроса папки ниже. Провайдер (вьювер) показывает выбор каталога.
+     */
+    requestFolder(path, mode) { return requestFolder(path, mode); },
 
     /**
      * Чтение текста файла для `system.readTextFile`: относительный путь —
@@ -164,6 +171,91 @@ export function createScriptRuntime(opts = {}) {
   // Расстановка позиций и обозначений (`arrangePositions`) — по d.ts:11195.
   const arrange = createArrangeApi({ model, host });
 
+  /* ---------------- запрос папки (system.requestFolder) ----------------
+   *
+   * В Базисе такого API нет: папку выбирает пользователь в UI, а скрипт пишет
+   * по зашитому пути. Здесь скрипт может попросить папку явно: движок
+   * приостанавливает прогон, панель показывает «выберите папку», пользователь
+   * подключает каталог (File System Access API) — прогон возобновляется, и
+   * повторный вызов `requestFolder` отдаёт записанный ответ, не спрашивая снова.
+   */
+  const folderSession = {
+    provider: null,      // провайдер запроса: ({path, mode}) => {ok} | null («нужен выбор»)
+    answers: [],         // ответы по порядку вызовов: [{path, mode, ok}]
+    callIndex: 0,        // номер текущего вызова requestFolder в прогоне
+    pending: null,       // ожидающий ответа запрос: {index, path, mode}
+    snapshot: null,      // снимок модели до первого прогона сессии
+    target: null,        // что перезапускать после ответа
+  };
+
+  /** Пауза запроса папки: исключение разворачивает realm. */
+  class FolderSuspended extends Error {
+    constructor(message) { super(message); this.name = 'FolderSuspended'; }
+  }
+
+  /**
+   * `system.requestFolder(path, mode)` — попросить папку у пользователя.
+   * Ответ `true` — папка подключена (префикс `path` смонтирован).
+   */
+  function requestFolder(path, mode) {
+    const p = normalizePath(path);
+    const m = mode === 'read' ? 'read' : 'readwrite';
+    const index = folderSession.callIndex++;
+    const answer = folderSession.answers[index];
+    if (answer && answer.path === p && answer.mode === m) return answer.ok;
+
+    // Папка уже подключена — вопроса нет (и повторно не спрашиваем).
+    // Режим `readwrite` требует монтирования с правом записи.
+    const mounted = mounts.list().find((x) => p.toLowerCase() === x.prefix.toLowerCase());
+    if (mounted && (m === 'read' || mounted.writable)) {
+      folderSession.answers[index] = { path: p, mode: m, ok: true };
+      return true;
+    }
+
+    if (!folderSession.provider) {
+      host.warn(`requestFolder(${p}) — запрос папки недоступен (нет вьювера), возвращаю false`);
+      folderSession.answers[index] = { path: p, mode: m, ok: false };
+      return false;
+    }
+    let res = null;
+    try {
+      res = folderSession.provider({ path: p, mode: m });
+    } catch (e) {
+      host.warn(`requestFolder(${p}) — провайдер запроса сорвался: ${e && e.message}`);
+      res = null;
+    }
+    if (res && res.ok) {
+      folderSession.answers[index] = { path: p, mode: m, ok: true };
+      return true;
+    }
+    folderSession.pending = { index, path: p, mode: m };
+    emitFolder({ ...folderSession.pending });
+    throw new FolderSuspended(`requestFolder(${p}) — ожидается выбор папки`);
+  }
+
+  /** Ответ на ожидающий запрос папки: записать и перезапустить скрипт. */
+  function resumeFolder(ok) {
+    const pending = folderSession.pending;
+    if (!pending) {
+      host.warn('resumeFolder: запрос папки не ожидается');
+      return { ok: false, suspended: false, folder: null, error: { name: 'Error', message: 'запрос папки не ожидается' }, logs: [] };
+    }
+    folderSession.answers[pending.index] = { path: pending.path, mode: pending.mode, ok: !!ok };
+    folderSession.pending = null;
+    emitFolder(null);
+    restoreModelSnapshot(folderSession.snapshot);
+    return runScript(folderSession.target, false);
+  }
+
+  /** Отмена запроса папки: скрипт продолжает работу с ответом «нет». */
+  function cancelFolder() {
+    const wasPending = !!folderSession.pending;
+    if (!wasPending) return { cancelled: false };
+    const res = resumeFolder(false);
+    host.log('выбор папки отменён');
+    return { cancelled: true, result: res };
+  }
+
   /* ---------------- выбор ребра (GetEdge) ----------------
    *
    * В Базисе `GetEdge` ПРИОСТАНАВЛИВАЕТ скрипт, пока пользователь не выберет
@@ -262,8 +354,8 @@ export function createScriptRuntime(opts = {}) {
   }
 
   /** Откат модели к снимку; хост вьювера пересобирает по ней сцену. */
-  function restoreModelSnapshot() {
-    const snap = pickSession.snapshot;
+  function restoreModelSnapshot(snapshot) {
+    const snap = snapshot === undefined ? pickSession.snapshot : snapshot;
     if (!snap) return false;
     try {
       const root = structuredClone(snap);
@@ -284,6 +376,16 @@ export function createScriptRuntime(opts = {}) {
     pickSession.pending = null;
     if (hadPending) emitPick(null);
     pickSession.snapshot = pickSession.provider ? takeModelSnapshot() : null;
+  }
+
+  /** Новый запуск скрипта: сессия запроса папки сбрасывается. */
+  function resetFolderSession() {
+    const hadPending = !!folderSession.pending;
+    folderSession.answers.length = 0;
+    folderSession.callIndex = 0;
+    folderSession.pending = null;
+    if (hadPending) emitFolder(null);
+    folderSession.snapshot = folderSession.provider ? takeModelSnapshot() : null;
   }
 
   /** Ответ на ожидающий выбор: записать и перезапустить скрипт с откатом модели. */
@@ -379,6 +481,14 @@ export function createScriptRuntime(opts = {}) {
    */
   function emitPick(state) {
     for (const fn of pickListeners) { try { fn(state); } catch (e) { /* панель не роняет скрипт */ } }
+  }
+
+  /**
+   * Состояние запроса папки — для панели («выберите папку» + отмена).
+   * `state` — `{index, path, mode}` (ждём выбора) либо null (выбора нет).
+   */
+  function emitFolder(state) {
+    for (const fn of folderListeners) { try { fn(state); } catch (e) { /* панель не роняет скрипт */ } }
   }
 
   /** Папка, относительно которой скрипт ищет соседние файлы. */
@@ -540,7 +650,8 @@ export function createScriptRuntime(opts = {}) {
 
   /** Текст скрипта по имени или пути (для панели). */
   function sourceOf(target) {
-    const path = scripts.get(baseName(target)) || resolvePath(target);
+    const key = normalizePath(target);
+    const path = scripts.get(key) || scripts.get(baseName(key)) || resolvePath(target);
     return { path, text: vfs.fs.readFileSync(path, 'utf-8') };
   }
 
@@ -566,9 +677,10 @@ export function createScriptRuntime(opts = {}) {
     }
     const dir = parentDir(path);
     refreshModelState();
-    if (fresh) resetPickSession();
+    if (fresh) { resetPickSession(); resetFolderSession(); }
     pickSession.target = target;
-    mounts.clearOutputs();
+    folderSession.target = target;
+    if (fresh) mounts.clearOutputs();
     dirStack.push(dir);
     realm.set('__filename', path);
     realm.set('__dirname', dir);
@@ -577,6 +689,7 @@ export function createScriptRuntime(opts = {}) {
     // Скрипт стартует с первого вызова — счётчик вызовов `GetEdge` общий на прогон
     // (ответы сессии лежат по порядку вызовов).
     pickSession.callIndex = 0;
+    folderSession.callIndex = 0;
     const res = runInRealm(realm, text, path);
     dirStack.pop();
     if (res.ok) {
@@ -585,6 +698,13 @@ export function createScriptRuntime(opts = {}) {
         pickSession.pending = null;
         emitPick(null);
       }
+      if (folderSession.pending) {
+        host.warn('запрос папки прерван скриптом (исключение перехвачено)');
+        const f = folderSession.pending;
+        folderSession.answers[f.index] = { path: f.path, mode: f.mode, ok: false };
+        folderSession.pending = null;
+        emitFolder(null);
+      }
       emit('done', `✔ ${baseName(path)} — готово`);
       return { ok: true, value: res.value, error: null, logs: lines.slice(from) };
     }
@@ -592,6 +712,11 @@ export function createScriptRuntime(opts = {}) {
       const p = pickSession.pending;
       emit('log', `⏸ ${baseName(path)} — ожидает выбора ребра: ${p.hint || ''}`);
       return { ok: false, suspended: true, pick: { hint: p.hint, axis: p.axis }, value: undefined, error: null, logs: lines.slice(from) };
+    }
+    if (folderSession.pending) {
+      const f = folderSession.pending;
+      emit('log', `⏸ ${baseName(path)} — ожидает выбора папки: ${f.path}`);
+      return { ok: false, suspended: true, folder: { path: f.path, mode: f.mode }, value: undefined, error: null, logs: lines.slice(from) };
     }
     emit('error', `${res.error.name}: ${res.error.message} — ${res.error.at}`);
     return { ok: false, value: res.value, error: res.error || null, logs: lines.slice(from) };
@@ -675,8 +800,21 @@ export function createScriptRuntime(opts = {}) {
       const n = normalizePath(name);
       const path = isAbsolute(n) ? n : joinPath(normalizePath(dir || scriptDir), n);
       putQuiet(path, text);
-      scripts.set(baseName(n), path);
+      scripts.set(n, path);
       return path;
+    },
+
+    /** Зарегистрировать JS-файлы из уже смонтированной папки; сохранить вложенные пути. */
+    addMountedScripts(prefix) {
+      const added = [];
+      for (const f of mounts.files(prefix)) {
+        const rel = normalizePath(f.rel);
+        const lower = rel.toLowerCase();
+        if (!lower.endsWith('.js') && !lower.endsWith('.mjs')) continue;
+        scripts.set(rel, f.path);
+        added.push(rel);
+      }
+      return added;
     },
 
     /** Положить данные (`.bxf2`, `.json`, CSV) по пути, под которым их ищет скрипт. */
@@ -719,6 +857,36 @@ export function createScriptRuntime(opts = {}) {
       if (typeof listener !== 'function') return () => {};
       pickListeners.add(listener);
       return () => pickListeners.delete(listener);
+    },
+
+    /**
+     * Провайдер запроса папки (`system.requestFolder`): `({path, mode}) => ответ`.
+     * Ответ `{ok: true}` — папка уже доступна; `null` — «нужен выбор» ⇒ скрипт
+     * встаёт на паузу (`run` вернёт `{suspended, folder}`), панель показывает
+     * выбор каталога и зовёт `rt.resumeFolder(true|false)`.
+     */
+    setFolderProvider(fn) {
+      folderSession.provider = typeof fn === 'function' ? fn : null;
+      return folderSession.provider;
+    },
+
+    /** Ответить на ожидающий запрос папки и перезапустить скрипт. */
+    resumeFolder,
+
+    /** Отменить запрос папки: скрипт продолжает работу с ответом «нет». */
+    cancelFolder,
+
+    /** Ожидающий запрос папки: `{index, path, mode}` либо null. */
+    folderState: () => (folderSession.pending ? { ...folderSession.pending } : null),
+
+    /**
+     * Подписаться на состояние запроса папки (панель «Скрипты»):
+     * `{index, path, mode}` — ждём выбора, null — выбора нет.
+     */
+    onFolder(listener) {
+      if (typeof listener !== 'function') return () => {};
+      folderListeners.add(listener);
+      return () => folderListeners.delete(listener);
     },
 
     dispose() { listeners.clear(); realm.dispose(); },

@@ -40,6 +40,7 @@ import { tcolorHexStr } from './materials.js';
 import { mountAgentPanel } from './agentpanel.js';
 import { createScriptRuntime } from './scripts/runtime.js';
 import { mountScriptPanel } from './scripts/panel.js';
+import { createEdgePickController } from './edgepick.js';
 import { cutMetrics, holeMetrics, resizeCut, editHole, groupCuts, groupHoles, flipHoleSide, addHole, addCut, contourBBox, holeCylinder } from './panelops.js';
 import { profBBox, loftStations, profPolygon } from './opgeom.js';
 import { openSketchMode } from './sketch/ui.js';
@@ -436,10 +437,69 @@ const scriptsRt = createScriptRuntime({
   // Ф7: скрипт может загрузить модель из файла (`modelIOOperations.
   // LoadModelFromFile`) — сцена вьювера подменяется целиком, как в Базисе.
   loadModel: (model, name) => loadModel(model, name),
+  // При выборе ребра движок откатывает дерево к снимку перед повторным
+  // запуском. Синхронизируем модель и пересобираем сцену вьювера.
+  onModelRestored: (root) => {
+    if (currentModel) currentModel.root = root;
+    objByUid.clear();
+    rebuildScene();
+  },
 });
 // Проекция камеры для скриптов (`SetCamera(p3dFront)`) — вид меняет вьювер.
 scriptsRt.camera.setProvider((name) => setView(activeCam, controls, name));
 const scriptsPanel = mountScriptPanel({ runtime: scriptsRt, document });
+// Интерактивный GetEdge: скрипт приостанавливается, затем пользователь выбирает
+// подсвеченное ребро кликом по холсту. Проекция и подсветка принадлежат вьюверу;
+// чистую геометрию выбора держим в src/edgepick.js.
+let edgePickLine = null;
+let edgePickControlsEnabled = null;
+const edgePickMaterial = new THREE.LineBasicMaterial({ color: 0x42d7ff, linewidth: 2, depthTest: false, depthWrite: false });
+const edgePicker = createEdgePickController({
+  runtime: scriptsRt,
+  project: (p) => {
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const v = new THREE.Vector3(p.x, p.y, p.z).project(activeCam);
+    if (v.z < -1 || v.z > 1) return null;
+    return { x: rect.left + (v.x + 1) * rect.width / 2, y: rect.top + (1 - v.y) * rect.height / 2 };
+  },
+  onChange: (state) => {
+    if (edgePickLine) {
+      scene.remove(edgePickLine);
+      edgePickLine.geometry.dispose();
+      edgePickLine = null;
+    }
+    if (state && state.hover && state.hover.candidate) {
+      const points = state.hover.candidate.poly.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+      edgePickLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), edgePickMaterial);
+      edgePickLine.renderOrder = 10000;
+      scene.add(edgePickLine);
+    }
+    if (state && !edgePickLine && state.candidates.length) {
+      // Подсветить набор допустимых рёбер тонкими линиями до наведения.
+      const positions = [];
+      for (const c of state.candidates) for (let i = 0; i + 1 < c.poly.length; i++) {
+        positions.push(new THREE.Vector3(c.poly[i].x, c.poly[i].y, c.poly[i].z), new THREE.Vector3(c.poly[i + 1].x, c.poly[i + 1].y, c.poly[i + 1].z));
+      }
+      if (positions.length) {
+        edgePickLine = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(positions), edgePickMaterial);
+        edgePickLine.renderOrder = 10000;
+        scene.add(edgePickLine);
+      }
+    }
+    if (state) {
+      if (edgePickControlsEnabled === null) edgePickControlsEnabled = controls.enabled;
+      controls.enabled = false;
+    } else if (edgePickControlsEnabled !== null) {
+      controls.enabled = edgePickControlsEnabled;
+      edgePickControlsEnabled = null;
+    }
+  },
+});
+// Движок синхронный: провайдер лишь включает режим ожидания и возвращает null.
+scriptsRt.setEdgeProvider((request) => { edgePicker.begin(request); return null; });
+// Отмена из панели вызывает runtime напрямую; синхронизируем состояние пикера.
+scriptsRt.onPick((state) => { if (!state && edgePicker.active()) edgePicker.clear(); });
 // Панель «Скрипты» — ПЛАВАЮЩАЯ (как «Структура»/«Свойства»/«История», но
 // поверх холста): нужна рядом со сценой, в колонке ей не место. Система
 // панелей рисует рамку/заголовок/крестик и умеет стыковать её перетаскиванием.
@@ -2138,7 +2198,14 @@ document.addEventListener('contextmenu', e => {
   e.preventDefault();
 });
 let lastCanvasClick = null;
+renderer.domElement.addEventListener('pointermove', e => {
+  if (edgePicker.active()) edgePicker.hover({ x: e.clientX, y: e.clientY });
+});
 renderer.domElement.addEventListener('pointerup', e => {
+  if (edgePicker.active()) {
+    if (e.button === 0) edgePicker.click({ x: e.clientX, y: e.clientY });
+    return; // во время GetEdge не менять выделение модели и не открывать меню
+  }
   if (sketchMode) return;
   if (elasticHandles.blockSelect) { lastCanvasClick = { x: e.clientX, y: e.clientY, blocked: 'blockSelect' }; return; }   // тянем ручку ресайза — не выбор
   const moved = Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY);

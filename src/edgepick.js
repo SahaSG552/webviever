@@ -184,6 +184,13 @@ export function createEdgePickController(opts = {}) {
       return runtime.resumePick(candidate);
     },
 
+    /** Сброс визуального режима без повторного вызова runtime (например, при
+     * внешней отмене из панели скриптов). */
+    clear() {
+      if (!state) return null;
+      return set(null);
+    },
+
     /** Отмена выбора пользователем. */
     cancel() {
       if (!state) return null;

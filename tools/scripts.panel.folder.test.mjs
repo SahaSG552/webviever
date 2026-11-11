@@ -1,0 +1,118 @@
+// tools/scripts.panel.folder.test.mjs — Ф5.1: каталог скриптов доступен целиком.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { createScriptRuntime } from '../src/scripts/runtime.js';
+import { mountScriptPanel } from '../src/scripts/panel.js';
+
+function createRealm() {
+  const ctx = vm.createContext({});
+  return {
+    kind: 'vm',
+    eval(code, filename) { return vm.runInContext(code, ctx, { filename }); },
+    get: (name) => ctx[name], set: (name, value) => { ctx[name] = value; },
+    has: (name) => name in ctx, delete: (name) => { delete ctx[name]; },
+    global: () => ctx, dispose() {},
+  };
+}
+
+async function makeDom() {
+  try {
+    const { parseHTML } = await import('linkedom');
+    return parseHTML('<!doctype html><html><head></head><body></body></html>');
+  } catch { return null; }
+}
+
+function file(name, text) {
+  const bytes = new TextEncoder().encode(text);
+  return { kind: 'file', name, async getFile() { return { async arrayBuffer() { return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); } }; } };
+}
+function dir(name, children) {
+  return { kind: 'directory', name, async *values() { yield* children; } };
+}
+function buttons(panel) { return [...panel.el.querySelectorAll('button')].map((b) => b.textContent); }
+
+const files = dir('Sudden', [
+  file('Фасады_мастер.js', "system.log(fs.readFileSync(__dirname + '/map.csv', 'utf8')); system.include('lib/helper.js')"),
+  file('map.csv', 'карта'),
+  dir('lib', [file('helper.js', "var helperLoaded = true; system.log(__dirname)") , file('other.txt', 'данные')]),
+]);
+
+test('runtime: импорт дерева монтирования регистрирует вложенные скрипты и сохраняет реальные пути', async () => {
+  const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
+  await rt.mounts.addFsa('E:/scripts/Sudden', files);
+  assert.equal(typeof rt.addMountedScripts, 'function');
+  const loaded = rt.addMountedScripts('E:/scripts/Sudden');
+  assert.deepEqual(loaded, ['Фасады_мастер.js', 'lib/helper.js']);
+  assert.deepEqual(rt.scripts(), ['Фасады_мастер.js', 'lib/helper.js']);
+  const res = rt.run('Фасады_мастер.js');
+  assert.equal(res.ok, true, JSON.stringify(res.error));
+  assert.ok(rt.lines().some((l) => l.text.includes('карта')));
+  assert.ok(rt.lines().some((l) => l.text.includes('E:/scripts/Sudden/lib')));
+  assert.equal(rt.sourceOf('lib/helper.js').path, 'E:/scripts/Sudden/lib/helper.js');
+});
+
+test('панель: восстановление папки запрашивает разрешение после явного действия и монтирует каталог', async () => {
+  const dom = await makeDom();
+  if (!dom) return;
+  const folder = dir('Sudden', [file('main.js', "system.log('ready')")]);
+  const calls = [];
+  const store = {
+    async list() { return [{ prefix: 'E:/scripts/Sudden', handle: folder, kind: 'scripts' }]; },
+    async put() {}, async remove() {},
+  };
+  folder.queryPermission = async ({ mode }) => { calls.push(['query', mode]); return 'prompt'; };
+  folder.requestPermission = async ({ mode }) => { calls.push(['request', mode]); return 'granted'; };
+  const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
+  const panel = mountScriptPanel({ runtime: rt, document: dom.document, directoryStore: store });
+  assert.deepEqual(await panel.restoreDirectories(), 1);
+  assert.deepEqual(calls, [['query', 'readwrite'], ['request', 'readwrite']]);
+  assert.ok(rt.scripts().includes('main.js'));
+  panel.dispose();
+});
+
+test('панель: восстановление папки «только чтение» просит permission read и не пишет на диск', async () => {
+  const dom = await makeDom();
+  if (!dom) return;
+  const folder = dir('Sudden', [file('main.js', "system.log('ready')")]);
+  const calls = [];
+  const store = {
+    async list() { return [{ prefix: 'E:/data', handle: folder, kind: 'data', writable: false }]; },
+    async put() {}, async remove() {},
+  };
+  folder.queryPermission = async ({ mode }) => { calls.push(['query', mode]); return 'prompt'; };
+  folder.requestPermission = async ({ mode }) => { calls.push(['request', mode]); return 'granted'; };
+  const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
+  const panel = mountScriptPanel({ runtime: rt, document: dom.document, directoryStore: store });
+  assert.deepEqual(await panel.restoreDirectories(), 1);
+  assert.deepEqual(calls, [['query', 'read'], ['request', 'read']]);
+  const mount = rt.mounts.list()[0];
+  assert.equal(mount.writable, false, 'папка смонтирована только для чтения');
+  panel.dispose();
+});
+
+test('панель: есть отдельная кнопка подключения папки скриптов', async () => {
+  const dom = await makeDom();
+  if (!dom) return;
+  const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
+  const panel = mountScriptPanel({ runtime: rt, document: dom.document });
+  assert.ok(buttons(panel).some((t) => t.includes('папку скриптов')));
+  panel.dispose();
+});
+
+test('панель: подключённый каталог показывает скрипты с относительными путями и config-файлы', async () => {
+  const dom = await makeDom();
+  if (!dom) return;
+  const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
+  const panel = mountScriptPanel({ runtime: rt, document: dom.document });
+  const mountScripts = buttons(panel).find((t) => t.includes('папку скриптов'));
+  assert.ok(mountScripts);
+  // Публичный метод используется обработчиком FSA-кнопки и нужен для тестирования
+  // регистрации после подтверждённого выбора папки пользователем.
+  assert.equal(typeof panel.loadScriptFolder, 'function');
+  await panel.loadScriptFolder(files);
+  assert.ok(panel.el.textContent.includes('Фасады_мастер.js'));
+  assert.ok(panel.el.textContent.includes('lib/helper.js'));
+  assert.equal(rt.fs.readFileSync('E:/scripts/Sudden/map.csv', 'utf8'), 'карта');
+  panel.dispose();
+});

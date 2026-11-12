@@ -297,7 +297,9 @@ test('корпус: панели из .b3d совпадают с эталоно�
     if (miss === 0 && spur === 0) exactFiles++;
     else assert.ok(false, `${f}: hit ${hit}, miss ${miss}, spur ${spur}`);
   }
-  assert.ok(filesWithRef >= 25, `мало файлов с эталоном: ${filesWithRef}`);
+  // Порог — признак «корпус доступен», а не точное число файлов: состав папки
+  // меняется извне (файлы добавляют/убирают). Сверка содержимого — выше.
+  assert.ok(filesWithRef >= 10, `мало файлов с эталоном: ${filesWithRef}`);
   assert.equal(totalRef, totalHit, `полнота ${totalHit}/${totalRef}`);
   assert.ok(exactFiles >= filesWithRef - 1, `точных файлов ${exactFiles} из ${filesWithRef}`);
 });

@@ -142,6 +142,18 @@ export class Control {
   get Font() { return this.font; }
   get Style() { return { Font: this.font }; }
 
+  /**
+   * `SetLayout(x, y, w, h)` — раскладка элемента формы (Delphi-стиль).
+   * Замер: «!Изменить чекбоксы объектов.js»:11 и далее.
+   */
+  SetLayout(x, y, w, h) {
+    this.Left = x;
+    this.Top = y;
+    if (w !== undefined && w !== null) this.Width = w;
+    if (h !== undefined && h !== null) this.Height = h;
+    return this;
+  }
+
   // ───────────────────────────────────────────────────────────── обработчики
 
   get OnClick() { return this.handlers.OnClick || null; }
@@ -164,6 +176,44 @@ export class Control {
 }
 
 /** Окно (форма). */
+/**
+ * Палитра компонентов формы (`Form.Properties`): `NewBool`/`NewButton`/…
+ * Имена — как в Delphi-формах Базиса; класс контрола выводится из имени.
+ */
+const PROPS_BY_NAME = {
+  NewBool: 'CheckBox',
+  NewButton: 'Button',
+  NewLabel: 'Label',
+  NewEdit: 'TextEdit',
+  NewCheckBox: 'CheckBox',
+  NewComboBox: 'ComboBox',
+  NewListBox: 'ListBox',
+  NewGroupBox: 'GroupBox',
+  NewScrollBox: 'ScrollBox',
+  NewStringGrid: 'StringGrid',
+  NewFloatInput: 'FloatInput',
+  NewButtMaterialInput: 'ButtMaterialInput',
+};
+
+function makeFormProperties(form) {
+  const target = {};
+  return new Proxy(target, {
+    get(_t, name) {
+      if (typeof name !== 'string') return undefined;
+      const className = PROPS_BY_NAME[name];
+      if (!className) return undefined;
+      return (caption, value) => {
+        const Klass = { CheckBox, Button, Label, TextEdit, ComboBox, ListBox, GroupBox, ScrollBox, StringGrid, FloatInput, ButtMaterialInput }[className];
+        const ctl = new Klass(form.ctx, form, form);
+        ctl.Caption = caption == null ? '' : String(caption);
+        if (value !== undefined && ctl instanceof CheckBox) ctl.Checked = !!value;
+        form.addChild(ctl);
+        return ctl;
+      };
+    },
+  });
+}
+
 export class Form extends Control {
   constructor(ctx, owner, parent) {
     super(ctx, 'form', owner, parent);
@@ -173,6 +223,17 @@ export class Form extends Control {
     this.sizeable = false;
   }
 
+  /**
+   * `Form.Properties` — палитра компонентов Delphi-формы: скрипт создаёт
+   * элементы через `Props.NewBool("…")`, `Props.NewButton("…")` и т. п.
+   * Замер: «!Изменить чекбоксы объектов.js»:3-36 (`Props = Window1.Form.Properties;
+   * Window1.doc = Props.NewBool("Учитывать в документации", false);`).
+   */
+  get Properties() {
+    if (!this._props) this._props = makeFormProperties(this);
+    return this._props;
+  }
+
   /** Показать окно. В Базисе `Show` не блокирует: скрипт после него живёт. */
   Show() {
     this.shown = true;
@@ -180,6 +241,15 @@ export class Form extends Control {
     if (this.ctx && this.ctx.forms) this.ctx.forms.add(this);
     this.touch();
     return this;
+  }
+
+  /**
+   * `ShowModal()` — модальный показ формы (Delphi-стиль). В браузере окно
+   * не блокирует скрипт ⇒ показываем как обычное окно.
+   * Замер: «!Изменить чекбоксы объектов.js» (`Window1.Form.ShowModal()`).
+   */
+  ShowModal() {
+    return this.Show();
   }
 
   Hide() {
@@ -218,6 +288,40 @@ export class Button extends Control {
  */
 export class ButtonInput extends Control {
   constructor(ctx, owner, parent) { super(ctx, 'buttoninput', owner, parent); }
+}
+
+/**
+ * Числовое поле ввода Базиса (`NewFloatInput`) — свободный глобал.
+ * Замер: «ПЕТЛЯ.js»:1-2 (`Х = NewFloatInput("Размер"); Х.Value = 110;`),
+ * «ДОВОДЧИК.js». Значение — ЧИСЛО (`Value`), обработчик — `OnChange`.
+ */
+export class FloatInput extends Control {
+  constructor(ctx, owner, parent) {
+    super(ctx, 'floatinput', owner, parent);
+    this.value = 0;
+  }
+  get Value() { return this.value; }
+  set Value(v) {
+    const n = Number(v);
+    this.value = Number.isFinite(n) ? n : 0;
+    this.text = String(this.value);
+    this.touch();
+  }
+}
+
+/**
+ * Поле выбора материала кромки Базиса (`NewButtMaterialInput`) — свободный
+ * глобал. Замер: «Текущая кромка по периметру.js»:1
+ * (`Kromcka = NewButtMaterialInput("Кромка")`) — скрипт ждёт, пока пользователь
+ * выберет материал, и потом наносит его на панель (`panel.AddButt(...)`).
+ */
+export class ButtMaterialInput extends Control {
+  constructor(ctx, owner, parent) {
+    super(ctx, 'buttmaterialinput', owner, parent);
+    this.value = '';
+  }
+  get Value() { return this.value; }
+  set Value(v) { this.value = v == null ? '' : String(v); this.touch(); }
 }
 
 /** Флажок. */

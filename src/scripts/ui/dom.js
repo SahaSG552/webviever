@@ -80,6 +80,8 @@ export function createDomRenderer(opts = {}) {
       case 'buttoninput': return buildButtonInput(ctl);
       case 'checkbox': return buildCheckBox(ctl);
       case 'textedit': return buildTextEdit(ctl);
+      case 'floatinput': return buildFloatInput(ctl);
+      case 'buttmaterialinput': return buildButtMaterialInput(ctl);
       case 'combobox': return buildComboBox(ctl);
       case 'listbox': return buildListBox(ctl);
       case 'groupbox': return buildGroupBox(ctl);
@@ -161,6 +163,33 @@ export function createDomRenderer(opts = {}) {
     el.setAttribute('data-bv-ui', 'textedit');
     el.addEventListener('input', () => {
       ctl.text = el.value;
+      dispatch(ctl, 'OnChange');
+    });
+    return el;
+  }
+
+  /** Числовое поле (`NewFloatInput`): значение — число (`Value`). */
+  function buildFloatInput(ctl) {
+    const el = doc.createElement('input');
+    el.type = 'number';
+    el.className = 'bv-ui-edit';
+    el.setAttribute('data-bv-ui', 'floatinput');
+    el.addEventListener('input', () => {
+      const n = Number(el.value);
+      ctl.Value = Number.isFinite(n) ? n : 0;
+      dispatch(ctl, 'OnChange');
+    });
+    return el;
+  }
+
+  /** Поле выбора материала кромки (`NewButtMaterialInput`). */
+  function buildButtMaterialInput(ctl) {
+    const el = doc.createElement('input');
+    el.type = 'text';
+    el.className = 'bv-ui-edit';
+    el.setAttribute('data-bv-ui', 'buttmaterialinput');
+    el.addEventListener('input', () => {
+      ctl.Value = el.value;
       dispatch(ctl, 'OnChange');
     });
     return el;
@@ -360,6 +389,15 @@ export function createDomRenderer(opts = {}) {
       }
       case 'textedit': {
         if (el.value !== ctl.text) el.value = ctl.text;
+        break;
+      }
+      case 'floatinput': {
+        const s = String(ctl.value);
+        if (el.value !== s) el.value = s;
+        break;
+      }
+      case 'buttmaterialinput': {
+        if (el.value !== ctl.value) el.value = ctl.value;
         break;
       }
       case 'combobox':

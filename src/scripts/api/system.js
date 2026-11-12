@@ -88,6 +88,39 @@ export function createSystemApi(host) {
       return false;
     },
 
+    /**
+     * `system.fileExists(path)` — есть ли файл в виртуальной ФС.
+     * Замер: «РедактПарКрепежа.js».
+     */
+    fileExists(path) {
+      if (host.fileExists) return !!host.fileExists(normalizePath(path));
+      return false;
+    },
+
+    /**
+     * `system.require(id)` — загрузка модуля (node-`require` в Базисе).
+     * Используем тот же шим, что и свободный глобаль `require`.
+     */
+    require(id) {
+      if (host.requireModule) return host.requireModule(id);
+      return null;
+    },
+
+    /**
+     * `system.secureExec(cmd)` — выполнение команды в защищённом режиме.
+     * Браузер выполнить команду не может ⇒ `false` + запись в журнал.
+     */
+    secureExec(cmd) {
+      host.warn('secureExec: выполнение команд недоступно в браузере — ' + String(cmd == null ? '' : cmd));
+      return false;
+    },
+
+    /** `system.secureExecBytes(cmd)` — как `secureExec`, но байты на выходе. */
+    secureExecBytes(cmd) {
+      host.warn('secureExecBytes: выполнение команд недоступно в браузере — ' + String(cmd == null ? '' : cmd));
+      return new Uint8Array(0);
+    },
+
     /** Включить скрипт в общую область выполнения. См. семантику выше. */
     include(path) {
       host.includeScript(normalizePath(path));

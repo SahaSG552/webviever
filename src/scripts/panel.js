@@ -50,6 +50,11 @@ const CSS = `
 .bv-scr-folder button{background:#2c313a;color:#dfe3e8;border:1px solid #3a4150;
   border-radius:6px;padding:3px 8px;font:inherit;cursor:pointer}
 .bv-scr-folder button:hover{background:#384049;border-color:#4a5568}
+.bv-scr-zip{display:none;align-items:center;gap:8px;padding:5px 8px;flex:none;
+  background:#1b2734;border-bottom:1px solid #2a2e36;color:#8fd8ff;font-size:11px}
+.bv-scr-zip button{background:#2c313a;color:#dfe3e8;border:1px solid #3a4150;
+  border-radius:6px;padding:3px 8px;font:inherit;cursor:pointer}
+.bv-scr-zip button:hover{background:#384049;border-color:#4a5568}
 .bv-scr-item{display:flex;align-items:center;gap:6px;padding:3px 0;cursor:pointer}
 .bv-scr-item:hover{color:#fff}
 .bv-scr-item.sel{color:#8fd8ff}
@@ -163,7 +168,16 @@ export function mountScriptPanel(opts = {}) {
   const folderCancel = el('button', null, 'Отмена запроса');
   folderBox.append(folderText, folderChoose, folderCancel);
 
-  root.append(tools, mountBar, mountList, folderInput, scriptFolderInput, drop, pickBox, folderBox, logBox);
+  // Ф5.4: файлы, которые скрипт записал, но которые НЕ удалось записать на диск
+  // (вне подключённых папок или в папку «только чтение») — предлагаем zip.
+  const zipBox = el('div', 'bv-scr-zip');
+  zipBox.style.display = 'none';
+  const zipText = el('span', 'bv-scr-zip-text');
+  const zipSave = el('button', null, 'Скачать zip');
+  const zipDismiss = el('button', null, 'Позже');
+  zipBox.append(zipText, zipSave, zipDismiss);
+
+  root.append(tools, mountBar, mountList, folderInput, scriptFolderInput, drop, pickBox, folderBox, zipBox, logBox);
 
   let selected = null;
   const names = [];
@@ -301,9 +315,26 @@ export function mountScriptPanel(opts = {}) {
    * и следом — ещё одну (повторный запуск), а две записи в одну папку нельзя.
    */
   let flushChain = Promise.resolve();
+  /** Файлы, ожидающие выгрузки zip (вне доступных для записи папок). */
+  let pendingZip = [];
+  function showPendingZip(paths) {
+    pendingZip = paths || [];
+    if (!pendingZip.length) {
+      zipBox.style.display = 'none';
+      zipText.textContent = '';
+      return;
+    }
+    zipText.textContent = `Файлов вне подключённых папок: ${pendingZip.length} — сохранить zip?`;
+    zipBox.style.display = '';
+  }
   function flushToDisk() {
     flushChain = flushChain.then(async () => {
-      try { await rt.flushMounts(); } catch (e) { logLine('warn', `не удалось записать на диск: ${e && e.message}`); }
+      try {
+        const r = await rt.flushMounts();
+        showPendingZip(r && r.skipped ? r.skipped : []);
+      } catch (e) {
+        logLine('warn', `не удалось записать на диск: ${e && e.message}`);
+      }
     });
     return flushChain;
   }
@@ -502,6 +533,22 @@ export function mountScriptPanel(opts = {}) {
     }
   };
 
+  // Ф5.4: архив только с файлами, которые не попали на диск — уже записанное
+  // на диск не дублируется.
+  zipSave.onclick = async () => {
+    try {
+      const paths = pendingZip.slice();
+      const z = await rt.outputsZip('scripts-output.zip', paths);
+      if (!z.count) { logLine('warn', 'нечего выгружать'); showPendingZip([]); return; }
+      download(z.bytes, z.name);
+      logLine('log', `выгрузка сохранена: ${z.name} (${z.count} файлов)`);
+      showPendingZip([]);
+    } catch (e) {
+      logLine('error', `не удалось собрать выгрузку: ${e && e.message}`);
+    }
+  };
+  zipDismiss.onclick = () => showPendingZip([]);
+
   // Журнал и завершение движка → панель. `done` приходит и при resumePick(),
   // когда исходный вызов run() панели уже вернулся в состоянии suspended.
   const off = rt.on((ev) => {
@@ -536,6 +583,7 @@ export function mountScriptPanel(opts = {}) {
     el: root,
     logBox,
     pickBox,
+    zipBox,
     folderBox,
     open() { setPanelVisible(SCRIPTS_PANEL_ID, true); },
     close() { setPanelVisible(SCRIPTS_PANEL_ID, false); },

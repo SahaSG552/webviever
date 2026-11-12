@@ -28,6 +28,7 @@
 
 import { D2R, arcSweepRad, arcXmlAngles, chainElems, contourArea, isCcw, near } from '../../contour.js';
 import { pointInPolygon } from '../../b3d/xform.js';
+import polygonClipping from 'polygon-clipping';
 
 /** Числовые коды ElType — как их видит скрипт (см. шапку). */
 export const ELTYPE = { line: 1, arc: 2, circle: 3, list: 4 };
@@ -181,6 +182,86 @@ export function createContourFactory(host = {}) {
 
   const unwrap = (x) => (x && x.$raw) || x;
 
+  /* ---------------- булевы операции (Addition/Subtraction) ---------------- */
+
+  /**
+   * Смещение кольца многоугольника на расстояние `dist` (мит на стыках).
+   * Знак `dist` задаёт сторону смещения (положительный — «наружу» по обходу).
+   */
+  function offsetRing(ring, dist) {
+    const n = ring.length;
+    if (n < 3 || !(Math.abs(dist) > 1e-9)) return ring.slice();
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const prev = ring[(i - 1 + n) % n];
+      const cur = ring[i];
+      const next = ring[(i + 1) % n];
+      // Нормали к рёбрам (внутрь для положительного смещения при обходе против
+      // часовой стрелки) — усредняем на стыке (мит).
+      const e1 = norm2(cur[0] - prev[0], cur[1] - prev[1]);
+      const e2 = norm2(next[0] - cur[0], next[1] - cur[1]);
+      let nx = (e1.y + e2.y), ny = -(e1.x + e2.x);
+      const l = Math.hypot(nx, ny);
+      if (!(l > 1e-9)) { nx = e2.y; ny = -e2.x; }
+      else { nx /= l; ny /= l; }
+      // Масштаб мита: 1/cos(θ/2) — для прямого угла √2.
+      const cos = nx * e2.y - ny * e2.x;
+      const scale = Math.abs(cos) > 0.2 ? 1 / Math.abs(cos) : 1;
+      out.push([cur[0] + nx * dist * scale, cur[1] + ny * dist * scale]);
+    }
+    return out;
+  }
+
+  /** Единичный вектор направления отрезка. */
+  function norm2(dx, dy) {
+    const l = Math.hypot(dx, dy);
+    if (!(l > 1e-12)) return { x: 0, y: 0 };
+    return { x: dx / l, y: dy / l };
+  }
+
+  /** Контур (elems) → кольцо полигона для polygon-clipping. */
+  function toRing(elems) {
+    const pts = [];
+    for (const e of elems || []) {
+      if (e.t === 'line' || e.t === 'arc') {
+        pts.push([e.p1.x, e.p1.y]);
+        pts.push([e.p2.x, e.p2.y]);
+      } else if (e.t === 'circle') {
+        // Круг как 24-угольник (окружность в булевой операции — редкость).
+        const r = e.r || 0, c = e.c || { x: 0, y: 0 };
+        for (let i = 0; i < 24; i++) {
+          const a = (i / 24) * Math.PI * 2;
+          pts.push([c.x + r * Math.cos(a), c.y + r * Math.sin(a)]);
+        }
+      }
+    }
+    // Убираем повторы подряд (нулевая длина) и замыкающую точку.
+    const out = [];
+    for (const p of pts) {
+      const last = out[out.length - 1];
+      if (last && Math.abs(last[0] - p[0]) < 1e-9 && Math.abs(last[1] - p[1]) < 1e-9) continue;
+      out.push(p);
+    }
+    if (out.length > 1) {
+      const a = out[0], b = out[out.length - 1];
+      if (Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9) out.pop();
+    }
+    return out;
+  }
+
+  /** Кольцо полигона → элементы контура (прямые). */
+  function ringToElems(ring) {
+    const elems = [];
+    for (let i = 0; i + 1 < ring.length; i++) {
+      elems.push({ t: 'line', p1: { x: ring[i][0], y: ring[i][1] }, p2: { x: ring[i + 1][0], y: ring[i + 1][1] } });
+    }
+    const n = ring.length;
+    if (n > 2) {
+      elems.push({ t: 'line', p1: { x: ring[n - 1][0], y: ring[n - 1][1] }, p2: { x: ring[0][0], y: ring[0][1] } });
+    }
+    return elems;
+  }
+
   /* ---------------- элемент ---------------- */
 
   function wrapElem(e) {
@@ -312,6 +393,30 @@ export function createContourFactory(host = {}) {
   /* ---------------- список (контур) ---------------- */
 
   function wrapList(raw, elType = ELTYPE.list) {
+  /** Булева операция с ДРУГИМ контуром: union (Addition) / difference (Subtraction). */
+  function booleanOp(other, op) {
+    const src = unwrap(other);
+    const otherRaw = src && src.elems ? src : (src && src.contour && src.contour.elems ? src.contour : null);
+    const a = toRing(raw.elems);
+    const b = otherRaw ? toRing(otherRaw.elems) : [];
+    if (a.length < 3 || b.length < 3) return methods.Count;
+    let res;
+    try {
+      res = polygonClipping[op]([a], [b]);
+    } catch (e) {
+      if (host.warn) host.warn('Contour: булева операция не удалась — ' + (e && e.message));
+      return methods.Count;
+    }
+    const out = [];
+    for (const poly of res || []) {
+      for (const ring of poly) out.push(...ringToElems(ring));
+    }
+    raw.elems.length = 0;
+    for (const e of out) raw.elems.push(e);
+    return methods.Count;
+  }
+
+
     if (!raw || !Array.isArray(raw.elems)) raw = { ccw: true, elems: [] };
     const target = {};
 
@@ -419,6 +524,21 @@ export function createContourFactory(host = {}) {
       },
       MakeCopy() { return wrapList(dupContour(raw), elType); },
 
+      /**
+       * Булевы операции с контуром (Базис):
+       *   * `Addition(contour)` — объединение с ДРУГИМ контуром;
+       *   * `Subtraction(contour)` — вычитание другого контура.
+       * Замер: «Многоугольники.js», «Выделение прямоугольных панелей с
+       * вырезами внутри.js»:10-15 (`PContour.Addition(Panel.Contour)`,
+       * `Contour.Subtraction(PContour)`).
+       *
+       * Считаем по контуру-полигону (polygon-clipping — та же машина, что в
+       * чертежном слое): дуги идут по конечным точкам. Результат — контур из
+       * прямых (внешний контур + вырезы).
+       */
+      Addition(other) { return booleanOp(other, 'union'); },
+      Subtraction(other) { return booleanOp(other, 'difference'); },
+
       // Move: и T2DPoint, и пара чисел (скрипт зовёт con.Move(pos.x, pos.y) — :1327,
       // а d.ts :525 объявляет один аргумент-точку).
       Move(a, b) {
@@ -468,6 +588,35 @@ export function createContourFactory(host = {}) {
           return e;
         });
         raw.ccw = !raw.ccw;
+      },
+      /**
+       * `IsClockOtherWise()` — развернуть обход контура («по часовой ↔ против
+       * часовой») и сообщить, что направление изменено. Замер:
+       * «Проверка на вогнутость кромок.js».
+       */
+      IsClockOtherWise() {
+        methods.InvertDirection();
+        return true;
+      },
+      /**
+       * `AddEquidistant(trajectory, offset, …)` — ЭКВИДИСТАНТНЫЙ контур:
+       * смещение траектории на расстояние `offset` и добавление результата в
+       * данный контур. Замер: «CNC DXF.js»:612
+       * (`c.AddEquidistant(trajectory, offset, false, false)`).
+       *
+       * Смещение считаем по контуру-полигону (мит на стыках): дуги идут по
+       * конечным точкам — как и в булевых операциях.
+       */
+      AddEquidistant(trajectory, offset) {
+        const src = unwrap(trajectory);
+        const srcRaw = src && src.elems ? src : (src && src.contour && src.contour.elems ? src.contour : null);
+        if (!srcRaw) return methods.Count;
+        const ring = toRing(srcRaw.elems);
+        if (ring.length < 3) return methods.Count;
+        const off = offsetRing(ring, num(offset));
+        if (!off.length) return methods.Count;
+        for (const e of ringToElems(off)) raw.elems.push(e);
+        return methods.Count;
       },
       ObjLength: () => raw.elems.reduce((s, e) => s + (wrapElem(e).ObjLength()), 0),
       Size: () => {

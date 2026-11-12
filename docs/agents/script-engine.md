@@ -38,6 +38,10 @@ ledger: `.superpowers/sdd/2026-11-04-script-engine/progress.md`
 | `src/scripts/api/undo.js` | `Undo` (`Changing`/`RecursiveChanging`/`Commit`/`Undo`) поверх `historyOperations` |
 | `src/scripts/api/batch.js` | `batchProcessing.ForEachObjectInList` и родственники |
 | `src/scripts/api/requests.js` | `GetObject`/`GetVector`/`GetEdge` — интерактивные запросы к вьюверу |
+| `src/scripts/api/execution.js` | **Ф5.3+**: `execution.CancelExecution/FinishExecution/Finish/ContinueExecution` — прерывание выполнения (отмена откатывает модель) |
+| `src/scripts/api/geometry3d.js` | векторная математика Базиса (`VectorMake/Add/Sub/Mul/Dot/Cross/Length/Normalize/Invert/Equal/IsEmpty`, `ValueEqual`, `VectorsAreColinear`) |
+| `src/scripts/directory-store.js` | IndexedDB-хранилище выбранных пользователем `DirectoryHandle` (восстановление доступа) |
+| `src/edgepick.js` | выбор ребра кликом по 3D (чистая математика: экранное расстояние до ребра) |
 | `src/scripts/api/camera.js` | глобал `SetCamera` + константы `p3dFront`/`p3dLeft`/`p3dRight`/`p3dTop` (камера — через провайдер `setView`) |
 | `src/scripts/api/vectors.js` | `NewVector`, `AxisX/Y/Z` |
 | `src/scripts/api/arrange.js` | `arrangePositions` — расстановка позиций и обозначений |
@@ -222,6 +226,24 @@ ledger: `.superpowers/sdd/2026-11-04-script-engine/progress.md`
 * **`modelIOOperations.SaveModelToFile(path)` → true/false** (как в Базисе);
   файл кладётся в виртуальную ФС.
 
+## Инварианты Ф6 (дополнено)
+
+* **`cutType` — числа, как `cut.CutType` в боевых скриптах:** 1 — extrusion
+  (выемка, «Добавление пазов на панель.js»), 2 — freeForm (паз по произвольному
+  контуру: «Lite_Check»:12121 сравнивает `cut.CutType` с `cutType.freeForm`,
+  «DXF_to_CNC.js»:783 относит `CutType === 2` к «viborka»).
+* **Поля материала — строчные по d.ts** (`name`/`thickness`/`width`,
+  `ButtMaterialData`: `name`/`isTape`/`sign`/`overhung`/`doClipPanel`/`allowance`),
+  но отдаём и ВЕРХНИЙ регистр (`Name`/`Thickness`) — так читает приёмка Ф6.
+* **Материал кромки без аргумента** = АКТИВНЫЙ материал кромки
+  (`materialData.SetupActiveButtMaterial`).
+* **Обёртки операций берутся из `model.js`** (`cutObject`/`buttObject`/
+  `plasticObject`): в `writing.js` своих копий нет — иначе `ReferenceError`
+  в боевом скрипте «Добавление облицовки пласти на панель.js».
+* **Мировые рамки в `.b3d`:** крепёж — потомок панели, а `PositionX/Y` по d.ts:726-729
+  задаются «относительно ЛСК объекта-владельца» ⇒ в файле мировая позиция =
+  локальная + панель (панель X=10 ⇒ крепёж 310 ⇒ мировая 320).
+
 ## Инварианты Ф7
 
 * **`modelIOOperations.LoadModelFromFile(path)` → true/false** (как в Базисе):
@@ -243,6 +265,66 @@ ledger: `.superpowers/sdd/2026-11-04-script-engine/progress.md`
 * **Путь — как в Базисе:** `E:\...` и `E:/...` — одно и то же; относительный
   путь — от папки исполняемого скрипта; если точного пути нет, файл ищется
   по имени в подключённых папках (тот же фолбэк, что у `fs`).
+
+## Инварианты боевого прогона (добавлено 11.11, циклы UI/преобразований)
+
+* **`system.require(id)`** — загрузка ЛОКАЛЬНОГО модуля скрипта: файл ищется
+  рядом со скриптом (имя как есть; `._js` → `.js`), исполняется в общей области,
+  а возвращается объект с его экспортами (новые глобалы). Замер:
+  «Пазы из БазисМебельщика2.js»:1 (`system.require('CutEdgeBazis._js')`).
+* **`Model` — список объектов:** доступ `Model[i]` наравне с `Model.Count` и
+  `Model.Objects` (d.ts:761 `AsList()`); структурный объект — тоже список
+  (`block[i]` — его дети).
+* **`OwnerIndex`** (d.ts:723) — индекс объекта внутри владельца; скрипт его
+  задаёт при сортировке («_Сортировка эл-тов в модели.js»:83).
+* **`Build()`** — есть у ЛЮБОГО типа объекта (d.ts:767 и далее), в вьювере —
+  успешный no-op (геометрия считается по записям).
+
+* **Свободные глобалы UI:** `NewForm()`, `NewFloatInput(caption)`,
+  `NewButtMaterialInput(caption)` — как `NewButtonInput`: в `bazis-api.d.ts` их
+  нет, в `UI.components` — есть. Форма поддерживает Delphi-стиль
+  `Form.Properties.NewBool/NewButton/…` и `SetLayout(x, y, w, h)` у элементов
+  («!Изменить чекбоксы объектов.js»).
+* **Класс `Vector`** (legacy Базиса): `new Vector(x, y, z)` + `add`/`subtract`/
+  `cross`/`dot`/`length`/`normalize`/`scale` («leica disto.js»). **`NewPoint(x, y)`**
+  — точка `T2DPoint` с полями `x`/`y`.
+* **`ArtPos` — строка** (d.ts:714), хотя в `.b3d` артикул лежит числом: скрипты
+  зовут `panel.ArtPos.indexOf('(')`.
+* **Пользовательские свойства:** `obj.UserProperty['Имя'] = значение`,
+  `obj.UserPropertyName[i]`, `obj.HasUserProperty(name)` (d.ts:753-757).
+* **`TranslateLCS(V)`/`TranslateGCS(V)`/`RotateY(angle)`** — перемещение и поворот
+  объекта; углы — ГРАДУСЫ. **`objectTransformation.RotateObject/ReflectObject`** —
+  поворот/отражение (d.ts:11632-11640).
+* **`NObjectToObject(SrcObj, N)`** — перевод ВЕКТОРА (без переноса начала) из
+  ЛСК одного объекта в ЛСК другого; `ObjectToObject` переводит ТОЧКУ.
+* **`GetPanel(hint)`** — выделенная панель (как `GetObject`, но только панели);
+  **`SelectAll()`** — выделить всё; **`GetPoint(hint)`** — точка (в синхронном
+  движке точек выбирать негде ⇒ `null` + запись в журнал).
+
+## Инварианты боевого прогона (добавлено 11.11, цикл `execution`)
+
+* **Версия API:** `apiVersion.GetScriptApiVersion()` — текущая (скрипт задаёт
+  `SetScriptApiVersion(v)`), `GetRealScriptApiVersion()` — настоящая версия
+  приложения (скриптом не меняется).
+* **`Model.Build()`** — пересчёт модели после правок: вьювер считает геометрию по
+  записям сам ⇒ успешный no-op (как `FullBuild`/`UpdateScene`).
+* **`Action.Cancel()`** — отмена незакоммиченных изменений (откат истории:
+  `historyOperations.RevertCurrentChanges`).
+* **`Contour.Addition(contour)` / `Contour.Subtraction(contour)`** — булевы
+  операции над контурами (polygon-clipping, как в чертежном слое); дуги идут по
+  конечным точкам, результат — контур из прямых.
+
+* **`execution.CancelExecution()`** — прервать выполнение и ОТКАТИТЬ
+  несохранённые изменения: движок откатывает дерево к снимку ДО прогона и
+  сообщает хосту (`onModelRestored`) ⇒ вьювер пересобирает сцену.
+  `FinishExecution()`/`Finish()` завершают скрипт, сохраняя изменения;
+  `ContinueExecution()` продолжает основное тело. Прерывание — МЯГКОЕ
+  (не ошибка): прогон помечается отменённым/завершённым, а не упавшим.
+* **`geometry3d`** — чистая математика над векторами (13 функций, d.ts:11412-11439);
+  сравнение чисел и векторов — с допуском 0.001, нормализация нуля = копия.
+* **`AddPanel(w, h)`** — свободный глобал Базиса: панель во «временной области
+  модели» (как `objects3d.NewPanel` без владельца); **`DeleteNewObjects()`** —
+  удаляет созданное скриптом (панели исходной модели не трогает).
 
 ## Инварианты боевого прогона (добавлены по фактам падений)
 
@@ -297,6 +379,13 @@ ledger: `.superpowers/sdd/2026-11-04-script-engine/progress.md`
 | до 08.11 | 112 | 149 | 76 |
 | **08.11 (после `arrangePositions`, `UI.dialogs`, `ExtractMatName/Code`)** | **149** | **112** | **77** |
 | **11.11 (после `NewButtonInput` + `p3d*`/`SetCamera`)** | **153** | **108** | **77** |
+| **11.11 (после `GetEdge`, `execution`, `geometry3d`, `AddPanel`/`DeleteNewObjects`, кромок)** | **155** | **106** | **51** |
+| **11.11 (после `apiVersion`, `Model.Build`, `Action.Cancel`, `Contour.Addition/Subtraction`)** | **156** | **105** | **46** |
+| **11.11 (после UI-глобалов `NewForm`/`NewFloatInput`/`NewButtMaterialInput`, класса `Vector`, `NewPoint`)** | **157** | **104** | **37** |
+| **11.11 (после `GetPanel`, `BeginBlock`/`EndBlock`, `AddCopy`, `CreateFurnitureInfo`, клавиатуры, `IsClockOtherWise`)** | **158** | **103** | **34** |
+| **11.11 (после `TranslateLCS`, `NObjectToObject`, `objectTransformation`, структурных объектов, `system.fileExists`)** | **161** | **100** | **25** |
+| **11.11 (после `ArtPos` строкой, `UserProperty`, `ShowModal`, `RunInputQueryDialog`)** | **168** | **93** | **15** |
+| **11.11 (после `system.require`, `OwnerIndex`, `Build` у всех объектов, `Model` как список)** | **169** | **92** | **13** |
 
 Прирост — **37 скриптов**, ни один не сломался (`0` переходов «зелёный → красный»).
 Закрытые пробелы: `UI.dialogs.MessageBox`/`ErrorBox` (156 + 50 обращений),
@@ -311,17 +400,15 @@ ledger: `.superpowers/sdd/2026-11-04-script-engine/progress.md`
 
 | пробел | скриптов | комментарий |
 |---|---|---|
-| `GetEdge` | 6 | интерактивный выбор ребра (ответ пользователя) — **следующий цикл** |
-| `execution` (+ `CancelExecution`/`ContinueExecution`/`Finish`/`FinishExecution`) | 5 | прогресс/отмена выполнения |
-| `AddPanel` · `DeleteNewObjects` | 3 | правка состава модели |
-| `geometry3d.*` (векторная математика) | 3 | `VectorMake`/`VectorAdd`/`VectorCross`/`VectorDot`/… |
-| `Model.Build` | 2 | пересчёт модели после правок |
-| `NewFloatInput` · `NewForm` · `NewPoint` · `Vector` | по 2 | компоненты UI |
-| `panelOperations.AddButt` | 2 | кромка панели |
-| `materialData.*` (`ChooseActiveButtMaterial`/`SetupActiveButtMaterial`/`SetupActiveMaterial`) | по 1 | активный материал и кромка |
+| `NewFloatInput` · `NewForm` · `NewPoint` · `Vector` | по 2 | компоненты UI и векторы |
+| `Action.Cancel` · `apiVersion.Get*ApiVersion` · `BeginBlock`/`EndBlock` · прочие | по 1 | разовые API (полный список — `tmp/battle-summary.md`) |
 
 Остальные пробелы — по 1 скрипту (полный список — `tmp/battle-summary.md`,
-77 уникальных глобалов/членов namespace'ов).
+13 уникальных глобалов/членов namespace'ов). **Остаток — не API Базиса:**
+скрипт-специфичные глобалы (`Fasad1Vis`…`NominalVisFasad` — элементы формы
+скрипта «Высота фасадов.js», `obj` — необъявленная переменная в «в раскрой.js»
+и «Установка Заглушек Автоматически.js»), Delphi-проект (`CreateForm`/`FileControl`)
+и переменная LiteKD-окружения (`__LITE_KD_RUNTIME_ROOT__`). Движок ими не занимается.
 
 **`panel.MaterialName` — полное имя «Имя\rАртикул» (расхождение ЗАКРЫТО, цикл TDD 08.11).**
 d.ts (`bazis-api.d.ts:852-853`) описывает `MaterialName` как «наименование материала
@@ -520,6 +607,24 @@ System Access API — прогон возобновляется, и повтор
 | `tools/scripts.material-ui.test.mjs` (`UI.dialogs.MessageBox/ErrorBox` + `ExtractMatName/Code` + `FormatMaterialName`) | 9 |
 | `tools/scripts.encoding.test.mjs` (BOM UTF-8/UTF-16, строгий UTF-8, **cp1251**) | 5 |
 | `tools/scripts.materialname.test.mjs` (`panel.MaterialName` = «Имя\rАртикул»: геттер/сеттер, `panel.Material`, legacy-`mat`, round-trip писателя `.b3d`, `SetupObjectMaterial`) | 10 |
+| `tools/scripts.execution.test.mjs` (`execution` — отмена с откатом модели, завершение с сохранением) | 5 |
+| `tools/scripts.geometry3d.test.mjs` (векторная математика) | 4 |
+| `tools/scripts.newobjects.test.mjs` (`AddPanel`/`DeleteNewObjects`) | 3 |
+| `tools/scripts.butt.test.mjs` (`panelOperations.AddButt`, активные материалы, `AddPlastic`) | 6 |
+| `tools/scripts.mount-readonly.test.mjs` (папка «только чтение»: записи не уходят на диск) | 2 |
+| `tools/scripts.panel.folder.test.mjs` (каталог скриптов, восстановление доступа) | 8 |
+| `tools/scripts.panel.getedge.test.mjs` (панель: выбор ребра, запись на диск после паузы) | 6 |
+| `tools/scripts.panel.zip.test.mjs` (панель предлагает zip для файлов вне подключённых папок) | 2 |
+| `tools/scripts.directory-store.test.mjs` (IndexedDB-хранилище DirectoryHandle) | 2 |
+| `tools/scripts.smallapi.test.mjs` (версия API, `Model.Build`, `Action.Cancel`, булевы `Contour`) | 5 |
+| `tools/scripts.ui2.test.mjs` (`NewForm`/`NewFloatInput`/`NewPoint`, класс `Vector`) | 5 |
+| `tools/scripts.lastapi.test.mjs` (`GetPanel`, `BeginBlock`/`EndBlock`, `AddCopy`, `CreateFurnitureInfo`, клавиатура, `IsClockOtherWise`, `NewButtMaterialInput`) | 7 |
+| `tools/scripts.finalapi.test.mjs` (`TranslateLCS`, `AddEquidistant`, `ChooseFurnitureInfo`, `GetPoint`) | 4 |
+| `tools/scripts.transform.test.mjs` (`objectTransformation`, `RotateY`, `NObjectToObject`, структурные объекты, `system.fileExists`) | 5 |
+| `tools/scripts.userprop.test.mjs` (`ArtPos` строкой, `UserProperty`) | 2 |
+| `tools/scripts.require.test.mjs` (`system.require` — локальный модуль и его экспорты) | 3 |
+| `tools/scripts.ownerindex.test.mjs` (`OwnerIndex`, `Model`/блок как список) | 2 |
+| `tools/scripts.smallapi.test.mjs` (версия API, `Model.Build`, `Action.Cancel`, булевы `Contour`) | 5 |
 | `tools/scripts.buttoninput.test.mjs` (глобал `NewButtonInput` — кнопка с `OnChange`; `p3d*`; `SetCamera`) | 9 |
 | `node tools/scripts.battle-all.mjs` (прогон **всей** папки `Скрипты`, 261 файл) | **153/261** без ошибок, 108 с ошибкой, 77 пробелов |
 
@@ -527,12 +632,11 @@ System Access API — прогон возобновляется, и повтор
 раскладки, ни hit-testing: на сломанной раскладке они «зелёные». Так был пойман
 дефект «тело формы = 0 px ⇒ кнопки обрезаны, клик упирается в форму».
 
-Общий прогон: `node --test tools/*.test.mjs` (**1187 тестов / 1179 pass / 8 падений —
-предсуществующие**, 11.11) + `npm run build` (ok). Восемь падений — не регрессия:
-`modelIOOperations.LoadModelFromFile is not a function` (3 теста,
-`tools/b3d.load.test.mjs`) и `cutObject is not defined` (5 тестов,
-`tools/b3d.write.test.mjs`); тот же набор и те же числа зафиксированы **до** цикла
-в `tools/_test-baseline.log` (1178 тестов / 1170 pass / 8 fail).
+Общий прогон: `node --test 'tools/*.test.mjs'` — **1334 теста / 1334 pass / 0 падений**
+(11.11, после всех циклов по сводке боевого прогона) + `npm run build` (ok).
+Раньше было 8 падений: `modelIOOperations.LoadModelFromFile is not a function`
+(3 теста) и `cutObject is not defined` (5 тестов) — обе причины устранены
+(см. «Инварианты Ф6/Ф7»).
 
 ## Чего движок сознательно НЕ делает
 

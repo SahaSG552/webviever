@@ -206,6 +206,8 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
   let hiSet = null;                 // Set<string> — подсветка (пишет скрипт)
   let actionHint = '';
   let actionFile = null;            // переопределение Action.ModelFilename
+  /** Отмена незакоммиченных изменений (`Action.Cancel`) — подключается движком. */
+  let cancelHook = null;
 
   const state = () => getState() || {};
   const root = () => state().root || null;
@@ -238,6 +240,81 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     const r = quatRot(f.quat, [num(p.x), num(p.y), num(p.z)]);
     return { x: r[0], y: r[1], z: r[2] };
   }
+  /**
+   * Поворот узла вокруг оси (в его ЛСК): угол — ГРАДУСЫ.
+   * Кватернион узла умножается на поворот вокруг оси (в порядке «сначала
+   * вокруг оси, затем свой поворот» — как в Базисе).
+   */
+  function rotateNode(node, axis, angleDeg) {
+    const a = axis || { x: 0, y: 0, z: 1 };
+    let ax = num(a.x), ay = num(a.y), az = num(a.z);
+    const len = Math.hypot(ax, ay, az);
+    if (!(len > 1e-12) || !(Math.abs(num(angleDeg)) > 1e-12)) return false;
+    ax /= len; ay /= len; az /= len;
+    const half = (num(angleDeg) * Math.PI / 180) / 2;
+    const s = Math.sin(half);
+    const q = { x: ax * s, y: ay * s, z: az * s, w: Math.cos(half) };
+    const cur = node.quat || { x: 0, y: 0, z: 0, w: 1 };
+    // q * cur (кватернионы в порядке применения — как в transform'ах Базиса).
+    node.quat = {
+      x: q.w * cur.x + q.x * cur.w + q.y * cur.z - q.z * cur.y,
+      y: q.w * cur.y - q.x * cur.z + q.y * cur.w + q.z * cur.x,
+      z: q.w * cur.z + q.x * cur.y - q.y * cur.x + q.z * cur.w,
+      w: q.w * cur.w - q.x * cur.x - q.y * cur.y - q.z * cur.z,
+    };
+    return true;
+  }
+
+  /**
+   * Пользовательские свойства объекта: список `{name, value}`.
+   * Доступ по ИМЕНИ (как пишут боевые скрипты) и по ИНДЕКСУ (как в d.ts).
+   */
+  function userProps(node) {
+    if (!Array.isArray(node.userProps)) node.userProps = [];
+    const items = node.userProps;
+    const values = new Proxy(Object.create(null), {
+      get(_t, key) {
+        if (typeof key === 'symbol') return undefined;
+        // JS приводит индекс к строке ⇒ числовой ключ распознаём по строке.
+        if (/^\d+$/.test(String(key))) {
+          const it = items[Number(key)];
+          return it ? it.value : undefined;
+        }
+        const hit = items.find((it) => it.name === String(key));
+        return hit ? hit.value : undefined;
+      },
+      set(_t, key, value) {
+        const name = String(key);
+        const hit = items.find((it) => it.name === name);
+        if (hit) hit.value = value;
+        else items.push({ name, value });
+        return true;
+      },
+      has(_t, key) {
+        return items.some((it) => it.name === String(key));
+      },
+    });
+    const names = new Proxy(Object.create(null), {
+      get(_t, key) {
+        if (typeof key === 'symbol') return undefined;
+        const i = /^\d+$/.test(String(key))
+          ? Number(key)
+          : items.findIndex((it) => it.name === String(key));
+        return i >= 0 && items[i] ? items[i].name : undefined;
+      },
+    });
+    return { items, values, names };
+  }
+
+  /** Индекс узла среди детей его владельца (-1 — владельца нет). */
+  function ownerIndexOf(node) {
+    if (node.ownerIndex !== undefined) return num(node.ownerIndex);
+    const parent = sceneRoot() ? findParentOf(sceneRoot(), node) : null;
+    if (!parent || !Array.isArray(parent.children)) return -1;
+    const i = parent.children.indexOf(node);
+    return i >= 0 ? i : -1;
+  }
+
   function setPos(node, axis, value) {
     if (!node.pos || typeof node.pos !== 'object') node.pos = { x: 0, y: 0, z: 0 };
     node.pos[axis] = num(value);
@@ -364,11 +441,56 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     UID: num(node.uid),
     get Name() { return str(node.name); },
     set Name(v) { node.name = str(v); },
-    get ArtPos() { return node.artPos === undefined ? '' : node.artPos; },
+    // `ArtPos` — СТРОКА (d.ts:714). В .b3d артикул лежит числом («числовая
+    // строка после имени»), но скрипты зовут `panel.ArtPos.indexOf('(')`.
+    get ArtPos() { return node.artPos === undefined || node.artPos === null ? '' : String(node.artPos); },
     set ArtPos(v) { node.artPos = v; },
+    /**
+     * Пользовательские свойства (d.ts:753-757): `UserProperty` (значения),
+     * `UserPropertyName` (имена), `HasUserProperty(name)`.
+     * Замер: «НОВ/Пользовательское св-во (Присадка шт.).js»:10 —
+     * `obj.UserProperty['Присадка шт.'] = 5;` (доступ ПО ИМЕНИ, не по индексу).
+     */
+    get UserProperty() { return userProps(node).values; },
+    get UserPropertyName() { return userProps(node).names; },
+    HasUserProperty(name) {
+      const key = String(name == null ? '' : name);
+      return userProps(node).items.some((it) => it.name === key);
+    },
     get Designation() { return str(node.desig); },
     set Designation(v) { node.desig = str(v); },
     get Owner() { const parent = sceneRoot() ? findParentOf(sceneRoot(), node) : null; return parent ? objectOf(parent) : null; },
+    /**
+     * `OwnerIndex` — индекс объекта внутри структурного объекта (d.ts:723).
+     * Скрипт его задаёт при сортировке («_Сортировка эл-тов в модели.js»:83).
+     */
+    get OwnerIndex() { return ownerIndexOf(node); },
+    set OwnerIndex(v) { node.ownerIndex = num(v); },
+    /**
+     * `Build()` — перестроить объект (d.ts:767 и далее). В вьювере геометрия
+     * считается по записям ⇒ успешный no-op для ЛЮБОГО типа объекта
+     * («_Сортировка эл-тов в модели.js»:85 зовёт его у всех элементов списка).
+     */
+    Build: () => true,
+    /**
+     * `TranslateLCS(V)` — переместить объект по вектору в ЛСК (d.ts:849 и др.).
+     * Замер: «Определение ориентации панели относительно другой СК.js».
+     */
+    TranslateLCS(v) {
+      if (!node.pos || typeof node.pos !== 'object') node.pos = { x: 0, y: 0, z: 0 };
+      node.pos.x += num(v && v.x);
+      node.pos.y += num(v && v.y);
+      node.pos.z += num(v && v.z);
+    },
+    /** `TranslateGCS(V)` — переместить объект по вектору в ГСК (d.ts:850). */
+    TranslateGCS(v) {
+      const cur = toGlobal(node, { x: 0, y: 0, z: 0 });
+      const local = toObject(node, { x: cur.x + num(v && v.x), y: cur.y + num(v && v.y), z: cur.z + num(v && v.z) });
+      if (!node.pos || typeof node.pos !== 'object') node.pos = { x: 0, y: 0, z: 0 };
+      node.pos.x = num(local.x);
+      node.pos.y = num(local.y);
+      node.pos.z = num(local.z);
+    },
     set Owner(v) {
       const newParent = nodeOfArg(v);
       const oldParent = sceneRoot() ? findParentOf(sceneRoot(), node) : null;
@@ -411,6 +533,27 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       const w = toGlobal(node, v);
       return toObject(parent, w);
     },
+    /**
+     * `NObjectToObject(SrcObj, N)` — перевод ВЕКТОРА из ЛСК другого объекта в
+     * ЛСК объекта (d.ts:801): только поворот, без переноса начала.
+     */
+    NObjectToObject: (srcObj, n) => {
+      const srcNode = nodeOfArg(srcObj);
+      if (!srcNode) return { x: 0, y: 0, z: 0 };
+      const dir = nToGlobal(srcNode, n);
+      return nToObject(node, dir);
+    },
+    /** `NObjectToLocal(N)` — вектор из ЛСК объекта в ЛСК владельца (d.ts:799). */
+    NObjectToLocal: (n) => {
+      const parent = sceneRoot() ? findParentOf(sceneRoot(), node) : null;
+      if (!parent) return { x: 0, y: 0, z: 0 };
+      return nToObject(parent, nToGlobal(node, n));
+    },
+    /**
+     * `RotateY(Angle)` — поворот объекта вокруг оси Y в ЛСК владельца
+     * (d.ts:831). Угол — ГРАДУСЫ (как у `Rotate`/`RotateX`/`RotateZ`).
+     */
+    RotateY: (angle) => rotateNode(node, { x: 0, y: 1, z: 0 }, angle),
     ReTransform: (oldOwner, newOwner) => {
       const oldNode = nodeOfArg(oldOwner);
       const newNode = nodeOfArg(newOwner);
@@ -661,6 +804,44 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       get Cuts() { return coll(node, 'Cuts', () => p.cuts, cutObject, addCut); },
       get Holes() { return coll(node, 'Holes', () => p.holes, holeObject); },
       get Butts() { return coll(node, 'Butts', () => p.butts, buttObject, addButt); },
+      /**
+       * `IsButtVisible(elemIndex, distance)` — видна ли облицовка на ЭЛЕМЕНТЕ
+       * контура (номер элемента) — метод, а не флаг.
+       * Замер: «Выделение откр. кромок.js»:25 —
+       * `if ((!YesButt) && (panel.IsButtVisible(i, Distance)))`.
+       */
+      IsButtVisible(elemIndex, distance) {
+        const i = num(elemIndex, -1);
+        const list = Array.isArray(p.butts) ? p.butts : [];
+        if (!list.length) return false;
+        return list.some((b) => num(b.elem, -1) === i);
+      },
+      /**
+       * `panel.AddButt(materialData, elemIndex)` — LEGACY-форма (в d.ts её нет):
+       * нанести кромку на элемент контура. Замер: «Двери купе.js»:430
+       * (`DSP.AddButt(Uplotnitel, k)`), «Шкаф Даната4.js»:1158
+       * (`Dno.AddButt(KrKorp, 0)`), «НОВ/Текущая кромка по периметру.js»:19.
+       * Аргументы — в обратном порядке относительно
+       * `panelOperations.AddButt(panel, elemIndex, materialData)`.
+       */
+      AddButt(materialData, elemIndex) {
+        const b = addButt();
+        if (!Array.isArray(p.butts)) p.butts = [];
+        const md = materialData;
+        b.elem = num(elemIndex, -1);
+        if (md && typeof md === 'object') {
+          b.mat = str(md.name);
+          b.sign = str(md.sign);
+          b.thick = num(md.thickness);
+          b.width = md.width !== undefined ? num(md.width) : -1;
+          b.over = num(md.overhung);
+          b.allow = num(md.allowance);
+          b.clip = !!md.doClipPanel;
+        } else if (md !== undefined && md !== null) {
+          b.mat = str(md);
+        }
+        return buttObject(b);
+      },
       get Plastics() { return coll(node, 'Plastics', plasticsItems, plasticObject, addPlastic); },
       // Ф2: крепёж, сверлящийся в панель. Вызывается ДВУМЯ способами
       // (DXF_to_CNC.js:4063-4064, CNC DXF.js:450-451, CNC EXC.js:1008-1009):
@@ -813,6 +994,24 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     return merge(base, blockExtras);
   }
 
+  /**
+   * Обёртка объекта с ИНДЕКСИРОВАННЫМ доступом к детям (`block[0]`) — в Базисе
+   * структурный объект является списком (d.ts:761 `AsList(): T3DObjectList`).
+   * Замер: «_Сортировка эл-тов в модели.js»:9-13 (`const elem = list[i];`).
+   */
+  function withIndexedAccess(w, node) {
+    return new Proxy(w, {
+      get(target, prop, recv) {
+        if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+          const kids = node && Array.isArray(node.children) ? node.children : [];
+          const child = kids[Number(prop)];
+          return child ? objectOf(child) : undefined;
+        }
+        return Reflect.get(target, prop, recv);
+      },
+    });
+  }
+
   function objectOf(node) {
     if (!node) return null;
     const hit = cache.get(node);
@@ -820,9 +1019,10 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     const w = node.type === 'panel' ? panelNode(node)
       : node.type === 'fastener' ? fastenerNode(node)
         : otherNode(node);
-    cache.set(node, w);
-    nodeOfWrapper.set(w, node);
-    return w;
+    const wrapped = withIndexedAccess(w, node);
+    cache.set(node, wrapped);
+    nodeOfWrapper.set(wrapped, node);
+    return wrapped;
   }
 
   /* ---------------- обёртки операций ---------------- */
@@ -1059,6 +1259,10 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     get HighlightedObj() { const c = highlightItems(); return c.length === 1 ? objectOf(c[0]) : null; },
     get Highlights() { return coll(Model, 'Highlights', highlightItems, (n) => objectOf(n)); },
     forEachPanel(cb) { for (const n of allNodes()) if (n.type === 'panel') cb(objectOf(n), n); },
+    /** `SelectAll()` — выделить все объекты модели (скрипты зовут глобально). */
+    SelectAll() {
+      selOverride = new Set(allNodes().map((n) => String(n.uid)));
+    },
     forEach(cb) { for (const n of allNodes()) cb(objectOf(n), n); },
     /** Сбросить выделение; `ExceptObj` — не сбрасывать выделение этого объекта (:8691). */
     UnSelectAll(except) {
@@ -1080,6 +1284,12 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     // FullBuild обязан НЕ бросать: Lite_Check помечает проверку провалом, если вызов упал.
     UpdateScene() { return undefined; },
     FullBuild() { return undefined; },
+    /**
+     * `Model.Build()` — пересчёт модели после правок («Изменить толщину.js»,
+     * «материалов и толщин.js»). В Базисе это пересборка геометрии; вьювер
+     * считает её по записям сам ⇒ успешный no-op (как `FullBuild`).
+     */
+    Build() { return undefined; },
   });
 
   let modelIndex = null;
@@ -1185,7 +1395,31 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     Finish() { return undefined; },
     Continue() { return undefined; },
     Commit() { return undefined; },
+    /**
+     * `Action.Cancel()` — отменить незакоммиченные изменения (как отмена
+     * операции в Базисе). Откат делает история (`historyOperations`), а
+     * модель-обёртка не знает про неё ⇒ действие подключается из движка
+     * (`runtime.js` навешивает `model.Action.Cancel`).
+     */
+    Cancel() { return cancelHook ? cancelHook() : undefined; },
     get Control() { return { Owner: { get Article() { return Article; } } }; },
+  });
+
+  // `Model` — СПИСОК объектов модели (в Базисе модель является списком):
+  // скрипты обходят её как `Model[i]` («_Сортировка эл-тов в модели.js»:106 —
+  // `forEachInList(Model)`, где функция читает `list.Count` и `list[i]`).
+  // Прокси — ЕДИНСТВЕННЫЙ объект модели: и `Model`, и `currentFileData.model`
+  // (иначе проверка личности в `batchProcessing` перестаёт работать).
+  const ModelList = new Proxy(Model, {
+    get(target, prop, recv) {
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+        const c = nodeItems();
+        indexInstall(c);
+        const n = c[Number(prop)];
+        return n ? objectOf(n) : undefined;
+      }
+      return Reflect.get(target, prop, recv);
+    },
   });
 
   const currentFileData = merge(Object.create(null), {
@@ -1194,7 +1428,7 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     // вхождений против 1 `.fileName` ⇒ читают оба, отдаём одно и то же.
     get filename() { return str(state().file); },
     get fileName() { return str(state().file); },
-    get model() { return Model; },
+    get model() { return ModelList; },
   });
 
   /** Сброс кэшей при смене модели (обёртки замыкаются на узлы конкретного дерева). */
@@ -1209,7 +1443,7 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
   }
 
   return {
-    Model,
+    Model: ModelList,
     Action,
     currentFileData,
     Article,
@@ -1217,6 +1451,45 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     StartEditing,
     NewContour: contours.NewContour,
     reset,
+    /**
+     * Namespace `objectTransformation` (d.ts:11632-11640): поворот/отражение
+     * объектов. Замер: «Определение ориентации панели относительно другой СК.js».
+     */
+    objectTransformation: {
+      RotateObject(obj, axis, angle, isDegAngle) {
+        const node = nodeOfArg(obj);
+        if (!node) return false;
+        return rotateNode(node, axis, isDegAngle === false ? num(angle) * Math.PI / 180 : num(angle));
+      },
+      RotateObjectAroundPointGCS(obj, point, axis, angle, isDegAngle) {
+        const node = nodeOfArg(obj);
+        if (!node) return false;
+        // Поворот вокруг точки в ГСК: смещаем объект в начало, поворачиваем,
+        // возвращаем на место.
+        const p = point || { x: 0, y: 0, z: 0 };
+        const before = toGlobal(node, { x: 0, y: 0, z: 0 });
+        const ok = rotateNode(node, axis, isDegAngle === false ? num(angle) * Math.PI / 180 : num(angle));
+        const after = toGlobal(node, { x: 0, y: 0, z: 0 });
+        const delta = { x: before.x - after.x, y: before.y - after.y, z: before.z - after.z };
+        node.pos.x += delta.x; node.pos.y += delta.y; node.pos.z += delta.z;
+        return ok;
+      },
+      ReflectObject(obj, rpPos, rpDir) {
+        const node = nodeOfArg(obj);
+        if (!node) return null;
+        // Отражение относительно плоскости через rpPos с нормалью rpDir:
+        // зеркалим локальное смещение узла.
+        const dir = rpDir || { x: 0, y: 0, z: 1 };
+        const len = Math.hypot(num(dir.x), num(dir.y), num(dir.z)) || 1;
+        const nx = num(dir.x) / len, ny = num(dir.y) / len, nz = num(dir.z) / len;
+        const o = node.pos || { x: 0, y: 0, z: 0 };
+        const d = o.x * nx + o.y * ny + o.z * nz;
+        node.pos = { x: o.x - 2 * d * nx, y: o.y - 2 * d * ny, z: o.z - 2 * d * nz };
+        return objectOf(node);
+      },
+    },
+    /** Подключить отмену изменений: `Action.Cancel()` (движок знает историю). */
+    setCancelHook(fn) { cancelHook = typeof fn === 'function' ? fn : null; },
     // Механизм для Ф2 (`./drilling.js`) — те же помощники, что у Ф1, иначе
     // два словаря обёрток разойдутся (идентичность нужна `Map<TFastener, …>`).
     mkCollection,

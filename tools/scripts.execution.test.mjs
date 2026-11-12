@@ -1,0 +1,121 @@
+// tools/scripts.execution.test.mjs — namespace `execution` (управление выполнением).
+//
+// Замер по боевым скриптам (папка `Bazis8\Скрипты`, 261 файл):
+//   * `execution.CancelExecution()` — 4 вызова («СhangeTrajectoryBodyMaterial20.js»:
+//     17, 23, 47, 61) — «прервать выполнение скрипта и отменить несохранённые
+//     изменения» (d.ts:11273-11278);
+//   * `execution.FinishExecution()` — «прервать выполнение и сохранить изменения»;
+//   * `execution.ContinueExecution()` — «продолжить выполнение после основного тела»;
+//   * `execution.Finish()` — «Довести выполнение до конца» (TSize3DResizer20.js:22);
+//   * `MinimizeApp`/`RestoreApp`/`QuitApp` — управление окном приложения.
+//
+// Ключевое отличие от Базиса: движок синхронный, «отменить несохранённые
+// изменения» ⇒ откатить модель к снимку ДО прогона (как при откате после
+// выбора ребра). Вьюверу дерево возвращается через `onModelRestored`.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+
+import { createScriptRuntime } from '../src/scripts/runtime.js';
+
+function createRealm() {
+  const ctx = vm.createContext({});
+  return {
+    kind: 'vm',
+    eval(code, filename) { return vm.runInContext(code, ctx, { filename }); },
+    get: (name) => ctx[name], set: (name, value) => { ctx[name] = value; },
+    has: (name) => name in ctx, delete: (name) => { delete ctx[name]; },
+    global: () => ctx, dispose() {},
+  };
+}
+
+function rootWithPanel(name = 'Панель') {
+  return {
+    type: 'model', name: 'Model', uid: 1,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    children: [{
+      type: 'panel', name, uid: 2,
+      pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+      panel: { thickness: 16, mat: 'ЛДСП', contour: { elems: [] } },
+    }],
+  };
+}
+
+/** Движок с моделью и перехватом восстановления дерева. */
+function makeRuntime(script, opts = {}) {
+  const restored = [];
+  const root = rootWithPanel();
+  const rt = createScriptRuntime({
+    realm: createRealm(),
+    scriptDir: 'E:/scripts/Sudden',
+    getModelState: () => ({ root, file: 'E:/m/model.b3d', article: null, selected: [] }),
+    onModelRestored: (r) => restored.push(r),
+  });
+  rt.addScriptFile('e.js', script, 'E:/scripts/Sudden');
+  return { rt, root, restored };
+}
+
+test('execution: CancelExecution отменяет выполнение и откатывает модель к снимку', () => {
+  const { rt, root, restored } = makeRuntime([
+    "system.log('ДО отмены');",
+    'execution.CancelExecution();',
+    "system.log('ПОСЛЕ отмены');",
+  ].join('\n'));
+
+  const res = rt.run('e.js');
+  assert.equal(res.ok, true, 'отмена — не ошибка');
+  assert.ok(rt.lines().some((l) => l.text.includes('ДО отмены')));
+  assert.ok(!rt.lines().some((l) => l.text.includes('ПОСЛЕ отмены')), 'код после отмены не выполняется');
+  assert.equal(restored.length, 1, 'модель откатилась (вьюверу сообщили)');
+  assert.equal(restored[0].children.length, 1, 'дерево вернулось к исходному');
+});
+
+test('execution: FinishExecution завершает скрипт, но изменения сохраняются', () => {
+  const { rt, restored } = makeRuntime([
+    "system.writeTextFile('E:/out/result.txt', 'ГОТОВО');",
+    'execution.FinishExecution();',
+    "system.log('ПОСЛЕ');",
+  ].join('\n'));
+
+  const res = rt.run('e.js');
+  assert.equal(res.ok, true, 'завершение — не ошибка');
+  assert.ok(!rt.lines().some((l) => l.text.includes('ПОСЛЕ')));
+  assert.equal(rt.fs.existsSync('E:/out/result.txt'), true, 'файл записан');
+  assert.equal(restored.length, 0, 'отката модели нет — изменения сохранены');
+});
+
+test('execution: Finish завершает скрипт без отката', () => {
+  const { rt, restored } = makeRuntime([
+    'execution.Finish();',
+    "system.log('ПОСЛЕ');",
+  ].join('\n'));
+
+  const res = rt.run('e.js');
+  assert.equal(res.ok, true);
+  assert.ok(!rt.lines().some((l) => l.text.includes('ПОСЛЕ')));
+  assert.equal(restored.length, 0);
+});
+
+test('execution: ContinueExecution продолжает основное тело скрипта', () => {
+  const { rt } = makeRuntime([
+    'execution.ContinueExecution();',
+    "system.log('ПОСЛЕ продолжения');",
+  ].join('\n'));
+
+  const res = rt.run('e.js');
+  assert.equal(res.ok, true);
+  assert.ok(rt.lines().some((l) => l.text.includes('ПОСЛЕ продолжения')), 'скрипт продолжил работу');
+});
+
+test('execution: управление окном приложения не роняет скрипт', () => {
+  const { rt } = makeRuntime([
+    'execution.MinimizeApp();',
+    'execution.RestoreApp();',
+    "system.log('ЖИВ');",
+  ].join('\n'));
+
+  const res = rt.run('e.js');
+  assert.equal(res.ok, true, JSON.stringify(res.error));
+  assert.ok(rt.lines().some((l) => l.text.includes('ЖИВ')));
+});

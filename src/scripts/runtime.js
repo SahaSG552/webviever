@@ -32,13 +32,24 @@ import { createBatchApi } from './api/batch.js';
 import { createRequestApi } from './api/requests.js';
 import { worldPanelEdges, isParallelTo, sameAxis, makeEdge, emptyEdge } from './api/edges.js';
 import { createVectorApi } from './api/vectors.js';
+import { createGeometry3dApi } from './api/geometry3d.js';
 import { createArrangeApi } from './api/arrange.js';
 import { createCameraApi } from './api/camera.js';
+import { createExecutionApi, ExecutionStopped } from './api/execution.js';
 import { createApiStubs, makePartialNamespace } from './stubs.js';
 import { createUiApi } from './ui/index.js';
 import { normalizePath, isAbsolute, joinPath, parentDir, baseName } from './paths.js';
 
 const DEFAULT_DIR = 'E:/Работа/YandexDisk/Bazis8/Скрипты/Sudden';
+
+/**
+ * Версии API скриптов.
+ *   * `scriptApiVersion` — текущая (скрипт может её задать:
+ *     «Пример изменения версии API.js»:8 `apiVersion.SetScriptApiVersion(0)`);
+ *   * `REAL_API_VERSION` — настоящая версия приложения (не меняется скриптом).
+ */
+const DEFAULT_API_VERSION = 3;
+const REAL_API_VERSION = 3;
 
 /** Имя файла в zip: путь без буквы диска (`E:/a/b.txt` → `a/b.txt`). */
 function zipName(p) {
@@ -56,6 +67,7 @@ export function createScriptRuntime(opts = {}) {
   const dirStack = [];
   const scripts = new Map();          // имя → путь в виртуальной ФС
   let comWarned = false;
+  let scriptApiVersion = DEFAULT_API_VERSION;
 
   const host = {
     log(text) { emit('log', text); },
@@ -69,6 +81,11 @@ export function createScriptRuntime(opts = {}) {
      * запроса папки ниже. Провайдер (вьювер) показывает выбор каталога.
      */
     requestFolder(path, mode) { return requestFolder(path, mode); },
+
+    /** Есть ли файл в виртуальной ФС (`system.fileExists`). */
+    fileExists(path) {
+      try { return !!vfs.fs.existsSync(normalizePath(path)); } catch (e) { return false; }
+    },
 
     /**
      * Чтение текста файла для `system.readTextFile`: относительный путь —
@@ -153,6 +170,11 @@ export function createScriptRuntime(opts = {}) {
   // и сохранение .b3d (см. ./api/writing.js).
   const writing = createWritingApi(host, model, () => modelState);
   sceneRootFn = writing.sceneTree;
+  // `Action.Cancel()` — отменить незакоммиченные изменения (откат истории).
+  model.setCancelHook(() => {
+    try { return writing.historyOperations.RevertCurrentChanges(); }
+    catch (e) { host.warn('Action.Cancel: ' + (e && e.message)); return false; }
+  });
 
   // Фаза Ф2: мост движка сверления (см. ./api/drilling.js). Считает не он —
   // отверстия посчитаны адаптером `.b3d`; здесь они отдаются в форме
@@ -168,6 +190,8 @@ export function createScriptRuntime(opts = {}) {
   const batch = createBatchApi(model);
   const requests = createRequestApi({ model, host, pick: pickEdge });
   const vectors = createVectorApi();
+  // `geometry3d` — математика над векторами (d.ts:11412-11439).
+  const geometry3d = createGeometry3dApi();
   // Расстановка позиций и обозначений (`arrangePositions`) — по d.ts:11195.
   const arrange = createArrangeApi({ model, host });
 
@@ -255,6 +279,24 @@ export function createScriptRuntime(opts = {}) {
     host.log('выбор папки отменён');
     return { cancelled: true, result: res };
   }
+
+  /* ---------------- управление выполнением (execution) ----------------
+   *
+   * `execution.CancelExecution()` — «прервать выполнение и отменить несохранённые
+   * изменения»: движок откатывает дерево модели к снимку ДО прогона и говорит
+   * хосту (`onModelRestored`) ⇒ вьювер пересобирает сцену. `FinishExecution()` /
+   * `Finish()` завершают скрипт, сохраняя изменения.
+   */
+  const execution = createExecutionApi({
+    host,
+    onCancel: () => {
+      if (!cancelSnapshot) return;
+      restoreModelSnapshot(cancelSnapshot);
+      cancelSnapshot = null;
+    },
+  });
+  /** Снимок модели ДО прогона — нужен для отката при `execution.CancelExecution`. */
+  let cancelSnapshot = null;
 
   /* ---------------- выбор ребра (GetEdge) ----------------
    *
@@ -420,6 +462,8 @@ export function createScriptRuntime(opts = {}) {
   // `require('fs')` / `require('path')` зовут скрипты на уровне загрузки
   // (`Фасады_мастер.js:47`, `Excel_to_Bazis.js:46`) — см. ./api/require.js.
   const requireShim = createRequireShim({ fs: vfs.fs, host });
+  // `system.require(id)` — загрузка ЛОКАЛЬНОГО модуля скрипта (не node-require).
+  host.requireModule = (id) => requireModule(id);
 
   /**
    * Передать движку текущую модель вьюера — то, что читают обёртки Ф1.
@@ -501,6 +545,60 @@ export function createScriptRuntime(opts = {}) {
     return isAbsolute(s) ? s : joinPath(currentDir(), s);
   }
 
+  /**
+   * `system.require(id)` — загрузить ЛОКАЛЬНЫЙ модуль скрипта.
+   *
+   * Замер: «Пазы из БазисМебельщика2.js»:1 —
+   *   `system.require('CutEdgeBazis._js'); new CutEdgeBazis.Obj();`
+   * (файл лежит рядом со скриптом; Базис переименовывает расширение `.js` в
+   * `._js`, чтобы модуль не запускался двойным кликом).
+   *
+   * Модуль исполняется в общей области скрипта (как `system.include`), а
+   * возвращается объект с его ЭКСПОРТАМИ — новыми глобалами, объявленными
+   * модулем (`CutEdgeBazis` и т. п.).
+   */
+  function requireModule(id) {
+    const base = resolvePath(String(id == null ? '' : id));
+    // Кандидаты: как указано; с обычным расширением `.js`; `._js` → `.js`.
+    const candidates = [
+      base,
+      `${base}.js`,
+      base.replace(/\._js$/, '.js'),
+      base.replace(/\.js$/, '') + '.js',
+    ];
+    let found = null;
+    for (const c of candidates) {
+      try {
+        found = { path: c, text: stripBom(vfs.fs.readFileSync(c, 'utf-8')) };
+        break;
+      } catch (e) { /* следующий кандидат */ }
+    }
+    if (!found) throw new Error('system.require: модуль не найден — ' + id);
+
+    const before = new Set(Object.keys(realm.global() || {}));
+    const dir = parentDir(found.path);
+    const prevName = realm.get('__filename');
+    const prevDir = realm.get('__dirname');
+    dirStack.push(dir);
+    realm.set('__filename', found.path);
+    realm.set('__dirname', dir);
+    try {
+      const res = runInRealm(realm, found.text, found.path);
+      if (!res.ok) throw new Error(res.error.message + ' (' + res.error.at + ')');
+    } finally {
+      dirStack.pop();
+      realm.set('__filename', prevName);
+      realm.set('__dirname', prevDir);
+    }
+    // Экспорты — глобалы, появившиеся после исполнения модуля.
+    const exports = {};
+    for (const key of Object.keys(realm.global() || {})) {
+      if (key === '__filename' || key === '__dirname') continue;
+      if (!before.has(key)) exports[key] = realm.get(key);
+    }
+    return exports;
+  }
+
   /** system.include: прочитать, снять BOM, исполнить в общей области. */
   function includePath(p) {
     const path = resolvePath(p);
@@ -539,7 +637,14 @@ export function createScriptRuntime(opts = {}) {
     });
     // версии API: скрипты проверяют совместность и **прерываются** без этих методов
     realm.set('apiVersion', {
-      SetScriptApiVersion() { return true; },
+      SetScriptApiVersion(v) {
+        const n = Number(v);
+        if (Number.isFinite(n)) scriptApiVersion = n;
+        return true;
+      },
+      GetScriptApiVersion() { return scriptApiVersion; },
+      // «настоящая» версия — постоянная (как в Базисе: её задаёт приложение).
+      GetRealScriptApiVersion() { return REAL_API_VERSION; },
       AwareAndThrowIfApiVersionIsLowestThan() { return true; },   // никогда не бросает
     });
     // ActiveXObject/COM недоступны в браузере; bz_lib.js зовит NewCOMObject внутри
@@ -577,18 +682,46 @@ export function createScriptRuntime(opts = {}) {
     realm.set('batchProcessing', batch);
     // Векторы: `NewVector(x,y,z)` и оси `AxisX/AxisY/AxisZ`.
     realm.set('NewVector', vectors.NewVector);
+    realm.set('NewPoint', vectors.NewPoint);
+    // Класс `Vector` (legacy Базиса): «leica disto.js»:7, «Панель по 3 точкам
+    // в цикле.js»:5 — `new Vector(x, y, z)` + `subtract`/`cross`.
+    realm.set('Vector', vectors.Vector);
+    realm.set('geometry3d', geometry3d);
+    // `objectTransformation` — поворот/отражение объектов (d.ts:11632-11640).
+    realm.set('objectTransformation', model.objectTransformation);
     realm.set('AxisX', vectors.AxisX);
     realm.set('AxisY', vectors.AxisY);
     realm.set('AxisZ', vectors.AxisZ);
     // Интерактивный запрос объекта — свободный глобал Базиса
     // (`GetObject('Укажите объект')`); в движке отдаёт выделение вьювера.
     realm.set('GetObject', requests.GetObject);
+    // `GetPanel(hint)` — СВОБОДНЫЙ глобал Базиса (выбрать панель): «ДОВОДЧИК.js»:13.
+    realm.set('GetPanel', requests.GetPanel);
+    // `GetPoint(hint)` — запрос точки у пользователя («Панель по 3 точкам
+    // в цикле.js»:2). Движок синхронный и выбирать точки негде ⇒ `null`
+    // + запись в журнал (как `GetObject` без выделения).
+    realm.set('GetPoint', requests.GetPoint);
+    // `BeginBlock(name)`/`EndBlock()` — группировка изменений в одну операцию
+    // истории («Тонко-толсто.js»:2/9). В движке это успешный no-op с журналом:
+    // история ведётся через `historyOperations`.
+    realm.set('BeginBlock', (name) => {
+      host.log('BeginBlock: ' + (name == null ? '' : String(name)));
+      return undefined;
+    });
+    realm.set('EndBlock', () => {
+      host.log('EndBlock: изменения сгруппированы');
+      return undefined;
+    });
+    // `AddCopy(obj)` — копия объекта сцены («Тонко-толсто.js»:5).
+    realm.set('AddCopy', (obj) => writing.objects3d.CloneObject(obj));
     // Выбор ребра — тоже свободный глобал Базиса («Двери купе.js»:8-13),
     // хотя в d.ts он живёт только в `getRequest` (:11470-11471). Скрипт встаёт
     // на паузу, вьювер ждёт клика по ребру и зовёт `rt.resumePick(edge)`.
     realm.set('GetEdge', requests.GetEdge);
     // Снятие выделения (в Базисе — свободный глобал).
     realm.set('UnSelectAll', model.Model.UnSelectAll);
+    // `SelectAll()` — выделить все объекты модели («Позиции по иерархии.js»:5).
+    realm.set('SelectAll', model.Model.SelectAll);
     // Расстановка позиций и обозначений: `arrangePositions.NewArranger()`.
     realm.set('arrangePositions', arrange);
     // Ввод строки пользователем (`prompt('Введите …')`).
@@ -603,6 +736,21 @@ export function createScriptRuntime(opts = {}) {
       NewHoleDrilling: drilling.NewHoleDrilling,
       FindConnectedFasteners: drilling.FindConnectedFasteners,
       holeDrillMode: drilling.holeDrillMode,
+      // `CreateFurnitureInfo(filename?)` — объект с информацией о фурнитуре
+      // (d.ts:11298-11299, `TFurnitureInfo`: `FileName`/`Params`/`FindDatumMode`).
+      CreateFurnitureInfo(filename) {
+        return {
+          FileName: filename == null ? '' : String(filename),
+          Params: {},
+          FindDatumMode() { return 0; },
+        };
+      },
+      // `ChooseFurnitureInfo(...)` — выбор фурнитуры из базы (ДИАЛОГ). В
+      // браузере диалога нет ⇒ «не выбрано» (`false`) + запись в журнал.
+      ChooseFurnitureInfo() {
+        host.warn('ChooseFurnitureInfo — выбор фурнитуры из базы недоступен');
+        return false;
+      },
     }, host));
     // Фаза Ф3: GUI-слой поверх заглушек `UI`/`interaction` — настоящие:
     // фабрики контролов, константы, мост событий в realm, `alert`/`confirm`.
@@ -614,9 +762,19 @@ export function createScriptRuntime(opts = {}) {
     // в `bazis-api.d.ts` его нет, в `UI.components` тоже). Скрипты задают
     // у неё только `OnChange` («Шкаф Даната4.js»:10-30, «Двери купе.js»:3-6).
     realm.set('NewButtonInput', ui.newButtonInput);
+    // `NewForm`/`NewFloatInput` — тоже СВОБОДНЫЕ глобалы Базиса (в d.ts их
+    // нет, в `UI.components` — есть): «!Изменить чекбоксы объектов.js»:2,
+    // «ПЕТЛЯ.js»:1.
+    realm.set('NewForm', ui.newForm);
+    realm.set('NewFloatInput', ui.newFloatInput);
+    // `NewButtMaterialInput(caption)` — выбор материала кромки
+    // («Текущая кромка по периметру.js»:1).
+    realm.set('NewButtMaterialInput', ui.newButtMaterialInput);
     // Проекции камеры: `SetCamera(p3dFront)` и сами константы `p3d*` — тоже
     // свободные глобалы Базиса (в d.ts их нет).
     realm.set('SetCamera', camera.SetCamera);
+    // Управление выполнением скрипта: `execution.CancelExecution()` и др.
+    realm.set('execution', execution);
     realm.set('p3dFront', camera.constants.p3dFront);
     realm.set('p3dLeft', camera.constants.p3dLeft);
     realm.set('p3dRight', camera.constants.p3dRight);
@@ -632,6 +790,10 @@ export function createScriptRuntime(opts = {}) {
     realm.set('AddFrontPanel', writing.panelHelpers.AddFrontPanel);
     realm.set('AddVertPanel', writing.panelHelpers.AddVertPanel);
     realm.set('AddHorizPanel', writing.panelHelpers.AddHorizPanel);
+    // `AddPanel`/`DeleteNewObjects` — ГЛОБАЛЬНЫЕ функции Базиса (в d.ts их нет):
+    // временная панель и очистка созданного скриптом.
+    realm.set('AddPanel', writing.panelHelpers.AddPanel);
+    realm.set('DeleteNewObjects', writing.panelHelpers.DeleteNewObjects);
     realm.set('modelIOOperations', writing.modelIOOperations);
     realm.set('historyOperations', writing.historyOperations);
     realm.set('materialData', writing.materialData);
@@ -678,6 +840,10 @@ export function createScriptRuntime(opts = {}) {
     const dir = parentDir(path);
     refreshModelState();
     if (fresh) { resetPickSession(); resetFolderSession(); }
+    // Снимок модели для отката по `execution.CancelExecution()`. Клонируем дерево
+    // ТОЛЬКО если скрипт может отменить выполнение: модель бывает крупной, а
+    // лишний снимок на каждом прогоне — лишняя работа.
+    if (fresh) cancelSnapshot = /CancelExecution/.test(text) ? takeModelSnapshot() : null;
     pickSession.target = target;
     folderSession.target = target;
     if (fresh) mounts.clearOutputs();
@@ -717,6 +883,16 @@ export function createScriptRuntime(opts = {}) {
       const f = folderSession.pending;
       emit('log', `⏸ ${baseName(path)} — ожидает выбора папки: ${f.path}`);
       return { ok: false, suspended: true, folder: { path: f.path, mode: f.mode }, value: undefined, error: null, logs: lines.slice(from) };
+    }
+    // Мягкое прерывание скрипта (`execution.CancelExecution` /
+    // `FinishExecution`) — это НЕ ошибка: выполнение прекращено намеренно.
+    // Отмена уже откатила модель (см. execution api), завершение — сохранило.
+    if (res.error && (res.error.name === 'ExecutionCancelled' || res.error.name === 'ExecutionFinished')) {
+      cancelSnapshot = null;
+      const cancelled = res.error.name === 'ExecutionCancelled';
+      emit(cancelled ? 'warn' : 'done',
+        `${cancelled ? '✖' : '✔'} ${baseName(path)} — выполнение ${cancelled ? 'отменено' : 'завершено'}`);
+      return { ok: true, value: undefined, error: null, cancelled, logs: lines.slice(from) };
     }
     emit('error', `${res.error.name}: ${res.error.message} — ${res.error.at}`);
     return { ok: false, value: res.value, error: res.error || null, logs: lines.slice(from) };
@@ -765,8 +941,11 @@ export function createScriptRuntime(opts = {}) {
     outputs: () => mounts.outputs(),
 
     /** Собрать zip из файлов, записанных скриптом. */
-    async outputsZip(name = 'scripts-output.zip') {
-      const entries = mounts.outputs().map((f) => ({ name: zipName(f.path), bytes: f.bytes }));
+    async outputsZip(name = 'scripts-output.zip', paths = null) {
+      const only = paths ? new Set(paths.map((p) => normalizePath(p).toLowerCase())) : null;
+      const entries = mounts.outputs()
+        .filter((f) => !only || only.has(normalizePath(f.path).toLowerCase()))
+        .map((f) => ({ name: zipName(f.path), bytes: f.bytes }));
       const bytes = await writeZip(entries);
       return { name, bytes, count: entries.length };
     },

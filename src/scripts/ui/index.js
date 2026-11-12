@@ -16,7 +16,7 @@
 
 import { createUiConstants } from './constants.js';
 import {
-  Form, Label, Button, ButtonInput, CheckBox, TextEdit, GroupBox, ScrollBox, ListBox, ComboBox, StringGrid,
+  Form, Label, Button, ButtonInput, CheckBox, TextEdit, GroupBox, ScrollBox, ListBox, ComboBox, StringGrid, FloatInput, ButtMaterialInput,
 } from './controls.js';
 import { createDomRenderer } from './dom.js';
 import { runInRealm } from '../sandbox.js';
@@ -32,6 +32,8 @@ const FACTORIES = {
   NewListBox: ListBox,
   NewComboBox: ComboBox,
   NewStringGrid: StringGrid,
+  NewFloatInput: FloatInput,
+  NewButtMaterialInput: ButtMaterialInput,
 };
 
 const HANDLER_GLOBAL = '__bvUiHandler';
@@ -117,6 +119,28 @@ export function createUiApi(opts = {}) {
       showAlert(text);
       return undefined;
     },
+    /**
+     * `RunInputQueryDialog(caption, prompt, items, ref)` — запрос строки у
+     * пользователя; ответ кладётся в `ref.value` (ReferenceObject), возвращается
+     * `true` (подтверждено) / `false` (отменено).
+     * Замер: «РедактПарКрепежа.js»:12-17, «FindObjectByUID20.js»:12.
+     * Диалога Базиса в браузере нет ⇒ спрашиваем обычным `prompt`.
+     */
+    RunInputQueryDialog(caption, prompt, items, ref) {
+      const question = prompt == null ? String(caption || '') : String(prompt);
+      const answer = nativeDialog('prompt', question);
+      if (answer === null || answer === undefined) return false;
+      if (ref && typeof ref === 'object') ref.value = String(answer);
+      return true;
+    },
+    /**
+     * `RunOpenFileDialog(...)` — выбор файла. В браузере файлового диалога нет
+     * ⇒ пустой результат + запись в журнал.
+     */
+    RunOpenFileDialog() {
+      host.warn('RunOpenFileDialog — выбор файла недоступен в браузере');
+      return '';
+    },
   };
   UI.dialogs = dialogs;
 
@@ -160,9 +184,60 @@ export function createUiApi(opts = {}) {
     return ctl;
   }
 
+  /**
+   * `NewForm()` — СВОБОДНЫЙ глобал Базиса: форма скрипта (в `UI.components`
+   * есть `NewForm`, но скрипты зовут без namespace — «!Изменить чекбоксы
+   * объектов.js»:2, «Снять_добавить_учёт…v4_0.js»:2).
+   */
+  function newForm() {
+    const form = new Form(ctx, null, null);
+    form.Left = 40;
+    form.Top = 40;
+    form.Width = 320;
+    form.Height = 240;
+    return form;
+  }
+
+  /**
+   * `NewFloatInput(caption)` — СВОБОДНЫЙ глобал Базиса: числовое поле ввода
+   * («ПЕТЛЯ.js»:1-2, «ДОВОДЧИК.js»). Кладём в неявную форму-панель — как
+   * `NewButtonInput`.
+   */
+  /**
+   * `NewButtMaterialInput(caption)` — СВОБОДНЫЙ глобал Базиса: поле выбора
+   * материала кромки («Текущая кромка по периметру.js»:1).
+   */
+  function newButtMaterialInput(caption) {
+    const panel = ensureButtonPanel();
+    const ctl = new ButtMaterialInput(ctx, null, panel);
+    ctl.Caption = caption == null ? '' : String(caption);
+    ctl.Left = 8;
+    ctl.Top = 8 + panel.children.length * 28;
+    ctl.Width = 200;
+    ctl.Height = 24;
+    panel.addChild(ctl);
+    panel.Height = 44 + panel.children.length * 28;
+    return ctl;
+  }
+
+  function newFloatInput(caption) {
+    const panel = ensureButtonPanel();
+    const ctl = new FloatInput(ctx, null, panel);
+    ctl.Caption = caption == null ? '' : String(caption);
+    ctl.Left = 8;
+    ctl.Top = 8 + panel.children.length * 28;
+    ctl.Width = 140;
+    ctl.Height = 24;
+    panel.addChild(ctl);
+    panel.Height = 44 + panel.children.length * 28;
+    return ctl;
+  }
+
   let provider = opts.interaction || null;
   let mouseMove = null;
   let mouseDown = null;
+  let keyDown = null;
+  let keyUp = null;
 
   const interaction = {
     events: {
@@ -173,6 +248,24 @@ export function createUiApi(opts = {}) {
       SetMouseDownHandler(fn) {
         mouseDown = typeof fn === 'function' ? fn : null;
         if (provider && typeof provider.setMouseDownHandler === 'function') provider.setMouseDownHandler(mouseDown);
+      },
+      // Клавиатура (d.ts:11456-11457): обработчики нажатия/отпускания клавиш.
+      // «Обработка событий в окне модели.js»:33 — `SetKeyDownHandler(...)`.
+      SetKeyDownHandler(fn) {
+        keyDown = typeof fn === 'function' ? fn : null;
+        if (provider && typeof provider.setKeyDownHandler === 'function') provider.setKeyDownHandler(keyDown);
+      },
+      SetKeyUpHandler(fn) {
+        keyUp = typeof fn === 'function' ? fn : null;
+        if (provider && typeof provider.setKeyUpHandler === 'function') provider.setKeyUpHandler(keyUp);
+      },
+      ClearKeyDownHandler() {
+        keyDown = null;
+        if (provider && typeof provider.setKeyDownHandler === 'function') provider.setKeyDownHandler(null);
+      },
+      ClearKeyUpHandler() {
+        keyUp = null;
+        if (provider && typeof provider.setKeyUpHandler === 'function') provider.setKeyUpHandler(null);
       },
       ClearMouseMoveHandler() {
         mouseMove = null;
@@ -259,6 +352,15 @@ export function createUiApi(opts = {}) {
 
     /** `NewButtonInput` — свободный глобал Базиса (кнопка панели скрипта). */
     newButtonInput,
+
+    /** `NewForm` — свободный глобал Базиса (форма скрипта). */
+    newForm,
+
+    /** `NewFloatInput` — свободный глобал Базиса (числовое поле ввода). */
+    newFloatInput,
+
+    /** `NewButtMaterialInput` — свободный глобал (выбор материала кромки). */
+    newButtMaterialInput,
 
     /** Отрисовать окна прямо сейчас (тесты и «показать сейчас»). */
     syncNow() { renderer.render(); },

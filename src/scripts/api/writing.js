@@ -37,6 +37,7 @@
 
 import { writeModelB3d } from '../../b3d/model-writer.js';
 import { readB3dSync } from '../../b3d/readb3d.js';
+import { normalizePath } from '../paths.js';
 
 const DEFAULT_THICKNESS = 16;
 
@@ -135,6 +136,13 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
   let uidSeq = 900000;          // uid новых объектов (не пересекаются с базовыми)
   const history = [];           // незакоммиченные изменения: [{node, snap}]
 
+  // Фабрики обёрток живут в ./model.js (там же, где читаются узлы) — берём их
+  // оттуда. Раньше эти имена использовались здесь как свои ⇒ `ReferenceError`
+  // в боевом скрипте «Добавление облицовки пласти на панель.js».
+  const cutObject = (model && model.cutObject) || ((c) => c);
+  const buttObject = (model && model.buttObject) || ((b) => b);
+  const plasticObject = (model && model.plasticObject) || ((pl) => pl);
+
   const state = () => getState() || {};
 
   /* ---------------- сцена ---------------- */
@@ -176,6 +184,16 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
   }
 
   /* ---------------- objects3d ---------------- */
+
+  /** Добавить узел в владельца (или в список созданного скриптом). */
+  function addOwned(node, owner) {
+    if (owner) {
+      const ownerNode = model.nodeOfArg(owner);
+      if (ownerNode && ownerNode.children) ownerNode.children.push(node);
+      return;
+    }
+    created.push(node);
+  }
 
   /**
    * Узел нового блока (структурный объект-контейнер).
@@ -296,6 +314,54 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
       return model.objectOf(node);
     },
 
+    /**
+     * Структурные объекты Базиса (d.ts:11594-11622) — «Создание основных
+     * структурных объектов.js»:
+     *   * `NewAssembly(name, owner?)` — покупное изделие (сборка);
+     *   * `NewDraftBlock(name, owner?)` — полуфабрикат;
+     *   * `NewExtrusionBody(width, height, length, owner?)` — тело выдавливания;
+     *   * `NewTrajectoryBody(owner?)` — тело по траектории.
+     * Обёртка — общая (`otherNode`), геометрия считается по записям.
+     */
+    NewAssembly(name, owner) {
+      const node = makeBlock(str(name));
+      node.type = 'asm';
+      addOwned(node, owner);
+      return model.objectOf(node);
+    },
+    NewDraftBlock(name, owner) {
+      const node = makeBlock(str(name));
+      node.type = 'draftblock';
+      addOwned(node, owner);
+      return model.objectOf(node);
+    },
+    NewExtrusionBody(width, height, length, owner) {
+      const node = {
+        type: 'extrusion',
+        name: '',
+        uid: ++uidSeq,
+        pos: { x: 0, y: 0, z: 0 },
+        quat: { x: 0, y: 0, z: 0, w: 1 },
+        body: { contour: { ccw: true, elems: rectElems(0, 0, num(width), num(height)) }, thick: num(length) },
+        children: [],
+      };
+      addOwned(node, owner);
+      return model.objectOf(node);
+    },
+    NewTrajectoryBody(owner) {
+      const node = {
+        type: 'trajbody',
+        name: '',
+        uid: ++uidSeq,
+        pos: { x: 0, y: 0, z: 0 },
+        quat: { x: 0, y: 0, z: 0, w: 1 },
+        body: { prof: { ccw: true, elems: [] } },
+        children: [],
+      };
+      addOwned(node, owner);
+      return model.objectOf(node);
+    },
+
     /** Удалить объект сцены (созданный скриптом). */
     DeleteObject(obj) {
       const node = model.nodeOfArg(obj);
@@ -348,6 +414,30 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
       created.push(node);
       return model.objectOf(node);
     },
+
+    /**
+     * `AddPanel(width, height)` — ГЛОБАЛЬНАЯ функция Базиса (в d.ts её нет):
+     * создаёт панель во «временной области модели» (как `objects3d.NewPanel`
+     * без владельца). Замер: «Выделение прямоугольных панелей с вырезами
+     * внутри.js»:2 (`Temp = AddPanel(10, 10)`), «Панели по списку.js»:39.
+     */
+    AddPanel(width, height) {
+      const node = makePanel(num(width), num(height), 'front', null);
+      created.push(node);
+      return model.objectOf(node);
+    },
+
+    /**
+     * `DeleteNewObjects()` — ГЛОБАЛЬНАЯ функция Базиса (в d.ts её нет):
+     * удаляет объекты, созданные скриптом (панели, крепёж, блоки), чтобы
+     * пересчитать сцену с нуля. Панели исходной модели не трогает.
+     * Замер: «Полки.js»:33, «Труба.js»:92, «Установка ножек.js»:62.
+     */
+    DeleteNewObjects() {
+      const removed = created.length;
+      created.length = 0;
+      return removed;
+    },
   };
 
   /* ---------------- modelIOOperations ---------------- */
@@ -366,6 +456,68 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
         return true;
       } catch (e) {
         if (host.warn) host.warn('SaveModelToFile: ' + e.message);
+        return false;
+      }
+    },
+
+    /**
+     * Загрузить содержимое модели из файла в текущую модель (Ф7).
+     *
+     * Файл берётся из ВИРТУАЛЬНОЙ ФС (его мог положить скрипт или он лежит
+     * там после подключения папки), читается СИНХРОННЫМ распаковщиком
+     * (`readB3dSync` — движок синхронный, браузерный DecompressionStream
+     * асинхронен) и отдаётся хосту: он подменяет сцену вьювера, движок
+     * переключается на новое дерево (см. `runtime.js` → `host.loadModel`).
+     *
+     * Ошибка (нет файла, мусор, не .b3d) ⇒ `false` и запись в журнал —
+     * НЕ исключение (так проверяет боевой скрипт «Фасады_сохранить.js»:98).
+     */
+    /**
+     * `ExportModelMeshFormat(obj, filename, textureFolderName)` — экспорт объекта
+     * в полигональный формат (d.ts:11527). В движке скриптов BREP-воркера нет
+     * ⇒ честно сообщаем и возвращаем `false`.
+     */
+    ExportModelMeshFormat(obj, filename, textureFolderName) {
+      if (host.warn) host.warn('ExportModelMeshFormat: экспорт меша из скрипта недоступен');
+      return false;
+    },
+
+    /**
+     * `ImportModelMeshFormat(filename, owner?)` — импорт меша (d.ts:11529).
+     * Как и экспорт — недоступен из движка скриптов.
+     */
+    ImportModelMeshFormat(filename) {
+      if (host.warn) host.warn('ImportModelMeshFormat: импорт меша из скрипта недоступен');
+      return undefined;
+    },
+
+    LoadModelFromFile(path) {
+      const p = normalizePath(path);
+      let bytes = null;
+      try {
+        bytes = host.readFileBytes ? host.readFileBytes(p) : null;
+      } catch (e) {
+        if (host.warn) host.warn('LoadModelFromFile: файла нет — ' + (e && e.message));
+        return false;
+      }
+      if (!bytes || !bytes.length) {
+        if (host.warn) host.warn('LoadModelFromFile: файла нет — ' + p);
+        return false;
+      }
+      try {
+        const { model } = readB3dSync(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+        if (!model || !model.root) {
+          if (host.warn) host.warn('LoadModelFromFile: в файле нет модели — ' + p);
+          return false;
+        }
+        if (!host.loadModel) {
+          if (host.warn) host.warn('LoadModelFromFile: хост не умеет загружать модель');
+          return false;
+        }
+        host.loadModel(model, p);
+        return true;
+      } catch (e) {
+        if (host.warn) host.warn('LoadModelFromFile: ' + (e && e.message));
         return false;
       }
     },
@@ -399,10 +551,24 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
 
   /* ---------------- panelOperations ---------------- */
 
+  // Активные материалы (d.ts:11507-11521): скрипт задаёт материал кромки,
+  // потом наносит её на панели через `panelOperations.AddButt` без материала.
+  let activeMaterial = null;      // { name, article, thickness }
+  let activeButt = null;          // { name, thickness, width, isTape, sign, … }
+
   const panelOperations = {
     faceType: { front: 'front', back: 'back' },
     textureOrientation: { none: 'none', vertical: 'vertical', horizontal: 'horizontal', custom: 'custom' },
-    cutType: { freeForm: 1, extrusion: 2 },
+    /**
+     * Тип паза. Значения — ЧИСЛОВЫЕ, как `cut.CutType` в боевых скриптах:
+     *   * 1 — extrusion (выемка): «Добавление пазов на панель.js» и
+     *     «Фасады_мастер.js»:320 (`AddCut(panel, cutType.extrusion, …)`);
+     *   * 2 — freeForm (паз по произвольному контуру): «Lite_Check»:12121
+     *     сравнивает `cut.CutType === panelOperations.cutType.freeForm`, а
+     *     «DXF_to_CNC.js»:783 по `Number(cut.CutType) === 2` относит такой паз
+     *     к «viborka» (сечение — готовый контур).
+     */
+    cutType: { extrusion: 1, freeForm: 2 },
 
     AddCut(panel, cutType, name, sign) {
       const node = model.nodeOfArg(panel);
@@ -422,12 +588,52 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
       return cutObject(cut);
     },
 
+    /**
+     * Добавить облицовку пласти на панель:
+     * `AddPlastic(panel, frontSide?, materialData?)` (d.ts:11703).
+     * Материал может быть ОБЪЕКТОМ `materialData.CreateMaterialData(…)`
+     * (боевой пример «Добавление облицовки пласти на панель.js»:4-7) или
+     * строкой — тогда берём её как есть.
+     */
     AddPlastic(panel, isFront, material) {
       const node = model.nodeOfArg(panel);
       if (!node || !node.panel) return null;
-      const pl = { mat: str(material), front: isFront ? 1 : 0 };
+      let mat = '';
+      if (material && typeof material === 'object') {
+        const { name: n, art } = splitMaterialName(str(material.name));
+        mat = art ? `${n}\r${art}` : n;
+      } else {
+        mat = str(material);
+      }
+      const pl = { mat, front: isFront ? 1 : 0 };
       node.panel.plastics.push(pl);
       return plasticObject(pl);
+    },
+
+    /**
+     * Добавить облицовку кромки на элемент контура панели:
+     * `AddButt(panel, elemIndex, materialData?)` (d.ts:11699).
+     * Без материала берётся АКТИВНЫЙ материал кромки (`materialData`), иначе —
+     * материал самой панели (как в Базисе: кромка без профиля).
+     */
+    AddButt(panel, elemIndex, materialData) {
+      const node = model.nodeOfArg(panel);
+      if (!node || !node.panel) return null;
+      if (!Array.isArray(node.panel.butts)) node.panel.butts = [];
+      const md = materialData || activeButt;
+      const b = {
+        mat: str(md && md.name !== undefined ? md.name : (md ? md : node.panel.mat)),
+        sign: str(md && md.sign),
+        thick: num(md && md.thickness),
+        width: md && md.width !== undefined ? num(md.width) : -1,
+        elem: num(elemIndex, -1),
+        over: num(md && md.overhung),
+        allow: num(md && md.allowance),
+        clip: !!(md && md.doClipPanel),
+        cutIndex: -1,
+      };
+      node.panel.butts.push(b);
+      return buttObject(b);
     },
 
     AddEdgeBand(panel, elemIndex, material, side, thickness, allowance, overhung, clipPanel) {
@@ -484,10 +690,94 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     // Создать объект материала из полного имени «Имя\rАртикул» и толщины.
     // Боевой вызов: «Excel_to_Bazis.js»:319-320 —
     //   materialData.SetupObjectMaterial(p, materialData.CreateMaterialData(full_i, it.t))
-    CreateMaterialData(fullName, thickness) {
+    CreateMaterialData(fullName, thickness, width) {
       const full = str(fullName);
       const { name: n, art } = splitMaterialName(full);
-      return { name: n, article: art, thickness: num(thickness) };
+      const thk = num(thickness);
+      const w = num(width);
+      // Поля объекта материала — СТРОЧНЫЕ (d.ts:10880-10888: `name`, `thickness`,
+      // `width`), но боевые скрипты и приёмка Ф6 читают и ВЕРХНИЙ регистр
+      // (`mat.Name`, `mat.Thickness`) ⇒ отдаём оба набора имён.
+      return {
+        name: n, article: art, thickness: thk, width: w,
+        Name: n, Article: art, Thickness: thk, Width: w,
+      };
+    },
+
+    /**
+     * Создать параметры материала КРОМКИ (d.ts:11503):
+     * `CreateButtMaterialData(name, thickness, width, isTape, sign, overhung,
+     *  clipPanel, allowance)`.
+     * Боевой вызов: «Excel_to_Bazis.js»:340-344 — материал кромки уходит в
+     * `panelOperations.AddButt(p, ei, bData)`.
+     */
+    CreateButtMaterialData(name, thickness, width, isTape, sign, overhung, clipPanel, allowance) {
+      const n = str(name);
+      const thk = num(thickness);
+      const w = num(width);
+      const sg = str(sign);
+      const ov = num(overhung);
+      const al = num(allowance);
+      const tape = !!isTape;
+      const clip = !!clipPanel;
+      // Поля — строчные (d.ts:10812-10835); верхний регистр — для совместимости
+      // с чтением вида `md.Name` (как у `panel.Material.Name`).
+      return {
+        name: n, thickness: thk, width: w, isTape: tape, sign: sg,
+        overhung: ov, doClipPanel: clip, allowance: al,
+        cutName: '', edging: '',
+        Name: n, Thickness: thk, Width: w, Sign: sg,
+      };
+    },
+
+    /** Задать активный материал детали (d.ts:11520). */
+    SetupActiveMaterial(materialName, thickness, width) {
+      const full = str(materialName);
+      const { name: n, art } = splitMaterialName(full);
+      activeMaterial = { name: n, article: art, thickness: num(thickness), width: num(width) };
+      return activeMaterial;
+    },
+
+    /** Задать активный материал кромки (d.ts:11519). */
+    SetupActiveButtMaterial(name, thickness, width, isTape, sign, overhung, clipPanel, allowance) {
+      activeButt = {
+        name: str(name),
+        thickness: num(thickness),
+        width: num(width),
+        isTape: !!isTape,
+        sign: str(sign),
+        overhung: num(overhung),
+        doClipPanel: !!clipPanel,
+        allowance: num(allowance),
+        cutName: '',
+        edging: '',
+      };
+      return activeButt;
+    },
+
+    /** Выбрать активный материал детали (в браузере — без диалога). */
+    ChooseActiveFurnMaterial() {
+      if (host.log) host.log('ChooseActiveFurnMaterial — выбор материала недоступен, оставлен активный');
+      return activeMaterial;
+    },
+
+    /** Выбрать активный материал кромки (в браузере — без диалога). */
+    ChooseActiveButtMaterial() {
+      if (host.log) host.log('ChooseActiveButtMaterial — выбор материала кромки недоступен, оставлен активный');
+      return activeButt;
+    },
+
+    /** Активный материал детали. */
+    GetActiveMaterial() {
+      return activeMaterial || { name: '', article: '', thickness: 0, width: 0 };
+    },
+
+    /** Активный материал кромки. */
+    GetActiveButtMaterial() {
+      return activeButt || {
+        name: '', thickness: 0, width: 0, isTape: false, sign: '',
+        overhung: 0, doClipPanel: false, allowance: 0, cutName: '', edging: '',
+      };
     },
 
     ChooseActiveFurnMaterial(material) {

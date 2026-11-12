@@ -90,7 +90,35 @@ export function createRequestApi({ model, host, pick } = {}) {
     return null;
   }
 
+  /**
+   * `GetPanel(hint)` — СВОБОДНЫЙ глобал Базиса: выбрать панель.
+   * Замер: «ДОВОДЧИК.js»:13, «ПЕТЛЯ.js» (`DVR = GetPanel("Деталь панели")`).
+   * Как и `GetObject`, отдаёт ВЫДЕЛЕНИЕ вьювера; ничего не выделено ⇒ `null`
+   * (скрипт это проверяет).
+   */
+  function GetPanel(hint) {
+    const nodes = model.selectionItems ? model.selectionItems() : [];
+    for (const n of nodes) {
+      if (n.type !== 'panel') continue;
+      const obj = model.objectOf(n);
+      if (obj) return obj;
+    }
+    log(`GetPanel(${hint || ''}) — панель не выделена, возвращаю null`);
+    return null;
+  }
+
+  /**
+   * `GetPoint(hint)` — СВОБОДНЫЙ глобал Базиса: запрос точки у пользователя
+   * («Панель по 3 точкам в цикле.js»:2 — `p1 = GetPoint("Укажите точку 1")`).
+   * В Базисе скрипт при этом ПРИОСТАНАВЛИВАЕТСЯ; движок синхронный и точек
+   * выбирать негде ⇒ `null` + запись в журнал.
+   */
+  function GetPoint(hint) {
+    log(`GetPoint(${hint || ''}) — выбор точки недоступен (движок синхронный), возвращаю null`);
+    return null;
+  }
+
   const getRequest = { GetObject, GetVector, GetEdge };
 
-  return { getRequest, GetObject, GetVector, GetEdge };
+  return { getRequest, GetObject, GetVector, GetEdge, GetPanel, GetPoint };
 }

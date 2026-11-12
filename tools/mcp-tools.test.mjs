@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { createMcpTools } from '../src/mcp/tools.js';
+import { dispatch } from '../src/mcpbridge.js';
+
+function fixture() {
+  const calls = { scripts: [], rebuild: 0, brep: 0 };
+  const catalog = {
+    groups: [{
+      id: 'g0', name: 'Петли', class: 4,
+      fasteners: [{
+        id: 'g0-f0', name: 'Петля Blum CLIP top\rART-1', class: 4, type: 1,
+        role: 'hinge', params: {}, dims: {}, table: [], furniture: [],
+      }],
+    }],
+    schemes: [{
+      id: 's0', name: 'Евровинт + Шкант -32', class: 13, type: null,
+      params: { MinLength: 32, Thick1: 16, Thick2: 16 }, table: [{ length: 600, furnCount: 2 }],
+      furniture: [{ name: 'Конфирмат 7х50\rART-2' }],
+      positions: [{ name: 'Конфирмат 7х50\rART-2', position: 'g0-f0', class: 1 }],
+    }],
+  };
+  const runtime = {
+    addScriptFile(name, code) { calls.scripts.push({ name, code }); return name; },
+    run(name) { calls.ran = name; return { ok: true, value: name }; },
+  };
+  const tools = createMcpTools({
+    runtime,
+    loadCatalog: async () => catalog,
+    rebuildScene: async () => { calls.rebuild++; },
+    buildAllBrep: async () => { calls.brep++; },
+  });
+  return { calls, tools, catalog };
+}
+
+test('run_script: выполняет код через runtime и пересобирает сцену/BREP', async () => {
+  const { calls, tools } = fixture();
+  const result = await tools.run_script({ code: 'system.log("ok")', name: 'agent/build.js' });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls.scripts, [{ name: 'agent_build.js', code: 'system.log("ok")' }]);
+  assert.equal(calls.ran, 'agent_build.js');
+  assert.equal(calls.rebuild, 1);
+  assert.equal(calls.brep, 1);
+});
+
+test('run_script: пустой код и неверное имя отклоняются', async () => {
+  const { tools } = fixture();
+  await assert.rejects(() => tools.run_script({ code: '  ' }), /нужен непустой code/);
+  await assert.rejects(() => tools.run_script({ code: 'x', name: 'agent.txt' }), /оканчиваться/);
+});
+
+test('list_fasteners: поиск и фильтр по функциональной роли', async () => {
+  const { tools } = fixture();
+  const all = await tools.list_fasteners({});
+  assert.equal(all.items.length, 1);
+  assert.equal(all.items[0].role, 'hinge');
+  assert.equal(all.items[0].title, 'Петля Blum CLIP top');
+  assert.equal((await tools.list_fasteners({ role: 'dowel' })).items.length, 0);
+});
+
+test('list_schemes: возвращает состав схемы', async () => {
+  const { tools } = fixture();
+  const result = await tools.list_schemes({ query: 'шкант' });
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].positions[0].position, 'g0-f0');
+});
+
+test('validate_scheme: проверяет длину/толщину и считает количество', async () => {
+  const { tools } = fixture();
+  const ok = await tools.validate_scheme({ id: 's0', length: 600, thick1: 16, thick2: 16 });
+  assert.equal(ok.applies.ok, true);
+  assert.equal(ok.quantity, 2);
+  const short = await tools.validate_scheme({ id: 's0', length: 10 });
+  assert.equal(short.applies.ok, false);
+  assert.equal(short.quantity, null);
+});
+
+// ─────────────────── мост: маршрутизация op → API вьювера ───────────────────
+
+test('mcpbridge.dispatch: новые op маршрутизируются в API вьювера', async () => {
+  const calls = [];
+  const api = {
+    runScript: (args) => { calls.push(['run_script', args]); return { ok: true }; },
+    listFasteners: (args) => { calls.push(['list_fasteners', args]); return { items: [] }; },
+    listSchemes: (args) => { calls.push(['list_schemes', args]); return { items: [] }; },
+    validateScheme: (args) => { calls.push(['validate_scheme', args]); return { applies: { ok: true } }; },
+  };
+  assert.deepEqual(await dispatch('run_script', { code: 'x' }, api), { ok: true });
+  assert.deepEqual(await dispatch('list_fasteners', { role: 'hinge' }, api), { items: [] });
+  assert.deepEqual(await dispatch('list_schemes', {}, api), { items: [] });
+  assert.deepEqual(await dispatch('validate_scheme', { id: 's0' }, api), { applies: { ok: true } });
+  assert.deepEqual(calls.map(c => c[0]), ['run_script', 'list_fasteners', 'list_schemes', 'validate_scheme']);
+  await assert.rejects(() => dispatch('нет_такого', {}, api), /Неизвестный op/);
+});
+
+// ─────────────────── сервер: инструменты объявляются по stdio ───────────────────
+
+/** Кадр MCP stdio: заголовок Content-Length + тело. */
+function frame(obj) {
+  const body = JSON.stringify(obj);
+  return 'Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body;
+}
+
+test('viewer-mcp: сервер объявляет инструменты скриптов и фурнитуры', async () => {
+  const port = 8900 + Math.floor(Math.random() * 90);
+  const child = spawn(process.execPath, [path.resolve(import.meta.dirname, 'viewer-mcp.mjs')], {
+    env: { ...process.env, VIEWER_WS_PORT: String(port) },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  try {
+    const answer = await new Promise((resolve, reject) => {
+      let buf = '';
+      const timer = setTimeout(() => reject(new Error('сервер MCP не ответил')), 15000);
+      child.stdout.on('data', chunk => {
+        buf += chunk.toString('utf8');
+        for (;;) {
+          const m = /Content-Length:\s*(\d+)\r\n\r\n/.exec(buf);
+          if (!m) return;
+          const start = m.index + m[0].length;
+          const len = +m[1];
+          const body = buf.slice(start);
+          if (Buffer.byteLength(body, 'utf8') < len) return;
+          buf = buf.slice(start + len);
+          let msg;
+          try { msg = JSON.parse(body.slice(0, len)); } catch { continue; }
+          if (msg.id === 2) { clearTimeout(timer); resolve(msg); return; }
+        }
+      });
+      child.on('error', reject);
+      child.stdin.write(frame({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }));
+      child.stdin.write(frame({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }));
+    });
+    const names = answer.result.tools.map(t => t.name);
+    for (const n of ['run_script', 'list_fasteners', 'list_schemes', 'validate_scheme']) {
+      assert.ok(names.includes(n), 'сервер должен объявлять инструмент ' + n);
+    }
+  } finally {
+    child.kill();
+  }
+});

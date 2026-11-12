@@ -53,6 +53,54 @@ const TOOLS = [
   { name: 'snapshot', description: 'PNG-снимок сцены (base64)', inputSchema: { type: 'object', properties: { w: { type: 'number' }, h: { type: 'number' } } } },
   { name: 'export_step', description: 'Экспорт STEP выделенного/видимого (base64)', inputSchema: { type: 'object', properties: {} } },
   { name: 'export_stl', description: 'Экспорт STL выделенного/видимого (base64)', inputSchema: { type: 'object', properties: {} } },
+  {
+    name: 'run_script',
+    description: 'Выполнить JS агента в синхронном движке Базис и пересобрать сцену',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', description: 'Исходный текст скрипта Базис' },
+        name: { type: 'string', description: 'Имя файла скрипта (.js/.mjs)' },
+      },
+      required: ['code'],
+    },
+  },
+  {
+    name: 'list_fasteners',
+    description: 'Список позиций фурнитуры и их функциональных ролей',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        role: { type: 'string' },
+        limit: { type: 'number' },
+      },
+    },
+  },
+  {
+    name: 'list_schemes',
+    description: 'Список схем крепежа и их состава',
+    inputSchema: {
+      type: 'object',
+      properties: { query: { type: 'string' }, limit: { type: 'number' } },
+    },
+  },
+  {
+    name: 'validate_scheme',
+    description: 'Проверить применимость схемы к стыку и получить количество по таблице',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        name: { type: 'string' },
+        length: { type: 'number' },
+        width: { type: 'number' },
+        thick1: { type: 'number' },
+        thick2: { type: 'number' },
+        saturate: { type: 'boolean' },
+      },
+    },
+  },
   { name: 'import_model_xml', description: 'Загрузить model.xml (base64 cp1251 или utf8)', inputSchema: { type: 'object', properties: { b64: { type: 'string' } }, required: ['b64'] } }
 ];
 

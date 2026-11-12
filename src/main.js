@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { parseBazisXml } from './parse.js';
 import { setSuppressed, featuresOfNode, panelForBuild, carrySuppressed } from './ops/features.js';
-import { cutProfileName } from './profiles.js';
+import { cutProfileName } from './ops/profiles.js';
 import { isB3d } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
 import { buildScene, buildNode, highlight, selectionMaterial, applyModeProps, shapeFromContour, setDraftVisible, setDraftBaseVisible, draftSelMaterial, applyMaterialTextures } from './build.js';
@@ -19,6 +19,7 @@ import { mountDraft3DToolbar as mountDraft3D } from './draft3d/index.js';
 import { planElasticResizeModel, planElasticMinResizeModel, applyElasticPlanModel, modelElasticPlanes, modelWorldBBox, modelWorldFrame, planDrivingDimensionResize, drivingDimensionOwner, planNodeRotate, axisIndex, planeWeight, AUTO_PLANE_GAP, subtreeBBoxLocal } from './b3d/elastic-model.js';
 import { quatRot } from './b3d/xform.js';
 import { loadFurniture } from './furn/catalog.js';
+import { createMcpTools } from './mcp/tools.js';
 import { openFurnitureModal } from './furn/ui.js';
 import { buildPanelPart, partGeometry, worldMatrixArray, exportStepWorld, exportMeshWorld, brepDispose, brepClear, warmWorker, cutDebug, panelDebug } from './brep.js';
 import { renderTree, treeHighlight, refreshRow, expandedUids, getSelected, isHidden, visState, revealUid, tcolorHex, paintVisBulk, setSelectedFeature } from './tree.js';
@@ -4362,6 +4363,12 @@ function applyEdgesToNodes(nodes, opts) {
 
 // --- MCP bridge api (?mcp=PORT → tools/viewer-mcp.mjs) ---
 function mcpApi() {
+  const mcpTools = createMcpTools({
+    runtime: scriptsRt,
+    loadCatalog: loadFurniture,
+    rebuildScene: () => rebuildScene(),
+    buildAllBrep,
+  });
   return {
     model: () => currentModel,
     findNode,
@@ -4415,6 +4422,10 @@ function mcpApi() {
       const { data } = await exportMeshWorld(format, items);
       return typeof data === 'string' ? btoa(unescape(encodeURIComponent(data))) : btoa(String.fromCharCode(...new Uint8Array(data)));
     },
+    runScript: mcpTools.run_script,
+    listFasteners: mcpTools.list_fasteners,
+    listSchemes: mcpTools.list_schemes,
+    validateScheme: mcpTools.validate_scheme,
     importModelB64: b64 => {
       const bin = atob(b64);
       const bytes = new Uint8Array(bin.length);

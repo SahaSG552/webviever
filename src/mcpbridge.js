@@ -27,7 +27,7 @@ export function initMcpBridge(api) {
   connect();
 }
 
-async function dispatch(op, args, api) {
+export async function dispatch(op, args, api) {
   switch (op) {
     case 'get_tree': return api.treeCompact();
     case 'get_stats': { const m = api.model(); return { stats: m.stats, article: m.article, file: m.file }; }
@@ -40,6 +40,10 @@ async function dispatch(op, args, api) {
     case 'set_draft': return api.setDraft(args.on !== false);
     case 'export_step': return { b64: await api.exportB64('step') };
     case 'export_stl': return { b64: await api.exportB64('stl') };
+    case 'run_script': return api.runScript(args);
+    case 'list_fasteners': return api.listFasteners(args);
+    case 'list_schemes': return api.listSchemes(args);
+    case 'validate_scheme': return api.validateScheme(args);
     case 'import_model_xml': return api.importModelB64(args.b64);
     default: throw new Error('Неизвестный op: ' + op);
   }

@@ -306,7 +306,7 @@ node --test 'tools/core-layers.test.mjs'
 | R1 | Много импортёров (24/18/12/11) | Атомарные файлы, тесты после каждого |
 | R2 | `assign.js` → `opassign.js` импортирует `profilelib.js` (localStorage) | `profilelib.js` остаётся в `src/sketch/` как лист; L2 использует только чистые функции |
 | R3 | `draft3d/geom.js` → `b3d/xform.js` | Оба файла в L1, нет DOM/three/wasm |
-| R4 | Нет git → откат = одна строка | Критичный: каждая правка — отдельный файл |
+| R4 | ~~Нет git~~ → репозиторий создан 2026-11-10 (`81c06bb`) | Откат — `git revert`; критичный: каждая правка — отдельный файл |
 | R5 | Нет тестов для `splitSharedPoints` | Добавить characterisation-тест перед правками |
 
 ---

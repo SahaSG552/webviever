@@ -249,6 +249,30 @@ L0  формат          b3d/ (чтение/запись), modelxml.js, parse.j
 Этапы Э1–Э3 — **рефактор без изменения поведения** (кроме Э2, который чинит построения).
 Этапы Э4–Э7 — архитектурные, с сохранением контрактов.
 
+### 6.3.1 Состояние Э5 «дробление god-файлов» (замер 2026-11-12)
+
+`node tools/fanout.mjs src/sketch/ui.js src/main.js` — измеритель fan-out:
+
+| файл | модулей | имён | строк | одноразовых импортов |
+|---|---|---|---|---|
+| `src/sketch/ui.js` | 53 | 220 | 7905 | 73 |
+| `src/main.js` | 49 | 163 | 4444 | 86 |
+
+Цель этапа — ≤ 20 модулей на файл. Что уже сделано: 11 модулей в `src/sketch/ui/`
+(`panels.js`, `overlays.js`, `palette.js`, `cmdbar.js`, `entitiespanel.js`, …) и
+`src/sketch/ui/panelbuild.js` (карта «id панели → конструктор», вынесена из `ui.js`).
+
+**Как продолжать дёшево.** 73 одноразовых импорта в `ui.js` — это готовая очередь на вынос:
+символ, который используется ровно один раз, переезжает вместе со своим потребителем
+(`node tools/fanout.mjs --clusters src/sketch/ui.js` печатает кластеры по строкам).
+Следующие по размеру кластеры в `ui.js`: `./ui/overlays.js` (13 имён, только внутри `draw()`),
+`./opassign.js` (13), `./shapeops.js` (13), `./profilelib.js` (11). В `main.js`:
+`./b3d/elastic-model.js` (13), `./part-drawing-mode.js` (13), `./tree.js` (11).
+
+Ограничение: `ui.js` и `main.js` — замыкания над состоянием сцены/редактора, поэтому
+вынос требует явной передачи зависимостей; переносить крупные кластеры «на глаз» без
+тестов нельзя (2D-редактор — самая хрупкая часть вьювера).
+
 ### 6.4 Чего не делать (YAGNI)
 
 - **Не вводить сетевые микросервисы.** Синхронный контракт движка скриптов и отсутствие
@@ -261,6 +285,30 @@ L0  формат          b3d/ (чтение/запись), modelxml.js, parse.j
 - **Не вводить общий `ops`-слой раньше Э0** — без страховочных тестов рефакторинг операций
   опасен: инварианты пазов/отверстий проверяются на корпусе.
 
+### 6.5 Что сделано в П0 «Ядро» (план `docs/superpowers/plans/2026-11-10-webviewer-core-p0.md`)
+
+Слои L1/L2 разложены, поведение не менялось. Фасады старых путей оставлены реэкспортами —
+существующие импортёры не тронуты.
+
+| было | стало | примечание |
+|---|---|---|
+| `src/contour.js` | `src/geom/contour.js` + фасад `src/contour.js` | 20 импортёров работают как раньше |
+| `src/b3d/xform.js` | `src/geom/xform.js` (кватернионы) + `src/geom/poly.js` (`pointInPolygon`) | фасад `src/b3d/xform.js` реэкспортирует |
+| векторы из `src/draft3d/geom.js` | `src/geom/vec3.js` | 11 функций векторной алгебры |
+| `src/draft3d/geom.js` | `src/geom/world.js` + фасад `src/draft3d/geom.js` | мировое ядро построений |
+| `src/sketch/arc3.js`, `src/sketch/curves.js` | `src/geom/arc3.js`, `src/geom/curves.js` | дуги/кривые — геометрия |
+| `src/entities.js` | `src/ops/kinds.js` | словарь операций |
+| `src/sketch/side.js` | `src/ops/side.js` | эталон стороны перенесён как есть |
+| `src/panelops.js` | `src/ops/edit.js` | правки операций |
+| `src/sketch/holetable.js` | `src/ops/holetable.js` | таблица отверстий |
+| `src/features/model.js` | `src/ops/features.js` | 3D-слой над операциями |
+| ядро `src/sketch/profilelib.js` | `src/ops/profile-catalog.js` | `localStorage` остался в фасаде L3 |
+| `src/sketch/worlds.js` | `src/ops/world-rules.js`, `world-mutate.js`, `entity-tree.js` + `src/ops/entity-geom.js` | цикл `model ⇄ worlds` разорван транспортным слоем |
+
+Дубли функций (`pointInPolygon`, `distToSeg`, `contourBBox`) пока **не слиты**: их поведение
+зафиксировано characterisation-тестами (`tools/geom-core-characterization.test.mjs`) — слияние
+вынесено за рамки П0.
+
 ---
 
 ## 7. Как проверить
@@ -270,6 +318,7 @@ node tools/b3d-corpus.mjs          # роли полей, дерево, отве
 node tools/b3d-corpus-tree.mjs     # структура дерева
 node tools/b3d-cuts-diff.mjs       # пазы против model.xml
 node tools/b3d-fast-holes.mjs      # атрибут fast
+node --test 'tools/core-layers.test.mjs' # границы L1/L2 и отсутствие циклов
 node --test 'tools/*.test.mjs'     # тесты
 ```
 

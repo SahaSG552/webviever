@@ -26,10 +26,30 @@
 | чертёжные сущности | 100 % (limits 4664, size3d 195, line3d 22, contour3d 7) |
 | толщина | 0 расхождений |
 
+## Слои ядра (L0–L3)
+
+Помимо конвейера чтения `.b3d` (слои 1–6a выше) код разложен по слоям зависимостей
+(см. `docs/agents/unification.md` §6): зависимости только вниз.
+
+| слой | папка | что делает | правило |
+|---|---|---|---|
+| L1 геометрическое ядро | `src/geom/` | векторы (`vec3.js`), кватернионы/трансформы (`xform.js`), полигон (`poly.js`), отрезок (`segment.js`), bbox (`bbox.js`), контур (`contour.js`), дуги/кривые (`arc3.js`, `curves.js`), мировое ядро построений (`world.js`) | без DOM, three.js, wasm, `node:`-API, `localStorage`, `fetch` |
+| L2 домен операций | `src/ops/` | словарь операций (`kinds.js`), стороны (`side.js`), правки (`edit.js`), таблица отверстий (`holetable.js`), 3D-слой (`features.js`), каталог профилей (`profile-catalog.js`), транспорт геометрии/миров (`entity-geom.js`, `world-rules.js`, `world-mutate.js`, `entity-tree.js`) | импорт только из L1 и L2 |
+| L3 приложения | `src/sketch/`, `src/draw/`, `src/draft3d/`, `src/scripts/` | редакторы, чертежи, 3D, движок скриптов | могут брать L1/L2; фасады старых путей остаются реэкспортами |
+
+Фасады совместимости (старые пути продолжают работать): `src/contour.js` → `src/geom/contour.js`,
+`src/b3d/xform.js` → `src/geom/xform.js` + `src/geom/poly.js`, `src/draft3d/geom.js` → `src/geom/world.js`.
+
+Сторожевые тесты слоёв: `tools/core-layers.test.mjs` (L1/L2 — без запрещённых импортов;
+нет циклов импортов в `src/**`), реализация проверки — `tools/layer-checker.js`.
+
 ## Быстрая проверка
 ```
 node tools/b3d-corpus.mjs              # весь корпус vs model.xml
 node tools/b3d-corpus-tree.mjs         # дерево 30/30, 0 расхождений
+node tools/b3d-cuts-diff.mjs           # пазы против model.xml
+node tools/b3d-fast-holes.mjs          # атрибут fast
+node --test 'tools/core-layers.test.mjs' # границы L1/L2, циклы
 node --test 'tools/*.test.mjs'         # тесты
 ```
 Подробности по предметам — в остальных файлах `docs/agents/*.md`.

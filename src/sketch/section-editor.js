@@ -22,7 +22,7 @@
 //      проекция, свои инструменты. Работает и в node: без DOM берётся
 //      заглушка (юниты проверяют геометрию, а не картинку).
 
-import { mirrorProfileY, profileNormalize } from '../profiles.js';
+import { mirrorProfileY, profileNormalize } from '../ops/profiles.js';
 import { sectionBounds } from './profilelib.js';
 import { chainElems, contourArea, near } from '../contour.js';
 import {

@@ -16,7 +16,7 @@ import { contourSign, cutMetrics, resizeCut } from '../ops/edit.js';
 import {
   rectProfile, cornerProfile, chamferProfile, filletProfile,
   profileGeom, profileNormalize, mirrorProfileY, PROFILE_KIND_BY_OPERATION
-} from '../profiles.js';
+} from '../ops/profiles.js';
 import {
   profileByIdAny, geomOf, anchorProfile, sectionBounds, matchProfile, profileOptions
 } from './profilelib.js';
@@ -191,9 +191,14 @@ export function profileFor(kind, p, thk, opts) {
     : profileGeom(pk, p, thk);
 }
 
-/** id библиотеки, которому соответствует сечение (по геометрии, без хранения id). */
-export function profileIdOf(prof, thk) {
-  const found = matchProfile(prof, { thk });
+/**
+ * id библиотеки, которому соответствует сечение (по геометрии, без хранения id).
+ * @param {object|Array} prof сечение
+ * @param {number} thk толщина
+ * @param {object} [opts] { catalog } — каталог профилей
+ */
+export function profileIdOf(prof, thk, opts) {
+  const found = matchProfile(prof, { thk, catalog: opts && opts.catalog });
   return found ? found.id : '';
 }
 
@@ -209,13 +214,14 @@ export function profileIdOf(prof, thk) {
  * @param {object} [opts] { keep: true } — НЕ привязывать к началу.
  *   Привязка убивает позицию сечения поперёк траектории (она живёт в X
  *   координат prof), поэтому редактор сечения работает без неё.
+ *   `catalog` — каталог профилей (по умолчанию — свои + встроенные).
  * @returns {{prof:object, anchor:{x,y}, bb:object}|null}
  */
 export function resolveSection(o, thk, opts) {
   const t = Math.abs(Number(thk) || 16);
   let src = null;
   if (o && o.profile) {
-    const rec = profileByIdAny(o.profile);
+    const rec = profileByIdAny(o.profile, opts && opts.catalog);
     if (rec) src = geomOf(rec, t);
   }
   if (!src && o && o.prof) src = profileNormalize(o.prof);
@@ -253,7 +259,7 @@ const cloneElems = elems => elems.map(e => ({
 /**
  * Новая операция-паз/выборка (общий формат Базиса).
  * @param {string} kind вид операции
- * @param {object} o { traj, thk, side, params }
+ * @param {object} o { traj, thk, side, params, prof, keep, catalog }
  */
 export function buildNewCut(kind, o) {
   const thk = Math.abs(Number(o.thk) || 16);
@@ -298,7 +304,7 @@ export function buildNewCut(kind, o) {
          по геометрии (`matchProfile`).
          keep — сечение НЕ привязывается к началу: позиция поперёк траектории
          живёт в X координат prof (редактор сечения, спека §4.5). */
-      const sec = resolveSection({ profile: p.profile, prof: o.prof || p.prof }, thk, { keep: o.keep });
+      const sec = resolveSection({ profile: p.profile, prof: o.prof || p.prof }, thk, { keep: o.keep, catalog: o.catalog });
       if (!sec) return null;
       rec = { ...base, ptype: '1', w: r3(sec.bb.w), d: r3(sec.bb.h), prof: sec.prof };
       break;
@@ -350,8 +356,9 @@ const DRILL_SIDE_OPTIONS = SIDE_OPTIONS.concat([{ value: 'both', label: 'Обе 
  * @param {string} kind вид операции
  * @param {object} p значения (paramsOfKind или свои)
  * @param {number} thk толщина панели
+ * @param {object} [opts] { catalog } — каталог профилей (для «паза с профилем»)
  */
-export function paramFields(kind, p, thk) {
+export function paramFields(kind, p, thk, opts) {
   const t = Math.abs(Number(thk) || 16);
   const side = {
     key: 'side', label: 'Грань', type: 'select', value: p.side || 'top',
@@ -404,8 +411,8 @@ export function paramFields(kind, p, thk) {
       return [
         {
           key: 'profile', label: 'Профиль', type: 'select',
-          value: p.profileId || (typeof p.profile === 'string' ? p.profile : '') || profileIdOf(p.prof, t),
-          options: profileOptions()
+          value: p.profileId || (typeof p.profile === 'string' ? p.profile : '') || profileIdOf(p.prof, t, opts),
+          options: profileOptions(opts && opts.catalog)
         },
         { key: 'w', label: 'Ширина', unit: 'мм', value: numOrNull(p.w), readonly: true },
         { key: 'd', label: 'Глубина', unit: 'мм', value: numOrNull(p.d), readonly: true },
@@ -437,9 +444,10 @@ function applySectionTo(rec, profileId, drawn, thk, opts) {
 /**
  * Записать значение параметра в запись операции (общий формат Базиса).
  * Профиль пересобирается — иначе сечение разойдётся с параметром.
+ * @param {object} [opts] { catalog } — каталог профилей
  * @returns {boolean} записано ли
  */
-export function applyParamTo(rec, kind, key, value, thk) {
+export function applyParamTo(rec, kind, key, value, thk, opts) {
   if (!rec) return false;
   const t = Math.abs(Number(thk) || 16);
   // грань — строковое значение ('top'/'bottom'), поэтому разбираем её раньше чисел
@@ -456,7 +464,7 @@ export function applyParamTo(rec, kind, key, value, thk) {
   }
   // профиль — тоже строка (id библиотеки), разбираем до числового гейта
   if (key === 'profile') {
-    return kind === 'profileGroove' && applySectionTo(rec, value, null, t);
+    return kind === 'profileGroove' && applySectionTo(rec, value, null, t, opts);
   }
   const v = Number(value);
   if (!isFinite(v)) return false;
@@ -514,9 +522,10 @@ const STRING_KEYS = new Set(['side', 'profile']);
  * @param {number} thk толщина
  * @param {number} idx индекс операции
  * @param {object} edits карта правок (cutEdits / holeEdits)
+ * @param {object} [opts] { catalog } — каталог профилей
  * @returns {boolean} записано ли
  */
-export function applyParamEdit(rec, kind, key, value, thk, idx, edits) {
+export function applyParamEdit(rec, kind, key, value, thk, idx, edits, opts) {
   const v = STRING_KEYS.has(key) ? value : Number(value);
   if (!STRING_KEYS.has(key) && !isFinite(v)) return false;
   const t = Math.abs(Number(thk) || 16);
@@ -528,7 +537,7 @@ export function applyParamEdit(rec, kind, key, value, thk, idx, edits) {
   /* нарисованное сечение живёт по своей грани (applySectionEdit →
      placeSectionOnFace): смена грани переносит его на другую сторону толщины */
   const drawn = !!(prev && prev.profEdited && rec && rec.prof);
-  if (!applyParamTo(rec, kind, key, v, thk)) return false;
+  if (!applyParamTo(rec, kind, key, v, thk, opts)) return false;
   if (drawn && key === 'side') moveSectionToSide(rec, t, v);
   if (edits && idx != null) {
     /* ВСЕ параметры операции храним в карте params: одна запись на параметр

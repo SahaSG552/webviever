@@ -10,7 +10,7 @@ import {
 } from '../src/sketch/profilelib.js';
 import {
   rectProfile, filletProfile, cornerProfile, chamferProfile, profileMatches
-} from '../src/profiles.js';
+} from '../src/ops/profiles.js';
 
 /** Копия сечения, сдвинутая на (dx;dy) — рисует «то же сечение в другом месте». */
 function shift(prof, dx, dy) {

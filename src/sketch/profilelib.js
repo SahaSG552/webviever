@@ -24,7 +24,7 @@ import {
   profileGeomOf,
   profileNormalize,
   sameGeometry,
-} from '../profiles.js';
+} from '../ops/profiles.js';
 import {
   sectionBounds, anchorProfile, normalizeEntry as normalizeEntryCore, geomOf,
   allProfiles as allCatalogProfiles,
@@ -152,33 +152,36 @@ export function allProfiles() {
  * Запись библиотеки по id (своими или встроенная).
  * Встроенная отдаётся как есть ({id,title,kind,params}) — её сечение строит
  * geomOf через profileGeomOf, искать prof у неё не нужно.
+ * @param {string} id идентификатор записи
+ * @param {Array} [catalog] каталог (по умолчанию — свои + встроенные)
  */
-export function profileByIdAny(id) {
-  return catalogById(id, loadUser());
+export function profileByIdAny(id, catalog) {
+  return catalogById(catalog || allProfiles(), id);
 }
 
 /**
  * Опции для поля «Профиль» (select).
+ * @param {Array} [catalog] каталог (по умолчанию — свои + встроенные)
  * @returns {Array<{value:string,label:string,source:string}>}
  */
-export function profileOptions() {
-  return catalogOptionsOf(allProfiles());
+export function profileOptions(catalog) {
+  return catalogOptionsOf(catalog || allProfiles());
 }
 
 // ── СОПОСТАВЛЕНИЕ ────────────────────────────────────────────────────────────
 /**
  * Опознать сечение по библиотеке.
  * @param {object|Array} prof сечение операции
- * @param {object} [opts] {thk, tol}
+ * @param {object} [opts] {thk, tol, catalog}
  * @returns {object|null} запись библиотеки
  */
 export function matchProfile(prof, opts = {}) {
-  return matchProfileOf(prof, { ...opts, catalog: allProfiles() });
+  return matchProfileOf(prof, { ...opts, catalog: opts.catalog || allProfiles() });
 }
 
 /** Имя опознанного профиля (null — сечение нестандартное/не в библиотеке). */
 export function nameFor(prof, opts = {}) {
-  return nameForOf(prof, { ...opts, catalog: allProfiles() });
+  return nameForOf(prof, { ...opts, catalog: opts.catalog || allProfiles() });
 }
 
 // ── ЭКСПОРТ / ИМПОРТ .json ───────────────────────────────────────────────────

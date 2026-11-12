@@ -11,7 +11,7 @@ import {
   profileKindOf, profileParamsOf, profileMatches, profileNameOf, sameGeometry,
   profileBounds, cutProfileName, cutProfileText, cutProfileLabel,
   isStandardProfile, hasCustomProfileShape, profileNormalize, mirrorProfileY,
-} from '../src/profiles.js';
+} from '../src/ops/profiles.js';
 import { hasCustomProfile } from '../src/ops/kinds.js';
 
 test('словарь видов профиля: у каждого вида — подпись и дескрипторы полей', () => {

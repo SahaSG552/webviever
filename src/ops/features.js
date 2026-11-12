@@ -30,7 +30,7 @@ import {
   paramsOfKind,
 } from '../ops/kinds.js';
 // общий словарь профилей паза (2D ↔ 3D): имя профиля и его параметры
-import { cutProfileName, cutProfileText, profileMatches } from '../profiles.js';
+import { cutProfileName, cutProfileText, profileMatches } from './profiles.js';
 
 /** Виды обработок: название для интерфейса (общий словарь src/entities.js). */
 export const FEATURE_KINDS = ENTITY_KINDS;

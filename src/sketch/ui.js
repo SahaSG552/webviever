@@ -25,9 +25,9 @@ import * as FAM from './families.js';
 import { createOptionsCard } from './ui/options.js';
 import { openInlineEditor } from './ui/dimedit.js';
 import { drawDimensions, drawAutoDims, drawGlyphs, drawSnapIndicator, drawSnapGuides, drawParamDims, drawPolarGuide, drawSplitPreview, drawModGhost, drawSegmentMarkers, drawToolBadge, drawTrimGhost, drawExtendGhost } from './ui/overlays.js';
-import { buildOpsTable, buildEdgesTable, buildDetails, buildExpressions, buildAutoDims, buildContour, buildEditHub, buildMatPanel, buildFurnPanel, buildGapsPanel, buildConsPanel, conflictTitles } from './ui/panels.js';
+import { conflictTitles } from './ui/panels.js';
 import { openCtxMenu, closeCtxMenu } from './ui/ctxmenu.js';
-import { buildEntitiesPanel } from './ui/entitiespanel.js';
+import { buildStandardPanel } from './ui/panelbuild.js';
 import { worldKeyOf, worldMapOfPoints, WORLD_FREE } from '../ops/world-rules.js';
 import { entityTree } from '../ops/entity-tree.js';
 import { unitOf, unitElements, selectUnit, selectElements, toggleElement, boxSelectUnits, unitKeyOf, makeUnitsCache } from './selection.js';
@@ -41,7 +41,7 @@ import {
 } from './section-editor.js';
 import {
   profileOptions, addProfile, removeProfile, renameProfile, loadUser, profileByIdAny,
-  toJson, importJson, geomOf, anchorProfile
+  toJson, importJson, geomOf, anchorProfile, allProfiles
 } from './profilelib.js';
 import { kindOfCut, paramsOfKind } from '../ops/kinds.js';
 import { ENTITY_COLORS } from './colors.js';
@@ -768,6 +768,15 @@ export function openSketchMode(node, deps) {
 
   /* ───────────── назначение сущности (итерация 43) ───────────── */
 
+  /**
+   * Каталог профилей для передачи в движок операций (L3 → L2): список
+   * собственных и встроенных записей. Передаётся ЯВНО (`opts.catalog`), чтобы
+   * L2 не знал про localStorage.
+   */
+  function profileCatalog() {
+    return allProfiles();
+  }
+
   /** Параметры по умолчанию для вида операции. */
   function defaultAssignParams(kind, ents) {
     const t = Math.abs(thick || 16);
@@ -785,7 +794,7 @@ export function openSketchMode(node, deps) {
     if (kind === 'fillet') { p.r = 5; return p; }
     /* «Паз с профилем» берёт сечение из библиотеки: без профиля операция
        не строится, поэтому значение по умолчанию — первый профиль списка. */
-    if (kind === 'profileGroove') { p.profile = (profileOptions()[0] || {}).value || ''; return p; }
+    if (kind === 'profileGroove') { p.profile = (profileOptions(profileCatalog())[0] || {}).value || ''; return p; }
     return p;
   }
 
@@ -815,7 +824,7 @@ export function openSketchMode(node, deps) {
     const A = state.assign;
     if (!A) { cmd.setParams(null); return; }
     const p = A.params;
-    const fields = paramFields(A.kind, p, thick).map(f => {
+    const fields = paramFields(A.kind, p, thick, { catalog: profileCatalog() }).map(f => {
       if (f.type === 'select') {
         return {
           key: f.key, label: f.label, value: f.value,
@@ -887,7 +896,8 @@ export function openSketchMode(node, deps) {
       side: pending ? (pending.front === 'top' ? 'top' : 'bottom') : side,
       params: p2,
       prof: pending ? pending.prof : undefined,
-      keep: !!pending
+      keep: !!pending,
+      catalog: profileCatalog()
     });
     if (!rec) { fail('Такой вид операции не поддерживается'); return; }
     panel.cuts = panel.cuts || [];
@@ -933,7 +943,7 @@ export function openSketchMode(node, deps) {
       const kind = 'drill';
       const p = paramsOfKind(kind, h, thick);
       const side = holeSide(h, thick);
-      return { kind, title: kindLabel(kind), idx: i, fields: paramFields(kind, p, thick), side, own: sideState(side, face).own };
+      return { kind, title: kindLabel(kind), idx: i, fields: paramFields(kind, p, thick, { catalog: profileCatalog() }), side, own: sideState(side, face).own };
     }
     const c = (panel.cuts || [])[i];
     if (!c) return null;
@@ -943,7 +953,7 @@ export function openSketchMode(node, deps) {
     const section = SECTION_KINDS.has(kind) && c.prof && c.prof.elems ? c.prof.elems : null;
     const side = cutSide(c, thick);
     return {
-      kind, title: kindLabel(kind), idx: i, fields: paramFields(kind, p, thick),
+      kind, title: kindLabel(kind), idx: i, fields: paramFields(kind, p, thick, { catalog: profileCatalog() }),
       side, own: sideState(side, face).own,
       profile: section, thick
     };
@@ -964,7 +974,7 @@ export function openSketchMode(node, deps) {
     const v = key === 'side' || key === 'profile' ? value : toNumber(value);
     if (key !== 'side' && key !== 'profile' && v == null) { fail('Нужно число'); return false; }
     const edits = op.kind === 'drill' ? holeEdits : cutEdits;
-    if (!applyParamEdit(rec, op.kind, key, v, thick, op.idx, edits)) { fail('Параметр не применим'); return false; }
+    if (!applyParamEdit(rec, op.kind, key, v, thick, op.idx, edits, { catalog: profileCatalog() })) { fail('Параметр не применим'); return false; }
     if (op.kind === 'drill') {
       // Ø — радиус окружности в скетче; глубина — для проекции торцевого
       if (key === 'd') {
@@ -1489,7 +1499,7 @@ export function openSketchMode(node, deps) {
     libLbl.textContent = 'Из библиотеки';
     const libSel = document.createElement('select');
     libSel.className = 'rcad-sk-profile';
-    const libOpts = profileOptions();
+    const libOpts = profileOptions(profileCatalog());
     const blank = document.createElement('option');
     blank.value = '';
     blank.textContent = libOpts.length ? '— выберите профиль —' : 'библиотека пуста';
@@ -1631,7 +1641,7 @@ export function openSketchMode(node, deps) {
 
   /** Профиль из библиотеки — в редактор сечения (копия геометрии). */
   function pickSectionFromLibrary() {
-    const opts = profileOptions();
+    const opts = profileOptions(profileCatalog());
     if (!opts.length) { toast('Библиотека профилей пуста', 'info'); return false; }
     const box = panelBoxes.get('section');
     const sel = box ? box.querySelector('select.rcad-sk-profile') : null;
@@ -1661,19 +1671,9 @@ export function openSketchMode(node, deps) {
 
   function buildPanel(id, box) {
     const ctx = panelCtx();
-    if (id === 'ops') { opsBox = box; buildOpsTable(box, ctx); }
-    else if (id === 'gaps') buildGapsPanel(box, ctx);
-    else if (id === 'edges') buildEdgesTable(box, ctx);
-    else if (id === 'edit') buildEditHub(box, ctx);
-    else if (id === 'mat') buildMatPanel(box, ctx);
-    else if (id === 'furn') buildFurnPanel(box, ctx);
-    else if (id === 'details') buildDetails(box, ctx);
-    else if (id === 'expressions') buildExpressions(box, ctx);
-    else if (id === 'cons') buildConsPanel(box, ctx);
-    else if (id === 'dims') buildAutoDims(box, ctx);
-    else if (id === 'contour') buildContour(box, ctx);
-    else if (id === 'entities') buildEntitiesPanel(box, ctx);
-    else if (id === 'section') buildSectionPanel(box, ctx);
+    // панель сечения — в ui.js (зависит от состояния редактора), остальные — в ui/panelbuild.js
+    if (id === 'section') { buildSectionPanel(box, ctx); return; }
+    buildStandardPanel(id, box, ctx, { onOpsBox: b => { opsBox = b; } });
   }
 
   /** Пересобрать открытые панели — после правки операции, константы или выражения. */

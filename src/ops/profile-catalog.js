@@ -24,7 +24,7 @@ import {
   profileGeomOf,
   profileNormalize,
   sameGeometry,
-} from '../profiles.js';
+} from './profiles.js';
 
 const num = (v, d = 0) => {
   const n = Number(v);
@@ -163,13 +163,15 @@ export function allProfiles(user = []) {
   return [...user, ...builtinProfiles()];
 }
 
-/** Запись каталога по id (своими или встроенная). */
-export function catalogById(id, user = []) {
+/**
+ * Запись каталога по id.
+ * @param {Array} catalog список записей (свои + встроенные)
+ * @param {string} id идентификатор записи
+ */
+export function catalogById(catalog, id) {
   const key = String(id || '');
   if (!key) return null;
-  return user.find((r) => r.id === key)
-    || PROFILE_LIBRARY.find((lib) => lib.id === key)
-    || null;
+  return (catalog || []).find((r) => r.id === key) || null;
 }
 
 /**

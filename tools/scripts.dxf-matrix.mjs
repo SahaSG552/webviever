@@ -21,15 +21,31 @@ const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] :
 const ONLY = arg('--only', '');
 
 const DATA = 'E:/Работа/YandexDisk/ДАНАТА';
+// Папки заказов переименовывают (в папке появились пометки материала, напр.
+// «- АР270 Присадка 19МДФ») ⇒ ищем модель по ИМЕНИ файла в подкаталогах AM,
+// а не по точному пути. Эталон DXF остаётся по старым путям (`DXF/- <имя>`).
+const AM = `${DATA}/2026/11 November/AM`;
+function findModel(fileName) {
+  const direct = path.join(AM, fileName);
+  if (fs.existsSync(direct)) return direct;
+  let dirs = [];
+  try { dirs = fs.readdirSync(AM, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); }
+  catch { return null; }
+  for (const d of dirs) {
+    const p = path.join(AM, d, fileName);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
 const MODELS = [
-  { name: 'АР268', model: `${DATA}/2026/11 November/AM/- АР268/АР268.b3d`, ref: `${DATA}/DXF/- АР268` },
-  { name: 'АР269', model: `${DATA}/2026/11 November/AM/- АР269/АР269.b3d`, ref: `${DATA}/DXF/- АР269` },
-  { name: 'АР270-1', model: `${DATA}/2026/11 November/AM/- АР270/АР270-1.b3d`, ref: `${DATA}/DXF/- АР270-1` },
-  { name: 'АР270-2', model: `${DATA}/2026/11 November/AM/- АР270/АР270-2.b3d`, ref: `${DATA}/DXF/- АР270-2` },
-  { name: 'MEBKOM1238fas', model: `${DATA}/2026/11 November/AM/- MEBKOM1238/MEBKOM1238fas.b3d`, ref: `${DATA}/DXF/- MEBKOM1238fas` },
-  { name: 'AKAN019fas', model: `${DATA}/2026/11 November/AM/- АКАН019/AKAN019fas.b3d`, ref: `${DATA}/DXF/- AKAN019fas` },
-  { name: 'AKAN021fas', model: `${DATA}/2026/11 November/AM/- АКАН021/AKAN021fas.b3d`, ref: `${DATA}/DXF/- AKAN021fas` },
-];
+  { name: 'АР268', file: 'АР268.b3d', ref: `${DATA}/DXF/- АР268` },
+  { name: 'АР269', file: 'АР269.b3d', ref: `${DATA}/DXF/- АР269` },
+  { name: 'АР270-1', file: 'АР270-1.b3d', ref: `${DATA}/DXF/- АР270-1` },
+  { name: 'АР270-2', file: 'АР270-2.b3d', ref: `${DATA}/DXF/- АР270-2` },
+  { name: 'MEBKOM1238fas', file: 'MEBKOM1238fas.b3d', ref: `${DATA}/DXF/- MEBKOM1238fas` },
+  { name: 'AKAN019fas', file: 'AKAN019fas.b3d', ref: `${DATA}/DXF/- AKAN019fas` },
+  { name: 'AKAN021fas', file: 'AKAN021fas.b3d', ref: `${DATA}/DXF/- AKAN021fas` },
+].map((m) => ({ ...m, model: findModel(m.file) }));
 
 const SCRIPTS = (arg('--scripts', 'прод;выгрузка') || '').split(';');
 const scriptPath = (kind) => {

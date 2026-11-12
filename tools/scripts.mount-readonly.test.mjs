@@ -39,6 +39,7 @@ test('mounts: read-only FSA mount reads files but flush skips writes and deletes
   const result = await mounts.flush();
   assert.deepEqual(result.written, []);
   assert.ok(result.skipped.includes('E:/work/result.txt'));
+  assert.ok(mounts.outputs().some((item) => item.path === 'E:/work/result.txt'), 'вывод остаётся доступным для zip');
   assert.equal(folder.writes(), 0, 'createWritable was never called');
   assert.equal(folder.nodes.has('tasks.csv'), true, 'read-only mount does not remove files');
 });

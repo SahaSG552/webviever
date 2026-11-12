@@ -91,6 +91,26 @@ test('панель: восстановление папки «только чт�
   panel.dispose();
 });
 
+test('панель: рабочая папка выбирается read-only по умолчанию; write доступ включается явно', async () => {
+  const dom = await makeDom();
+  if (!dom) return;
+  const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
+  const calls = [];
+  dom.document.defaultView.showDirectoryPicker = async (opts) => {
+    calls.push(opts.mode);
+    return dir('work', []);
+  };
+  const panel = mountScriptPanel({ runtime: rt, document: dom.document });
+  const access = panel.el.querySelector('select[aria-label="Режим доступа"]');
+  assert.ok(access);
+  assert.equal(access.value, 'read');
+  const connect = [...panel.el.querySelectorAll('button')].find((b) => b.textContent.includes('Подключить папку…'));
+  await connect.onclick();
+  assert.deepEqual(calls, ['read']);
+  assert.equal(rt.mounts.list()[0].writable, false);
+  panel.dispose();
+});
+
 test('панель: есть отдельная кнопка подключения папки скриптов', async () => {
   const dom = await makeDom();
   if (!dom) return;

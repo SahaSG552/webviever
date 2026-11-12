@@ -19,9 +19,7 @@ import { mountDraft3DToolbar as mountDraft3D } from './draft3d/index.js';
 import { planElasticResizeModel, planElasticMinResizeModel, applyElasticPlanModel, modelElasticPlanes, modelWorldBBox, modelWorldFrame, planDrivingDimensionResize, drivingDimensionOwner, planNodeRotate, axisIndex, planeWeight, AUTO_PLANE_GAP, subtreeBBoxLocal } from './b3d/elastic-model.js';
 import { quatRot } from './b3d/xform.js';
 import { loadFurniture } from './furn/catalog.js';
-import { createMcpTools } from './mcp/tools.js';
-import { findJoints, panelsOfModel } from './furn/joints.js';
-import { worldFrame } from './geom/world.js';
+import { initMcpApi } from './app/mcp-api.js';
 import { openFurnitureModal } from './furn/ui.js';
 import { buildPanelPart, partGeometry, worldMatrixArray, exportStepWorld, exportMeshWorld, brepDispose, brepClear, warmWorker, cutDebug, panelDebug } from './brep.js';
 import { renderTree, treeHighlight, refreshRow, expandedUids, getSelected, isHidden, visState, revealUid, tcolorHex, paintVisBulk, setSelectedFeature } from './tree.js';
@@ -48,7 +46,6 @@ import { cutMetrics, holeMetrics, resizeCut, editHole, groupCuts, groupHoles, fl
 import { profBBox, loftStations, profPolygon } from './opgeom.js';
 import { openSketchMode } from './sketch/ui.js';
 import { faceOfNormal } from './sketch/frames.js';
-import { initMcpBridge } from './mcpbridge.js';
 import { openDrawings } from './draw/ui.js';
 import {
   partBasis, localBounds, drawingView, captureCamera, restoreCamera, applyCamera, partVisibleFace,
@@ -4364,83 +4361,32 @@ function applyEdgesToNodes(nodes, opts) {
 }
 
 // --- MCP bridge api (?mcp=PORT → tools/viewer-mcp.mjs) ---
-function mcpApi() {
-  const mcpTools = createMcpTools({
-    runtime: scriptsRt,
-    loadCatalog: loadFurniture,
-    rebuildScene: () => rebuildScene(),
-    buildAllBrep,
-    getPanels: () => (currentModel && currentModel.root ? panelsOfModel(currentModel.root, worldFrame) : []),
-  });
-  return {
-    model: () => currentModel,
-    findNode,
-    selectByUids,
-    setVisByUids: (uids, vis) => setVisOp(uids.map(findNode).filter(Boolean), vis),
-    treeCompact: () => {
-      const root = currentModel && currentModel.root;
-      if (!root) return null;
-      const kids = (root.children || []).map(c => ({ uid: String(c.uid), type: c.type, name: (c.artPos || '') + ' ' + (c.name || ''), kids: (c.children || []).length }));
-      return { kids, totalTop: kids.length, file: currentModel.file, stats: currentModel.stats };
-    },
-    nodeJson: n => ({
-      uid: n.uid, type: n.type, name: n.name, artPos: n.artPos, desig: n.desig, pos: n.pos, quat: n.quat,
-      gsize: n.gsize, visible: n.visible,
-      panel: n.panel ? { thickness: n.panel.thickness, mat: n.panel.mat, matArt: n.panel.matArt, matColor: n.panel.matColor, front: n.panel.front, tex: n.panel.tex, cuts: n.panel.cuts, holes: n.panel.holes, butts: n.panel.butts, contour: n.panel.contour } : null,
-      fast: n.fast || null, body: n.body || null
-    }),
-    openSketch: (n, face) => {
-      openSketchFor(n, face || 'top');
-      return { ok: true, uid: String(n.uid), face: face || 'top' };
-    },
-    // ВИДИМАЯ ГРАНЬ ДЕТАЛИ ПО КАМЕРЕ ('top' | 'bottom') — для 2D-редактора:
-    // сторона скетча выбирается так же, как деталь видит пользователь в 3Д.
-    partVisibleFace: n => partVisibleFace(n, currentModel && currentModel.root, activeCam, controls),
-    editPanelPatch: async (n, patch) => {
-      // patch: { thickness?, cuts?, holes?, mat?, matArt?, matColor?, front?, tex? }
-      editNode(n, 'MCP-правка панели ' + (n.artPos || n.uid), nn => {
-        for (const k of ['thickness', 'mat', 'matArt', 'matColor', 'front', 'tex']) if (patch[k] != null) nn.panel[k] = patch[k];
-        if (patch.cuts) nn.panel.cuts = patch.cuts;
-        if (patch.holes) nn.panel.holes = patch.holes;
-      });
-      // histOp → rebuild уже внутри editNode (async); дождаться можно только через reshow
-      await new Promise(r => setTimeout(r, 300));
-    },
-    snapshot: (w, h) => {
-      const oldW = renderer.domElement.width, oldH = renderer.domElement.height;
-      if (w && h) renderer.setSize(w, h, false);
-      renderer.render(scene, activeCam);
-      const url = renderer.domElement.toDataURL('image/png');
-      if (w && h) renderer.setSize(oldW, oldH, false);
-      return url; // data:image/png;base64,...
-    },
-    setDraft: on => { draftOn = !!on; applyDraft(); return { ok: true, draftOn, count: draftCount }; },
-    // БАЗОВЫЙ слой чертёжных элементов (габаритные рамки, параллельные линии):
-    // виден по умолчанию; этим выключается совсем.
-    setDraftBase: on => { const n = setDraftBaseVisible(modelGroup, !!on); return { ok: true, visible: n }; },
-    exportB64: async format => {
-      const items = collectBrepItems();
-      if (!items.length) throw new Error('Нет BREP-панелей для экспорта');
-      if (format === 'step') { const { step } = await exportStepWorld(items); return btoa(unescape(encodeURIComponent(step))); }
-      const { data } = await exportMeshWorld(format, items);
-      return typeof data === 'string' ? btoa(unescape(encodeURIComponent(data))) : btoa(String.fromCharCode(...new Uint8Array(data)));
-    },
-    runScript: mcpTools.run_script,
-    listFasteners: mcpTools.list_fasteners,
-    listSchemes: mcpTools.list_schemes,
-    validateScheme: mcpTools.validate_scheme,
-    planScheme: mcpTools.plan_scheme,
-    findJoints: mcpTools.find_joints,
-    importModelB64: b64 => {
-      const bin = atob(b64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      loadText(new TextDecoder('windows-1251').decode(bytes), 'mcp-import');
-      return { ok: true };
-    }
-  };
-}
-initMcpBridge(mcpApi());
+// Сборка api — в src/app/mcp-api.js (П4): композиционный корень только
+// передаёт зависимости, прикладные модули MCP его не касаются.
+initMcpApi({
+  getModel: () => currentModel,
+  findNode,
+  selectByUids,
+  setVisByUids: (uids, vis) => setVisOp(uids.map(findNode).filter(Boolean), vis),
+  openSketchFor,
+  partVisibleFace,
+  editNode,
+  renderer,
+  scene,
+  getActiveCam: () => activeCam,
+  controls,
+  setDraft: on => { draftOn = !!on; applyDraft(); return { ok: true, draftOn, count: draftCount }; },
+  setDraftBaseVisible,
+  getModelGroup: () => modelGroup,
+  collectBrepItems,
+  exportStepWorld,
+  exportMeshWorld,
+  loadText,
+  runtime: scriptsRt,
+  loadCatalog: loadFurniture,
+  rebuildScene: () => rebuildScene(),
+  buildAllBrep,
+});
 // debug hook (ponytail: временно для валидации скетча; убрать после QA)
 window.__sel = uid => selectByUids([String(uid)]);
 window.__markOp = (uid, kind, i) => { const n = findNode(uid); if (n) markOp(n, kind, i); };

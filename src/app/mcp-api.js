@@ -1,0 +1,124 @@
+// src/app/mcp-api.js — API вьювера для MCP-моста (?mcp=ПОРТ → tools/viewer-mcp.mjs).
+//
+// Вынесено из src/main.js (П4 «Фасады»): композиционный корень не должен
+// знать про прикладные модули MCP. Здесь — только сборка объекта api из
+// явно переданных зависимостей; ни DOM, ни three.js в этом файле нет.
+
+import { createMcpTools } from '../mcp/tools.js';
+import { panelsOfModel } from '../furn/joints.js';
+import { worldFrame } from '../geom/world.js';
+import { initMcpBridge } from '../mcpbridge.js';
+
+/**
+ * Собрать api для MCP-моста.
+ * @param {object} d зависимости вьювера:
+ *   getModel, findNode, selectByUids, setVisByUids, openSketchFor,
+ *   partVisibleFace, editNode, renderer, scene, getActiveCam, controls,
+ *   setDraft, setDraftBaseVisible, getModelGroup, collectBrepItems,
+ *   exportStepWorld, exportMeshWorld, loadText, runtime, loadCatalog,
+ *   rebuildScene, buildAllBrep, worldFrame
+ */
+export function createMcpApi(d = {}) {
+  const {
+    getModel, findNode, selectByUids, setVisByUids, openSketchFor,
+    partVisibleFace, editNode, renderer, scene, getActiveCam, controls,
+    setDraft, setDraftBaseVisible, getModelGroup, collectBrepItems,
+    exportStepWorld, exportMeshWorld, loadText, runtime, loadCatalog,
+    rebuildScene, buildAllBrep,
+  } = d;
+
+  const mcpTools = createMcpTools({
+    runtime,
+    loadCatalog,
+    rebuildScene: () => rebuildScene(),
+    buildAllBrep,
+    getPanels: () => {
+      const model = getModel();
+      return model && model.root ? panelsOfModel(model.root, worldFrame) : [];
+    },
+  });
+
+  return {
+    model: () => getModel(),
+    findNode,
+    selectByUids,
+    setVisByUids,
+    treeCompact: () => {
+      const model = getModel();
+      const root = model && model.root;
+      if (!root) return null;
+      const kids = (root.children || []).map(c => ({ uid: String(c.uid), type: c.type, name: (c.artPos || '') + ' ' + (c.name || ''), kids: (c.children || []).length }));
+      return { kids, totalTop: kids.length, file: model.file, stats: model.stats };
+    },
+    nodeJson: n => ({
+      uid: n.uid, type: n.type, name: n.name, artPos: n.artPos, desig: n.desig, pos: n.pos, quat: n.quat,
+      gsize: n.gsize, visible: n.visible,
+      panel: n.panel ? { thickness: n.panel.thickness, mat: n.panel.mat, matArt: n.panel.matArt, matColor: n.panel.matColor, front: n.panel.front, tex: n.panel.tex, cuts: n.panel.cuts, holes: n.panel.holes, butts: n.panel.butts, contour: n.panel.contour } : null,
+      fast: n.fast || null, body: n.body || null
+    }),
+    openSketch: (n, face) => {
+      openSketchFor(n, face || 'top');
+      return { ok: true, uid: String(n.uid), face: face || 'top' };
+    },
+    // ВИДИМАЯ ГРАНЬ ДЕТАЛИ ПО КАМЕРЕ ('top' | 'bottom') — для 2D-редактора:
+    // сторона скетча выбирается так же, как деталь видит пользователь в 3Д.
+    partVisibleFace: n => {
+      const model = getModel();
+      return partVisibleFace(n, model && model.root, getActiveCam(), controls);
+    },
+    editPanelPatch: async (n, patch) => {
+      // patch: { thickness?, cuts?, holes?, mat?, matArt?, matColor?, front?, tex? }
+      editNode(n, 'MCP-правка панели ' + (n.artPos || n.uid), nn => {
+        for (const k of ['thickness', 'mat', 'matArt', 'matColor', 'front', 'tex']) if (patch[k] != null) nn.panel[k] = patch[k];
+        if (patch.cuts) nn.panel.cuts = patch.cuts;
+        if (patch.holes) nn.panel.holes = patch.holes;
+      });
+      // histOp → rebuild уже внутри editNode (async); дождаться можно только через reshow
+      await new Promise(r => setTimeout(r, 300));
+    },
+    snapshot: (w, h) => {
+      const cam = getActiveCam();
+      const oldW = renderer.domElement.width, oldH = renderer.domElement.height;
+      if (w && h) renderer.setSize(w, h, false);
+      renderer.render(scene, cam);
+      const url = renderer.domElement.toDataURL('image/png');
+      if (w && h) renderer.setSize(oldW, oldH, false);
+      return url; // data:image/png;base64,...
+    },
+    setDraft,
+    // БАЗОВЫЙ слой чертёжных элементов (габаритные рамки, параллельные линии):
+    // виден по умолчанию; этим выключается совсем.
+    setDraftBase: on => {
+      const n = setDraftBaseVisible(getModelGroup(), !!on);
+      return { ok: true, visible: n };
+    },
+    exportB64: async format => {
+      const items = collectBrepItems();
+      if (!items.length) throw new Error('Нет BREP-панелей для экспорта');
+      if (format === 'step') { const { step } = await exportStepWorld(items); return btoa(unescape(encodeURIComponent(step))); }
+      const { data } = await exportMeshWorld(format, items);
+      return typeof data === 'string' ? btoa(unescape(encodeURIComponent(data))) : btoa(String.fromCharCode(...new Uint8Array(data)));
+    },
+    runScript: mcpTools.run_script,
+    listFasteners: mcpTools.list_fasteners,
+    listSchemes: mcpTools.list_schemes,
+    validateScheme: mcpTools.validate_scheme,
+    planScheme: mcpTools.plan_scheme,
+    findJoints: mcpTools.find_joints,
+    importModelB64: b64 => {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      loadText(new TextDecoder('windows-1251').decode(bytes), 'mcp-import');
+      return { ok: true };
+    }
+  };
+}
+
+/**
+ * Собрать api и подключить мост (?mcp=ПОРТ). Без параметра в адресе мост
+ * не подключается — вьювер работает как обычно.
+ */
+export function initMcpApi(deps = {}) {
+  return initMcpBridge(createMcpApi(deps));
+}

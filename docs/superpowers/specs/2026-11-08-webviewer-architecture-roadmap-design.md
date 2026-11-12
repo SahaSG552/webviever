@@ -115,8 +115,8 @@ L0  формат          b3d/ (чтение/запись), modelxml.js, parse.j
 
 | God-файл | Целевая структура | Статус |
 |----------|-------------------|--------|
-| `src/sketch/ui.js` (408 КБ, 53 модуля / 220 имён) | `src/sketch/ui/*.js` (12 файлов) + `src/sketch/editor.js` | В работе: вынесены `panelbuild.js` (карта панелей) и 11 ранее существовавших модулей; критерий ≤ 20 модулей не достигнут |
-| `src/main.js` (232 КБ, 49 модулей / 163 имён) | `src/app/*.js` | В работе |
+| `src/sketch/ui.js` (408 КБ, 53 модуля / 208 имён) | `src/sketch/ui/*.js` (12 файлов) + `src/sketch/editor.js` | В работе: вынесены `panelbuild.js` (карта панелей) и оверлеи (`drawSketchOverlays`); критерий ≤ 20 модулей не достигнут, очередь на вынос — в `docs/agents/unification.md` §6.3.1 |
+| `src/main.js` (232 КБ, 48 модулей / 162 имён) | `src/app/*.js` | В работе: первый модуль `src/app/mcp-api.js` (API для MCP-моста) |
 
 **Измеритель:** `node tools/fanout.mjs src/sketch/ui.js src/main.js` (число модулей и имён),
 `node tools/fanout.mjs --clusters src/sketch/ui.js` (очередь на вынос: одноразовые импорты).

@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { resolveMaterial, loadMaterialMap, normalizeName, DEFAULT_COLOR } from '../src/mattex.js';
+import { resolveMaterial, loadMaterialMap, normalizeName, lookupKeys, decorCodes, DEFAULT_COLOR } from '../src/mattex.js';
 import { colorToHex, detectColorFormat, normalizeTexPath } from './mat-tex.mjs';
 
 // ── синтетическая карта (как её пишет tools/mat-tex.mjs)
@@ -55,6 +55,52 @@ test('resolveMaterial: нормализация имени (регистр, пр
   const b = resolveMaterial({ byName, root: MAP.root }, 'ЛДСП\u00a016мм AU604 ST9 Зелёный эвкалипт');
   assert.equal(a.url, '/tex/ЛАЙТ/Декоры Egger/U604.jpg');
   assert.equal(b.url, '/tex/ЛАЙТ/Декоры Egger/U604.jpg');
+});
+
+test('lookupKeys: описание без артикула, «ё/е» и варианты пробелов', () => {
+  assert.deepEqual(lookupKeys('ЛДСП 25мм U899 ST9 Нежный чёрный\rU899'), [
+    'лдсп 25мм u899 st9 нежный чёрный',
+    'лдсп 25мм u899 st9 нежный черный',
+    'лдсп25ммu899st9нежныйчерный',
+  ]);
+  assert.deepEqual(lookupKeys('ЛДСП 16 мм\rART-1'), [
+    'лдсп 16 мм',
+    'лдсп16мм',
+  ]);
+});
+
+test('resolveMaterial: находит запись без артикула и с другими пробелами', () => {
+  const byNameVariants = new Map([
+    ['лдсп 25мм u899 st9 нежный черный', { tex: 'tex/U899.jpg', color: '#111111', hasTexture: true }],
+    ['лдсп16мм', { tex: 'tex/16.jpg', color: '#222222', hasTexture: true }],
+  ]);
+  const withArticle = resolveMaterial({ byName: byNameVariants, root: '' }, 'ЛДСП 25мм U899 ST9 Нежный чёрный\rU899');
+  assert.equal(withArticle.url, '/tex/U899.jpg');
+  const withSpaces = resolveMaterial({ byName: byNameVariants, root: '' }, 'ЛДСП 16мм');
+  assert.equal(withSpaces.url, '/tex/16.jpg');
+});
+
+test('decorCodes: извлекает декоративный код, но не толщину', () => {
+  assert.deepEqual(decorCodes('ЛДСП 16мм ultradecor 8685BS Белый снег'), ['8685']);
+  assert.deepEqual(decorCodes('ЛДСП 25мм U899 ST9'), []);
+});
+
+test('resolveMaterial: уникальный декоративный код связывает разные названия', () => {
+  const entries = {
+    'лдсп 16 мм белый снег ks 8685 sn': { tex: 'tex/8685.jpg', color: '#eeeeee', hasTexture: true },
+  };
+  const byName = new Map();
+  const r = resolveMaterial({ byName, entries, root: '' }, 'ЛДСП 16мм ultradecor 8685BS Белый снег');
+  assert.equal(r.url, '/tex/8685.jpg');
+});
+
+test('resolveMaterial: неоднозначный декоративный код не угадывается', () => {
+  const entries = {
+    'лдсп 16 мм 8685': { tex: 'tex/a.jpg', hasTexture: true },
+    'лдсп 25 мм 8685': { tex: 'tex/b.jpg', hasTexture: true },
+  };
+  const r = resolveMaterial({ byName: new Map(), entries, root: '' }, 'ЛДСП 16мм ultradecor 8685BS');
+  assert.equal(r.url, null);
 });
 
 test('resolveMaterial: нет текстуры — отдаём цвет', () => {

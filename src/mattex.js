@@ -22,6 +22,54 @@ export function normalizeName(s) {
     .toLowerCase();
 }
 
+/**
+ * Ключи поиска материала: основной, без «ё» и без пробелов.
+ *
+ * Базы Базиса и корпус пишут одно и то же по-разному:
+ * «ЛДСП 25мм U899 ST9 Нежный чёрный» ↔ «ЛДСП 25мм U899 ST9 Нежный черный»,
+ * «ЛДСП 16мм» ↔ «ЛДСП 16 мм». Без этих вариантов материал не находился
+ * (замер по корпусу: 71 материал, 59 найдено — остальные расходились из-за
+ * «ё» и пробелов).
+ */
+export function lookupKeys(s) {
+  // В модели материал хранится как «Описание\rАртикул», а карта ключуется
+  // описанием без артикула. Служебный \v в выгрузке Базиса — пробел.
+  const source = s === null || s === undefined ? '' : String(s);
+  const description = source.split('\r')[0].replace(/\v/g, ' ');
+  const base = normalizeName(description);
+  if (!base) return [];
+  const keys = [base];
+  const noYo = base.replace(/ё/g, 'е');
+  if (noYo !== base) keys.push(noYo);
+  const noSp = noYo.replace(/\s+/g, '');
+  if (noSp !== noYo) keys.push(noSp);
+  return keys;
+}
+
+/** Декоративные коды вида 8685BS/0166: только 4–5 цифр, без кодов толщины. */
+export function decorCodes(s) {
+  const source = s === null || s === undefined ? '' : String(s).split('\r')[0];
+  const out = new Set();
+  for (const token of source.toUpperCase().match(/[A-Z]{0,3}\d{3,5}[A-Z]{0,3}/g) || []) {
+    const digits = token.match(/\d{3,5}/)?.[0] || '';
+    if (digits.length >= 4) out.add(digits);
+  }
+  return [...out];
+}
+
+/** Единственный материал карты с тем же декоративным кодом; null при неоднозначности. */
+function uniqueDecorMatch(map, name) {
+  const codes = new Set(decorCodes(name));
+  if (!codes.size || !map || !map.entries) return null;
+  const hits = [];
+  for (const [key, entry] of Object.entries(map.entries)) {
+    if (!entry) continue;
+    const keyCodes = decorCodes(key);
+    if (keyCodes.some(code => codes.has(code))) hits.push(entry);
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+
 /** Путь карты → URL: абсолютные пути и file:// не трогаем, остальное — от корня сайта. */
 function texUrl(tex, root) {
   if (!tex) return null;
@@ -58,7 +106,11 @@ export async function loadMaterialMap(url = '/materials-tex.json') {
   const byName = new Map();
   for (const k of Object.keys(entries)) {
     const e = entries[k];
-    if (e) byName.set(normalizeName(k), e);
+    if (!e) continue;
+    // индекс по всем вариантам имени: «ё/е», с пробелами и без
+    for (const key of lookupKeys(k)) {
+      if (!byName.has(key)) byName.set(key, e);
+    }
   }
   return { entries, byName, root: (json && json.root) || '' };
 }
@@ -69,9 +121,15 @@ export async function loadMaterialMap(url = '/materials-tex.json') {
  */
 export function resolveMaterial(map, name) {
   const raw = name === null || name === undefined ? '' : String(name).trim();
-  const key = normalizeName(name);
   const byName = map && map.byName ? map.byName : null;
-  const e = byName ? byName.get(key) : null;
+  let e = null;
+  if (byName) {
+    for (const key of lookupKeys(name)) {
+      e = byName.get(key);
+      if (e) break;
+    }
+  }
+  if (!e) e = uniqueDecorMatch(map, name);
   if (!e) return { url: null, color: null, name: raw };
   const url = e.hasTexture && e.tex ? texUrl(e.tex, map && map.root) : null;
   return { url, color: e.color || null, name: raw };

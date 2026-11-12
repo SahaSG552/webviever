@@ -53,6 +53,12 @@ export default defineConfig({
     }
   },
   server: {
+    watch: {
+      // Docker Desktop на Windows использует polling для bind mounts. Не сканируем
+      // каталоги, не участвующие в работе dev-сервера: иначе каждый обход
+      // обращается к медленной 9p-ФС, хотя HMR нужны только src/public и страницы.
+      ignored: ['**/dev/**', '**/docs/**', '**/tools/**', '**/tmp/**', '**/scratch/**', '**/dist/**', '**/.git/**', '**/node_modules/**']
+    },
     fs: {
       // отдаём наружу только рабочую папку проектов (и сам проект)
       allow: [path.resolve(import.meta.dirname), PROJECTS_DIR]

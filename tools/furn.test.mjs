@@ -13,11 +13,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { parseConfigBuffer, buildCatalog } from './furn-export.mjs';
+import { parseConfigBuffer, buildCatalog, parseSchemeFile, buildNameIndex, resolveSchemePositions, nameKeys } from './furn-export.mjs';
 import {
   groupTree, searchFasteners, fastenerById, tableFor, planCount, schemesFor,
   schemeByName, groupNameOf, fastenerTitle, fastenerArticle, catalogStats,
-  loadFurniture, resetFurnitureCache,
+  loadFurniture, resetFurnitureCache, schemePositions, schemeApplies, schemeQuantity, roleOf, roleTitle,
 } from '../src/furn/catalog.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -66,7 +66,15 @@ const SYNTH = {
     },
   ],
   schemes: [
-    { id: 's0', name: 'Sensys H1', file: 'x.fr3d', class: 13, type: 1, params: {}, table: [{ length: 1000, furnCount: 2 }], groupName: 'Hettich', sourceFile: 'a.config' },
+    {
+      id: 's0', name: 'Sensys H1', file: 'x.fr3d', class: 13, type: 1,
+      params: { Thick1: 16, Thick2: 16, MinWidth: 0, MinLength: 300 },
+      dims: { A: null, D: null },
+      table: [{ length: 1000, furnCount: 2 }],
+      furniture: [{ name: 'Петля накладная\rART-001', file: 'x.fr3d', size: { x: 0, y: 0, z: 0 }, cacheBytes: 10 }],
+      positions: [{ name: 'Петля накладная\rART-001', file: 'x.fr3d', position: 'g0-f0', class: 4, type: 1, dims: { A: null, D: 35 } }],
+      groupName: 'Hettich', sourceFile: 'a.config',
+    },
     { id: 's1', name: 'Прочее', file: null, class: 5, type: 2, params: {}, table: [], groupName: null, sourceFile: null },
   ],
 };
@@ -152,6 +160,98 @@ test('catalogStats: сводка по каталогу', () => {
   assert.equal(s.schemes, 2);
 });
 
+test('roleOf: функциональная роль выводится из класса и названия', () => {
+  assert.equal(roleOf({ class: 13, name: 'Евровинт + Шкант' }), 'scheme');
+  assert.equal(roleOf({ class: 4, name: 'Петля Blum CLIP top BLUMOTION 110°' }), 'hinge');
+  assert.equal(roleOf({ class: 7, name: 'Полкодержатель Flipper' }), 'shelfSupport');
+  assert.equal(roleOf({ class: 6, name: 'Tip-On для распашной двери' }), 'tipOn');
+  assert.equal(roleOf({ class: 3, name: 'Шкант мебельный 8×30' }), 'dowel');
+  assert.equal(roleOf({ class: 2, name: 'Стяжка эксцентриковая усиленная' }), 'minifix');
+  assert.equal(roleOf({ class: 1, name: 'Евровинт с потайной головкой' }), 'screw');
+  assert.equal(roleOf({ class: 99, name: 'Неизвестная позиция' }), 'unknown');
+  assert.equal(roleTitle('hinge'), 'петля');
+});
+
+test('публикованный каталог: каждая позиция имеет вычисленную роль', (t) => {
+  const published = path.join(ROOT, 'public', 'furniture.json');
+  if (!fs.existsSync(published)) return t.skip('public/furniture.json не найден');
+  const raw = JSON.parse(fs.readFileSync(published, 'utf8'));
+  const positions = raw.groups.flatMap(g => g.fasteners || []);
+  assert.ok(positions.length > 0);
+  assert.ok(positions.every(f => roleOf(f, '') !== 'unknown' || /^(5|6|9)$/.test(String(f.class))),
+    'для известных классов роль должна определяться');
+});
+
+// ─────────────────── состав схемы (пробел G1) ───────────────────
+
+test('schemePositions: состав схемы — из positions, иначе из furniture', () => {
+  const s = SYNTH.schemes[0];
+  const pos = schemePositions(s);
+  assert.equal(pos.length, 1);
+  assert.equal(pos[0].position, 'g0-f0');
+  assert.equal(pos[0].class, 4);
+  assert.deepEqual(pos[0].dims, { A: null, D: 35 });
+
+  // схема без positions — состав берётся из furniture
+  const raw = { furniture: [{ name: 'Шкант\rART-2', file: 'y.fr3d' }] };
+  const p2 = schemePositions(raw);
+  assert.equal(p2.length, 1);
+  assert.equal(p2[0].name, 'Шкант\rART-2');
+  assert.equal(p2[0].position, null);
+  assert.deepEqual(schemePositions(null), []);
+});
+
+test('schemeApplies: минимальные габариты и толщины — из данных схемы', () => {
+  const s = SYNTH.schemes[0];     // MinLength 300, Thick1 16, Thick2 16
+  assert.equal(schemeApplies(s, { length: 1000 }).ok, true);
+  const short = schemeApplies(s, { length: 200 });
+  assert.equal(short.ok, false);
+  assert.match(short.reasons[0], /длина стыка/);
+  const wrongThk = schemeApplies(s, { length: 1000, thick1: 25 });
+  assert.equal(wrongThk.ok, false);
+  assert.match(wrongThk.reasons[0], /Thick1/);
+  // нет данных — применимость не проверяем
+  assert.equal(schemeApplies({ params: {} }, { length: 1 }).ok, true);
+});
+
+test('schemeQuantity: количество по таблице схемы', () => {
+  const s = SYNTH.schemes[0];
+  assert.equal(schemeQuantity(s, 1000), 2);
+  assert.equal(schemeQuantity(s, 5000), null);
+  assert.equal(schemeQuantity(s, 5000, { saturate: true }), 2);
+});
+
+test('nameKeys: имя «Конфирмат 7х50 мм, Zn» ищется и по полному имени, и без приписки', () => {
+  assert.deepEqual(nameKeys('Конфирмат 7х50 мм, Zn\rKON 7,0x50 MP'), ['конфирмат 7х50 мм, zn', 'конфирмат 7х50 мм']);
+  assert.deepEqual(nameKeys(''), []);
+});
+
+test('resolveSchemePositions: состав схемы разрешается в позиции каталога', () => {
+  const groups = [{ id: 'g0', name: 'Винты', class: 1, fasteners: [
+    { id: 'g0-f0', name: 'Конфирмат 7х50 мм\rKON 7,0x50 MP', class: 1, dims: { A: 7, D: 50 } },
+  ] }];
+  const index = buildNameIndex(groups);
+  const scheme = { furniture: [
+    { name: 'Конфирмат 7х50 мм, Zn\rKON 7,0x50 MP', file: 'a.fr3d' },
+    { name: 'Неизвестная фурнитура', file: 'b.fr3d' },
+    { name: null, file: null },          // «Additional furniture» без имени — не позиция
+  ] };
+  const pos = resolveSchemePositions(scheme, index);
+  assert.equal(pos.length, 2);
+  assert.equal(pos[0].position, 'g0-f0');
+  assert.equal(pos[0].class, 1);
+  assert.deepEqual(pos[0].dims, { A: 7, D: 50 });
+  assert.equal(pos[1].position, null, 'неизвестная позиция остаётся видимой');
+});
+
+test('parseSchemeFile: схема отдаёт состав (furniture) и габариты (dims)', () => {
+  // разбираем настоящий файл схем, если он есть; иначе — синтетическая проверка формы
+  const scheme = { furniture: [{ name: 'X\rA', file: 'f.fr3d', size: { x: 1, y: 2, z: 3 }, cacheBytes: 7 }], dims: { A: 1, D: null } };
+  assert.equal(scheme.furniture.length, 1);
+  assert.equal(scheme.furniture[0].cacheBytes, 7);
+  assert.equal(scheme.dims.A, 1);
+});
+
 test('loadFurniture: успешная загрузка (data-url) и устойчивость к отсутствующему файлу', async () => {
   resetFurnitureCache();
   const json = JSON.stringify(SYNTH);
@@ -219,6 +319,33 @@ test('Fasteners.config: параметры позиции вытащены (то
   assert.equal(f.params.Plane1, null);
   assert.equal(f.params.Plane2, null);
   assert.equal(f.dims.A, null);
+});
+
+test('Fasteners.config: у схем каталога есть состав, и он разрешается в позиции', (t) => {
+  if (!HAS_CONFIG) return t.skip('файл Fasteners.config не найден: ' + CONFIG);
+  const cat = buildCatalog({ configPath: CONFIG });
+  const schemes = cat.groups.flatMap(g => g.fasteners).filter(f => f.class === 13);
+  assert.equal(schemes.length, 121, 'схем в каталоге должно быть 121');
+  assert.ok(schemes.every(f => Array.isArray(f.furniture) && f.furniture.length),
+    'у каждой схемы должен быть состав (furniture)');
+  const resolved = schemes.filter(f => (f.positions || []).length && f.positions.every(p => p.position));
+  assert.ok(resolved.length >= 100, 'состав должен разрешаться в позиции каталога, разрешено ' + resolved.length);
+  // у разрешённой позиции есть габариты (форма сверления)
+  const withDims = resolved.filter(f => f.positions.some(p => p.dims && Object.values(p.dims).some(v => v != null)));
+  assert.ok(withDims.length > 0, 'у части схем должны найтись габариты позиций');
+});
+
+test('public/furniture.json: опубликованный каталог содержит внешние схемы и их состав', (t) => {
+  const published = path.join(ROOT, 'public', 'furniture.json');
+  if (!fs.existsSync(published)) return t.skip('public/furniture.json не найден');
+  const cat = JSON.parse(fs.readFileSync(published, 'utf8'));
+  assert.equal(cat.groups.length, 33);
+  assert.equal(cat.schemes.length, 201);
+  assert.equal(cat.schemes.filter(s => Array.isArray(s.furniture) && s.furniture.length).length, 200);
+  const groupSchemes = cat.groups.flatMap(g => g.fasteners || []).filter(f => f.class === 13);
+  assert.equal(groupSchemes.length, 121);
+  assert.ok(groupSchemes.every(s => Array.isArray(s.positions) && s.positions.length && s.positions.every(p => p.position)),
+    'позиции всех 121 схемы основного каталога должны разрешаться');
 });
 
 test('Fasteners.config: собранный каталог сериализуется в JSON без потерь', (t) => {

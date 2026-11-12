@@ -12,6 +12,59 @@ export function emptyCatalog() {
 let cache = null;      // последний загруженный каталог
 let cacheUrl = null;   // его адрес
 
+const ROLE_TITLES = {
+  hinge: 'петля',
+  shelfSupport: 'полкодержатель',
+  bracket: 'кронштейн',
+  drawerSlide: 'направляющая',
+  minifix: 'эксцентриковая стяжка',
+  dowel: 'шкант',
+  screw: 'винт',
+  tipOn: 'Tip-On',
+  wallHanger: 'навес',
+  handle: 'ручка',
+  leg: 'опора',
+  hole: 'отверстие',
+  scheme: 'схема',
+  unknown: 'не определена',
+};
+
+/**
+ * Функциональная роль позиции по классу и названию.
+ * Это техническое уточнение класса, а не рыночное правило применения:
+ * сколько крепежа нужно и что он блокирует — отдельные клиентские правила.
+ */
+export function roleOf(fastener, groupName = '') {
+  if (!fastener) return 'unknown';
+  const cls = Number(fastener.class);
+  if (cls === 13) return 'scheme';
+  const text = (fastenerTitle(fastener) + ' ' + String(groupName || '')).toLowerCase();
+  if (/tip[\s-]?on/.test(text)) return 'tipOn';
+  if (/петл/.test(text)) return 'hinge';
+  if (/направляющ/.test(text)) return 'drawerSlide';
+  if (/полкодержател|держател[^\n]*полк|полк[^\n]*держател/.test(text)) return 'shelfSupport';
+  if (/навес|подвес/.test(text)) return 'wallHanger';
+  if (/шкант/.test(text)) return 'dowel';
+  if (/эксцентрик|минификс|стяжк/.test(text)) return 'minifix';
+  if (/евровинт|конфирмат|саморез|винт/.test(text)) return 'screw';
+  if (/ручк/.test(text)) return 'handle';
+  if (/опор|ножк/.test(text)) return 'leg';
+  if (/кронштейн|держател/.test(text)) return 'bracket';
+  if (/отверст/.test(text)) return 'hole';
+  if (cls === 1) return 'screw';
+  if (cls === 2) return 'minifix';
+  if (cls === 3) return 'dowel';
+  if (cls === 4 || cls === 12) return 'hinge';
+  if (cls === 7 || cls === 8) return 'shelfSupport';
+  if (cls === 5 || cls === 6) return 'hole';
+  return 'unknown';
+}
+
+/** Человекочитаемое название роли. */
+export function roleTitle(role) {
+  return ROLE_TITLES[role] || ROLE_TITLES.unknown;
+}
+
 /** Привести произвольный JSON к ожидаемой форме (нетронутые поля не выдумываются). */
 function normalize(j) {
   const cat = j && typeof j === 'object' ? j : {};
@@ -33,6 +86,7 @@ function normalize(j) {
         dims: f && f.dims && typeof f.dims === 'object' ? f.dims : {},
         table: Array.isArray(f && f.table) ? f.table : [],
         furniture: Array.isArray(f && f.furniture) ? f.furniture : [],
+        role: roleOf(f, g && g.name),
       })) : [],
     })),
     schemes: schemes.map((s, si) => ({
@@ -42,9 +96,15 @@ function normalize(j) {
       class: s && s.class != null ? s.class : null,
       type: s && s.type != null ? s.type : null,
       params: s && s.params && typeof s.params === 'object' ? s.params : {},
+      dims: s && s.dims && typeof s.dims === 'object' ? s.dims : {},
       table: Array.isArray(s && s.table) ? s.table : [],
+      // Состав схемы (пробел G1, docs/agents/furniture-rules.md §5): «железо»
+      // схемы и — если позиция есть в каталоге — её габариты.
+      furniture: Array.isArray(s && s.furniture) ? s.furniture : [],
+      positions: Array.isArray(s && s.positions) ? s.positions : [],
       groupName: s && typeof s.groupName === 'string' ? s.groupName : null,
       sourceFile: s && typeof s.sourceFile === 'string' ? s.sourceFile : null,
+      role: 'scheme',
     })),
     stats: cat.stats && typeof cat.stats === 'object' ? cat.stats : {},
     error: null,
@@ -204,6 +264,77 @@ export function schemesFor(cat, classOrType) {
 export function schemeByName(cat, name) {
   if (!cat || !Array.isArray(cat.schemes) || !name) return null;
   return cat.schemes.find(s => s.name === name) || null;
+}
+
+/**
+ * Состав схемы: список «железа» с габаритами позиции (если она есть в каталоге).
+ * @param {object} scheme схема или позиция каталога
+ * @returns {Array} [{name, file, position, class, type, dims}]
+ */
+export function schemePositions(scheme) {
+  if (!scheme) return [];
+  if (Array.isArray(scheme.positions) && scheme.positions.length) return scheme.positions;
+  // у схем из основного каталога состав лежит в furniture
+  return (scheme.furniture || []).map(fu => ({
+    name: fu && fu.name != null ? fu.name : null,
+    file: fu && fu.file != null ? fu.file : null,
+    position: null,
+    class: null,
+    type: null,
+    dims: null,
+  }));
+}
+
+/**
+ * Применима ли схема к стыку.
+ *
+ * Основание — поля самой схемы (docs/agents/furniture-rules.md §4):
+ *   MinLength / MinWidth — минимальные габариты стыка;
+ *   Thick1 / Thick2       — толщины соединяемых деталей.
+ * Правила фабрики (что схема блокирует, сколько петель на дверь) в данных
+ * Базиса нет — их задаёт пользователь, поэтому проверка их не делает.
+ *
+ * @param {object} scheme схема
+ * @param {object} ctx {length, width, thick1, thick2}
+ * @returns {{ok: boolean, reasons: string[]}}
+ */
+export function schemeApplies(scheme, ctx = {}) {
+  const reasons = [];
+  const p = (scheme && scheme.params) || {};
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+  const minLength = num(p.MinLength);
+  const length = num(ctx.length);
+  if (minLength != null && minLength > 0 && length != null && length < minLength) {
+    reasons.push('длина стыка ' + length + ' мм меньше минимальной ' + minLength + ' мм');
+  }
+  const minWidth = num(p.MinWidth);
+  const width = num(ctx.width);
+  if (minWidth != null && minWidth > 0 && width != null && width < minWidth) {
+    reasons.push('ширина ' + width + ' мм меньше минимальной ' + minWidth + ' мм');
+  }
+  const t1 = num(p.Thick1);
+  const thick1 = num(ctx.thick1);
+  if (t1 != null && t1 > 0 && thick1 != null && Math.abs(thick1 - t1) > 0.5) {
+    reasons.push('толщина детали ' + thick1 + ' мм не совпадает с Thick1=' + t1 + ' мм');
+  }
+  const t2 = num(p.Thick2);
+  const thick2 = num(ctx.thick2);
+  if (t2 != null && t2 > 0 && thick2 != null && Math.abs(thick2 - t2) > 0.5) {
+    reasons.push('толщина второй детали ' + thick2 + ' мм не совпадает с Thick2=' + t2 + ' мм');
+  }
+  return { ok: reasons.length === 0, reasons };
+}
+
+/**
+ * Сколько единиц фурнитуры нужно на стык такой длины.
+ * @param {object} scheme схема или позиция с таблицей
+ * @param {number} length длина стыка, мм
+ * @param {object} [opts] {saturate} — если большей строки нет, взять последнюю
+ * @returns {number|null}
+ */
+export function schemeQuantity(scheme, length, opts = {}) {
+  return planCount(scheme, length, opts);
 }
 
 /** Краткая сводка по каталогу (для строки состояния в модальном окне). */

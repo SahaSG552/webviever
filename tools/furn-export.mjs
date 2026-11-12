@@ -260,12 +260,83 @@ export function parseSchemeFile(buf, sourceFile) {
         type: f.type,
         params: f.params,
         table: f.table,
+        // Состав схемы и её габариты (пробел G1, docs/agents/furniture-rules.md §5):
+        // раньше эти поля терялись, и по схеме нельзя было узнать, что в неё входит.
+        furniture: f.furniture,
+        dims: f.dims,
         groupName: g.name,
         sourceFile,
       });
     });
   }
   return { header, recordCount, schemes };
+}
+
+/** Ключ сопоставления имён позиций: без хвостовых \r, служебный \v → пробел. */
+export function normName(s) {
+  if (typeof s !== 'string') return '';
+  return s.replace(/\v/g, ' ').split('\r')[0].trim().toLowerCase();
+}
+
+/**
+ * Ключи, по которым ищем позицию для имени «железа» схемы.
+ * Имя в Базисе — «описание\rартикул», иногда с припиской «, Zn»:
+ * «Конфирмат 7х50 мм, Zn» и «Конфирмат 7х50 мм» — одна и та же позиция.
+ */
+export function nameKeys(s) {
+  const full = normName(s);
+  if (!full) return [];
+  const keys = [full];
+  const comma = full.indexOf(',');
+  if (comma > 0) {
+    const head = full.slice(0, comma).trim();
+    if (head) keys.push(head);
+  }
+  return keys;
+}
+
+/**
+ * Индекс позиций каталога по имени: и по имени самой позиции, и по именам
+ * её «железа» (Furniture) — схема ссылается на фурнитуру по имени.
+ */
+export function buildNameIndex(groups) {
+  const idx = new Map();
+  for (const g of groups || []) {
+    for (const f of g.fasteners || []) {
+      const names = [f.name, ...(f.furniture || []).map(x => x && x.name)];
+      for (const n of names) {
+        for (const key of nameKeys(n)) {
+          if (!idx.has(key)) idx.set(key, f);
+        }
+      }
+    }
+  }
+  return idx;
+}
+
+/**
+ * Состав схемы: её «железо» → позиции каталога (по имени).
+ * Ненайденные позиции остаются с position = null — их видно, а не теряем.
+ */
+export function resolveSchemePositions(scheme, index) {
+  const out = [];
+  for (const fu of (scheme && scheme.furniture) || []) {
+    if (!fu || !fu.name) continue;          // «Additional furniture» без имени — не позиция
+    let p = null;
+    for (const key of nameKeys(fu.name)) {
+      p = index.get(key);
+      if (p) break;
+    }
+    out.push({
+      name: fu.name,
+      file: fu.file != null ? fu.file : null,
+      position: p ? String(p.id) : null,
+      class: p ? p.class : null,
+      type: p ? p.type : null,
+      dims: p && p.dims ? p.dims : null,
+    });
+  }
+  return out;
 }
 
 /**
@@ -284,6 +355,17 @@ export function buildCatalog(opts = {}) {
     class: g.class,
     fasteners: g.fasteners,
   }));
+
+  // Индекс имён позиций — для разрешения состава схем (пробел G1).
+  const index = buildNameIndex(groups);
+
+  // Схемы внутри основного каталога (class 13) — их состав уже есть,
+  // но позиции-компоненты тоже разрешаем в каталоге.
+  for (const g of groups) {
+    for (const f of g.fasteners) {
+      if (f.class === 13) f.positions = resolveSchemePositions(f, index);
+    }
+  }
 
   const schemes = [];
   const skipped = [];
@@ -306,6 +388,7 @@ export function buildCatalog(opts = {}) {
     try {
       const sbuf = fs.readFileSync(p);
       const s = parseSchemeFile(sbuf, path.basename(p));
+      for (const sc of s.schemes) sc.positions = resolveSchemePositions(sc, index);
       schemes.push(...s.schemes);
       schemeFiles.push({ file: p, size: st.size, schemes: s.schemes.length, records: s.recordCount });
     } catch (e) {
@@ -330,6 +413,11 @@ export function buildCatalog(opts = {}) {
       tableRows: groups.reduce((n, g) => n + g.fasteners.reduce((m, f) => m + f.table.length, 0), 0),
       schemes: schemes.length,
       schemesWithTable: schemes.filter(s => s.table.length).length,
+      schemesWithFurniture: schemes.filter(s => (s.furniture || []).length).length,
+      schemesResolved: schemes.filter(s => (s.positions || []).length &&
+        s.positions.every(p => p.position)).length,
+      positionsResolved: schemes.reduce((n, s) => n + (s.positions || []).filter(p => p.position).length, 0),
+      positionsTotal: schemes.reduce((n, s) => n + (s.positions || []).length, 0),
       skipped,
     },
   };
@@ -379,6 +467,7 @@ function main() {
   console.log(`Каталог: ${path.basename(configPath)} (${(cat.source.configSize / 1024).toFixed(0)} КБ, записей ${cat.source.records})`);
   console.log(`Групп: ${st.groups}; позиций: ${st.fasteners}; из них с параметрической таблицей: ${st.withTable} (строк таблиц: ${st.tableRows})`);
   console.log(`Схем крепежа: ${st.schemes} (с таблицей: ${st.schemesWithTable}) из файлов: ${cat.source.schemes.length ? cat.source.schemes.join(', ') : '—'}`);
+  console.log(`  состав схемы: с «железом» ${st.schemesWithFurniture}, разрешено позиций ${st.positionsResolved}/${st.positionsTotal}, схем целиком ${st.schemesResolved}`);
   for (const s of st.skipped) console.log(`  пропущено: ${s.file} — ${s.reason}`);
   console.log(`Записано: ${outPath} (${(json.length / 1048576).toFixed(2)} МБ)`);
 }

@@ -10,7 +10,7 @@
 
 import {
   groupTree, searchFasteners, fastenerById, fastenerTitle, fastenerArticle,
-  tableFor, schemesFor, schemeByName, groupNameOf,
+  tableFor, schemesFor, schemeByName, groupNameOf, schemePositions, roleOf, roleTitle,
 } from './catalog.js';
 
 // Поля параметров в порядке показа + подписи (как в Базисе).
@@ -264,6 +264,7 @@ export function openFurnitureModal(opts = {}) {
         r.appendChild(el('div', 'bv-furn-t', fastenerTitle(f) || '(без имени)'));
         const art = fastenerArticle(f);
         if (art) r.appendChild(el('div', 'bv-furn-a', art));
+        r.appendChild(el('div', 'bv-furn-a', 'Роль: ' + roleTitle(f.role)));
         r.title = (f.name || '') + '\n' + (groupNameOf(cat, f.id) || '');
         r.addEventListener('click', () => selectFastener(f));
         list.appendChild(r);
@@ -317,7 +318,7 @@ export function openFurnitureModal(opts = {}) {
       const isScheme = !!state.scheme;
       headSub.textContent = isScheme
         ? 'схема: ' + (state.scheme.name || '(без имени)')
-        : (groupNameOf(cat, src.id) || '');
+        : [groupNameOf(cat, src.id), roleTitle(src.role)].filter(Boolean).join(' · ');
 
       // --- параметры ---
       const secP = el('div', 'bv-furn-sec');
@@ -447,6 +448,22 @@ export function openFurnitureModal(opts = {}) {
       secS.appendChild(sel);
       if (state.scheme && state.scheme.file) {
         secS.appendChild(el('div', 'bv-furn-note', 'Файл: ' + state.scheme.file));
+      }
+      // Состав схемы: что в неё входит (пробел G1 — раньше состав терялся).
+      const comp = state.scheme ? schemePositions(state.scheme) : [];
+      if (comp.length) {
+        const boxC = el('div', 'bv-furn-note');
+        boxC.appendChild(el('div', null, 'Состав схемы:'));
+        for (const p of comp) {
+          const title = fastenerTitle({ name: p.name });
+          const linked = p.position ? fastenerById(cat, p.position) : null;
+          const role = linked ? linked.role : roleOf({ class: p.class, name: p.name });
+          const extra = p.position
+            ? '  ·  позиция ' + p.position + ' (класс ' + p.class + ', роль: ' + roleTitle(role) + ')'
+            : '  ·  позиция в каталоге не найдена';
+          boxC.appendChild(el('div', null, '— ' + (title || '(без имени)') + extra));
+        }
+        secS.appendChild(boxC);
       }
       if (!listSchemes.length) {
         secS.appendChild(el('div', 'bv-furn-note', 'Схем для этой позиции нет'));

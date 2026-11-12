@@ -23,11 +23,14 @@ if (!files.length) {
 /** Имена, импортируемые файлом, с указанием модуля-источника. */
 function importsOf(src) {
   const names = new Map();
-  const re = /import\s+(?:\*\s+as\s+(\w+)|\{([^}]*)\}|(\w+))\s+from\s+['"]([^'"]+)['"]/g;
+  const re = /import\s+(?:\*\s+as\s+(\w+)|\{([^}]*)\}|(\w+))\s+from\s+['"]([^'"]+)['"];?/g;
   const lines = new Set();
   let m;
   while ((m = re.exec(src))) {
-    lines.add(src.slice(0, m.index).split('\n').length);
+    // многострочный импорт: помечаем все его строки, иначе они считаются использованием
+    const start = src.slice(0, m.index).split('\n').length;
+    const end = src.slice(0, m.index + m[0].length).split('\n').length;
+    for (let i = start; i <= end; i++) lines.add(i);
     if (m[1]) names.set(m[1], m[4]);
     else if (m[2]) {
       for (const part of m[2].split(',')) {
@@ -81,6 +84,34 @@ for (const file of files) {
     if (!byModule.has(from)) byModule.set(from, []);
     byModule.get(from).push(name);
   }
+  if (clustersOnly) {
+    // кластеры: одноразовые импорты, соседние по строкам
+    const rows = single.map(([name, l]) => ({ name, at: l[0], from: names.get(name) })).sort((a, b) => a.at - b.at);
+    let start = 0;
+    for (const r of rows) {
+      if (r.at > start + 60) { console.log(`  — кластер около строки ${r.at}:`); start = r.at; }
+      console.log(`      ${r.name} (строка ${r.at}) ← ${r.from}`);
+    }
+    continue;
+  }
+
+  if (process.argv.includes('--ranges')) {
+    // по каждому модулю — диапазон строк, где используются его имена:
+    // если диапазон узкий, модуль можно вынести вместе с потребителем.
+    const rows = [];
+    for (const [mod, list] of byModule) {
+      const lines = [];
+      for (const n of list) lines.push(...(usage.get(n) || []));
+      if (!lines.length) { rows.push({ mod, n: list.length, from: 0, to: 0, span: 0 }); continue; }
+      const from = Math.min(...lines), to = Math.max(...lines);
+      rows.push({ mod, n: list.length, from, to, span: to - from });
+    }
+    rows.sort((a, b) => a.span - b.span);
+    console.log('  модуль → строки использования (узкий диапазон = кандидат на вынос):');
+    for (const r of rows) console.log(`    ${String(r.n).padStart(2)} имён  ${String(r.from).padStart(5)}..${String(r.to).padStart(5)}  ${r.mod}`);
+    continue;
+  }
+
   const top = [...byModule].sort((a, b) => b[1].length - a[1].length).slice(0, 12);
   console.log('  модули с наибшим числом имён:');
   for (const [mod, list] of top) console.log(`    ${String(list.length).padStart(3)}  ${mod}`);

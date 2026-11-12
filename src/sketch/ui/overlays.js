@@ -707,3 +707,103 @@ export function drawToolBadge(ctx, at, text) {
   ctx.fillText(text, x + 6, y + 9);
   ctx.restore();
 }
+
+/**
+ * Оверлеи скетча целиком: глифы, размеры, привязки, фантомы, маркеры.
+ *
+ * Вынесено из src/sketch/ui.js (П4 «Фасады»): модуль рисует сам, ui.js передаёт
+ * состояние редактора. Порядок отрисовки и условия показа — как были в ui.js.
+ *
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {object} o состояние:
+ *   sk            — модель скетча;
+ *   project       — мировая точка → экран;
+ *   state         — состояние редактора (sel, snap, фантомы, курсор, инструмент);
+ *   conflicts     — конфликты решения (для глифов);
+ *   toolTitle     — название активного инструмента;
+ *   snapLabel     — подпись типа привязки;
+ *   snapBase      — () => точка привязки или null (для полярной подсказки);
+ *   polarLabel    — (угол) => подпись угла;
+ *   pointOf       — (id) => точка по id (маркеры отрезков);
+ *   tangentCircle — (линии, курсор) => окружность|null (касание к трём сторонам).
+ */
+export function drawSketchOverlays(ctx, o = {}) {
+  const { sk, project, state } = o;
+  if (!ctx || !sk || !state) return;
+
+  drawGlyphs(ctx, sk, project, {
+    conflicts: o.conflicts || [],
+    show: c => state.showConstr || state.sel.size > 0 || c.type === 'fixPoint'
+  });
+
+  /* рамка выделения (лево→право — «в окне», право→лево — «через») */
+  if (state.selBox) {
+    const a = project({ x: state.selBox.x0, y: state.selBox.y0 });
+    const b = project({ x: state.selBox.x1, y: state.selBox.y1 });
+    const crossing = b.x < a.x;
+    const theme = o.theme || {};
+    ctx.save();
+    ctx.setLineDash(crossing ? [4, 4] : []);
+    ctx.strokeStyle = theme.preview || '#7fd1ff';
+    ctx.fillStyle = 'rgba(127, 209, 255, 0.06)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /* окно «резиновой нити» — розовым (как в БАЗИС) */
+  if (state.rubber && state.rubber.live) {
+    const L = state.rubber.live;
+    const a = project({ x: L.x0, y: L.y0 }), b = project({ x: L.x1, y: L.y1 });
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#e06aa8';
+    ctx.fillStyle = 'rgba(224, 106, 168, 0.10)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  drawDimensions(ctx, sk, project, { active: state.activeDim });
+  drawParamDims(ctx, sk, project, { active: state.activeDim, selected: state.sel });
+  drawAutoDims(ctx, (sk.dims || []).filter(d => d && d.auto), project, { selected: state.sel });
+  drawSnapIndicator(ctx, project, state.snap, { label: state.snap ? (o.snapLabel || '') : '' });
+
+  /* Фантом modify-операции (solidcraft preview.rs:875-899). */
+  if (state.modGhost) drawModGhost(ctx, project, state.modGhost);
+  /* Удаляемая часть при обрезке — красным (solidcraft/FluidCAD). */
+  if (state.trimGhost) drawTrimGhost(ctx, project, state.trimGhost);
+  /* Фантом продления (solidcraft preview). */
+  if (state.extendGhost) drawExtendGhost(ctx, project, state.extendGhost);
+  /* Фантом окружности, касательной к трём сторонам: курсор выбирает решение. */
+  if (state.tan3 && state.tan3.lines.length === 3 && o.tangentCircle) {
+    const c3 = o.tangentCircle(state.tan3.lines, state.cursor);
+    if (c3) drawModGhost(ctx, project, [{ type: 'circle', c: { x: c3.x, y: c3.y }, r: c3.r }]);
+  }
+  /* Маркеры отрезков solidcraft: буква H/V в середине и кольцо середины r = 8. */
+  drawSegmentMarkers(ctx, project, sk, { selected: state.sel, pointOf: o.pointOf });
+  /* Бейдж активного инструмента у курсора (solidcraft tool_cursor.rs). */
+  if (state.tool && state.tool !== 'select' && state.cursor) {
+    drawToolBadge(ctx, project(state.cursor), o.toolTitle || state.tool);
+  }
+  /* Пунктирные направляющие выравнивания (solidcraft: штрих 5/4, толщина 1). */
+  drawSnapGuides(ctx, project, state.snap && state.snap.guides);
+  /* Луч-подсказка полярного отслеживания: видно, к какому углу тянется курсор. */
+  if (state.snap && state.snap.kind === 'polar' && state.snap.ang != null && o.snapBase) {
+    const pb = o.snapBase();
+    if (pb) {
+      const len = Math.hypot(state.snap.x - pb.x, state.snap.y - pb.y);
+      drawPolarGuide(ctx, project, pb, state.snap.ang, len, { label: o.polarLabel ? o.polarLabel(state.snap.ang) : '' });
+    }
+  }
+  /* Предпросмотр «Разбить элемент 2 точками»: удаляемая часть, точки. */
+  if (state.split2 && state.split2.preview) {
+    drawSplitPreview(ctx, project, state.split2.preview);
+  }
+}

@@ -48,7 +48,7 @@ export const DEFAULT_FORMAT = {
 
   detail: {
     enabled: true,
-    columns: 1,             // деталей в ряду (по умолчанию — одна на лист)
+    columns: 1,             // одна деталь на лист
     rows: 1,                // рядов на листе
     twoSided: true,         // деталь с обработкой с двух сторон → два листа
     blankView: false,       // «заготовка / лицевая в модели» рядом с видом
@@ -102,9 +102,9 @@ export const DEFAULT_FORMAT = {
     lsk: {
       anchor: 'ops',
       corner: 'bl',
-      offset: 13.3,
-      circle: 1.2,
-      arm: 0,
+      offset: 10,             // 30 px при 3 px/мм — требование редактора
+      circle: 1.2,             // радиус 1.2 мм (диаметр 2.4 мм)
+      arm: 22,                 // лучи ЛСК по эталону БАЗИС
       labels: false
     },
 

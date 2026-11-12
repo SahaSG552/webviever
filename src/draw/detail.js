@@ -31,8 +31,8 @@ import {
  *     живут выноски номеров кромок.
  */
 export const DIM_LAYOUT = {
-  gap: 9.5,     // от детали до ближней размерной линии
-  level: 8.0,   // шаг между уровнями размерных линий
+  gap: 10.4,    // от детали до ближней размерной линии — замер БАЗИС
+  level: 9.0,   // шаг между уровнями размерных линий — замер БАЗИС
   text: 1.6,    // зазор между линией и текстом
   ext: 1.5      // отступ выносной линии от размерной линии
 };
@@ -1277,7 +1277,7 @@ export function drawHoleTable(scene, part, sides, x, y, w, format, maxH, opts = 
         cx += cw[i];
       });
     } else if (b.type === 'group') {
-      scene.push(text(x + cw[0] + (totalW - cw[0]) / 2, b.y + rowH * 0.66, b.label, {
+      scene.push(text(x + totalW / 2, b.y + rowH * 0.66, b.label, {
         size, anchor: 'middle', bold: true, color: '#111'
       }));
     } else {
@@ -1298,7 +1298,7 @@ export function drawHoleTable(scene, part, sides, x, y, w, format, maxH, opts = 
     let vx = x;
     for (let i = 0; i < cw.length - 1; i++) {
       vx += cw[i];
-      scene.push(line(vx, b.y, vx, b.y + b.h, { w: format.line.table * 0.8, s: '#999' }));
+      scene.push(line(vx, b.y, vx, b.y + b.h, { w: format.line.table, s: '#111' }));
     }
   }
   // РАМКА таблицы (внешние границы) — по требованию заказчика
@@ -1374,7 +1374,7 @@ export function drawGrooveTable(scene, part, x, y, w, format, opts = {}) {
     let gx = x;
     for (let i = 0; i < cw.length - 1; i++) {
       gx += cw[i];
-      scene.push(line(gx, cy, gx, cy + rowH, { w: format.line.table * 0.8, s: '#999' }));
+      scene.push(line(gx, cy, gx, cy + rowH, { w: format.line.table, s: '#111' }));
     }
     cy += rowH;
   });
@@ -1515,7 +1515,7 @@ export function drawEdgeTable(scene, part, face, x, y, w, format, maxH, opts = {
     let gx = x;
     for (let i = 0; i < cw.length - 1; i++) {
       gx += cw[i];
-      scene.push(line(gx, cy, gx, cy + rowH, { w: format.line.table * 0.8, s: '#999' }));
+      scene.push(line(gx, cy, gx, cy + rowH, { w: format.line.table, s: '#111' }));
     }
     cy += rowH;
   });
@@ -1532,7 +1532,7 @@ export function drawEdgeTable(scene, part, face, x, y, w, format, maxH, opts = {
  */
 export function drawLsk(scene, face, x, y, format, opts = {}) {
   const size = format.text.table;
-  const arm = opts.arm > 0 ? opts.arm : size * 4.5;
+  const arm = opts.arm > 0 ? opts.arm : 22;
   const r = opts.circle != null ? opts.circle : 1.2;
   // Направления лучей: ось смотрит ВНУТРЬ контейнера, к которому привязан знак
   // (знак стоит снаружи угла). По умолчанию — лицевая сторона: X вправо,
@@ -1547,9 +1547,10 @@ export function drawLsk(scene, face, x, y, format, opts = {}) {
   scene.push(line(x, y + dirY * r, x, y + dy, { w, s: '#333' }));
   // стрелки на концах осей
   const arrow = (ax, ay, ux, uy) => {
-    const L = 1.6;
-    scene.push(line(ax, ay, ax - ux * L - uy * L * 0.5, ay - uy * L + ux * L * 0.5, { w, s: '#333' }));
-    scene.push(line(ax, ay, ax - ux * L + uy * L * 0.5, ay - uy * L - ux * L * 0.5, { w, s: '#333' }));
+    const L = 3.8;
+    const a = Math.tan(12 * Math.PI / 180) * L;
+    scene.push(line(ax, ay, ax - ux * L - uy * a, ay - uy * L + ux * a, { w, s: '#333' }));
+    scene.push(line(ax, ay, ax - ux * L + uy * a, ay - uy * L - ux * a, { w, s: '#333' }));
   };
   arrow(x + dx, y, Math.sign(dx), 0);
   arrow(x, y + dy, 0, Math.sign(dy));

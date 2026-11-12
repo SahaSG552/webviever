@@ -21,6 +21,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const imp = p => import(pathToFileURL(resolve(ROOT, p)).href);
 const { parseBazisXml } = await imp('src/parse.js');
 const { collectDrawing, buildDetailSheets, DEFAULT_FORMAT, mergeFormat } = await imp('src/draw/index.js');
+const { drawHoleTable } = await imp('src/draw/detail.js');
 
 let fails = 0;
 const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if (!cond) fails++; };
@@ -109,9 +110,9 @@ function scaleOf(sh) {
     `луч X смотрит на таблицу (${tipX(horiz[0]).toFixed(1)} → центр ${cx.toFixed(1)})`);
   ok(Math.abs(tipY(vert[0]) - cy) < Math.abs(lsk.y - cy),
     `луч Y смотрит на таблицу (${tipY(vert[0]).toFixed(1)} → центр ${cy.toFixed(1)})`);
-  // длина луча = arm (авто: 4.5 кегля таблицы)
+  // длина луча по эталону БАЗИС — 22 мм
   const arm = Math.abs(tipX(horiz[0]) - lsk.x);
-  ok(Math.abs(arm - 2.2 * 4.5) < 0.01, `длина луча авто от кегля таблицы (${arm.toFixed(2)} мм)`);
+  ok(Math.abs(arm - 22) < 0.01, `длина луча по умолчанию 22 мм (${arm.toFixed(2)} мм)`);
   ok(sh.scene.some(it => it.t === 'text' && it.s === 'ЛСК'), 'подписи включены при labels: true');
 }
 
@@ -125,6 +126,10 @@ function scaleOf(sh) {
   ok(!dflt.scene.some(it => it.t === 'text' && it.s === 'ЛСК'),
     'подписи X/Y/ЛСК выключены по умолчанию (в БАЗИС их нет)');
   ok(!!dflt.boxes.lsk, 'знак ЛСК рисуется в дефолтной компоновке');
+  const defaultDot = dflt.scene.find(it => it.t === 'circle' && Math.hypot(it.cx - dflt.boxes.lsk.x, it.cy - dflt.boxes.lsk.y) < 0.01);
+  ok(defaultDot && Math.abs(defaultDot.r - 1.2) < 0.01, 'диаметр круга ЛСК по умолчанию 2.4 мм');
+  const defaultOffset = DEFAULT_FORMAT.layout.lsk.offset;
+  ok(defaultOffset === 10 && DEFAULT_FORMAT.layout.lsk.arm === 22, 'отступ ЛСК 10 мм и лучи 22 мм по умолчанию');
   // явная длина луча и радиус кружка
   const big = build({ layout: { lsk: { corner: 'bl', offset: 6, arm: 20, circle: 2 } } });
   const b = big.boxes.lsk;
@@ -186,7 +191,27 @@ function scaleOf(sh) {
   ok(order.join(',') === 'X,Y,№,Тип', `порядок колонок применён (${order.join(',')})`);
 }
 
-/* 8. скрытие таблицы */
+/* 8. таблица операций: объединённые строки групп и единый стиль границ */
+{
+  const scene = [];
+  drawHoleTable(scene, part, ['top', 'bottom'], 10, 10, 70, DEFAULT_FORMAT, 1000);
+  const groups = scene.filter(it => it.t === 'text' && /отв\s*Ø/.test(String(it.s)));
+  const rowH = DEFAULT_FORMAT.text.row;
+  ok(groups.length > 0, `таблица содержит строки-группы (${groups.length})`);
+  let badGroupRules = 0;
+  for (const g of groups) {
+    const yTop = g.y - rowH * 0.66;
+    const yBottom = yTop + rowH;
+    if (scene.some(it => it.t === 'line' && Math.abs(it.x1 - it.x2) < 1e-6
+      && it.y1 < yBottom - 1e-6 && it.y2 > yTop + 1e-6)) badGroupRules++;
+  }
+  ok(!badGroupRules, `вертикальные линии не пересекают строки-группы (${badGroupRules})`);
+  const verticals = scene.filter(it => it.t === 'line' && Math.abs(it.x1 - it.x2) < 1e-6);
+  ok(verticals.length > 0 && verticals.every(it => it.s === '#111'
+    && Math.abs(it.w - DEFAULT_FORMAT.line.table) < 1e-6), 'вертикальные правила чёрные и той же толщины, что рамка');
+}
+
+/* 9. скрытие таблицы */
 {
   const sh = build({ detail: { holeTable: false } });
   ok(!sh.boxes.ops, 'таблица операций скрыта');

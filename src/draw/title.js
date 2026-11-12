@@ -18,7 +18,7 @@ export function buildTitleSheet(doc, format, opts = {}) {
   const s = sheetSize(format);
   const f0 = frameRect(format);
   const headerH = format.header.enabled ? format.header.height : 0;
-  const tbH = format.titleBlock.enabled ? format.titleBlock.height : 0;
+  const tbH = 0; // титульный/сборочный лист без штампа
   const titleSize = format.text.title;
 
   // сколько строк позиций влезает (заголовок листа + заголовок таблицы + штамп снизу)
@@ -51,7 +51,7 @@ export function buildTitleSheet(doc, format, opts = {}) {
         azimuth: opts.azimuth, elevation: opts.elevation, margin: 7
       }) : null;
       if (wire && wire.segments.length) {
-        // каркас: видимые рёбра — чёрные, скрытые — светло-серые тонким пунктиром
+        // каркас: видимые рёбра — чёрные, скрытые — светло-серые сплошные
         drawWireSegments(scene, wire.segments, format);
         // выноски с номерами позиций: номер — у силуэта детали, короткая
         // выноска; раскладка проверяет, что выноски не пересекаются
@@ -73,7 +73,7 @@ export function buildTitleSheet(doc, format, opts = {}) {
           }));
         }
         scene.push(text(viewArea.x, viewArea.y + viewArea.h + format.text.size * 1.2,
-          'Каркасный вид изделия; невидимые рёбра — светло-серым пунктиром; номера — по спецификации', {
+          'Каркасный вид изделия; невидимые рёбра — светло-серым; номера — по спецификации', {
             size: format.text.table, color: '#666', italic: true
           }));
       } else if (opts.preview) {
@@ -111,14 +111,6 @@ export function buildTitleSheet(doc, format, opts = {}) {
       ]);
       drawTable(scene, f.x + f.w - tableW - 2, ty, tableW, cols, rows, format);
     }
-
-    drawTitleBlock(scene, format, {
-      partNo: doc.article.order || doc.article.name,
-      name: doc.article.name,
-      size: `${doc.parts.length} поз.`,
-      qty: doc.parts.reduce((a, p) => a + p.qty, 0),
-      material: (doc.parts[0] && doc.parts[0].material) || ''
-    }, 'corner');
 
     sheets.push({
       kind: 'title',

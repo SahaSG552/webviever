@@ -34,11 +34,8 @@ function fitColumns(cols, rows, w, format) {
     const k = w / sum;
     return { widths: need.map(v => v * k), size };
   }
-  // остаток распределяем пропорционально — пустые колонки не «раздуваются»
-  const extra = w - sum;
-  if (extra > 0) {
-    for (let i = 0; i < need.length; i++) need[i] += extra * need[i] / sum;
-  }
+  // Не растягиваем таблицу на весь доступный контейнер: ширины остаются
+  // компактными и определяются содержимым ячеек, как в чертежах БАЗИС.
   return { widths: need, size };
 }
 
@@ -54,40 +51,46 @@ export function drawTable(scene, x, y, w, cols, rows, format, opts = {}) {
   const cw = fit.widths;
   const width = cw.reduce((a, b) => a + b, 0);
 
-  // шапка
-  let cx = x;
-  cols.forEach((c, i) => {
-    const al = c.align || 'middle';
-    const tx = al === 'start' ? cx + 1.5 : (al === 'end' ? cx + cw[i] - 1.5 : cx + cw[i] / 2);
-    scene.push(text(tx, y + rowH * 0.72, c.title, { size, anchor: al, bold: true, color: '#111' }));
-    cx += cw[i];
-  });
+  // Компактная сетка: каждая строка имеет нижнее правило; объединённые
+  // строки-группы проходят по всей ширине и не пересекаются вертикалями.
   let ry = y;
   scene.push(line(x, ry, x + width, ry, { w: format.line.table, s: '#111' }));
+  const bands = [{ y: ry, type: 'head' }];
   ry += rowH;
-
   for (const row of rows) {
-    if (row && row.group) {
-      scene.push(text(x + 2, ry + rowH * 0.72, row.group, { size, bold: true, color: '#111' }));
-      ry += rowH;
-      continue;
-    }
-    let vx = x;
-    row.forEach((v, i) => {
-      const al = (cols[i] && cols[i].align) || 'middle';
-      const tx = al === 'start' ? vx + 1.5 : (al === 'end' ? vx + cw[i] - 1.5 : vx + cw[i] / 2);
-      scene.push(text(tx, ry + rowH * 0.72, v == null ? '' : String(v), { size, anchor: al, color: '#111' }));
-      vx += cw[i];
-    });
+    bands.push({ y: ry, type: row && row.group ? 'group' : 'row', row });
     ry += rowH;
   }
-  // рамка и вертикальные разделители
+  bands.forEach(b => {
+    if (b.type === 'head') {
+      let cx = x;
+      cols.forEach((c, i) => {
+        const al = c.align || 'middle';
+        const tx = al === 'start' ? cx + 1.5 : (al === 'end' ? cx + cw[i] - 1.5 : cx + cw[i] / 2);
+        scene.push(text(tx, b.y + rowH * 0.72, c.title, { size, anchor: al, bold: true, color: '#111' }));
+        cx += cw[i];
+      });
+    } else if (b.type === 'group') {
+      scene.push(text(x + 2, b.y + rowH * 0.72, b.row.group, { size, bold: true, color: '#111' }));
+    } else {
+      let vx = x;
+      b.row.forEach((v, i) => {
+        const al = (cols[i] && cols[i].align) || 'middle';
+        const tx = al === 'start' ? vx + 1.5 : (al === 'end' ? vx + cw[i] - 1.5 : vx + cw[i] / 2);
+        scene.push(text(tx, b.y + rowH * 0.72, v == null ? '' : String(v), { size, anchor: al, color: '#111' }));
+        vx += cw[i];
+      });
+    }
+    scene.push(line(x, b.y + rowH, x + width, b.y + rowH, { w: format.line.table, s: '#111' }));
+    if (b.type !== 'group') {
+      let lx = x;
+      for (let i = 0; i < cw.length - 1; i++) {
+        lx += cw[i];
+        scene.push(line(lx, b.y, lx, b.y + rowH, { w: format.line.table, s: '#111' }));
+      }
+    }
+  });
   scene.push(rect(x, y, width, ry - y, { lw: format.line.table, s: '#111' }));
-  let lx = x;
-  for (let i = 0; i < cw.length - 1; i++) {
-    lx += cw[i];
-    scene.push(line(lx, y, lx, ry, { w: format.line.table * 0.8, s: '#999' }));
-  }
   return ry - y;
 }
 

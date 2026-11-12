@@ -136,7 +136,7 @@ function blockItems(wire, blocks) {
  *                       'local' — номер у детали (для позиций)}
  */
 function drawWire(scene, wire, format, items, area, opts = {}) {
-  // видимые рёбра — чёрные, скрытые — светло-серые тонким пунктиром
+  // видимые рёбра — чёрные, скрытые — светло-серые сплошные
   drawWireSegments(scene, wire.segments, format);
   const co = opts.mode === 'ring'
     ? layoutCallouts(items, wire.rect, area, { pad: 4.5, step: 6.0 })
@@ -180,7 +180,7 @@ export function buildOverviewSheet(doc, format, opts = {}) {
   const s = sheetSize(format);
   const f0 = frameRect(format);
   const headerH = format.header.enabled ? format.header.height : 0;
-  const tbH = format.titleBlock.enabled ? format.titleBlock.height : 0;
+  const tbH = 0; // сборочные листы без штампа
   const titleSize = format.text.title;
   const scene = [];
   const f = drawFrame(scene, format);
@@ -219,7 +219,7 @@ export function buildOverviewSheet(doc, format, opts = {}) {
     const items = blockItems(wire, blocks);
     drawWire(scene, wire, format, items, viewArea, { mode: 'local', r: 2.2 });
     scene.push(text(viewArea.x, viewArea.y + viewArea.h + format.text.size * 1.2,
-      'Каркасный вид изделия; невидимые рёбра — светло-серым пунктиром; номера блоков — по таблице', {
+      'Каркасный вид изделия; невидимые рёбра — светло-серым; номера блоков — по таблице', {
         size: format.text.table, color: '#666', italic: true
       }));
   }
@@ -231,14 +231,6 @@ export function buildOverviewSheet(doc, format, opts = {}) {
   }));
   ty += titleSize * 1.3;
   drawTable(scene, f.x + f.w - tableW - 2, ty, tableW, cols, rows, format);
-
-  drawTitleBlock(scene, format, {
-    partNo: doc.article.order || doc.article.name,
-    name: doc.article.name,
-    size: `${blocks.length} узл.`,
-    qty: doc.parts.reduce((a, p) => a + p.qty, 0),
-    material: (doc.parts[0] && doc.parts[0].material) || ''
-  }, 'corner');
 
   return [{
     kind: 'overview',
@@ -314,7 +306,7 @@ export function buildBlockSheet(doc, format, opts = {}) {
         }
         drawWire(scene, wire, format, items, viewArea, { r: 1.9 });
         scene.push(text(viewArea.x, viewArea.y + viewArea.h + format.text.size * 1.2,
-          'Каркас блока; невидимые рёбра — светло-серым пунктиром', {
+          'Каркас блока; невидимые рёбра — светло-серым', {
             size: format.text.table, color: '#666', italic: true
           }));
       }

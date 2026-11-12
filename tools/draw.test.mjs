@@ -118,6 +118,9 @@ ok(kinds.has('assembly'), 'есть схемы сборок блоков');
   // в шапке — только заказ и описание чертежа
   const head = doc.sheets[0].scene.filter(it => it.t === 'text').slice(0, 3).map(it => it.s);
   ok(!head.some(s => /Артикул|Изделие|Материал/.test(s)), 'в шапке нет артикула/изделия/материала');
+  const numberedHeaders = doc.sheets.filter(s => s.scene.some(it => it.t === 'text'
+    && String(it.s).startsWith('Лист ') && String(it.s).includes(' из ')));
+  ok(!numberedHeaders.length, 'в шапке не печатается «Лист N из M»');
 }
 
 /* --- регрессия: на схеме сборки — только позиции СВОЕГО блока ---

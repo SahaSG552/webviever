@@ -37,7 +37,7 @@ export function drawFrame(scene, format) {
 }
 
 /**
- * Шапка листа: «Заказ: <заказ>» + описание изображаемого на чертеже + «Лист N из M».
+ * Шапка листа: только название заказа и описание изображённого чертежа.
  *
  * В шапке НЕТ артикула/изделия/материала: материал печатается в штампе,
  * а что изображено — в названии чертежа (title листа).
@@ -71,8 +71,6 @@ export function drawHeader(scene, format, info, sheetNo, sheetCount, title) {
     scene.push(text(x, y + size, s, { size, color: '#111' }));
     x += textWidth(s, size) + size * 2;
   }
-  const sh = `Лист ${sheetNo} из ${sheetCount}`;
-  scene.push(text(f.x + f.w - 3, y + size, sh, { size, anchor: 'end', color: '#111' }));
   scene.push(line(f.x + 1.5, y + size * 1.6, f.x + f.w - 1.5, y + size * 1.6, { w: format.line.thin, s: '#111' }));
   return h;
 }

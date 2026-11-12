@@ -361,9 +361,14 @@ export function buildCatalog(opts = {}) {
 
   // Схемы внутри основного каталога (class 13) — их состав уже есть,
   // но позиции-компоненты тоже разрешаем в каталоге.
+  const groupSchemes = new Map();     // имя → id (для склейки двух источников схем, G8)
   for (const g of groups) {
     for (const f of g.fasteners) {
-      if (f.class === 13) f.positions = resolveSchemePositions(f, index);
+      if (f.class === 13) {
+        f.positions = resolveSchemePositions(f, index);
+        const key = normName(f.name);
+        if (key && !groupSchemes.has(key)) groupSchemes.set(key, String(f.id));
+      }
     }
   }
 
@@ -388,7 +393,13 @@ export function buildCatalog(opts = {}) {
     try {
       const sbuf = fs.readFileSync(p);
       const s = parseSchemeFile(sbuf, path.basename(p));
-      for (const sc of s.schemes) sc.positions = resolveSchemePositions(sc, index);
+      for (const sc of s.schemes) {
+        sc.positions = resolveSchemePositions(sc, index);
+        // тот же схема в основном каталоге (G8: два источника схем)
+        const key = normName(sc.name);
+        const dup = key ? groupSchemes.get(key) : null;
+        sc.duplicateOf = dup || null;
+      }
       schemes.push(...s.schemes);
       schemeFiles.push({ file: p, size: st.size, schemes: s.schemes.length, records: s.recordCount });
     } catch (e) {
@@ -416,6 +427,7 @@ export function buildCatalog(opts = {}) {
       schemesWithFurniture: schemes.filter(s => (s.furniture || []).length).length,
       schemesResolved: schemes.filter(s => (s.positions || []).length &&
         s.positions.every(p => p.position)).length,
+      schemesDuplicate: schemes.filter(s => s.duplicateOf).length,
       positionsResolved: schemes.reduce((n, s) => n + (s.positions || []).filter(p => p.position).length, 0),
       positionsTotal: schemes.reduce((n, s) => n + (s.positions || []).length, 0),
       skipped,

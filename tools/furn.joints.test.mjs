@@ -1,0 +1,129 @@
+// tools/furn.joints.test.mjs — поиск стыков деталей (пробел G4).
+//
+// Стык — пара деталей, соприкасающихся по общему отрезку; на стык ставится
+// схема крепежа. Проверяем на синтетических деталях: две панели под 90°
+// (угол корпуса) дают стык, параллельные — нет.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { findJoints, panelEdges, outerPolyline, panelsOfModel } from '../src/furn/joints.js';
+import { parseContainer, inflatePayload } from '../src/b3d/container.js';
+import { parseRecords } from '../src/b3d/records.js';
+import { toViewerModel } from '../src/b3d/adapter.js';
+import { worldFrame } from '../src/geom/world.js';
+
+const CORPUS = 'E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ';
+const CORPUS_FILE = 'LLENFG224D3.b3d';
+
+/** Прямоугольный контур детали (в локальных координатах). */
+function rect(w, h) {
+  return { elems: [
+    { t: 'line', p1: { x: 0, y: 0 }, p2: { x: w, y: 0 } },
+    { t: 'line', p1: { x: w, y: 0 }, p2: { x: w, y: h } },
+    { t: 'line', p1: { x: w, y: h }, p2: { x: 0, y: h } },
+    { t: 'line', p1: { x: 0, y: h }, p2: { x: 0, y: 0 } },
+  ] };
+}
+
+/** Рамка: поворот вокруг Z на угол (в градусах) + сдвиг. */
+function frame(angleDeg, x = 0, y = 0, z = 0) {
+  const a = angleDeg * Math.PI / 180;
+  return { p: { x, y, z }, q: [0, 0, Math.sin(a / 2), Math.cos(a / 2)] };
+}
+
+/** Рамка: поворот вокруг Y на 90° — плоскость детали становится вертикальной. */
+function frameY90(x = 0, y = 0, z = 0) {
+  return { p: { x, y, z }, q: [0, Math.SQRT1_2, 0, Math.SQRT1_2] };
+}
+
+test('outerPolyline: контур детали — ломаная по вершинам', () => {
+  const pts = outerPolyline(rect(100, 50).elems);
+  assert.ok(pts.length >= 4);
+  assert.deepEqual(pts[0], { x: 0, y: 0 });
+});
+
+test('panelEdges: рёбра детали переносятся в мир, нормаль — ось толщины', () => {
+  const { segments, normal } = panelEdges({ id: 'a', contour: rect(100, 50), thickness: 16, frame: frame(0, 10, 20, 30) });
+  assert.equal(segments.length, 4);
+  assert.deepEqual(normal, { x: 0, y: 0, z: 1 });
+  const first = segments[0];
+  assert.equal(Math.round(first.a.x), 10);
+  assert.equal(Math.round(first.a.y), 20);
+});
+
+test('findJoints: две детали под 90° дают стык по общему ребру', () => {
+  // деталь A — в плоскости XY (нормаль +Z), деталь B — вертикальная (нормаль +X);
+  // их рёбра совпадают по отрезку y ∈ [0; 200] на прямой x = 0, z = 0
+  const panels = [
+    { id: 'A', contour: rect(300, 200), thickness: 16, frame: frame(0, 0, 0, 0) },
+    { id: 'B', contour: rect(200, 300), thickness: 18, frame: frameY90() },
+  ];
+  const joints = findJoints(panels);
+  assert.equal(joints.length, 1);
+  assert.deepEqual(joints[0].panels, ['A', 'B']);
+  assert.equal(joints[0].thick1, 16);
+  assert.equal(joints[0].thick2, 18);
+  assert.ok(Math.abs(joints[0].length - 200) < 0.01, 'длина стыка ≈ 200 мм, получено ' + joints[0].length);
+});
+
+test('findJoints: параллельные детали стыка не дают', () => {
+  const panels = [
+    { id: 'A', contour: rect(300, 200), thickness: 16, frame: frame(0, 0, 0, 0) },
+    { id: 'B', contour: rect(300, 200), thickness: 16, frame: frame(0, 0, 0, 40) },
+  ];
+  assert.equal(findJoints(panels).length, 0);
+});
+
+test('findJoints: детали, не соприкасающиеся, стыка не дают', () => {
+  const panels = [
+    { id: 'A', contour: rect(300, 200), thickness: 16, frame: frame(0, 0, 0, 0) },
+    { id: 'B', contour: rect(200, 300), thickness: 18, frame: frameY90(900, 0, 0) },
+  ];
+  assert.equal(findJoints(panels).length, 0);
+});
+
+test('panelsOfModel: панели дерева получают накопленную рамку', () => {  const root = {
+    type: 'model', uid: 1, children: [
+      { type: 'group', uid: 2, pos: { x: 5, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, children: [
+        { type: 'panel', uid: 7, pos: { x: 10, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+          panel: { contour: rect(100, 50), thickness: 16 } },
+      ] },
+    ],
+  };
+  const worldFrame = (r, n) => {
+    // рамка = сумма позиций по пути корня → узел
+    let p = { x: 0, y: 0, z: 0 };
+    const walk = (node, acc) => {
+      const np = { x: acc.x + (node.pos ? node.pos.x : 0), y: acc.y + (node.pos ? node.pos.y : 0), z: acc.z + (node.pos ? node.pos.z : 0) };
+      if (node === n) return { p: np, q: [0, 0, 0, 1] };
+      for (const c of node.children || []) { const res = walk(c, np); if (res) return res; }
+      return null;
+    };
+    return walk(r, p);
+  };
+  const panels = panelsOfModel(root, worldFrame);
+  assert.equal(panels.length, 1);
+  assert.equal(panels[0].id, '7');
+  assert.equal(panels[0].thickness, 16);
+  assert.equal(Math.round(panels[0].frame.p.x), 15);
+});
+
+test('корпус: в боевой модели детали образуют стыки', async (t) => {
+  const file = path.join(CORPUS, CORPUS_FILE);
+  if (!fs.existsSync(file)) return t.skip('корпус недоступен: ' + file);
+  const b = new Uint8Array(fs.readFileSync(file));
+  const c = parseContainer(b);
+  const payload = await inflatePayload(b, c.payloadStart, c.payloadEnd);
+  const { roots } = parseRecords(payload);
+  const model = toViewerModel(roots);
+  const panels = panelsOfModel(model.root, worldFrame);
+  const joints = findJoints(panels);
+  assert.ok(panels.length > 10, 'в модели должно быть много деталей, получено ' + panels.length);
+  assert.ok(joints.length > 0, 'стыки должны найтись');
+  for (const j of joints) {
+    assert.ok(j.length > 0, 'длина стыка должна быть положительной');
+    assert.equal(j.panels.length, 2);
+  }
+});

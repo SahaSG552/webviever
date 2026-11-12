@@ -44,6 +44,8 @@ export async function dispatch(op, args, api) {
     case 'list_fasteners': return api.listFasteners(args);
     case 'list_schemes': return api.listSchemes(args);
     case 'validate_scheme': return api.validateScheme(args);
+    case 'plan_scheme': return api.planScheme(args);
+    case 'find_joints': return api.findJoints(args);
     case 'import_model_xml': return api.importModelB64(args.b64);
     default: throw new Error('Неизвестный op: ' + op);
   }

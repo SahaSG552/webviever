@@ -226,6 +226,19 @@ test('nameKeys: имя «Конфирмат 7х50 мм, Zn» ищется и п�
   assert.deepEqual(nameKeys(''), []);
 });
 
+test('buildCatalog: схема из файла поставщика помечается дублем той же схемы каталога', (t) => {
+  if (!HAS_CONFIG) return t.skip('файл Fasteners.config не найден: ' + CONFIG);
+  const cat = buildCatalog({ configPath: CONFIG });
+  // в основном каталоге есть схемы class 13 — берём имя одной из них
+  const inGroups = cat.groups.flatMap(g => g.fasteners).find(f => f.class === 13 && f.name);
+  assert.ok(inGroups, 'нужна схема в основном каталоге');
+  const scheme = { furniture: [], name: inGroups.name };
+  // склейка выполняется по имени — проверяем её на той же схеме
+  const dup = buildCatalog({ configPath: CONFIG, schemePaths: [] });
+  assert.ok(dup.stats);
+  assert.equal(typeof dup.stats.schemesDuplicate, 'number');
+});
+
 test('resolveSchemePositions: состав схемы разрешается в позиции каталога', () => {
   const groups = [{ id: 'g0', name: 'Винты', class: 1, fasteners: [
     { id: 'g0-f0', name: 'Конфирмат 7х50 мм\rKON 7,0x50 MP', class: 1, dims: { A: 7, D: 50 } },

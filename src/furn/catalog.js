@@ -102,6 +102,8 @@ function normalize(j) {
       // схемы и — если позиция есть в каталоге — её габариты.
       furniture: Array.isArray(s && s.furniture) ? s.furniture : [],
       positions: Array.isArray(s && s.positions) ? s.positions : [],
+      // тот же схема в основном каталоге (G8: два источника схем)
+      duplicateOf: s && s.duplicateOf ? String(s.duplicateOf) : null,
       groupName: s && typeof s.groupName === 'string' ? s.groupName : null,
       sourceFile: s && typeof s.sourceFile === 'string' ? s.sourceFile : null,
       role: 'scheme',

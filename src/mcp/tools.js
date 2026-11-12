@@ -8,6 +8,8 @@ import {
   searchFasteners, fastenerTitle, fastenerArticle, groupNameOf,
   roleOf, roleTitle, schemePositions, schemeApplies, schemeQuantity,
 } from '../furn/catalog.js';
+import { planScheme } from '../furn/plan.js';
+import { findJoints } from '../furn/joints.js';
 
 function limitOf(value, fallback = 50, max = 200) {
   const n = Number(value);
@@ -38,6 +40,7 @@ export function createMcpTools(opts = {}) {
   const loadCatalog = opts.loadCatalog;
   const rebuildScene = typeof opts.rebuildScene === 'function' ? opts.rebuildScene : async () => {};
   const buildAllBrep = typeof opts.buildAllBrep === 'function' ? opts.buildAllBrep : async () => {};
+  const getPanels = typeof opts.getPanels === 'function' ? opts.getPanels : () => [];
 
   async function catalog() {
     if (typeof loadCatalog !== 'function') throw new Error('Каталог фурнитуры недоступен');
@@ -136,6 +139,38 @@ export function createMcpTools(opts = {}) {
           : null,
         positions: schemePositions(scheme),
       };
+    },
+
+    async plan_scheme(args = {}) {
+      const cat = await catalog();
+      const id = args.id != null ? String(args.id) : '';
+      const name = String(args.name || '').trim();
+      const rows = schemeRows(cat);
+      const scheme = id
+        ? rows.find(s => String(s.id) === id)
+        : rows.find(s => String(s.name || '') === name);
+      if (!scheme) throw new Error('Схема не найдена: ' + (id || name));
+      const joint = {
+        length: Number(args.length),
+        width: Number(args.width),
+        thick1: Number(args.thick1),
+        thick2: Number(args.thick2),
+      };
+      for (const key of Object.keys(joint)) {
+        if (!Number.isFinite(joint[key])) delete joint[key];
+      }
+      return planScheme(scheme, joint, { saturate: args.saturate !== false });
+    },
+
+    async find_joints(args = {}) {
+      const panels = getPanels();
+      const joints = findJoints(panels, {
+        minLength: Number(args.minLength) > 0 ? Number(args.minLength) : 1,
+      });
+      const uid = args.uid != null ? String(args.uid) : '';
+      const rows = (uid ? joints.filter(j => j.panels.includes(uid)) : joints)
+        .slice(0, limitOf(args.limit, 100, 500));
+      return { total: rows.length, panels: panels.length, items: rows };
     },
   };
 }

@@ -101,6 +101,34 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: 'plan_scheme',
+    description: 'Рассчитать план установки схемы крепежа на стык: количество узлов, состав, параметры раскладки',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        name: { type: 'string' },
+        length: { type: 'number' },
+        width: { type: 'number' },
+        thick1: { type: 'number' },
+        thick2: { type: 'number' },
+        saturate: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'find_joints',
+    description: 'Найти стыки деталей в модели: пары деталей, соприкасающихся по общему отрезку',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        uid: { type: 'string' },
+        minLength: { type: 'number' },
+        limit: { type: 'number' },
+      },
+    },
+  },
   { name: 'import_model_xml', description: 'Загрузить model.xml (base64 cp1251 или utf8)', inputSchema: { type: 'object', properties: { b64: { type: 'string' } }, required: ['b64'] } }
 ];
 

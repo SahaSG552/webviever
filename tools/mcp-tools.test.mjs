@@ -31,8 +31,23 @@ function fixture() {
     loadCatalog: async () => catalog,
     rebuildScene: async () => { calls.rebuild++; },
     buildAllBrep: async () => { calls.brep++; },
+    getPanels: () => opts_panels(),
   });
   return { calls, tools, catalog };
+}
+
+/** Панели для find_joints: две детали под 90° (угол корпуса). */
+function opts_panels() {
+  const rect = (w, h) => ({ elems: [
+    { t: 'line', p1: { x: 0, y: 0 }, p2: { x: w, y: 0 } },
+    { t: 'line', p1: { x: w, y: 0 }, p2: { x: w, y: h } },
+    { t: 'line', p1: { x: w, y: h }, p2: { x: 0, y: h } },
+    { t: 'line', p1: { x: 0, y: h }, p2: { x: 0, y: 0 } },
+  ] });
+  return [
+    { id: 'A', contour: rect(300, 200), thickness: 16, frame: { p: { x: 0, y: 0, z: 0 }, q: [0, 0, 0, 1] } },
+    { id: 'B', contour: rect(200, 300), thickness: 18, frame: { p: { x: 0, y: 0, z: 0 }, q: [0, Math.SQRT1_2, 0, Math.SQRT1_2] } },
+  ];
 }
 
 test('run_script: выполняет код через runtime и пересобирает сцену/BREP', async () => {
@@ -75,6 +90,44 @@ test('validate_scheme: проверяет длину/толщину и счит�
   const short = await tools.validate_scheme({ id: 's0', length: 10 });
   assert.equal(short.applies.ok, false);
   assert.equal(short.quantity, null);
+});
+
+test('plan_scheme: план — количество узлов, состав с ролями и параметры раскладки', async () => {
+  const { tools } = fixture();
+  const plan = await tools.plan_scheme({ id: 's0', length: 600, thick1: 16, thick2: 16 });
+  assert.equal(plan.ok, true);
+  assert.equal(plan.count, 2);
+  assert.deepEqual(plan.row, { length: 600, furnCount: 2 });
+  assert.equal(plan.composition.length, 1);
+  assert.equal(plan.composition[0].role, 'screw');
+  assert.equal(plan.composition[0].roleTitle, 'винт');
+  assert.equal(plan.layout.minLength, 32);
+  assert.equal(plan.layout.thick1, 16);
+  assert.equal(plan.layout.mode, 'base');
+
+  // стык короче минимального — план неприменим и количество не выдумывается
+  const short = await tools.plan_scheme({ id: 's0', length: 10 });
+  assert.equal(short.ok, false);
+  assert.equal(short.count, null);
+  assert.match(short.notes[0], /неприменима/);
+});
+
+test('plan_scheme: неизвестная схема — понятная ошибка', async () => {
+  const { tools } = fixture();
+  await assert.rejects(() => tools.plan_scheme({ id: 'нет' }), /Схема не найдена/);
+});
+
+test('find_joints: стыки деталей модели — с длиной и толщинами', async () => {
+  const { tools } = fixture();
+  const res = await tools.find_joints({});
+  assert.equal(res.panels, 2);
+  assert.equal(res.items.length, 1);
+  assert.deepEqual(res.items[0].panels, ['A', 'B']);
+  assert.equal(res.items[0].thick1, 16);
+  assert.ok(res.items[0].length > 0);
+  // фильтр по uid детали
+  assert.equal((await tools.find_joints({ uid: 'A' })).items.length, 1);
+  assert.equal((await tools.find_joints({ uid: 'Z' })).items.length, 0);
 });
 
 // ─────────────────── мост: маршрутизация op → API вьювера ───────────────────

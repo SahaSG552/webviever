@@ -20,6 +20,8 @@ import { planElasticResizeModel, planElasticMinResizeModel, applyElasticPlanMode
 import { quatRot } from './b3d/xform.js';
 import { loadFurniture } from './furn/catalog.js';
 import { createMcpTools } from './mcp/tools.js';
+import { findJoints, panelsOfModel } from './furn/joints.js';
+import { worldFrame } from './geom/world.js';
 import { openFurnitureModal } from './furn/ui.js';
 import { buildPanelPart, partGeometry, worldMatrixArray, exportStepWorld, exportMeshWorld, brepDispose, brepClear, warmWorker, cutDebug, panelDebug } from './brep.js';
 import { renderTree, treeHighlight, refreshRow, expandedUids, getSelected, isHidden, visState, revealUid, tcolorHex, paintVisBulk, setSelectedFeature } from './tree.js';
@@ -4368,6 +4370,7 @@ function mcpApi() {
     loadCatalog: loadFurniture,
     rebuildScene: () => rebuildScene(),
     buildAllBrep,
+    getPanels: () => (currentModel && currentModel.root ? panelsOfModel(currentModel.root, worldFrame) : []),
   });
   return {
     model: () => currentModel,
@@ -4426,6 +4429,8 @@ function mcpApi() {
     listFasteners: mcpTools.list_fasteners,
     listSchemes: mcpTools.list_schemes,
     validateScheme: mcpTools.validate_scheme,
+    planScheme: mcpTools.plan_scheme,
+    findJoints: mcpTools.find_joints,
     importModelB64: b64 => {
       const bin = atob(b64);
       const bytes = new Uint8Array(bin.length);

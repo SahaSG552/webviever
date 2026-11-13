@@ -11,7 +11,7 @@
 // Геометрию рамки берём из src/sketch/select.js: там уже есть нормализация
 // прямоугольника (углы приходят в любом порядке), точный габарит элемента
 // и пересечение с рамкой («в окне» / «через»).
-import { chainFromEntity } from './opassign.js';
+import { chainFromEntity } from '../ops/assign.js';
 import { normBox, entityBounds, entityHitsBox, xlineHitsBox } from './select.js';
 
 /**

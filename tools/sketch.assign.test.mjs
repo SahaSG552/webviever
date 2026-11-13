@@ -14,7 +14,7 @@ import {
   rectProfile, cornerProfile, chamferProfile, filletProfile, profileFor,
   buildNewCut, buildNewHole, paramFields, applyParamTo,
   applyParamEdit, applyEditsToPanel, applySectionEdit, profileIdOf
-} from '../src/sketch/opassign.js';
+} from '../src/ops/assign.js';
 import { kindOfCut } from '../src/ops/kinds.js';
 import * as M from '../src/sketch/model.js';
 

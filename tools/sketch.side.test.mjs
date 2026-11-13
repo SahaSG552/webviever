@@ -6,7 +6,7 @@ import {
   SIDE_TOP, SIDE_BOTTOM, SIDE_BOTH, SIDE_EDGE
 } from '../src/ops/side.js';
 import { visibleOn, opEditable, solidOn } from '../src/sketch/ops.js';
-import { applyEditsToPanel } from '../src/sketch/opassign.js';
+import { applyEditsToPanel } from '../src/ops/assign.js';
 
 test('своя сторона: операция видна и правится только на своей грани', () => {
   assert.equal(sideState(SIDE_TOP, 'top').own, true);

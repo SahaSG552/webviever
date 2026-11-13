@@ -12,7 +12,7 @@ import {
   matchProfile, nameFor, geomOf, sectionBounds, anchorProfile,
 } from '../src/ops/profile-catalog.js';
 import { profileByIdAny, profileOptions, matchProfile as matchProfileLocal } from '../src/sketch/profilelib.js';
-import { paramFields, resolveSection, profileIdOf } from '../src/sketch/opassign.js';
+import { paramFields, resolveSection, profileIdOf } from '../src/ops/assign.js';
 
 const userRecord = {
   id: 'u-rect-20x30',

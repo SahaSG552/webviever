@@ -8,7 +8,7 @@ import {
 import { createSketch, addPoint, addLine, addArc } from '../src/sketch/model.js';
 import { arcThrough3 } from '../src/geom/arc3.js';
 import { slotStadium } from '../src/sketch/families.js';
-import { resolveSection, applySectionEdit, buildNewCut } from '../src/sketch/opassign.js';
+import { resolveSection, applySectionEdit, buildNewCut } from '../src/ops/assign.js';
 
 const rect = (x0, y0, x1, y1) => ({
   ccw: true,

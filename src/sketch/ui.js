@@ -35,7 +35,7 @@ import {
   geomKindOf, kindsFor, kindLabel, chainOf, chainContour, chainFromEntity,
   buildNewCut, buildNewHole, paramFields, applyParamEdit, applyEditsToPanel,
   applySectionEdit, applyParamTo
-} from './opassign.js';
+} from '../ops/assign.js';
 import {
   createSectionEditor, sectionBoundsOf, sectionFromEditor, offsetContourX
 } from './section-editor.js';

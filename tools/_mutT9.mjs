@@ -28,7 +28,7 @@ const MUT = {
 }`
   },
   M2: {
-    file: 'src/sketch/opassign.js',
+    file: 'src/ops/assign.js',
     old: `  if (opts && opts.keep) {
     const bb = sectionBounds(src);
     if (!bb) return null;
@@ -49,7 +49,7 @@ const MUT = {
     }`
   },
   M4: {
-    file: 'src/sketch/opassign.js',
+    file: 'src/ops/assign.js',
     old: `  rec.prof = sec.prof;
   rec.w = r3(sec.bb.w);
   rec.d = r3(sec.bb.h);`,

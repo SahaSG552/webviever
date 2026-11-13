@@ -1,28 +1,39 @@
-// src/sketch/opassign.js — НАЗНАЧЕНИЕ СУЩНОСТИ: какая операция получается из
+// src/ops/assign.js — НАЗНАЧЕНИЕ СУЩНОСТИ: какая операция получается из
 // нарисованной геометрии, какой у неё профиль, какие параметры.
 //
 // Формат записи — общий формат Базиса (node.panel.cuts[] / node.panel.holes[]).
-// Виды операций — общий словарь src/entities.js (владелец — 3D-сторона).
+// Виды операций — общий словарь src/ops/kinds.js (владелец — 3D-сторона).
 //
-// Профили пазов — единый словарь src/profiles.js (владелец — 3D-сторона):
+// Профили пазов — единый словарь src/ops/profiles.js (владелец — 3D-сторона):
 // прямой паз (ptype 3) — прямоугольник, угловой (4) — треугольник во всю
 // толщину, скос (5) — треугольник глубины d, скругление (7) — четверть-круг.
-// Здесь они только ре-экспортируются (потребители зовут их из opassign.js).
+// Здесь они только ре-экспортируются (потребители зовут их из assign.js).
 // «Паз с профилем» (нестандартное сечение) — с библиотекой профилей (итерация 47).
+//
+// Модуль живёт в L2: работает только с ДАННЫМИ скетча и каталогом профилей,
+// который приходит СНАРУЖИ (`opts.catalog`). Про localStorage он не знает —
+// этим занимается фасад L3 (src/sketch/profilelib.js).
 
-import * as M from './model.js';
-import { contourArea } from '../contour.js';
-import { contourSign, cutMetrics, resizeCut } from '../ops/edit.js';
+import { pointOf } from './entity-geom.js';
+import { contourArea } from '../geom/contour.js';
+import { contourSign, cutMetrics, resizeCut } from './edit.js';
 import {
   rectProfile, cornerProfile, chamferProfile, filletProfile,
   profileGeom, profileNormalize, mirrorProfileY, PROFILE_KIND_BY_OPERATION
-} from '../ops/profiles.js';
+} from './profiles.js';
 import {
-  profileByIdAny, geomOf, anchorProfile, sectionBounds, matchProfile, profileOptions
-} from './profilelib.js';
-import { cutSide, holeSide, sideState } from '../ops/side.js';
+  geomOf, anchorProfile, sectionBounds, matchProfile,
+  catalogById, catalogOptions, builtinProfiles
+} from './profile-catalog.js';
+import { cutSide, holeSide, sideState } from './side.js';
 
 export { rectProfile, cornerProfile, chamferProfile, filletProfile };
+
+/**
+ * Каталог профилей для операции: переданный извне либо встроенные.
+ * Пользовательские записи живут в localStorage (фасад L3) — их сюда приносят.
+ */
+const catalogOf = (opts) => (opts && opts.catalog) || builtinProfiles();
 
 /** Виды операций по типу нарисованной геометрии (спека §8). */
 export const KINDS_BY_GEOM = {
@@ -65,12 +76,12 @@ export function chainOf(sk, ents) {
   let cur = rest.shift();
   chain.push({ e: cur, rev: false });
   while (rest.length) {
-    const tail = M.pointOf(sk, cur.p2);
+    const tail = pointOf(sk, cur.p2);
     if (!tail) return null;
     let found = -1, rev = false;
     for (let i = 0; i < rest.length; i++) {
       const e = rest[i];
-      const a = M.pointOf(sk, e.p1), b = M.pointOf(sk, e.p2);
+      const a = pointOf(sk, e.p1), b = pointOf(sk, e.p2);
       if (!a || !b) continue;
       if (same(a, tail)) { found = i; rev = false; break; }
       if (same(b, tail)) { found = i; rev = true; break; }
@@ -138,7 +149,7 @@ export function geomKindOf(sk, ents) {
   const chain = chainOf(sk, ents);
   if (!chain) return null;
   const first = chain[0].e, last = chain[chain.length - 1].e;
-  const a = M.pointOf(sk, first.p1), b = M.pointOf(sk, last.p2);
+  const a = pointOf(sk, first.p1), b = pointOf(sk, last.p2);
   return same(a, b) ? 'closed' : 'open';
 }
 
@@ -152,12 +163,12 @@ export function chainContour(sk, chain, closed) {
   const elems = [];
   for (const step of chain || []) {
     const e = step.e;
-    const a = M.pointOf(sk, e.p1), b = M.pointOf(sk, e.p2);
+    const a = pointOf(sk, e.p1), b = pointOf(sk, e.p2);
     if (!a || !b) continue;
     if (e.type === 'line') {
       elems.push({ t: 'line', p1: { x: a.x, y: a.y }, p2: { x: b.x, y: b.y } });
     } else if (e.type === 'arc') {
-      const c = M.pointOf(sk, e.c);
+      const c = pointOf(sk, e.c);
       if (!c) continue;
       elems.push({
         t: 'arc', c: { x: c.x, y: c.y }, p1: { x: a.x, y: a.y }, p2: { x: b.x, y: b.y },
@@ -198,7 +209,7 @@ export function profileFor(kind, p, thk, opts) {
  * @param {object} [opts] { catalog } — каталог профилей
  */
 export function profileIdOf(prof, thk, opts) {
-  const found = matchProfile(prof, { thk, catalog: opts && opts.catalog });
+  const found = matchProfile(prof, { thk, catalog: catalogOf(opts) });
   return found ? found.id : '';
 }
 
@@ -221,7 +232,7 @@ export function resolveSection(o, thk, opts) {
   const t = Math.abs(Number(thk) || 16);
   let src = null;
   if (o && o.profile) {
-    const rec = profileByIdAny(o.profile, opts && opts.catalog);
+    const rec = catalogById(catalogOf(opts), o.profile);
     if (rec) src = geomOf(rec, t);
   }
   if (!src && o && o.prof) src = profileNormalize(o.prof);
@@ -412,7 +423,7 @@ export function paramFields(kind, p, thk, opts) {
         {
           key: 'profile', label: 'Профиль', type: 'select',
           value: p.profileId || (typeof p.profile === 'string' ? p.profile : '') || profileIdOf(p.prof, t, opts),
-          options: profileOptions(opts && opts.catalog)
+          options: catalogOptions(catalogOf(opts))
         },
         { key: 'w', label: 'Ширина', unit: 'мм', value: numOrNull(p.w), readonly: true },
         { key: 'd', label: 'Глубина', unit: 'мм', value: numOrNull(p.d), readonly: true },

@@ -8,44 +8,39 @@ import { remapButts, remapButtsBySource, assignButt, removeButt, buttAt, pickEdg
 import { facesOfPanel, bindButts, loopTitle, panelLoops, flattenLoops } from './contours.js';
 import { assignButtsTo, flatContour } from './edgeops.js';
 import { frames, to2d, to3d } from './frames.js';
-import { opsToSketch, sketchToOps, visibleOn, solidOn, opEditable, endHoleRect, cutSide, holeSide, sideState } from './ops.js';
 import { arcThrough3, circumcircle3, arcMidPoint } from '../geom/arc3.js';
-import { buildHoleTable, holeAxis } from '../ops/holetable.js';
 import { edgeGeometry, edgeRows, edgeSummary, elemPoints, edgeFaces } from './edges.js';
 import { profElems, elemsBBox, grooveInfo } from './grooves.js';
 import { anchorCuts, remapGrooves } from './grooveanchor.js';
-import { resolveExpressions, constList } from './consts.js';
-import { looksLikeExpr, evaluate } from './expr.js';
 // Модель вида 2D-редактора (src/sketch/nav.js) удалена (подпроект C): кадром
 // владеет камера 3D — 2D-слой проецируется той же камерой, что и сама деталь.
-import { resizeCut, editHole, flipHoleSide } from '../ops/edit.js';
 import { createPalette, sketchPaletteGroups } from './ui/palette.js';
 import * as MOD from './modify.js';
 import * as FAM from './families.js';
 import { createOptionsCard } from './ui/options.js';
-import { openInlineEditor } from './ui/dimedit.js';
 import { drawSketchOverlays } from './ui/overlays.js';
 import { conflictTitles } from './ui/panels.js';
 import { openCtxMenu, closeCtxMenu } from './ui/ctxmenu.js';
 import { buildStandardPanel } from './ui/panelbuild.js';
 import { worldKeyOf, worldMapOfPoints, WORLD_FREE } from '../ops/world-rules.js';
 import { entityTree } from '../ops/entity-tree.js';
-import { unitOf, unitElements, selectUnit, selectElements, toggleElement, boxSelectUnits, unitKeyOf, makeUnitsCache } from './selection.js';
+// Операции детали, профили и параметры — одним входом (фасад П4).
 import {
+  opsToSketch, sketchToOps, visibleOn, solidOn, opEditable, endHoleRect,
+  cutSide, holeSide, sideState,
   geomKindOf, kindsFor, kindLabel, chainOf, chainContour, chainFromEntity,
   buildNewCut, buildNewHole, paramFields, applyParamEdit, applyEditsToPanel,
-  applySectionEdit, applyParamTo
-} from '../ops/assign.js';
+  applySectionEdit, applyParamTo,
+  resizeCut, editHole, flipHoleSide,
+  buildHoleTable, holeAxis,
+  kindOfCut, paramsOfKind,
+  profileOptions, addProfile, removeProfile, renameProfile, loadUser, profileByIdAny,
+  toJson, importJson, geomOf, anchorProfile, allProfiles,
+} from './ui/opsarea.js';
 import {
   createSectionEditor, sectionBoundsOf, sectionFromEditor, offsetContourX
 } from './section-editor.js';
-import {
-  profileOptions, addProfile, removeProfile, renameProfile, loadUser, profileByIdAny,
-  toJson, importJson, geomOf, anchorProfile, allProfiles
-} from './profilelib.js';
-import { kindOfCut, paramsOfKind } from '../ops/kinds.js';
 import { ENTITY_COLORS } from './colors.js';
-import { autoDims, AUTO_DIM_DEFAULTS } from './autodim.js';
 import {
   loopsOf, applyBoolean, applyFillet, applyFilletBetween, applyOffset, applyCutout, rectPrims,
   deleteLoop, setOuterLoop, primsOf, filletPair, joinEntities, explodeLoop
@@ -55,29 +50,40 @@ import {
   translatePrims, pointInPrims, primPolyline, primEnds
 } from './geom2d.js';
 import { addPanel, removePanel, setPanelTempVisible, isPanelVisible, onLayout } from '../panels.js';
-import { makeLinearDim, makeRadiusDim, makeAngleDim, dimChain, setDimValue, rebuildDims, dimConstraintIds, DIM_TYPES, captureDimRefs, rebindDims } from './dims.js';
-import {
-  snapCandidates, pickSnap, orthoPoint, polarPoint, nearestOnEntity,
-  DEFAULT_SNAPS, SNAP_MODES, SNAP_LABEL, POLAR_STEP, ORTHO_ZONE_DEG, snapHotkeyKinds
-} from './snap.js';
-import { rubberLinear, rubberAngular } from './rubber.js';
 import {
   splitBetween, pointOn, paramOf, segmentPoly, circleArcs, circleToArc, arcDist
 } from './split.js';
-import { selectInBox, applyBoxSelection, inRect, entityHitsBox } from './select.js';
 import {
   addXLine, parallelLines, normalLine, bisectors, angleLineXY, angleLineTo,
   deleteAux, xLinePoints
 } from './construct.js';
 import { createCmdBar } from './ui/cmdbar.js';
-import { findAlign } from '../solidcraft/snap.js';
-import { snapModel } from '../solidcraft/sketch-adapter.js';
 import { COMMANDS, findCommand, variantsOf, rememberVariant, lastVariant } from './commands.js';
 import { TOOL_INFO, toolName, toolHelp, toolStep, toolSteps } from './tools.js';
 import {
   gripsForSelection, pickGrip, gripTarget, gripId, gripsInBox, splitEntityAt, removeGrip, GRIP_PX
 } from './grips.js';
 import { elementProps, applyProp } from './props.js';
+// Размеры и выражения — одним входом (фасад П4).
+import {
+  makeLinearDim, makeRadiusDim, makeAngleDim, dimChain, setDimValue, rebuildDims,
+  dimConstraintIds, DIM_TYPES, captureDimRefs, rebindDims,
+  autoDims, AUTO_DIM_DEFAULTS,
+  resolveExpressions, constList,
+  looksLikeExpr, evaluate,
+  openInlineEditor,
+} from './ui/dimsarea.js';
+// Привязки и выделение — одним входом (фасад П4).
+import {
+  snapCandidates, pickSnap, orthoPoint, polarPoint, nearestOnEntity,
+  DEFAULT_SNAPS, SNAP_MODES, SNAP_LABEL, POLAR_STEP, ORTHO_ZONE_DEG, snapHotkeyKinds,
+  selectInBox, applyBoxSelection, inRect, entityHitsBox,
+  unitOf, unitElements, selectUnit, selectElements, toggleElement,
+  boxSelectUnits, unitKeyOf, makeUnitsCache,
+  rubberLinear, rubberAngular,
+  findAlign,
+  snapModel,
+} from './ui/snaparea.js';
 import '../ui/theme.css';
 
 const SNAP_PX = 8;

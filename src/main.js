@@ -2,7 +2,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { parseBazisXml } from './parse.js';
-import { setSuppressed, featuresOfNode, panelForBuild, carrySuppressed } from './ops/features.js';
 import { cutProfileName } from './ops/profiles.js';
 import { isB3d } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
@@ -16,14 +15,10 @@ import { toViewerModel } from './b3d/adapter.js';
 import { planElasticResize } from './b3d/elastic.js';
 import { ElasticHandles } from './elastic-handles.js';
 import { mountDraft3DToolbar as mountDraft3D } from './draft3d/index.js';
-import { planElasticResizeModel, planElasticMinResizeModel, applyElasticPlanModel, modelElasticPlanes, modelWorldBBox, modelWorldFrame, planDrivingDimensionResize, drivingDimensionOwner, planNodeRotate, axisIndex, planeWeight, AUTO_PLANE_GAP, subtreeBBoxLocal } from './b3d/elastic-model.js';
 import { quatRot } from './b3d/xform.js';
 import { loadFurniture } from './furn/catalog.js';
 import { initMcpApi } from './app/mcp-api.js';
 import { openFurnitureModal } from './furn/ui.js';
-import { buildPanelPart, partGeometry, worldMatrixArray, exportStepWorld, exportMeshWorld, brepDispose, brepClear, warmWorker, cutDebug, panelDebug } from './brep.js';
-import { renderTree, treeHighlight, refreshRow, expandedUids, getSelected, isHidden, visState, revealUid, tcolorHex, paintVisBulk, setSelectedFeature } from './tree.js';
-import { sortChildren, unparentNode, reparentNode, moveNode, createBlock, explodeBlock } from './treeops.js';
 import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { createHistory } from './history.js';
 import { mountPanels, addPanel, resetLayout, chromeInsets, setPanelVisible } from './panels.js';
@@ -50,10 +45,24 @@ import { profBBox, loftStations, profPolygon } from './opgeom.js';
 import { openSketchMode } from './sketch/ui.js';
 import { faceOfNormal } from './sketch/frames.js';
 import { openDrawings } from './draw/ui.js';
+// Дерево модели и BREP-конструкции — по одному входу (фасады П4).
 import {
-  partBasis, localBounds, drawingView, captureCamera, restoreCamera, applyCamera, partVisibleFace,
-  faceCamera, flipCamera, alignCameraToArea, fitCameraToBox, zoomCameraAt, cameraState,
-} from './part-drawing-mode.js';
+  renderTree, treeHighlight, refreshRow, expandedUids, getSelected, isHidden,
+  visState, revealUid, tcolorHex, paintVisBulk, setSelectedFeature,
+  sortChildren, unparentNode, reparentNode, moveNode, createBlock, explodeBlock,
+  setSuppressed, featuresOfNode, panelForBuild, carrySuppressed,
+} from './app/tree.js';
+import {
+  buildPanelPart, partGeometry, worldMatrixArray, exportStepWorld, exportMeshWorld,
+  brepDispose, brepClear, warmWorker, cutDebug, panelDebug,
+  planElasticResizeModel, planElasticMinResizeModel, applyElasticPlanModel,
+  modelElasticPlanes, modelWorldBBox, modelWorldFrame, planDrivingDimensionResize,
+  drivingDimensionOwner, planNodeRotate, axisIndex, planeWeight, AUTO_PLANE_GAP,
+  subtreeBBoxLocal,
+  partBasis, localBounds, drawingView, captureCamera, restoreCamera, applyCamera,
+  partVisibleFace, faceCamera, flipCamera, alignCameraToArea, fitCameraToBox,
+  zoomCameraAt, cameraState,
+} from './app/brep.js';
 
 const app = document.getElementById('app');
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });

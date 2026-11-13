@@ -131,8 +131,11 @@ test('панель: подключённый каталог показывает
   // регистрации после подтверждённого выбора папки пользователем.
   assert.equal(typeof panel.loadScriptFolder, 'function');
   await panel.loadScriptFolder(files);
-  assert.ok(panel.el.textContent.includes('Фасады_мастер.js'));
-  assert.ok(panel.el.textContent.includes('lib/helper.js'));
+  // Новая панель — ДЕРЕВО: имя файла в строке, относительный путь — в data-path.
+  const paths = [...panel.el.querySelectorAll('tr[data-path]')].map((tr) => tr.getAttribute('data-path'));
+  assert.ok(paths.includes('Фасады_мастер.js'), paths.join(', '));
+  assert.ok(paths.includes('lib/helper.js'), paths.join(', '));
+  assert.ok(paths.includes('map.csv'), 'config-файл тоже виден');
   assert.equal(rt.fs.readFileSync('E:/scripts/Sudden/map.csv', 'utf8'), 'карта');
   panel.dispose();
 });

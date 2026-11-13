@@ -1,66 +1,78 @@
-// panel.js — тело панели «Скрипты» (журнал движка + запуск файлов).
+// panel.js — панель «Скрипты»: дерево файлов, параметры, быстрый запуск, вывод.
 //
-// Панель — обычная панель вьювера (`src/panels.js`): рамку, заголовок, крестик
-// и «плавающее» размещение рисует система панелей, здесь только СОДЕРЖИМОЕ.
-// Регистрируется как плавающая (`addPanel(..., { float: true })`) — она нужна
-// рядом со сценой и не должна занимать колонку.
+// Дизайн (11.11):
+//   ┌──────────────────────────────────────────────────────────────┐
+//   │ [папка скриптов] [Подключить папку…] [⟳] [zip] [⭐ быстрый] │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ дерево папок и файлов            │   ★   │   ⚙   │   ▶      │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ 📁 lib                           │      │      │           │
+//   │ 📄 Фасады_мастер.js              │  ☆   │  ⚙   │   ▶      │
+//   ├──────────────────────────────────────────────────────────────┤
+//   │ вывод выполнения скрипта                                     │
+//   └──────────────────────────────────────────────────────────────┘
 //
-// Что умеет: добавить `.js`-скрипты (и данные: `.bxf2`, `.json`, `.csv`,
-// `.txt`) через выбор файлов или перетаскиванием, выполнить скрипт, показать живой
-// журнал (`system.log`, `include`, ошибки с файлом и строкой), подключить папку
-// с диска (File System Access API) и сохранить выгрузку скрипта zip-ом.
+// Что умеет:
+//   * дерево ВЫБРАННОЙ папки скриптов (если папка не выбрана — предлагает
+//     выбрать); папки сворачиваются, файлы запускаются;
+//   * ★ — избранное: панель быстрого запуска (./favorites-panel.js);
+//   * ⚙ — параметры скрипта: папки/файлы, к которым нужен доступ на ФС
+//     (./access-editor.js); выбранное подключается ПЕРЕД запуском и
+//     запоминается;
+//   * ▶ — запуск; если скрипту не хватило доступа, в выводе предлагается
+//     подключить недостающую папку;
+//   * всё состояние панели и быстрого запуска — в настройках
+//     (./script-settings.js), поэтому переживает перезагрузку страницы.
+//
+// Прежние возможности сохранены: подключение папок (FSA и webkitdirectory),
+// восстановление доступа, выгрузка zip, запрос ребра (GetEdge), запрос папки
+// из скрипта (system.requestFolder).
 
 import { setPanelVisible, isPanelVisible } from '../panels.js';
 import { decodeScriptBytes } from './encoding.js';
-// Текст подсказки выбора ребра — общий для панели и вьювера: модуль чистый,
-// без three.js (см. src/edgepick.js), поэтому берётся и в node-тестах.
 import { pickPrompt } from '../edgepick.js';
 import { createDirectoryStore } from './directory-store.js';
+import { createScriptSettings } from './script-settings.js';
+import { createScriptBrowser } from './script-browser.js';
+import { createAccessEditor } from './access-editor.js';
 
 // Палитра — как у хрома самого вьювера (панели/кнопки в index.html):
-// токены --rcad-* живут в СВЕТЛОЙ теме по умолчанию, а панели вьювера тёмные —
-// на rcad-переменных содержимое панели выглядело бы белым пятном в тёмной рамке.
+// токены --rcad-* живут в СВЕТЛОЙ теме по умолчанию, а панели вьювера тёмные.
 const CSS = `
 .bv-scr-body{display:flex;flex-direction:column;height:100%;min-height:0;box-sizing:border-box;
   font:12px system-ui,sans-serif;color:#dfe3e8}
 .bv-scr-tools{display:flex;gap:6px;align-items:center;padding:6px 8px;flex-wrap:wrap;flex:none}
-.bv-scr-tools button,.bv-scr-mount button{background:#2c313a;color:#dfe3e8;border:1px solid #3a4150;
-  border-radius:6px;padding:4px 9px;font:inherit;cursor:pointer}
-.bv-scr-tools button:hover,.bv-scr-mount button:hover{background:#384049;border-color:#4a5568}
-.bv-scr-tools input[type=file]{display:none}
-.bv-scr-mount{display:flex;gap:6px;align-items:center;padding:0 8px 6px;flex-wrap:wrap;flex:none}
-.bv-scr-mount input[type=text]{flex:1;min-width:120px;background:#23262d;color:#dfe3e8;
+.bv-scr-tools button,.bv-scr-mount button,.bv-scr-miss button{background:#2c313a;color:#dfe3e8;border:1px solid #3a4150;
+  border-radius:6px;padding:4px 9px;font:inherit;cursor:pointer;white-space:nowrap}
+.bv-scr-tools button:hover,.bv-scr-mount button:hover,.bv-scr-miss button:hover{background:#384049;border-color:#4a5568}
+.bv-scr-tools input[type=text]{flex:1 1 160px;min-width:120px;background:#23262d;color:#dfe3e8;
   border:1px solid #333945;border-radius:6px;padding:3px 7px;font:inherit}
-.bv-scr-mounts{display:flex;flex-direction:column;gap:2px;padding:0 8px 4px;flex:none;max-height:22%;overflow:auto}
+.bv-scr-tools input[type=file]{display:none}
+.bv-scr-mount{display:flex;flex-direction:column;gap:2px;padding:0 8px 4px;flex:none;max-height:16%;overflow:auto}
 .bv-scr-mount-row{display:flex;align-items:center;gap:6px;font-size:11px;color:#8b93a1}
 .bv-scr-mount-row b{color:#dfe3e8;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bv-scr-mount-row button{background:none;border:1px solid #3a4150;color:#8b93a1;
   border-radius:5px;padding:0 5px;cursor:pointer;font:inherit;line-height:1.4}
 .bv-scr-mount-row button:hover{color:#dfe3e8;border-color:#4a5568}
-.bv-scr-drop{flex:0 0 auto;max-height:30%;min-height:34px;overflow:auto;padding:4px 8px;
-  border-top:1px solid #2a2e36;border-bottom:1px solid #2a2e36}
-.bv-scr-drop.over{background:#1b2734}
+.bv-scr-treewrap{flex:1 1 auto;min-height:0;overflow:auto;border-top:1px solid #2a2e36;border-bottom:1px solid #2a2e36}
+.bv-scr-empty{padding:10px;color:#8b93a1;line-height:1.6}
+.bv-scr-empty b{color:#dfe3e8}
 .bv-scr-pick{display:none;align-items:center;gap:8px;padding:5px 8px;flex:none;
   background:#1b2734;border-bottom:1px solid #2a2e36;color:#8fd8ff;font-size:11px}
-.bv-scr-pick button{background:#2c313a;color:#dfe3e8;border:1px solid #3a4150;
+.bv-scr-pick button,.bv-scr-folder button{background:#2c313a;color:#dfe3e8;border:1px solid #3a4150;
   border-radius:6px;padding:3px 8px;font:inherit;cursor:pointer}
-.bv-scr-pick button:hover{background:#384049;border-color:#4a5568}
+.bv-scr-pick button:hover,.bv-scr-folder button:hover{background:#384049}
 .bv-scr-folder{display:none;align-items:center;gap:8px;padding:5px 8px;flex:none;
   background:#2b2417;border-bottom:1px solid #2a2e36;color:#e6c26a;font-size:11px}
-.bv-scr-folder button{background:#2c313a;color:#dfe3e8;border:1px solid #3a4150;
-  border-radius:6px;padding:3px 8px;font:inherit;cursor:pointer}
-.bv-scr-folder button:hover{background:#384049;border-color:#4a5568}
 .bv-scr-zip{display:none;align-items:center;gap:8px;padding:5px 8px;flex:none;
   background:#1b2734;border-bottom:1px solid #2a2e36;color:#8fd8ff;font-size:11px}
 .bv-scr-zip button{background:#2c313a;color:#dfe3e8;border:1px solid #3a4150;
   border-radius:6px;padding:3px 8px;font:inherit;cursor:pointer}
-.bv-scr-zip button:hover{background:#384049;border-color:#4a5568}
-.bv-scr-item{display:flex;align-items:center;gap:6px;padding:3px 0;cursor:pointer}
-.bv-scr-item:hover{color:#fff}
-.bv-scr-item.sel{color:#8fd8ff}
-.bv-scr-item .bv-scr-run{margin-left:auto;font-size:11px;opacity:.75}
-.bv-scr-empty{color:#8b93a1;padding:6px 0}
-.bv-scr-log{flex:1 1 auto;min-height:0;overflow:auto;padding:8px;background:#14161a;
+.bv-scr-miss{display:none;flex-direction:column;gap:4px;padding:5px 8px;flex:none;
+  background:#2b1c1c;border-bottom:1px solid #2a2e36;color:#ff9d92;font-size:11px}
+.bv-scr-miss-row{display:flex;align-items:center;gap:8px}
+.bv-scr-miss-row b{font-weight:400;color:#ff9d92}
+.bv-scr-log{flex:0 0 auto;max-height:34%;min-height:90px;overflow:auto;padding:8px;background:#14161a;
   font:11px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word;color:#b3bdcc}
 .bv-scr-log div{margin:0}
 .bv-scr-log .k-run{color:#8fd8ff}
@@ -80,18 +92,28 @@ function ensureStyle(doc) {
   doc.head.appendChild(st);
 }
 
-const SCRIPT_EXT = /\.(js|mjs)$/i;
-const DATA_EXT = /\.(bxf2|json|csv|txt|xml|config)$/i;
-
 /** id панели в системе панелей вьювера (совпадает с data-pid). */
 export const SCRIPTS_PANEL_ID = 'scripts';
 
-/** @param {object} opts { runtime, document? } */
+/**
+ * @param {object} opts
+ *   runtime        — движок скриптов (createScriptRuntime);
+ *   document       — документ (по умолчанию глобальный);
+ *   settings       — настройки панелей (./script-settings.js); если нет — свои;
+ *   directoryStore — хранилище DirectoryHandle (./directory-store.js);
+ *   favorites      — панель быстрого запуска (./favorites-panel.js);
+ * @returns объект панели
+ */
 export function mountScriptPanel(opts = {}) {
   const doc = opts.document || document;
   const rt = opts.runtime;
   if (!rt) throw new Error('panel: нужен runtime (createScriptRuntime)');
   ensureStyle(doc);
+
+  const win = doc.defaultView || globalThis;
+  const storage = (() => { try { return win.localStorage || null; } catch (e) { return null; } })();
+  const settings = opts.settings || createScriptSettings({ storage });
+  const directoryStore = opts.directoryStore || createDirectoryStore(win.indexedDB);
 
   function el(tag, cls, text) {
     const d = doc.createElement(tag);
@@ -102,22 +124,14 @@ export function mountScriptPanel(opts = {}) {
 
   const root = el('div', 'bv-scr-body');
 
+  // ── панель инструментов ────────────────────────────────────────────────
   const tools = el('div', 'bv-scr-tools');
-  const pick = el('button', null, 'Добавить файлы');
-  const fileInput = doc.createElement('input');
-  fileInput.type = 'file';
-  fileInput.multiple = true;
-  fileInput.accept = '.js,.mjs,.bxf2,.json,.csv,.txt,.xml,.config';
-  const runBtn = el('button', null, '▶ Выполнить');
-  const clearBtn = el('button', null, 'Очистить');
-  tools.append(pick, fileInput, runBtn, clearBtn);
-
-  const mountBar = el('div', 'bv-scr-mount');
   const mountPath = doc.createElement('input');
   mountPath.type = 'text';
-  mountPath.placeholder = 'путь папки как в скриптах (E:\\…\\Sudden)';
-  mountPath.value = rt.scriptDir || '';
-  const mountBtn = el('button', null, 'Подключить папку…');
+  mountPath.placeholder = 'путь папки скриптов (E:\\…\\Sudden)';
+  mountPath.value = settings.get().scriptDir || rt.scriptDir || '';
+  // Режим доступа к ПОДКЛЮЧАЕМОЙ папке: по умолчанию — только чтение
+  // (подключение папки не должно её менять).
   const mountMode = doc.createElement('select');
   mountMode.setAttribute('aria-label', 'Режим доступа');
   const readOnlyOption = doc.createElement('option');
@@ -127,195 +141,410 @@ export function mountScriptPanel(opts = {}) {
   readWriteOption.value = 'readwrite';
   readWriteOption.textContent = 'Чтение и запись';
   mountMode.append(readOnlyOption, readWriteOption);
-  // Режим по умолчанию — «только чтение»: подключение папки не должно её менять.
-  // Выбор задаём через `selected` option'а: у `select.value` в linkedom нет сеттера.
   readOnlyOption.selected = true;
+  const mountBtn = el('button', null, 'Подключить папку…');
   const mountScriptsBtn = el('button', null, 'Подключить папку скриптов…');
-  const mountFilesBtn = el('button', null, 'Папка (файлы)…');
-  const restoreMountsBtn = el('button', null, 'Восстановить доступ');
+  const restoreBtn = el('button', null, 'Восстановить доступ');
+  const refreshBtn = el('button', null, '⟳');
+  refreshBtn.title = 'Перечитать папку скриптов';
   const zipBtn = el('button', null, 'Сохранить выгрузку (zip)');
-  mountBar.append(mountPath, mountMode, mountBtn, mountScriptsBtn, mountFilesBtn, restoreMountsBtn, zipBtn);
-  const mountList = el('div', 'bv-scr-mounts');
+  const favBtn = el('button', null, '⭐ Быстрый запуск');
+  favBtn.title = 'Панель быстрого запуска';
+  // Загрузка файлов вручную и fallback для браузеров без File System Access API.
+  const addFileBtn = el('button', null, 'Добавить файл…');
+  const fileInput = doc.createElement('input');
+  fileInput.type = 'file';
+  fileInput.multiple = true;
+  fileInput.setAttribute('data-role', 'script-files');
+  fileInput.style.display = 'none';
+  const folderBtn = el('button', null, 'Папка (файлы)…');
   const folderInput = doc.createElement('input');
   folderInput.type = 'file';
   folderInput.multiple = true;
   folderInput.setAttribute('webkitdirectory', '');
+  folderInput.setAttribute('data-role', 'folder-files');
   folderInput.style.display = 'none';
-  const scriptFolderInput = doc.createElement('input');
-  scriptFolderInput.type = 'file';
-  scriptFolderInput.multiple = true;
-  scriptFolderInput.setAttribute('webkitdirectory', '');
-  scriptFolderInput.style.display = 'none';
+  tools.append(mountPath, mountMode, mountBtn, mountScriptsBtn, restoreBtn, refreshBtn,
+    addFileBtn, fileInput, folderBtn, folderInput, zipBtn, favBtn);
 
-  const drop = el('div', 'bv-scr-drop');
-  const logBox = el('div', 'bv-scr-log');
+  const mountList = el('div', 'bv-scr-mount');
+  const treeWrap = el('div', 'bv-scr-treewrap');
+  const treeHint = el('div', 'bv-scr-empty');
+  treeHint.style.display = 'none';
 
-  // Режим выбора ребра (`GetEdge`): скрипт встал на паузу — панель показывает
-  // подсказку («Укажите левую границу (параллельно Y)») и кнопку отмены.
-  // Пока выбора нет — блок скрыт.
+  // ── блоки состояний ────────────────────────────────────────────────────
   const pickBox = el('div', 'bv-scr-pick');
   pickBox.style.display = 'none';
-  const pickText = el('span', 'bv-scr-pick-text');
+  const pickText = el('span');
   const pickCancel = el('button', null, 'Отмена выбора');
   pickBox.append(pickText, pickCancel);
 
-  // Запрос папки скриптом (`system.requestFolder`): скрипт ждёт, пока
-  // пользователь подключит каталог. Показываем путь и кнопки выбора/отмены.
   const folderBox = el('div', 'bv-scr-folder');
   folderBox.style.display = 'none';
-  const folderText = el('span', 'bv-scr-folder-text');
+  const folderText = el('span');
   const folderChoose = el('button', null, 'Выбрать папку…');
   const folderCancel = el('button', null, 'Отмена запроса');
   folderBox.append(folderText, folderChoose, folderCancel);
 
-  // Ф5.4: файлы, которые скрипт записал, но которые НЕ удалось записать на диск
-  // (вне подключённых папок или в папку «только чтение») — предлагаем zip.
   const zipBox = el('div', 'bv-scr-zip');
   zipBox.style.display = 'none';
-  const zipText = el('span', 'bv-scr-zip-text');
+  const zipText = el('span');
   const zipSave = el('button', null, 'Скачать zip');
   const zipDismiss = el('button', null, 'Позже');
   zipBox.append(zipText, zipSave, zipDismiss);
 
-  root.append(tools, mountBar, mountList, folderInput, scriptFolderInput, drop, pickBox, folderBox, zipBox, logBox);
+  // «Скрипту не хватило доступа» — предлагаем подключить недостающую папку.
+  const missBox = el('div', 'bv-scr-miss');
+  missBox.style.display = 'none';
+
+  const logBox = el('div', 'bv-scr-log');
+
+  root.append(tools, mountList, treeWrap, pickBox, folderBox, zipBox, missBox, logBox);
 
   let selected = null;
+  /** Последний запущенный скрипт — к нему привязываем запомненный доступ. */
+  let lastRunPath = null;
   const names = [];
-  const settings = (() => { try { return doc.defaultView && doc.defaultView.localStorage; } catch { return null; } })();
-  const win = doc.defaultView || globalThis;
-  const directoryStore = opts.directoryStore || createDirectoryStore(win.indexedDB);
   const directoryEntries = new Map();
-  try {
-    const savedPrefix = settings && settings.getItem('bv.scripts.mountPrefix');
-    if (savedPrefix) mountPath.value = savedPrefix;
-  } catch { /* localStorage необязателен */ }
-  mountPath.oninput = () => { try { settings && settings.setItem('bv.scripts.mountPrefix', mountPath.value.trim()); } catch { /* storage отключён */ } };
 
-  /** Значок у заголовка панели — сколько файлов загружено. */
-  function updateBadge() {
-    const b = doc.getElementById('badge-' + SCRIPTS_PANEL_ID);
-    if (b) b.textContent = names.length ? String(names.length) : '';
-  }
-
-  function renderList() {
-    drop.textContent = '';
-    if (!names.length) {
-      drop.appendChild(el('div', 'bv-scr-empty', 'Перетащите сюда скрипт (.js) или файл данных — или «Добавить файлы».'));
-    }
-    for (const name of names) {
-      const row = el('div', 'bv-scr-item' + (name === selected ? ' sel' : ''));
-      row.appendChild(el('span', null, SCRIPT_EXT.test(name) ? '📜' : '📄'));
-      row.appendChild(el('span', null, name));
-      if (SCRIPT_EXT.test(name)) row.appendChild(el('span', 'bv-scr-run', 'выполнить'));
-      row.onclick = () => {
-        if (SCRIPT_EXT.test(name)) { selected = name; renderList(); run(); }
-        else { selected = name; renderList(); }
-      };
-      drop.appendChild(row);
-    }
-    updateBadge();
-  }
-
-  function appendFile(file) {
-    const ok = SCRIPT_EXT.test(file.name) || DATA_EXT.test(file.name);
-    if (!ok) { logLine('warn', `пропущен файл неизвестного типа: ${file.name}`); return; }
-    // Файл читаем БАЙТАМИ: боевые скрипты Базиса записаны в ANSI (cp1251), и
-    // `file.text()` (это всегда UTF-8) ломает их «Invalid or unexpected token».
-    return file.arrayBuffer().then((buf) => {
-      const text = decodeScriptBytes(new Uint8Array(buf));
-      const path = SCRIPT_EXT.test(file.name) ? rt.addScriptFile(file.name, text) : rt.addFile(file.name, text);
-      if (!names.includes(file.name)) names.push(file.name);
-      if (SCRIPT_EXT.test(file.name) && !selected) selected = file.name;
-      logLine('log', `загружен: ${path}`);
-      renderList();
-    }).catch((e) => logLine('error', `не удалось прочитать ${file.name}: ${e && e.message}`));
-  }
-
+  // ── журнал ─────────────────────────────────────────────────────────────
   function logLine(kind, text) {
     const div = doc.createElement('div');
     div.className = 'k-' + kind;
-    div.textContent = text;
+    div.textContent = String(text);
     logBox.appendChild(div);
     logBox.scrollTop = logBox.scrollHeight;
   }
 
-  /**
-   * Состояние выбора ребра из движка (`rt.onPick`): `{index, hint, axis}` —
-   * скрипт ждёт клика по ребру; null — выбора нет.
-   */
-  function showPick(state) {
-    if (!state) {
-      pickBox.style.display = 'none';
-      pickText.textContent = '';
-      return;
-    }
-    pickText.textContent = 'Выбор ребра: ' + pickPrompt(state.hint, state.axis);
-    pickBox.style.display = '';
+  // ── дерево файлов ──────────────────────────────────────────────────────
+  const browser = createScriptBrowser({
+    document: doc,
+    isStarred: (rel) => settings.get().favorites.some((f) => f.path === scriptPathOf(rel)),
+    onStar: (rel) => {
+      const path = scriptPathOf(rel);
+      if (settings.get().favorites.some((f) => f.path === path)) {
+        settings.removeFavorite(path);
+        logLine('log', `убрано из быстрого запуска: ${rel}`);
+      } else {
+        settings.addFavorite(path, rel);
+        logLine('log', `добавлено в быстрый запуск: ${rel}`);
+      }
+      browser.refresh();
+    },
+    onParams: (rel) => openParams(scriptPathOf(rel)),
+    onRun: (rel) => { runScript(scriptPathOf(rel)); },
+  });
+  treeWrap.appendChild(browser.el);
+  treeWrap.appendChild(treeHint);
+
+  /** Префикс папки скриптов (из настроек или подключённой папки «scripts»). */
+  function scriptPrefix() {
+    const s = settings.get();
+    if (s.scriptDir) return s.scriptDir;
+    const mounted = rt.mounts.list().find((m) => m.kind === 'scripts');
+    return mounted ? mounted.prefix : (rt.scriptDir || '');
   }
 
-  pickCancel.onclick = () => {
-    try {
-      rt.cancelPick();
-    } catch (e) {
-      logLine('error', `не удалось отменить выбор: ${e && e.message}`);
-    }
-  };
-
-  /**
-   * Состояние запроса папки из движка (`rt.onFolder`): `{index, path, mode}` —
-   * скрипт ждёт, пока пользователь подключит каталог; null — запроса нет.
-   */
-  let folderRequest = null;
-  function showFolder(state) {
-    folderRequest = state || null;
-    if (!state) {
-      folderBox.style.display = 'none';
-      folderText.textContent = '';
-      return;
-    }
-    folderText.textContent = `Скрипт просит папку: ${state.path}`
-      + (state.mode === 'read' ? ' (только чтение)' : '');
-    folderBox.style.display = '';
+  /** Полный путь скрипта (префикс + относительный путь). */
+  function scriptPathOf(rel) {
+    const prefix = scriptPrefix();
+    if (!prefix) return String(rel);
+    return `${prefix.replace(/\/+$/, '')}/${String(rel).replace(/^\/+/, '')}`;
   }
 
-  folderChoose.onclick = async () => {
-    const req = folderRequest;
-    if (!req) return;
-    const w = doc.defaultView || globalThis;
-    if (typeof w.showDirectoryPicker !== 'function') {
-      logLine('warn', 'браузер не умеет выбирать папку — подключите её вручную в поле выше');
+  /** Перерисовать дерево по подключённой папке скриптов. */
+  function refreshTree() {
+    const prefix = scriptPrefix();
+    if (!prefix) {
+      browser.setFiles([]);
+      browser.el.style.display = 'none';
+      treeHint.textContent = '';
+      treeHint.appendChild(el('b', null, 'Папка скриптов не выбрана. '));
+      treeHint.appendChild(doc.createTextNode('Подключите папку с скриптами — и здесь появится дерево файлов.'));
+      const btn = el('button', null, 'Выбрать папку скриптов…');
+      btn.onclick = () => chooseScriptFolder();
+      treeHint.appendChild(doc.createElement('br'));
+      treeHint.appendChild(btn);
+      treeHint.style.display = '';
       return;
     }
-    try {
-      const mode = req.mode === 'read' ? 'read' : 'readwrite';
-      const handle = await w.showDirectoryPicker({ mode });
-      await rt.mounts.addFsa(req.path, handle, { writable: req.mode !== 'read' });
-      await saveDirectory(req.path, handle, 'data', req.mode !== 'read');
-      renderMounts();
-      logLine('log', `папка подключена: ${req.path}`);
-      rt.resumeFolder(true);
-    } catch (e) {
-      if (e && e.name === 'AbortError') { rt.resumeFolder(false); return; }
-      logLine('error', `не удалось подключить папку: ${e && e.message}`);
-      rt.resumeFolder(false);
+    browser.el.style.display = '';
+    treeHint.style.display = 'none';
+    const files = rt.mounts.files(prefix).map((f) => f.rel);
+    // Скрипты, загруженные вручную (кнопка «Добавить файл…»), тоже видны.
+    for (const name of rt.scripts()) {
+      if (!files.includes(name)) files.push(name);
     }
-  };
+    browser.setFiles(files.map((rel) => ({ rel })));
+  }
 
-  folderCancel.onclick = () => {
-    try {
-      rt.cancelFolder();
-    } catch (e) {
-      logLine('error', `не удалось отменить запрос папки: ${e && e.message}`);
+  // ── подключение папок ──────────────────────────────────────────────────
+  async function saveDirectory(prefix, handle, kind = 'scripts', writable = true) {
+    directoryEntries.set(prefix, { prefix, handle, kind, writable });
+    if (directoryStore) {
+      try { await directoryStore.put({ prefix, handle, kind, writable }); }
+      catch (e) { logLine('warn', `папка подключена, но доступ не удалось запомнить: ${e && e.message}`); }
     }
-  };
+    settings.rememberMount(prefix, writable, kind);
+  }
+
+  async function mountFolder(prefix, handle, writable) {
+    await rt.mounts.addFsa(prefix, handle, { writable });
+    await saveDirectory(prefix, handle, 'data', writable);
+    renderMounts();
+  }
+
+  /** Выбор папки через File System Access API (или webkitdirectory). */
+  async function pickFolderHandle(mode) {
+    if (typeof win.showDirectoryPicker === 'function') return win.showDirectoryPicker({ mode });
+    return null;
+  }
+
+  function registerMountedScripts(prefix) {
+    const added = rt.addMountedScripts(prefix);
+    for (const name of added) if (!names.includes(name)) names.push(name);
+    if (!selected && added.length) selected = added[0];
+    logLine('log', `скриптов найдено: ${added.length} — ${prefix}`);
+    return added;
+  }
+
+  async function loadScriptFolder(handle) {
+    const prefix = mountPath.value.trim();
+    if (!prefix) throw new Error('укажите путь папки как в скриптах');
+    await rt.mounts.addFsa(prefix, handle);
+    settings.setScriptDir(prefix);
+    mountPath.value = prefix;
+    await saveDirectory(prefix, handle, 'scripts');
+    registerMountedScripts(prefix);
+    refreshTree();
+    renderMounts();
+    return prefix;
+  }
 
   /**
-   * Запись изменённых файлов на диск — по очереди (одна запись за раз).
-   * Очередь нужна: запуск может инициировать запись и сам (событие «готово»),
-   * и следом — ещё одну (повторный запуск), а две записи в одну папку нельзя.
+   * Подключить папку, не падая из-за отдельных недоступных элементов:
+   * Chromium бросает `NotFoundError`, если файл исчез между выбором папки и
+   * чтением. Обход в mount.js такой элемент пропускает, но если папка не
+   * читается совсем — показываем понятное сообщение, а не сырое исключение.
    */
+  async function mountSafely(prefix, handle, writable, kind) {
+    try {
+      await rt.mounts.addFsa(prefix, handle, { writable });
+    } catch (e) {
+      const msg = e && e.message ? e.message : String(e);
+      if (e && (e.name === 'NotFoundError' || /could not be found/i.test(msg))) {
+        logLine('warn', `часть файлов папки недоступна (${msg}) — подключаем то, что прочиталось`);
+      } else {
+        throw e;
+      }
+    }
+    await saveDirectory(prefix, handle, kind || 'data', writable);
+    renderMounts();
+  }
+
+  async function chooseScriptFolder() {
+    const prefix = mountPath.value.trim();
+    if (!prefix) { logLine('warn', 'укажите путь папки как в скриптах'); return; }
+    const handle = await pickFolderHandle('readwrite');
+    if (!handle) { logLine('warn', 'браузер не умеет выбирать папку — используйте «Папка (файлы)…»'); return; }
+    try {
+      await loadScriptFolder(handle);
+      logLine('log', `папка скриптов подключена: ${prefix}`);
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      const msg = e && e.message ? e.message : String(e);
+      logLine('error', `не удалось подключить папку скриптов: ${msg}`);
+      logLine('log', 'проверьте путь в поле сверху — он должен совпадать с путём папки как в скриптах');
+      logLine('log', 'если часть файлов недоступна — подключите папку кнопкой «Папка (файлы)…» (обход без File System Access API)');
+    }
+  }
+
+  /** Восстановление доступа к сохранённым папкам (нужен жест пользователя). */
+  async function restoreDirectories() {
+    if (!directoryStore) { logLine('warn', 'восстановление папок не поддерживается этим браузером'); return 0; }
+    let entries;
+    try { entries = await directoryStore.list(); }
+    catch (e) { logLine('error', `не удалось прочитать сохранённые папки: ${e && e.message}`); return 0; }
+    let restored = 0;
+    for (const entry of entries || []) {
+      try {
+        const writable = entry.writable !== false;
+        const permissionMode = writable ? 'readwrite' : 'read';
+        const permission = await entry.handle.queryPermission({ mode: permissionMode });
+        const granted = permission === 'granted'
+          || await entry.handle.requestPermission({ mode: permissionMode }) === 'granted';
+        if (!granted) { logLine('warn', `доступ не восстановлен: ${entry.prefix}`); continue; }
+        await rt.mounts.addFsa(entry.prefix, entry.handle, { writable });
+        if (entry.kind === 'scripts') {
+          settings.setScriptDir(entry.prefix);
+          registerMountedScripts(entry.prefix);
+        }
+        directoryEntries.set(entry.prefix, entry);
+        settings.rememberMount(entry.prefix, writable, entry.kind);
+        restored++;
+      } catch (e) {
+        logLine('warn', `не удалось восстановить ${entry.prefix}: ${e && e.message}`);
+      }
+    }
+    logLine('log', `восстановлен доступ к папкам: ${restored}`);
+    refreshTree();
+    renderMounts();
+    return restored;
+  }
+
+  function renderMounts() {
+    mountList.textContent = '';
+    for (const m of rt.mounts.list()) {
+      const row = el('div', 'bv-scr-mount-row');
+      row.appendChild(el('b', null, m.prefix));
+      row.appendChild(el('span', null, `${m.count} файл.${m.writable ? ' · запись разрешена' : ' · только чтение'}`));
+      const reload = el('button', null, '↻');
+      reload.title = 'Перечитать папку';
+      reload.onclick = async () => {
+        try {
+          await rt.refreshMounts(m.prefix);
+          refreshTree();
+          renderMounts();
+          logLine('log', `перечитано: ${m.prefix}`);
+        } catch (e) {
+          logLine('error', `не удалось перечитать ${m.prefix}: ${e && e.message}`);
+        }
+      };
+      const dropBtn = el('button', null, '×');
+      dropBtn.title = 'Отключить папку';
+      dropBtn.onclick = async () => {
+        rt.mounts.unmount(m.prefix);
+        directoryEntries.delete(m.prefix);
+        settings.forgetMount(m.prefix);
+        try { if (directoryStore) await directoryStore.remove(m.prefix); } catch { /* уже отключено */ }
+        refreshTree();
+        renderMounts();
+      };
+      row.appendChild(reload, dropBtn);
+      mountList.appendChild(row);
+    }
+  }
+
+  // ── параметры скрипта (доступ к ФС) ───────────────────────────────────
+  let editor = null;
+  function openParams(scriptPath) {
+    if (!editor) {
+      editor = createAccessEditor({
+        document: doc,
+        settings,
+        scriptPath,
+        onChanged: () => { renderMounts(); },
+        onPickFolder: async (prefix) => {
+          const p = String(prefix || '').trim();
+          if (!p) { logLine('warn', 'укажите путь папки в параметрах'); return null; }
+          const handle = await pickFolderHandle('read');
+          if (!handle) return null;
+          await mountFolder(p, handle, false);
+          return { prefix: p, writable: false };
+        },
+      });
+      doc.body.appendChild(editor.el);
+    }
+    editor.scriptPath = scriptPath;
+    editor.open();
+  }
+
+  /** Подключить все папки, которые скрипту объявлены как доступные. */
+  async function ensureAccess(scriptPath) {
+    const access = settings.paramsOf(scriptPath);
+    for (const a of access) {
+      const mounted = rt.mounts.list().some((m) => m.prefix.toLowerCase() === a.prefix.toLowerCase());
+      if (mounted) continue;
+      // 1) сохранённый handle (разрешение уже могло быть выдано ранее)
+      if (directoryStore) {
+        try {
+          const entry = await directoryStore.get(a.prefix);
+          if (entry && entry.handle) {
+            const permission = await entry.handle.queryPermission({ mode: a.writable ? 'readwrite' : 'read' });
+            if (permission === 'granted') {
+              await rt.mounts.addFsa(a.prefix, entry.handle, { writable: a.writable });
+              renderMounts();
+              logLine('log', `доступ восстановлен: ${a.prefix}`);
+              continue;
+            }
+          }
+        } catch (e) { /* хранилище недоступно — спросим пользователя */ }
+      }
+      // 2) спросить пользователя (жест мыши) и запомнить
+      try {
+        const handle = await pickFolderHandle(a.writable ? 'readwrite' : 'read');
+        if (!handle) { logLine('warn', `нет доступа к ${a.prefix} — скрипт будет работать без неё`); continue; }
+        await mountFolder(a.prefix, handle, a.writable);
+        logLine('log', `папка подключена: ${a.prefix}`);
+      } catch (e) {
+        if (e && e.name === 'AbortError') { logLine('warn', `доступ к ${a.prefix} не выдан`); continue; }
+        logLine('error', `не удалось подключить ${a.prefix}: ${e && e.message}`);
+      }
+    }
+  }
+
+  // ── недостающий доступ (скрипт сам сказал, что папки нет) ─────────────
+  const MISSING_RE = /(?:no such file|no such directory|не удалось прочитать)[:\s]+([A-Za-z]:[\\/][^\s"']+)/i;
+  /** Нормализовать путь из сообщения: слеши вправо, без хвостового разделителя. */
+  function normalizeMissingPath(p) {
+    return String(p || '').split('\\').join('/').replace(/\/+$/, '').replace(/[.,;]+$/, '');
+  }
+  function showMissing(text) {
+    const hits = new Set();
+    for (const line of text || []) {
+      const m = MISSING_RE.exec(line);
+      if (m) hits.add(normalizeMissingPath(m[1]));
+    }
+    const known = new Set(rt.mounts.list().map((m) => m.prefix.toLowerCase()));
+    const list = [...hits].filter((p) => p && !known.has(p.toLowerCase()));
+    if (!list.length) return;
+    missBox.textContent = '';
+    const title = el('div', null, 'Скрипту не хватило доступа — подключите папку:');
+    missBox.appendChild(title);
+    for (const p of list) {
+      const row = el('div', 'bv-scr-miss-row');
+      row.setAttribute('data-prefix', p);
+      row.appendChild(el('b', null, p));
+      const btn = el('button', null, 'Подключить…');
+      btn.onclick = async () => {
+        try {
+          const handle = await pickFolderHandle('read');
+          if (!handle) return;
+          await mountFolder(p, handle, false);
+          // Запоминаем папку в параметрах СКРИПТА — в следующий раз доступ
+          // восстановится автоматически (путь в настройках + handle в IndexedDB).
+          if (lastRunPath) {
+            settings.addAccess(lastRunPath, p, false);
+            logLine('log', `доступ к ${p} запомнен в параметрах скрипта`);
+          }
+          missBox.style.display = 'none';
+        } catch (e) { /* отмена */ }
+      };
+      row.appendChild(btn);
+      missBox.appendChild(row);
+    }
+    missBox.style.display = '';
+  }
+
+  /** Добавить файл скрипта вручную (загрузка файла/перетаскивание). */
+  async function addFile(file) {
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const text = decodeScriptBytes(buf);
+      const path = rt.addScriptFile(file.name, text);
+      if (!names.includes(file.name)) names.push(file.name);
+      selected = file.name;
+      logLine('log', `загружен: ${path}`);
+      refreshTree();
+      return path;
+    } catch (e) {
+      logLine('error', `не удалось прочитать ${file && file.name}: ${e && e.message}`);
+      return null;
+    }
+  }
+
+  // ── запуск ─────────────────────────────────────────────────────────────
   let flushChain = Promise.resolve();
-  /** Файлы, ожидающие выгрузки zip (вне доступных для записи папок). */
   let pendingZip = [];
   function showPendingZip(paths) {
     pendingZip = paths || [];
@@ -339,21 +568,83 @@ export function mountScriptPanel(opts = {}) {
     return flushChain;
   }
 
-  async function run() {
-    if (!selected) { logLine('warn', 'нет выбранного скрипта'); return; }
+  async function runScript(path) {
+    selected = path;
+    lastRunPath = path;
     try {
       await rt.refreshMounts();
     } catch (e) {
       logLine('warn', `не удалось перечитать подключённые папки: ${e && e.message}`);
     }
-    const res = rt.run(selected);
+    await ensureAccess(path);
+    const from = rt.lines().length;
+    const res = rt.run(path);
     if (res && res.ok) {
-      // Файлы пишутся по событию «готово» — оно приходит и при финальном
-      // прогоне после выбора ребра, когда `run()` панели уже отработал.
       await flushChain;
+    } else if (res && res.suspended) {
+      logLine('log', `скрипт ждёт: ${res.pick ? res.pick.hint || 'выбор ребра' : res.folder ? res.folder.path : 'ответа'}`);
+    } else if (res && res.error) {
+      logLine('error', `${res.error.name}: ${res.error.message}`);
+      showMissing(rt.lines().slice(from).map((l) => l.text));
     }
+    refreshTree();
+    return res;
   }
 
+  async function run() {
+    if (!selected) { logLine('warn', 'нет выбранного скрипта'); return; }
+    return runScript(selected);
+  }
+
+  // ── запрос ребра / папки ───────────────────────────────────────────────
+  function showPick(state) {
+    if (!state) {
+      pickBox.style.display = 'none';
+      pickText.textContent = '';
+      return;
+    }
+    pickText.textContent = 'Выбор ребра: ' + pickPrompt(state.hint, state.axis);
+    pickBox.style.display = '';
+  }
+  pickCancel.onclick = () => {
+    try { rt.cancelPick(); } catch (e) { logLine('error', `не удалось отменить выбор: ${e && e.message}`); }
+  };
+
+  let folderRequest = null;
+  function showFolder(state) {
+    folderRequest = state || null;
+    if (!state) {
+      folderBox.style.display = 'none';
+      folderText.textContent = '';
+      return;
+    }
+    folderText.textContent = `Скрипт просит папку: ${state.path}`
+      + (state.mode === 'read' ? ' (только чтение)' : '');
+    folderBox.style.display = '';
+  }
+  folderChoose.onclick = async () => {
+    const req = folderRequest;
+    if (!req) return;
+    try {
+      const mode = req.mode === 'read' ? 'read' : 'readwrite';
+      const handle = await pickFolderHandle(mode);
+      if (!handle) { logLine('warn', 'браузер не умеет выбирать папку'); rt.resumeFolder(false); return; }
+      await rt.mounts.addFsa(req.path, handle, { writable: req.mode !== 'read' });
+      await saveDirectory(req.path, handle, 'data', req.mode !== 'read');
+      renderMounts();
+      logLine('log', `папка подключена: ${req.path}`);
+      rt.resumeFolder(true);
+    } catch (e) {
+      if (e && e.name === 'AbortError') { rt.resumeFolder(false); return; }
+      logLine('error', `не удалось подключить папку: ${e && e.message}`);
+      rt.resumeFolder(false);
+    }
+  };
+  folderCancel.onclick = () => {
+    try { rt.cancelFolder(); } catch (e) { logLine('error', `не удалось отменить запрос папки: ${e && e.message}`); }
+  };
+
+  // ── выгрузка ───────────────────────────────────────────────────────────
   function download(bytes, name) {
     const blob = new Blob([bytes], { type: 'application/zip' });
     const url = URL.createObjectURL(blob);
@@ -365,163 +656,6 @@ export function mountScriptPanel(opts = {}) {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
-
-  function registerMountedScripts(prefix) {
-    const added = rt.addMountedScripts(prefix);
-    for (const name of added) if (!names.includes(name)) names.push(name);
-    if (!selected && added.length) selected = added[0];
-    renderList();
-    renderMounts();
-    logLine('log', `скриптов найдено: ${added.length} — ${prefix}`);
-    return added;
-  }
-
-  async function saveDirectory(prefix, handle, kind = 'scripts', writable = true) {
-    directoryEntries.set(prefix, { prefix, handle, kind, writable });
-    if (directoryStore) {
-      try { await directoryStore.put({ prefix, handle, kind, writable }); }
-      catch (e) { logLine('warn', `папка подключена, но доступ не удалось запомнить: ${e && e.message}`); }
-    }
-  }
-
-  async function loadScriptFolder(handle) {
-    const prefix = mountPath.value.trim();
-    if (!prefix) throw new Error('укажите путь папки как в скриптах');
-    await rt.mounts.addFsa(prefix, handle);
-    try { settings && settings.setItem('bv.scripts.mountPrefix', prefix); } catch { /* storage отключён */ }
-    await saveDirectory(prefix, handle, 'scripts');
-    return registerMountedScripts(prefix);
-  }
-
-  async function restoreDirectories() {
-    if (!directoryStore) { logLine('warn', 'восстановление папок не поддерживается этим браузером'); return 0; }
-    let entries;
-    try { entries = await directoryStore.list(); }
-    catch (e) { logLine('error', `не удалось прочитать сохранённые папки: ${e && e.message}`); return 0; }
-    let restored = 0;
-    for (const entry of entries || []) {
-      try {
-        // Режим доступа — по сохранённому признаку; старая запись (без признака)
-        // считается записываемой (папка скриптов подключается для чтения и правки).
-        const writable = entry.writable !== false;
-        const permissionMode = writable ? 'readwrite' : 'read';
-        const permission = await entry.handle.queryPermission({ mode: permissionMode });
-        const granted = permission === 'granted'
-          || await entry.handle.requestPermission({ mode: permissionMode }) === 'granted';
-        if (!granted) { logLine('warn', `доступ не восстановлен: ${entry.prefix}`); continue; }
-        await rt.mounts.addFsa(entry.prefix, entry.handle, { writable });
-        if (entry.kind === 'scripts') registerMountedScripts(entry.prefix);
-        else renderMounts();
-        directoryEntries.set(entry.prefix, entry);
-        restored++;
-      } catch (e) {
-        logLine('warn', `не удалось восстановить ${entry.prefix}: ${e && e.message}`);
-      }
-    }
-    logLine('log', `восстановлен доступ к папкам: ${restored}`);
-    return restored;
-  }
-
-  function renderMounts() {
-    mountList.textContent = '';
-    for (const m of rt.mounts.list()) {
-      const row = el('div', 'bv-scr-mount-row');
-      row.appendChild(el('b', null, m.prefix));
-      row.appendChild(el('span', null, `${m.count} файл.${m.writable ? ' · запись разрешена' : ' · только чтение'}`));
-      const reload = el('button', null, '↻');
-      reload.title = 'Перечитать папку';
-      reload.onclick = async () => {
-        try {
-          await rt.refreshMounts(m.prefix);
-          renderMounts();
-          logLine('log', `перечитано: ${m.prefix}`);
-        } catch (e) {
-          logLine('error', `не удалось перечитать ${m.prefix}: ${e && e.message}`);
-        }
-      };
-      const dropBtn = el('button', null, '×');
-      dropBtn.title = 'Отключить папку';
-      dropBtn.onclick = async () => {
-        rt.mounts.unmount(m.prefix);
-        directoryEntries.delete(m.prefix);
-        try { if (directoryStore) await directoryStore.remove(m.prefix); } catch { /* уже отключено */ }
-        renderMounts();
-      };
-      row.append(reload, dropBtn);
-      mountList.appendChild(row);
-    }
-  }
-
-  mountBtn.onclick = async () => {
-    const prefix = mountPath.value.trim();
-    if (!prefix) { logLine('warn', 'укажите путь папки — как он зашит в скриптах'); return; }
-    const win = doc.defaultView || globalThis;
-    if (typeof win.showDirectoryPicker !== 'function') {
-      logLine('warn', 'браузер не умеет выбирать папку — нажмите «Папка (файлы)…»');
-      folderInput.click();
-      return;
-    }
-    try {
-      const writable = mountMode.value === 'readwrite';
-      const mode = writable ? 'readwrite' : 'read';
-      const handle = await win.showDirectoryPicker({ mode });
-      await rt.mounts.addFsa(prefix, handle, { writable });
-      await saveDirectory(prefix, handle, 'data', writable);
-      renderMounts();
-      logLine('log', `папка подключена (${writable ? 'чтение и запись' : 'только чтение'}): ${prefix}`);
-    } catch (e) {
-      if (e && e.name === 'AbortError') return;
-      logLine('error', `не удалось подключить папку: ${e && e.message}`);
-    }
-  };
-
-  mountScriptsBtn.onclick = async () => {
-    const prefix = mountPath.value.trim();
-    if (!prefix) { logLine('warn', 'укажите путь папки как в скриптах'); return; }
-    const win = doc.defaultView || globalThis;
-    if (typeof win.showDirectoryPicker !== 'function') {
-      logLine('warn', 'браузер не умеет выбирать папку — выберите «Папка скриптов (файлы)…»');
-      scriptFolderInput.click();
-      return;
-    }
-    try {
-      const handle = await win.showDirectoryPicker({ mode: 'readwrite' });
-      await loadScriptFolder(handle);
-    } catch (e) {
-      if (e && e.name === 'AbortError') return;
-      logLine('error', `не удалось подключить папку скриптов: ${e && e.message}`);
-    }
-  };
-
-  restoreMountsBtn.onclick = restoreDirectories;
-  mountFilesBtn.onclick = () => folderInput.click();
-  scriptFolderInput.onchange = async () => {
-    const files = Array.from(scriptFolderInput.files || []);
-    scriptFolderInput.value = '';
-    if (!files.length) return;
-    const prefix = mountPath.value.trim() || rt.scriptDir;
-    try {
-      await rt.mounts.addFiles(prefix, files);
-      registerMountedScripts(prefix);
-    } catch (e) {
-      logLine('error', `не удалось подключить папку скриптов: ${e && e.message}`);
-    }
-  };
-
-  folderInput.onchange = async () => {
-    const files = Array.from(folderInput.files || []);
-    folderInput.value = '';
-    if (!files.length) return;
-    const prefix = mountPath.value.trim() || rt.scriptDir;
-    try {
-      await rt.mounts.addFiles(prefix, files);
-      renderMounts();
-      logLine('log', `подключено файлов: ${files.length} — ${prefix}`);
-    } catch (e) {
-      logLine('error', `не удалось подключить файлы: ${e && e.message}`);
-    }
-  };
-
   zipBtn.onclick = async () => {
     try {
       const z = await rt.outputsZip('scripts-output.zip');
@@ -532,9 +666,6 @@ export function mountScriptPanel(opts = {}) {
       logLine('error', `не удалось собрать выгрузку: ${e && e.message}`);
     }
   };
-
-  // Ф5.4: архив только с файлами, которые не попали на диск — уже записанное
-  // на диск не дублируется.
   zipSave.onclick = async () => {
     try {
       const paths = pendingZip.slice();
@@ -549,8 +680,62 @@ export function mountScriptPanel(opts = {}) {
   };
   zipDismiss.onclick = () => showPendingZip([]);
 
-  // Журнал и завершение движка → панель. `done` приходит и при resumePick(),
-  // когда исходный вызов run() панели уже вернулся в состоянии suspended.
+  // ── кнопки панели ──────────────────────────────────────────────────────
+  mountBtn.onclick = async () => {
+    const prefix = mountPath.value.trim();
+    if (!prefix) { logLine('warn', 'укажите путь папки — как он зашит в скриптах'); return; }
+    const writable = mountMode.value === 'readwrite';
+    try {
+      const handle = await pickFolderHandle(writable ? 'readwrite' : 'read');
+      if (!handle) { logLine('warn', 'браузер не умеет выбирать папку'); return; }
+      await mountFolder(prefix, handle, writable);
+      logLine('log', `папка подключена (${writable ? 'чтение и запись' : 'только чтение'}): ${prefix}`);
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      logLine('error', `не удалось подключить папку: ${e && e.message}`);
+    }
+  };
+  mountScriptsBtn.onclick = () => chooseScriptFolder();
+  addFileBtn.onclick = () => fileInput.click();
+  fileInput.onchange = async () => {
+    for (const f of Array.from(fileInput.files || [])) await addFile(f);
+    fileInput.value = '';
+  };
+  folderBtn.onclick = () => folderInput.click();
+  folderInput.onchange = async () => {
+    const files = Array.from(folderInput.files || []);
+    folderInput.value = '';
+    if (!files.length) return;
+    const prefix = mountPath.value.trim() || rt.scriptDir;
+    try {
+      await rt.mounts.addFiles(prefix, files);
+      registerMountedScripts(prefix);
+      settings.setScriptDir(prefix);
+      refreshTree();
+      renderMounts();
+      logLine('log', `подключено файлов: ${files.length} — ${prefix}`);
+    } catch (e) {
+      logLine('error', `не удалось подключить папку: ${e && e.message}`);
+    }
+  };
+  restoreBtn.onclick = () => restoreDirectories();
+  refreshBtn.onclick = async () => {
+    try {
+      await rt.refreshMounts();
+      refreshTree();
+      renderMounts();
+      logLine('log', 'папки перечитаны');
+    } catch (e) {
+      logLine('error', `не удалось перечитать папки: ${e && e.message}`);
+    }
+  };
+  favBtn.onclick = () => {
+    if (opts.onFavorites) opts.onFavorites();
+    else logLine('log', 'панель быстрого запуска недоступна');
+  };
+  mountPath.oninput = () => { try { settings.setScriptDir(mountPath.value.trim()); } catch (e) { /* storage отключён */ } };
+
+  // ── подписки движка ────────────────────────────────────────────────────
   const off = rt.on((ev) => {
     logLine(ev.kind, ev.text);
     if (ev.kind === 'done') flushToDisk();
@@ -559,24 +744,12 @@ export function mountScriptPanel(opts = {}) {
   if (typeof rt.pickState === 'function') showPick(rt.pickState());
   const offFolder = typeof rt.onFolder === 'function' ? rt.onFolder(showFolder) : () => {};
   if (typeof rt.folderState === 'function') showFolder(rt.folderState());
-  // Панель умеет показать запрос папки: провайдер всегда отвечает «нужен выбор» —
-  // подключение каталога делает пользователь (кнопка «Выбрать папку…»).
+  // Провайдер запроса папки: скрипт всегда ждёт выбора пользователя (панель
+  // показывает блок с кнопками «Выбрать папку…»/«Отмена запроса»).
   if (typeof rt.setFolderProvider === 'function') rt.setFolderProvider(() => null);
 
-  pick.onclick = () => fileInput.click();
-  runBtn.onclick = run;
-  clearBtn.onclick = () => { logBox.textContent = ''; rt.clearLines(); };
-  fileInput.onchange = () => { for (const f of fileInput.files) appendFile(f); fileInput.value = ''; };
-
-  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
-  drop.ondragleave = () => drop.classList.remove('over');
-  drop.ondrop = (e) => {
-    e.preventDefault();
-    drop.classList.remove('over');
-    for (const f of e.dataTransfer.files) appendFile(f);
-  };
-
-  renderList();
+  renderMounts();
+  refreshTree();
 
   return {
     /** корневой элемент — его и регистрирует система панелей вьювера */
@@ -585,17 +758,27 @@ export function mountScriptPanel(opts = {}) {
     pickBox,
     zipBox,
     folderBox,
+    browser,
+    settings,
     open() { setPanelVisible(SCRIPTS_PANEL_ID, true); },
     close() { setPanelVisible(SCRIPTS_PANEL_ID, false); },
     toggle() { setPanelVisible(SCRIPTS_PANEL_ID, !isPanelVisible(SCRIPTS_PANEL_ID)); },
     visible() { return isPanelVisible(SCRIPTS_PANEL_ID); },
-    addFile: appendFile,
-    loadScriptFolder,
-    restoreDirectories,
+    /** Добавить файл скрипта вручную (загрузка/перетаскивание). */
+    addFile,
+    /** Запуск скрипта по полному пути (или относительному — от папки скриптов). */
+    runScript,
     run,
-    /** Дождаться всех записей на диск, инициированных событиями завершения. */
+    /** Дождаться всех записей на диск. */
     settled() { return flushChain; },
-    select(name) { selected = name; renderList(); },
+    /** Выбрать скрипт (путь) для запуска. */
+    select(name) { selected = name; },
+    /** Перечитать дерево и список папок. */
+    refresh() { refreshTree(); renderMounts(); },
+    /** Подключить папку скриптов по handle (используется вьювером). */
+    loadScriptFolder,
+    /** Восстановить доступ к сохранённым папкам. */
+    restoreDirectories,
     dispose() { off(); offPick(); offFolder(); root.remove(); },
   };
 }

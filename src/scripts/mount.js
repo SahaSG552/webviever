@@ -95,15 +95,35 @@ export function createMounts({ vfs, host, put } = {}) {
     return true;
   }
 
-  /** Рекурсивно собрать все файлы handle-папки: [{rel, bytes}] */
+  /**
+   * Рекурсивно собрать все файлы handle-папки: [{rel, bytes}].
+   *
+   * Обход УСТОЙЧИВ: файл может исчезнуть или оказаться недоступным между
+   * выбором папки и чтением (Chromium бросает `NotFoundError`: «A requested file
+   * or directory could not be found…»). Такой элемент пропускаем с предупреждением —
+   * иначе не подключалась бы папка целиком из-за одного файла.
+   */
   async function walkHandle(dirHandle, prefixRel, out) {
-    for await (const entry of dirHandle.values()) {
-      if (entry.kind === 'directory') {
-        await walkHandle(entry, prefixRel ? `${prefixRel}/${entry.name}` : entry.name, out);
-      } else {
-        const file = await entry.getFile();
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        out.push({ rel: prefixRel ? `${prefixRel}/${entry.name}` : entry.name, bytes });
+    let entries;
+    try {
+      entries = [];
+      for await (const entry of dirHandle.values()) entries.push(entry);
+    } catch (e) {
+      if (host) host.warn(`папка не читается полностью (${prefixRel || 'корень'}): ${e && e.message}`);
+      return out;
+    }
+    for (const entry of entries) {
+      const rel = prefixRel ? `${prefixRel}/${entry.name}` : entry.name;
+      try {
+        if (entry.kind === 'directory') {
+          await walkHandle(entry, rel, out);
+        } else {
+          const file = await entry.getFile();
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          out.push({ rel, bytes });
+        }
+      } catch (e) {
+        if (host) host.warn(`пропущен недоступный файл ${rel}: ${e && e.message}`);
       }
     }
     return out;

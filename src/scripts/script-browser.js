@@ -1,0 +1,150 @@
+// src/scripts/script-browser.js — таблица файлов скриптов (дерево + действия).
+//
+// Таблица (дизайн панели «Скрипты», 11.11):
+//   ┌──────────────────────────┬──────┬───────┬──────┐
+//   │ дерево папок и файлов    │  ★   │   ⚙   │  ▶   │
+//   ├──────────────────────────┼──────┼───────┼──────┤
+//   │ 📁 lib                   │      │       │      │
+//   │ 📄 Фасады_мастер.js      │  ★   │   ⚙   │  ▶   │
+//   └──────────────────────────┴──────┴───────┴──────┘
+//
+// Модуль чистый DOM: ни runtime, ни моделей — только дерево и кнопки. Так его
+// можно проверять в node (linkedom) и переиспользовать в панели быстрого запуска.
+
+import { buildTree, flattenTree } from './script-tree.js';
+
+const CSS = `
+.bv-scr-tree{width:100%;border-collapse:collapse;font:12px system-ui,sans-serif;color:#dfe3e8}
+.bv-scr-tree th{font-weight:600;text-align:left;color:#8b93a1;border-bottom:1px solid #2a2e36;padding:3px 6px}
+.bv-scr-tree td{padding:2px 6px;border-bottom:1px solid #1e2229;vertical-align:middle}
+.bv-scr-tree tr:hover td{background:#1b222c}
+.bv-scr-tree td.bv-scr-col-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;width:100%}
+.bv-scr-tree td.bv-scr-col-act{width:34px;text-align:center}
+.bv-scr-tree button{background:none;border:none;color:#8b93a1;cursor:pointer;font:inherit;font-size:13px;padding:2px 4px}
+.bv-scr-tree button:hover{color:#8fd8ff}
+.bv-scr-tree .bv-scr-dir{color:#e6c26a}
+.bv-scr-tree .bv-scr-file{color:#dfe3e8}
+.bv-scr-tree .bv-scr-toggle{width:14px;display:inline-block}
+`;
+
+/**
+ * @param {object} opts
+ *   document      — документ (для создания элементов);
+ *   onRun(path)   — запуск скрипта;
+ *   onStar(path)  — в избранное;
+ *   onParams(path)— редактор параметров;
+ *   onToggle(path)— свернуть/развернуть папку;
+ *   isStarred(path) — помечен ли скрипт как избранный;
+ * @returns объект таблицы
+ */
+export function createScriptBrowser(opts = {}) {
+  const doc = opts.document || document;
+  const collapsed = new Set();
+  let files = [];
+  let tree = [];
+
+  let styleAdded = false;
+  if (!styleAdded && doc.head) {
+    const st = doc.createElement('style');
+    st.id = 'bv-scripts-browser-style';
+    st.textContent = CSS;
+    doc.head.appendChild(st);
+    styleAdded = true;
+  }
+
+  function el(tag, cls, text) {
+    const d = doc.createElement(tag);
+    if (cls) d.className = cls;
+    if (text != null) d.textContent = String(text);
+    return d;
+  }
+
+  const table = el('table', 'bv-scr-tree');
+  const thead = el('thead');
+  const hrow = el('tr');
+  for (const t of ['Файл', '★', '⚙', '▶']) hrow.appendChild(el('th', null, t));
+  thead.appendChild(hrow);
+  const tbody = el('tbody');
+  table.append(thead, tbody);
+
+  const root = el('div');
+  root.appendChild(table);
+
+  /** Перерисовать дерево по новому списку файлов. */
+  function setFiles(list) {
+    files = list || [];
+    tree = buildTree(files);
+    render();
+  }
+
+  function render() {
+    tbody.textContent = '';
+    const rows = flattenTree(tree, collapsed);
+    for (const row of rows) {
+      const tr = el('tr');
+      tr.setAttribute('data-path', row.path);
+      tr.setAttribute('data-kind', row.kind);
+
+      const nameCell = el('td', 'bv-scr-col-name');
+      const toggle = el('span', 'bv-scr-toggle');
+      if (row.kind === 'dir') {
+        const btn = el('button', null, collapsed.has(row.path) ? '▸' : '▾');
+        btn.title = collapsed.has(row.path) ? 'Развернуть' : 'Свернуть';
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          if (collapsed.has(row.path)) collapsed.delete(row.path);
+          else collapsed.add(row.path);
+          render();
+          if (typeof opts.onToggle === 'function') opts.onToggle(row.path);
+        };
+        toggle.appendChild(btn);
+      }
+      nameCell.appendChild(toggle);
+      const label = el('span', row.kind === 'dir' ? 'bv-scr-dir' : 'bv-scr-file', row.name);
+      label.style.paddingLeft = `${row.depth * 12}px`;
+      nameCell.appendChild(label);
+      tr.appendChild(nameCell);
+
+      const star = el('td', 'bv-scr-col-act');
+      const param = el('td', 'bv-scr-col-act');
+      const run = el('td', 'bv-scr-col-act');
+      if (row.kind === 'file') {
+        const starred = typeof opts.isStarred === 'function' ? opts.isStarred(row.path) : false;
+        const starBtn = el('button', null, starred ? '★' : '☆');
+        starBtn.setAttribute('data-action', 'star');
+        starBtn.title = starred ? 'Убрать из быстрого запуска' : 'Добавить в быстрый запуск';
+        starBtn.onclick = () => { if (typeof opts.onStar === 'function') opts.onStar(row.path); };
+        const paramBtn = el('button', null, '⚙');
+        paramBtn.setAttribute('data-action', 'params');
+        paramBtn.title = 'Параметры (доступ к папкам и файлам)';
+        paramBtn.onclick = () => { if (typeof opts.onParams === 'function') opts.onParams(row.path); };
+        const runBtn = el('button', null, '▶');
+        runBtn.setAttribute('data-action', 'run');
+        runBtn.title = 'Запустить';
+        runBtn.onclick = () => { if (typeof opts.onRun === 'function') opts.onRun(row.path); };
+        star.appendChild(starBtn);
+        param.appendChild(paramBtn);
+        run.appendChild(runBtn);
+      }
+      tr.appendChild(star);
+      tr.appendChild(param);
+      tr.appendChild(run);
+      tbody.appendChild(tr);
+    }
+  }
+
+  render();
+
+  return {
+    el: root,
+    table,
+    /** Новый список файлов подключённой папки. */
+    setFiles,
+    /** Перерисовать (после смены избранного). */
+    refresh: render,
+    /** Развернуть всё (после смены папки). */
+    expandAll() { collapsed.clear(); render(); },
+    /** Текущие строки дерева (для тестов/диагностики). */
+    rows: () => flattenTree(tree, collapsed),
+  };
+}

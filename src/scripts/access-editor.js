@@ -1,0 +1,124 @@
+// src/scripts/access-editor.js — редактор параметров скрипта (доступ к ФС).
+//
+// Параметры скрипта — это ПАПКИ и ФАЙЛЫ, к которым скрипту нужен доступ на
+// файловой системе. Например, «Фасады_мастер.js» читает заказы из
+// `E:\Работа\YandexDisk\bazis_import\ORD` — без подключения этой папки скрипт
+// пишет «Нет заказов: ни params-файлов, ни ORD-папок».
+//
+// Редактор: список подключений (путь + режим «чтение/запись»), добавление
+// папки через File System Access API, удаление. Состояние — в настройках
+// (./script-settings.js): выбранные пути запоминаются за скриптом.
+
+const CSS = `
+.bv-scr-acc{position:fixed;inset:0;background:rgba(10,12,16,.55);display:flex;align-items:center;justify-content:center;z-index:1200}
+.bv-scr-acc-box{background:#1b1e24;border:1px solid #333945;border-radius:8px;color:#dfe3e8;font:12px system-ui,sans-serif;padding:10px 12px;min-width:460px;max-width:640px;max-height:70vh;overflow:auto}
+.bv-scr-acc-title{font-weight:600;margin-bottom:6px}
+.bv-scr-acc-hint{color:#8b93a1;margin-bottom:8px}
+.bv-scr-acc-row{display:flex;align-items:center;gap:8px;padding:2px 0}
+.bv-scr-acc-row b{flex:1 1 auto;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bv-scr-acc-row button{background:#2c313a;color:#dfe3e8;border:1px solid #3a4150;border-radius:6px;padding:3px 8px;font:inherit;cursor:pointer}
+.bv-scr-acc-row button:hover{background:#384049}
+.bv-scr-acc-tools{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
+.bv-scr-acc-empty{color:#8b93a1;padding:4px 0}
+`;
+
+/**
+ * @param {object} opts
+ *   document   — документ;
+ *   settings   — API настроек;
+ *   scriptPath — путь скрипта (ключ параметров);
+ *   onChanged  — после изменения параметров;
+ *   onPickFolder — запрос папки у пользователя: `(prefix) => Promise<{prefix, writable}|null>`
+ * @returns объект редактора: {open(), close(), el}
+ */
+export function createAccessEditor(opts = {}) {
+  const doc = opts.document || document;
+  const settings = opts.settings;
+  const scriptPath = opts.scriptPath;
+  const onPickFolder = opts.onPickFolder;
+
+  if (doc.head) {
+    const st = doc.createElement('style');
+    st.id = 'bv-scripts-access-style';
+    st.textContent = CSS;
+    doc.head.appendChild(st);
+  }
+
+  function el(tag, cls, text) {
+    const d = doc.createElement(tag);
+    if (cls) d.className = cls;
+    if (text != null) d.textContent = String(text);
+    return d;
+  }
+
+  const overlay = el('div', 'bv-scr-acc');
+  overlay.style.display = 'none';
+  const box = el('div', 'bv-scr-acc-box');
+  const title = el('div', 'bv-scr-acc-title', 'Параметры скрипта');
+  const hint = el('div', 'bv-scr-acc-hint',
+    'Папки и файлы, к которым скрипту нужен доступ. Они подключаются перед запуском и запоминаются.');
+  const list = el('div');
+  const addRow = el('div', 'bv-scr-acc-row bv-scr-acc-add');
+  const pathInput = doc.createElement('input');
+  pathInput.type = 'text';
+  pathInput.placeholder = 'путь папки (E:\\…\\bazis_import)';
+  pathInput.style.cssText = 'flex:1 1 auto;background:#23262d;color:#dfe3e8;border:1px solid #333945;border-radius:6px;padding:3px 7px;font:inherit';
+  const addBtn = el('button', null, 'Выбрать папку…');
+  addRow.append(pathInput, addBtn);
+  const tools = el('div', 'bv-scr-acc-tools');
+  const closeBtn = el('button', null, 'Закрыть');
+  tools.append(closeBtn);
+  box.append(title, hint, list, addRow, tools);
+  overlay.appendChild(box);
+
+  function render() {
+    list.textContent = '';
+    const access = settings ? settings.paramsOf(scriptPath) : [];
+    if (!access.length) {
+      list.appendChild(el('div', 'bv-scr-acc-empty', 'Доступ не задан — скрипт будет работать только с подключёнными папками.'));
+      return;
+    }
+    for (const a of access) {
+      const row = el('div', 'bv-scr-acc-row');
+      row.setAttribute('data-prefix', a.prefix);
+      row.appendChild(el('b', null, a.prefix));
+      row.appendChild(el('span', null, a.writable ? '· чтение и запись' : '· только чтение'));
+      const del = el('button', null, '×');
+      del.title = 'Убрать';
+      del.onclick = () => {
+        settings.removeAccess(scriptPath, a.prefix);
+        render();
+        if (typeof opts.onChanged === 'function') opts.onChanged();
+      };
+      row.appendChild(del);
+      list.appendChild(row);
+    }
+  }
+
+  addBtn.onclick = async () => {
+    if (typeof onPickFolder !== 'function') return;
+    const prefix = String(pathInput.value || '').trim();
+    try {
+      const picked = await onPickFolder(prefix);
+      if (!picked) return;
+      settings.addAccess(scriptPath, picked.prefix || prefix, picked.writable !== false);
+      pathInput.value = '';
+      render();
+      if (typeof opts.onChanged === 'function') opts.onChanged();
+    } catch (e) {
+      /* отмена выбора — молча */
+    }
+  };
+  closeBtn.onclick = () => close();
+  overlay.onclick = (e) => { if (e.target === overlay) close(); };
+
+  function open() {
+    render();
+    overlay.style.display = '';
+  }
+  function close() {
+    overlay.style.display = 'none';
+  }
+
+  return { el: overlay, open, close, render };
+}

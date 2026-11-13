@@ -99,7 +99,7 @@ await page.evaluate(() => window.__viewer.scripts.panel.open());
 await page.waitForTimeout(200);
 
 // ── 1. подключение настоящей папки ─────────────────────────────────────────
-await page.fill('.bv-scr-mount input[type=text]', SCRIPT_DIR);
+await page.fill('.bv-scr-tools input[type=text]', SCRIPT_DIR);
 const [chooser] = await Promise.all([
   page.waitForEvent('filechooser'),
   page.click('text=Папка (файлы)…'),
@@ -111,16 +111,16 @@ const mountRow = await page.$eval('.bv-scr-mount-row', (el) => el.textContent).c
 check(/\/Sudden/.test(mountRow) && /файл/.test(mountRow), 'папка подключена: ' + JSON.stringify(mountRow.trim()));
 
 // ── 2. скрипт читает конфиг по зашитому SCRIPT_DIR ──────────────────────────
-await page.setInputFiles('.bv-scr-tools input[type=file]', {
+await page.setInputFiles('.bv-scr-tools input[data-role=script-files]', {
   name: 'probe.js', mimeType: 'text/javascript', buffer: Buffer.from(PROBE, 'utf8'),
 });
 await page.waitForTimeout(400);
-await page.click('.bv-scr-item:has-text("probe.js")');
+await page.click('tr[data-path="probe.js"] button[data-action=run]');
 await page.waitForTimeout(1500);
 const diag = await page.evaluate(() => ({
   log: (document.querySelector('.bv-scr-log') || {}).textContent || '',
   lines: (window.__viewer.scripts.runtime.lines() || []).map((l) => l.kind + ': ' + l.text),
-  items: [...document.querySelectorAll('.bv-scr-item')].map((n) => n.textContent),
+  items: [...document.querySelectorAll('tr[data-path]')].map((n) => n.getAttribute('data-path')),
 }));
 await page.waitForFunction(
   (out) => [...document.querySelectorAll('.bv-scr-log div')].some((d) => d.textContent.includes(out)),
@@ -136,13 +136,13 @@ const outputs = await page.evaluate(() => window.__viewer.scripts.runtime.output
 check(outputs.some((p) => p.endsWith('ПРОБА.dxf')), 'файл выгрузки создан: ' + JSON.stringify(outputs));
 
 const btnInfo = await page.evaluate(() => {
-  const btns = [...document.querySelectorAll('.bv-scr-mount button')].map((b) => ({
+  const btns = [...document.querySelectorAll('.bv-scr-tools button')].map((b) => ({
     text: b.textContent, hasOnclick: typeof b.onclick === 'function',
   }));
   return { btns, outputsZip: typeof window.__viewer.scripts.runtime.outputsZip };
 });
 console.log('кнопки панели: ' + JSON.stringify(btnInfo));
-const zipBtn = page.locator('.bv-scr-mount button', { hasText: 'Сохранить выгрузку' });
+const zipBtn = page.locator('.bv-scr-tools button', { hasText: 'Сохранить выгрузку' });
 check(await zipBtn.count() === 1, 'кнопка выгрузки найдена');
 const [download] = await Promise.all([
   page.waitForEvent('download', { timeout: 15000 }).catch(() => null),

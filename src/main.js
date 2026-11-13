@@ -26,7 +26,7 @@ import { renderTree, treeHighlight, refreshRow, expandedUids, getSelected, isHid
 import { sortChildren, unparentNode, reparentNode, moveNode, createBlock, explodeBlock } from './treeops.js';
 import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { createHistory } from './history.js';
-import { mountPanels, addPanel, resetLayout, chromeInsets } from './panels.js';
+import { mountPanels, addPanel, resetLayout, chromeInsets, setPanelVisible } from './panels.js';
 import { onLayout } from './panels.js';
 import { mountViewsToolbar, mountFileToolbar, mountEditToolbar, toolbarLayout, mountToolbarsDone } from './toolbar.js';
 import { serializeModel, cp1251 } from './modelxml.js';
@@ -41,6 +41,9 @@ import { tcolorHexStr } from './materials.js';
 import { mountAgentPanel } from './agentpanel.js';
 import { createScriptRuntime } from './scripts/runtime.js';
 import { mountScriptPanel } from './scripts/panel.js';
+import { createScriptSettings } from './scripts/script-settings.js';
+import { createDirectoryStore } from './scripts/directory-store.js';
+import { createFavoritesPanel } from './scripts/favorites-panel.js';
 import { createEdgePickController } from './edgepick.js';
 import { cutMetrics, holeMetrics, resizeCut, editHole, groupCuts, groupHoles, flipHoleSide, addHole, addCut, contourBBox, holeCylinder } from './ops/edit.js';
 import { profBBox, loftStations, profPolygon } from './opgeom.js';
@@ -447,7 +450,23 @@ const scriptsRt = createScriptRuntime({
 });
 // Проекция камеры для скриптов (`SetCamera(p3dFront)`) — вид меняет вьювер.
 scriptsRt.camera.setProvider((name) => setView(activeCam, controls, name));
-const scriptsPanel = mountScriptPanel({ runtime: scriptsRt, document });
+// Настройки панелей скриптов (localStorage) — переживают перезагрузку страницы:
+// выбранная папка скриптов, избранное (быстрый запуск), параметры доступа.
+const scriptsSettings = createScriptSettings({ storage: (() => { try { return localStorage; } catch (e) { return null; } })() });
+const scriptsDirectoryStore = createDirectoryStore(window.indexedDB);
+// Панель быстрого запуска: избранные скрипты (значок, имя, порядок, запуск).
+const scriptsFavorites = createFavoritesPanel({
+  document,
+  settings: scriptsSettings,
+  onRun: (path) => { scriptsPanel.runScript(path); },
+});
+const scriptsPanel = mountScriptPanel({
+  runtime: scriptsRt,
+  document,
+  settings: scriptsSettings,
+  directoryStore: scriptsDirectoryStore,
+  onFavorites: () => setPanelVisible('scripts-fav', true),
+});
 // Интерактивный GetEdge: скрипт приостанавливается, затем пользователь выбирает
 // подсвеченное ребро кликом по холсту. Проекция и подсветка принадлежат вьюверу;
 // чистую геометрию выбора держим в src/edgepick.js.
@@ -504,6 +523,9 @@ scriptsRt.onPick((state) => { if (!state && edgePicker.active()) edgePicker.clea
 // поверх холста): нужна рядом со сценой, в колонке ей не место. Система
 // панелей рисует рамку/заголовок/крестик и умеет стыковать её перетаскиванием.
 addPanel('scripts', 'Скрипты', scriptsPanel.el, 'right', { float: true });
+// Панель быстрого запуска — обычная (не плавающая) панель правой колонки:
+// выглядит как стандартная панель вьювера и не перекрывается с «Скриптами».
+addPanel('scripts-fav', 'Быстрый запуск', scriptsFavorites.el, 'right', { float: false });
 hist.render();
 updateChrome();
 let userInteracting = false; // пауза фонового BREP пока крутят сцену
@@ -3772,7 +3794,7 @@ function loadModel(model, name) {
     get selected() { return getSelected().map(String); },
     get lastClick() { return lastCanvasClick; },
     // движок скриптов Базиса: rt.addScriptFile(name, text) → rt.run(name)
-    scripts: { runtime: scriptsRt, panel: scriptsPanel },
+    scripts: { runtime: scriptsRt, panel: scriptsPanel, favorites: scriptsFavorites, settings: scriptsSettings },
     elasticPlan: planElasticResizeModel,
     elasticApply: applyElasticPlanModel,
     get model() { return currentModel; },

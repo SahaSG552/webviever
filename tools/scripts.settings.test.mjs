@@ -104,9 +104,23 @@ test('дерево: папки перед файлами, вложенность
     '1:dir:deep',
     '2:file:inner.js',
     '1:file:helper.js',
-    '0:file readme.txt'.replace(' readme', ':readme'),
     '0:file:Фасады_мастер.js',
   ]);
+});
+
+test('дерево: только скрипты, папки без скриптов уходят', () => {
+  const nodes = buildTree([
+    { rel: 'Фасады_мастер.js' },
+    { rel: 'картинки/фото.jpg' },
+    { rel: 'данные/таблица.xlsx' },
+    { rel: 'lib/helper.js' },
+  ]);
+  const rows = flattenTree(nodes).map((r) => `${r.depth}:${r.kind}:${r.name}`);
+  assert.deepEqual(rows, [
+    '0:dir:lib',
+    '1:file:helper.js',
+    '0:file:Фасады_мастер.js',
+  ], 'не-скрипты и папки без скриптов не показываем');
 });
 
 test('дерево: папка сворачивается, поиск узла и родители', () => {

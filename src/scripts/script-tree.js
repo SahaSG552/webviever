@@ -10,6 +10,14 @@
 /** Разделитель путей в дереве (внутри подключённой папки). */
 const SEP = '/';
 
+/** Расширения скриптов — в дерево попадают только они. */
+const SCRIPT_EXT = /\.(js|mjs)$/i;
+
+/** Файл — скрипт? (остальное — конфиги, картинки, чужие данные) */
+export function isScriptFile(name) {
+  return SCRIPT_EXT.test(String(name || ''));
+}
+
 function byName(a, b) {
   const x = String(a.name || '').toLowerCase();
   const y = String(b.name || '').toLowerCase();
@@ -30,6 +38,9 @@ export function buildTree(files) {
     let cur = root;
     parts.forEach((part, i) => {
       const last = i === parts.length - 1;
+      // не-скрипты в дерево не попадают: папка скриптов бывает большой,
+      // а дерево — для запуска, а не для обзора всех файлов
+      if (last && !isScriptFile(part)) return;
       const childPath = parts.slice(0, i + 1).join(SEP);
       let child = cur.children.find((c) => c.name === part);
       if (!child) {
@@ -48,7 +59,10 @@ export function buildTree(files) {
   return root.children;
 }
 
-/** Разложить дерево по правилам: папки перед файлами, внутри — по алфавиту. */
+/**
+ * Разложить дерево по правилам: папки перед файлами, внутри — по алфавиту.
+ * Папки, в которых не осталось скриптов, убираются: в дереве они не нужны.
+ */
 export function sortTree(node) {
   if (!node || !Array.isArray(node.children)) return node;
   node.children.sort((a, b) => {
@@ -56,15 +70,12 @@ export function sortTree(node) {
     return byName(a, b);
   });
   for (const c of node.children) sortTree(c);
+  if (node.kind === 'dir') {
+    node.children = node.children.filter((c) => c.kind !== 'dir' || c.children.length);
+  }
   return node;
 }
 
-/**
- * Развернуть дерево в строки (для таблицы): папки и файлы по порядку,
- * с глубиной и признаком «есть дети».
- * @param {Array} nodes корневые узлы
- * @param {Set
-/** Разложить дерево по правилам: папки перед файлами, внутри — по алфавиту. */
 /**
  * Развернуть дерево в строки (для таблицы): папки и файлы по порядку,
  * с глубиной и признаком «есть дети».

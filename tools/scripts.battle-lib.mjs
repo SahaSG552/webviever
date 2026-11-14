@@ -126,7 +126,9 @@ export async function runBattle(o) {
     }
     rt.addScriptFile(path.basename(SCRIPT), SCRIPT_TEXT, SCRIPT_DIR);
     rt.setModel({
-      root: o.root,
+      // Свой экземпляр модели на скрипт: иначе скрипт, создавший панели,
+      // оставил бы их в общем дереве и следующий скрипт увидел бы чужое.
+      root: structuredClone(o.root),
       file: o.modelFile || '',
       article: o.article ? { name: o.article } : null,
       selected: [],

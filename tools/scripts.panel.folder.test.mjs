@@ -120,7 +120,7 @@ test('панель: есть отдельная кнопка подключен�
   panel.dispose();
 });
 
-test('панель: подключённый каталог показывает скрипты с относительными путями и config-файлы', async () => {
+test('панель: подключённый каталог показывает скрипты; config-файлы не в дереве, но доступны скрипту', async () => {
   const dom = await makeDom();
   if (!dom) return;
   const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
@@ -135,7 +135,8 @@ test('панель: подключённый каталог показывает
   const paths = [...panel.el.querySelectorAll('tr[data-path]')].map((tr) => tr.getAttribute('data-path'));
   assert.ok(paths.includes('Фасады_мастер.js'), paths.join(', '));
   assert.ok(paths.includes('lib/helper.js'), paths.join(', '));
-  assert.ok(paths.includes('map.csv'), 'config-файл тоже виден');
+  assert.ok(!paths.includes('map.csv'), 'в дереве только скрипты');
+  // Конфиг скрипту нужен на чтение — он остаётся в виртуальной ФС.
   assert.equal(rt.fs.readFileSync('E:/scripts/Sudden/map.csv', 'utf8'), 'карта');
   panel.dispose();
 });

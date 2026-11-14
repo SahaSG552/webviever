@@ -132,7 +132,8 @@ function restoreNode(node, snap) {
  * @param {Function} getState — состояние модели {root, file, article, selected}
  */
 export function createWritingApi(host = {}, model = null, getState = () => ({})) {
-  const created = [];            // объекты, созданные скриптом
+  const created = [];            // объекты, созданные скриптом (ещё не в дереве)
+  const adopted = [];            // объекты, созданные скриптом и уже вложенные в дерево
   let uidSeq = 900000;          // uid новых объектов (не пересекаются с базовыми)
   const history = [];           // незакоммиченные изменения: [{node, snap}]
 
@@ -174,6 +175,36 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     return str(a.name || a.order || a.code) || 'Model';
   }
 
+  /**
+   * Вложить созданное скриптом в дерево модели — как в Базисе: панель,
+   * построенная скриптом, сразу живёт в модели (и видна в сцене вьювера).
+   * @returns {number} число вложенных объектов
+   */
+  function adoptCreated() {
+    if (!created.length) return 0;
+    const base = findModelBranch(state().root || null);
+    if (!base) return 0;
+    const kids = base.children || (base.children = []);
+    for (const node of created) kids.push(node);
+    adopted.push(...created);
+    const n = created.length;
+    created.length = 0;
+    return n;
+  }
+
+  /** Убрать узел из дерева модели (по родителю). */
+  function removeFromTree(node) {
+    const walk = (n) => {
+      const kids = n && n.children;
+      if (!kids) return false;
+      const i = kids.indexOf(node);
+      if (i >= 0) { kids.splice(i, 1); return true; }
+      for (const c of kids) if (walk(c)) return true;
+      return false;
+    };
+    return walk(state().root || null);
+  }
+
   function sceneBytes() {
     const st = state();
     const res = writeModelB3d(
@@ -189,8 +220,9 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
   function addOwned(node, owner) {
     if (owner) {
       const ownerNode = model.nodeOfArg(owner);
-      if (ownerNode && ownerNode.children) ownerNode.children.push(node);
-      return;
+      // Владельца не разобрали (например, `Model` — не узел, а API-объект):
+      // узел НЕ теряем, кладём его в верхний уровень модели.
+      if (ownerNode && ownerNode.children) { ownerNode.children.push(node); return; }
     }
     created.push(node);
   }
@@ -258,14 +290,7 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
      */
     NewPanel(width, height, orientation, owner) {
       const node = makePanel(num(width), num(height), orientKeyOf(orientation), null);
-      if (owner) {
-        const ownerNode = model.nodeOfArg(owner);
-        if (ownerNode && ownerNode.children) {
-          ownerNode.children.push(node);
-        }
-      } else {
-        created.push(node);
-      }
+      addOwned(node, owner);
       return model.objectOf(node);
     },
 
@@ -284,14 +309,7 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
         fast: { mat: str(name), art: '', drill: [defaultDrill()], owner: owner ? true : false },
         children: [],
       };
-      if (owner) {
-        const ownerNode = model.nodeOfArg(owner);
-        if (ownerNode && ownerNode.children) {
-          ownerNode.children.push(node);
-        }
-      } else {
-        created.push(node);
-      }
+      addOwned(node, owner);
       return model.objectOf(node);
     },
 
@@ -303,14 +321,7 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
      */
     NewBlock(name, owner) {
       const node = makeBlock(str(name));
-      if (owner) {
-        const ownerNode = model.nodeOfArg(owner);
-        if (ownerNode && ownerNode.children) {
-          ownerNode.children.push(node);
-        }
-      } else {
-        created.push(node);
-      }
+      addOwned(node, owner);
       return model.objectOf(node);
     },
 
@@ -367,9 +378,10 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
       const node = model.nodeOfArg(obj);
       if (!node) return false;
       const i = created.indexOf(node);
-      if (i < 0) return false;
-      created.splice(i, 1);
-      return true;
+      if (i >= 0) { created.splice(i, 1); return true; }
+      const j = adopted.indexOf(node);
+      if (j >= 0) { adopted.splice(j, 1); removeFromTree(node); return true; }
+      return false;
     },
 
     /** Клонировать объект сцены (копия встаёт рядом). */
@@ -434,8 +446,10 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
      * Замер: «Полки.js»:33, «Труба.js»:92, «Установка ножек.js»:62.
      */
     DeleteNewObjects() {
-      const removed = created.length;
+      const removed = created.length + adopted.length;
+      for (const node of adopted) removeFromTree(node);
       created.length = 0;
+      adopted.length = 0;
       return removed;
     },
   };
@@ -821,8 +835,10 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     panelHelpers,
     sceneTree,
     sceneBytes,
+    adoptCreated,
     reset() {
       created.length = 0;
+      adopted.length = 0;
       history.length = 0;
     },
   };

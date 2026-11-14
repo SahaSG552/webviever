@@ -818,6 +818,20 @@ export function createScriptRuntime(opts = {}) {
   }
 
   /**
+   * Вложить созданное скриптом в дерево модели и сообщить хосту: панель,
+   * построенная скриптом, должна сразу появиться в сцене вьювера.
+   */
+  function adoptCreated() {
+    const n = writing.adoptCreated();
+    if (!n) return 0;
+    if (opts.onModelChanged) {
+      try { opts.onModelChanged(modelState.root, n); }
+      catch (e) { host.warn('сцена не обновлена: ' + (e && e.message)); }
+    }
+    return n;
+  }
+
+  /**
    * Исполнить скрипт.
    * @param {string} target имя/путь скрипта
    * @param {boolean} fresh true — новый запуск (сессия выбора сбрасывается,
@@ -872,6 +886,7 @@ export function createScriptRuntime(opts = {}) {
         emitFolder(null);
       }
       emit('done', `✔ ${baseName(path)} — готово`);
+      adoptCreated();
       return { ok: true, value: res.value, error: null, logs: lines.slice(from) };
     }
     if (pickSession.pending) {
@@ -892,9 +907,11 @@ export function createScriptRuntime(opts = {}) {
       const cancelled = res.error.name === 'ExecutionCancelled';
       emit(cancelled ? 'warn' : 'done',
         `${cancelled ? '✖' : '✔'} ${baseName(path)} — выполнение ${cancelled ? 'отменено' : 'завершено'}`);
+      adoptCreated();
       return { ok: true, value: undefined, error: null, cancelled, logs: lines.slice(from) };
     }
     emit('error', `${res.error.name}: ${res.error.message} — ${res.error.at}`);
+    adoptCreated();
     return { ok: false, value: res.value, error: res.error || null, logs: lines.slice(from) };
   }
 

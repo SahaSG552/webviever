@@ -101,3 +101,48 @@ test('DeleteNewObjects: не трогает панели исходной мод
   const names = panelsInScene(rt).map((n) => n.name);
   assert.deepEqual(names, ['Исходная'], 'панель модели на месте');
 });
+
+// Панель, построенная скриптом, должна жить в МОДЕЛИ (как в Базисе): иначе
+// её нет ни в дереве вьювера, ни в сохранённом .b3d-снимке сцены.
+test('панель, созданная скриптом, попадает в дерево модели', () => {
+  const root = {
+    type: 'model', name: 'Model', uid: 1,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    children: [],
+  };
+  let changed = 0;
+  const rt = createScriptRuntime({
+    realm: createRealm(),
+    scriptDir: 'E:/scripts/Sudden',
+    getModelState: () => ({ root, file: '', article: null, selected: [] }),
+    onModelChanged: (r, n) => { changed += n; },
+  });
+  rt.addScriptFile('p.js', 'AddFrontPanel(0, 0, 600, 700, 0);', 'E:/scripts/Sudden');
+  rt.addScriptFile('d.js', 'DeleteNewObjects();', 'E:/scripts/Sudden');
+  assert.equal(rt.run('p.js').ok, true);
+  assert.equal(root.children.filter((n) => n.type === 'panel').length, 1, 'панель в дереве модели');
+  assert.equal(changed, 1, 'хост уведомлён — сцена вьювера пересобирается');
+
+  assert.equal(rt.run('d.js').ok, true);
+  assert.equal(root.children.filter((n) => n.type === 'panel').length, 0,
+    'DeleteNewObjects убирает созданное из дерева');
+});
+
+// «Фасады_мастер.js»:355 — `objects3d.NewFastener(fkey, Model)`: владелец
+// (`Model`) — API-объект, а не узел. Раньше такой объект ТЕРЯЛСЯ.
+test('objects3d.NewFastener с владельцем Model не теряется', () => {
+  const root = {
+    type: 'model', name: 'Model', uid: 1,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    children: [],
+  };
+  const rt = createScriptRuntime({
+    realm: createRealm(),
+    scriptDir: 'E:/scripts/Sudden',
+    getModelState: () => ({ root, file: '', article: null, selected: [] }),
+  });
+  rt.addScriptFile('f.js', "var f = objects3d.NewFastener('Петля', Model);", 'E:/scripts/Sudden');
+  assert.equal(rt.run('f.js').ok, true);
+  assert.equal(root.children.filter((n) => n.type === 'fastener').length, 1,
+    'крепёж в дереве модели');
+});

@@ -456,6 +456,13 @@ const scriptsRt = createScriptRuntime({
     objByUid.clear();
     rebuildScene();
   },
+  // Скрипт создал объекты (панели, крепёж) — они уже в дереве модели,
+  // значит сцену надо пересобрать: панель, построенная скриптом, видна сразу.
+  onModelChanged: (root) => {
+    if (currentModel && root) currentModel.root = root;
+    objByUid.clear();
+    rebuildScene();
+  },
 });
 // Проекция камеры для скриптов (`SetCamera(p3dFront)`) — вид меняет вьювер.
 scriptsRt.camera.setProvider((name) => setView(activeCam, controls, name));

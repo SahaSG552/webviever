@@ -15,9 +15,9 @@ import { anchorCuts, remapGrooves } from './grooveanchor.js';
 // Модель вида 2D-редактора (src/sketch/nav.js) удалена (подпроект C): кадром
 // владеет камера 3D — 2D-слой проецируется той же камерой, что и сама деталь.
 import { createPalette, sketchPaletteGroups } from './ui/palette.js';
-import * as MOD from './modify.js';
-import * as FAM from './families.js';
 import { createOptionsCard } from './ui/options.js';
+// Модификации и семейства дуг — как namespace (используются как MOD./FAM.).
+import { MOD, FAM } from './ui/geomarea.js';
 import { drawSketchOverlays } from './ui/overlays.js';
 import { conflictTitles } from './ui/panels.js';
 import { openCtxMenu, closeCtxMenu } from './ui/ctxmenu.js';
@@ -41,28 +41,22 @@ import {
   createSectionEditor, sectionBoundsOf, sectionFromEditor, offsetContourX
 } from './section-editor.js';
 import { ENTITY_COLORS } from './colors.js';
+// Геометрические операции — одним входом (фасад П4).
 import {
-  loopsOf, applyBoolean, applyFillet, applyFilletBetween, applyOffset, applyCutout, rectPrims,
-  deleteLoop, setOuterLoop, primsOf, filletPair, joinEntities, explodeLoop
-} from './shapeops.js';
-import {
+  loopsOf, applyBoolean, applyFillet, applyFilletBetween, applyOffset, applyCutout,
+  rectPrims, deleteLoop, setOuterLoop, primsOf, filletPair, joinEntities, explodeLoop,
   filletCorner, filletBetweenLines, filletBetweenPrims, offsetLoop,
-  translatePrims, pointInPrims, primPolyline, primEnds
-} from './geom2d.js';
-import { addPanel, removePanel, setPanelTempVisible, isPanelVisible, onLayout } from '../panels.js';
-import {
-  splitBetween, pointOn, paramOf, segmentPoly, circleArcs, circleToArc, arcDist
-} from './split.js';
-import {
+  translatePrims, pointInPrims, primPolyline, primEnds,
+  splitBetween, pointOn, paramOf, segmentPoly, circleArcs, circleToArc, arcDist,
   addXLine, parallelLines, normalLine, bisectors, angleLineXY, angleLineTo,
-  deleteAux, xLinePoints
-} from './construct.js';
+  deleteAux, xLinePoints,
+  gripsForSelection, pickGrip, gripTarget, gripId, gripsInBox, splitEntityAt,
+  removeGrip, GRIP_PX,
+} from './ui/geomarea.js';
+import { addPanel, removePanel, setPanelTempVisible, isPanelVisible, onLayout } from '../panels.js';
 import { createCmdBar } from './ui/cmdbar.js';
 import { COMMANDS, findCommand, variantsOf, rememberVariant, lastVariant } from './commands.js';
 import { TOOL_INFO, toolName, toolHelp, toolStep, toolSteps } from './tools.js';
-import {
-  gripsForSelection, pickGrip, gripTarget, gripId, gripsInBox, splitEntityAt, removeGrip, GRIP_PX
-} from './grips.js';
 import { elementProps, applyProp } from './props.js';
 // Размеры и выражения — одним входом (фасад П4).
 import {

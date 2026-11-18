@@ -66,12 +66,18 @@ test('панель: восстановление папки запрашивае
   folder.requestPermission = async ({ mode }) => { calls.push(['request', mode]); return 'granted'; };
   const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
   const panel = mountScriptPanel({ runtime: rt, document: dom.document, directoryStore: store });
-  // Восстановление выполняется автоматически при создании панели; явный
-  // вызов идемпотентен — повторных запросов разрешения не делает.
+  // На старте requestPermission запрещён без жеста пользователя — только query
+  // (вызов панели + внутренний на старте); папка ждёт кнопки «Восстановить доступ».
   await panel.restoreDirectories();
-  assert.deepEqual(calls, [['query', 'readwrite'], ['request', 'readwrite']]);
+  assert.deepEqual(calls, [['query', 'readwrite'], ['query', 'readwrite']]);
+  const permBtn = [...panel.el.querySelectorAll('button')].find((b) => b.textContent === 'Восстановить доступ');
+  assert.ok(permBtn, 'кнопка подтверждения доступа видна');
+  assert.notEqual(panel.el.querySelector('.bv-scr-perm').style.display, 'none');
+  // Явное восстановление (жест кнопки) — query + request и монтаж каталога.
+  await panel.restoreDirectories({ gesture: true });
+  assert.deepEqual(calls, [['query', 'readwrite'], ['query', 'readwrite'], ['query', 'readwrite'], ['request', 'readwrite']]);
   assert.ok(rt.scripts().includes('main.js'));
-  assert.equal(await panel.restoreDirectories(), 0, 'повторное восстановление — без дублирования');
+  assert.equal(await panel.restoreDirectories({ gesture: true }), 0, 'повторное восстановление — без дублирования');
   panel.dispose();
 });
 
@@ -91,8 +97,10 @@ test('панель: восстановление папки «только чт�
   const settings = createScriptSettings({ storage: { getItem: null, setItem: null, removeItem: null } });
   settings.addAccess('E:/scripts/Sudden/main.js', 'E:/data', false);
   const panel = mountScriptPanel({ runtime: rt, document: dom.document, directoryStore: store, settings });
+  // старт — только query; разрешение запрашивает жест кнопки
   await panel.restoreDirectories();
-  assert.deepEqual(calls, [['query', 'read'], ['request', 'read']]);
+  await panel.restoreDirectories({ gesture: true });
+  assert.deepEqual(calls, [['query', 'read'], ['query', 'read'], ['query', 'read'], ['request', 'read']]);
   const mount = rt.mounts.list()[0];
   assert.equal(mount.writable, false, 'папка смонтирована только для чтения');
   panel.dispose();

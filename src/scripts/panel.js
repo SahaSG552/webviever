@@ -73,6 +73,11 @@ const CSS = `
 .bv-scr-pick button:hover,.bv-scr-folder button:hover{background:#384049}
 .bv-scr-folder{display:none;align-items:center;gap:8px;padding:5px 8px;flex:none;
   background:#2b2417;border-bottom:1px solid #2a2e36;color:#e6c26a;font-size:11px}
+.bv-scr-perm{display:none;align-items:center;gap:8px;padding:5px 8px;flex:none;
+  background:#2b2417;border-bottom:1px solid #2a2e36;color:#e6c26a;font-size:11px}
+.bv-scr-perm button{background:#2c313a;color:#e6c26a;border:1px solid #6a5a2a;
+  border-radius:6px;padding:3px 8px;font:inherit;cursor:pointer}
+.bv-scr-perm button:hover{background:#384049;border-color:#8a7636}
 .bv-scr-zip{display:none;align-items:center;gap:8px;padding:5px 8px;flex:none;
   background:#1b2734;border-bottom:1px solid #2a2e36;color:#8fd8ff;font-size:11px}
 .bv-scr-zip button{background:#2c313a;color:#dfe3e8;border:1px solid #3a4150;
@@ -80,7 +85,7 @@ const CSS = `
 .bv-scr-miss{display:none;flex-direction:column;gap:4px;padding:5px 8px;flex:none;
   background:#2b1c1c;border-bottom:1px solid #2a2e36;color:#ff9d92;font-size:11px}
 .bv-scr-miss-row{display:flex;align-items:center;gap:8px}
-.bv-scr-miss-row b{font-weight:400;color:#ff9d92}
+.bv-scr-miss-row b{font-weight:400;color:#ff9d92;word-break:break-all;cursor:copy}
 .bv-scr-log{flex:0 0 auto;max-height:34%;min-height:90px;overflow:auto;padding:8px;background:#14161a;
   font:11px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word;color:#b3bdcc}
 .bv-scr-log div{margin:0}
@@ -164,6 +169,15 @@ export function mountScriptPanel(opts = {}) {
   tools.append(mountScriptsBtn, refreshBtn, favBtn);
 
   const mountList = el('div', 'bv-scr-mount');
+
+  // Доступ к папкам, требующий подтверждения (нужен жест пользователя):
+  // восстанавливается кнопкой — на старте requestPermission запрещён.
+  const permBox = el('div', 'bv-scr-perm');
+  permBox.style.display = 'none';
+  const permText = el('span');
+  const permBtn = el('button', null, 'Восстановить доступ');
+  permBtn.onclick = () => { restoreDirectories(); };
+  permBox.append(permText, permBtn);
   const treeWrap = el('div', 'bv-scr-treewrap');
   const treeHint = el('div', 'bv-scr-empty');
   treeHint.style.display = 'none';
@@ -211,7 +225,7 @@ export function mountScriptPanel(opts = {}) {
   const cacheClearBtn = el('button', null, 'Очистить кэш');
   cacheBox.append(cacheChk, cacheLbl, cacheStatus, cacheClearBtn);
 
-  root.append(tools, setupRow, mountList, treeWrap, pickBox, folderBox, zipBox, missBox, cacheBox, logBox);
+  root.append(tools, setupRow, mountList, permBox, treeWrap, pickBox, folderBox, zipBox, missBox, cacheBox, logBox);
 
   let selected = null;
   /** Последний запущенный скрипт — к нему привязываем запомненный доступ. */
@@ -418,12 +432,19 @@ export function mountScriptPanel(opts = {}) {
    *  Последовательное (цепочкой), чтобы старт-восстановление и явный вызов
    *  не спрашивали разрешение дважды. */
   let restoreChain = Promise.resolve();
-  function restoreDirectories() {
-    restoreChain = restoreChain.then(() => doRestoreDirectories());
+  let pendingPermCount = 0; // папки, ожидающие жеста (requestPermission без него запрещён)
+  function restoreDirectories(opts) {
+    restoreChain = restoreChain.then(() => doRestoreDirectories(opts));
     return restoreChain;
   }
-  async function doRestoreDirectories() {
+  async function doRestoreDirectories(opts) {
+    pendingPermCount = 0;
     if (!directoryStore) return 0;
+    // Разрешение запрашивается только при жесте пользователя: кнопка
+    // «Восстановить доступ» передаёт {gesture:true}, либо navigator.userActivation
+    // активен (реальный клик). На старте — только queryPermission.
+    const mayRequest = !!(opts && opts.gesture)
+      || (typeof navigator !== 'undefined' && !!navigator.userActivation?.isActive);
     let entries;
     try { entries = await directoryStore.list(); }
     catch (e) { logLine('error', `не удалось прочитать сохранённые папки: ${e && e.message}`); return 0; }
@@ -444,7 +465,17 @@ export function mountScriptPanel(opts = {}) {
         const writable = entry.writable !== false;
         const permissionMode = writable ? 'readwrite' : 'read';
         const permission = await entry.handle.queryPermission({ mode: permissionMode });
-        const granted = permission === 'granted'
+        // requestPermission без жеста пользователя запрещён («User activation
+        // is required») — на старте в лог падала ошибка. Просим разрешение
+        // только при активном жесте; иначе папка ждёт кнопки
+        // «Восстановить доступ» (панель показывает её, пока есть такие).
+        let granted = permission === 'granted';
+        if (!granted && !mayRequest) {
+          pendingPermCount++;
+          logLine('warn', `доступ требует подтверждения: ${entry.prefix} — нажмите «Восстановить доступ»`);
+          continue;
+        }
+        granted = granted
           || await entry.handle.requestPermission({ mode: permissionMode }) === 'granted';
         if (!granted) { logLine('warn', `доступ не восстановлен: ${entry.prefix}`); continue; }
         await rt.mounts.addFsa(entry.prefix, entry.handle, { writable });
@@ -459,10 +490,19 @@ export function mountScriptPanel(opts = {}) {
         logLine('warn', `не удалось восстановить ${entry.prefix}: ${e && e.message}`);
       }
     }
+    if (pendingPermCount) logLine('log', 'подтвердите доступ — нажмите «Восстановить доступ» в панели');
+    renderPermBox();
     logLine('log', `восстановлен доступ к папкам: ${restored}`);
     refreshTree();
     renderMounts();
     return restored;
+  }
+
+  /** Кнопка подтверждения доступа: видна, пока есть папки, ожидающие жеста. */
+  function renderPermBox() {
+    if (!pendingPermCount) { permBox.style.display = 'none'; return; }
+    permText.textContent = `Доступ к ${pendingPermCount} папк${pendingPermCount === 1 ? 'е' : 'ам'} требует подтверждения`;
+    permBox.style.display = 'flex';
   }
 
   /** Префиксы доступа, заявленные в параметрах хотя бы одного скрипта. */
@@ -649,10 +689,18 @@ export function mountScriptPanel(opts = {}) {
     for (const p of list) {
       const row = el('div', 'bv-scr-miss-row');
       row.setAttribute('data-prefix', p);
-      row.appendChild(el('b', null, p));
+      const bp = el('b', null, p);
+      bp.title = p + ' — клик: скопировать путь';  // длинный путь целиком — в подсказке
+      bp.onclick = () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(p).catch(() => {});
+        logLine('log', 'путь скопирован: ' + p);
+      };
+      row.appendChild(bp);
       const btn = el('button', null, 'Подключить…');
       btn.onclick = async () => {
         try {
+          // путь в буфер — проще найти папку в проводнике (жест кнопки)
+          if (navigator.clipboard) navigator.clipboard.writeText(p).catch(() => {});
           // Скрипты Базиса не только читают, но и пишут в подключённую папку
           // (например, помечают заказ обработанным) — запрашиваем запись.
           const handle = await pickFolderHandle('readwrite');

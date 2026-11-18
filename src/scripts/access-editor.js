@@ -88,6 +88,7 @@ export function createAccessEditor(opts = {}) {
     sugRow.appendChild(el('div', 'bv-scr-acc-hint', 'Пути из исходника скрипта — клик, чтобы подставить:'));
     for (const s of list) {
       const b = el('button', null, s);
+      b.title = s + ' — клик: подставить в поле; при «Выбрать папку» путь копируется в буфер';
       b.onclick = () => { pathInput.value = s; showErr(''); };
       sugRow.appendChild(b);
     }
@@ -129,6 +130,8 @@ export function createAccessEditor(opts = {}) {
       showErr('Сначала введите путь, под которым папку ищет скрипт (как в CONFIG), затем выберите саму папку.');
       return;
     }
+    // путь в буфер — проще найти папку в проводнике (жест кнопки)
+    if (navigator.clipboard) navigator.clipboard.writeText(prefix).catch(() => {});
     try {
       const picked = await onPickFolder(prefix);
       if (!picked) return;

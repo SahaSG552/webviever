@@ -67,6 +67,27 @@ test('fs-scan: одинарные кавычки и одиночные лите�
   assert.deepEqual(fsNeeds("readdir('C:/Temp/orders')"), ['C:/Temp/orders']);
 });
 
+test('fs-scan: путь только из фолбэка (`||`) — не потребность скрипта', () => {
+  // DXF_to_CNC: `String(cfgPP('outDir', 'dxfDir') || 'C:\\\\DXF')` — дефолт
+  // «если конфиг пуст», а реальная папка — из конфиг-дефолтов.
+  const src = [
+    'var CFG = { outDir: "E:\\\\Работа\\\\DXF" };',
+    "function cfg(k, d) { return CFG[k] || d; }",
+    "mkdir(String(cfg('outDir') || 'C:\\\\DXF') + '\\\\' + name);"
+  ].join('\n');
+  const needs = fsNeeds(src);
+  assert.ok(!needs.includes('C:/DXF'), 'фолбэк не в кандидатах: ' + JSON.stringify(needs));
+  assert.ok(needs.includes('E:/Работа/DXF'), 'реальная папка из конфига есть');
+});
+
+test('fs-scan: путь и фолбэк, и обычный литерал — остаётся кандидатом', () => {
+  const src = [
+    'mkdirSync(dir || "D:\\\\Резерв", {recursive:true});',
+    'writeFileSync("D:\\\\Резерв" + "\\\\x.txt", "1");'
+  ].join('\n');
+  assert.deepEqual(fsNeeds(src), ['D:/Резерв']);
+});
+
 test('fs-scan: filterUncovered убирает покрытых и оставляет непересекающихся', () => {
   const needs = ['E:/Работа/YandexDisk', 'C:/Другое', 'E:/scripts/Sudden/внутрь'];
   const covered = ['E:/scripts/Sudden'];

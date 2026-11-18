@@ -100,36 +100,11 @@ function boxFromG(n, material) {
   return new THREE.Mesh(geo, material);
 }
 
-/**
- * Тело фурнитуры в сцене.
- *
- * XML-путь: у узла есть настоящий габарит (gmin/gmax/gsize) ⇒ рисуем бокс.
- *
- * .b3d-путь: геометрии самой фурнитуры в модели нет (она лежит в библиотеке
- * .fr3d), зато есть ФОРМА СВЕРЛЕНИЯ ⇒ рисуем условные цилиндры по оси
- * сверла: радиус = радиус отверстия, длина = глубина сверления. Это точная
- * посадка крепежа (где сверло — там и стоит крепёж).
- */
-function fastenerMark(n) {
-  const mat = matFromColor(n.fast && n.fast.matColor, 0x8f99a6);
-  mat.metalness = 0.5; mat.roughness = 0.5;
-  const drill = (n.fast && n.fast.drill) || [];
-  if (!drill.length) return boxFromG(n, mat);
-  const g = new THREE.Group();
-  for (const p of drill) {
-    const r = Math.max(0.4, p.r || 1);
-    const len = Math.max(2 * r, Math.min(Math.abs(p.depth || 0) || 4 * r, 400));
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 12), mat);
-    if (p.axis === 0) m.rotation.z = -Math.PI / 2;      // ось цилиндра Y → X
-    else if (p.axis === 2) m.rotation.x = Math.PI / 2;  // ось цилиндра Y → Z
-    const off = (p.sign < 0 ? -1 : 1) * len / 2;
-    m.position.set(p.axis === 0 ? p.x + off : p.x,
-      p.axis === 1 ? p.y + off : p.y,
-      p.axis === 2 ? p.z + off : p.z);
-    g.add(m);
-  }
-  return g;
-}
+// Тело фурнитуры НЕ рисуется: параметрические сверления в Базисе — не меши,
+// а источники вычитаний в деталях (holes), и живут записями fast.drill в
+// модели/дереве. В 3D сплошные цилиндры «фурнитуры» были посторонними
+// нередактируемыми телами поверх отверстий — убраны (запись пользователя
+// о дублирующих объектах сверлений).
 
 // плоский путь traj (пласть, z=0) → CurvePath из прямых (дуги — хордами ≤2мм)
 function flatPath(traj) {
@@ -680,9 +655,6 @@ export function buildNode(n, parent) {
   if (n.type === 'panel' && n.panel) {
     const mesh = extrudeMesh(n.panel.contour, n.panel.thickness, matFromColor(n.panel.matColor, 0xb8a89a));
     if (mesh) { mesh.userData.node = n; o.add(mesh); }
-  } else if (n.type === 'fastener' && n.fast) {
-    const b = fastenerMark(n);
-    if (b) { b.userData.node = n; o.add(b); }
   } else if (n.type === 'extrusion' && n.body) {
     const mesh = extrudeMesh(n.body.contour, n.body.thick, matFromColor(n.body.matColor, 0xb8a89a));
     if (mesh) { mesh.userData.node = n; o.add(mesh); }

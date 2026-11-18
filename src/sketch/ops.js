@@ -212,6 +212,13 @@ export function sketchToOps(sk, panel, thk, face, warn) {
       // координаты — только если отверстие видно/редактируемо с этой грани
       src.d = circ.r * 2; src.r = circ.r;
       if (opEditable(side, face)) { src.x = c.x; src.y = c.y; }
+      else if (Math.abs(c.x - src.x) > 1e-6 || Math.abs(c.y - src.y) > 1e-6) {
+        /* отверстие ПЕРЕМЕСТИЛИ на чужой стороне: молча отбрасывать правку
+           нельзя — пользователь думает, что применил её (дело «пропавшей
+           связи» скриптовых отверстий). Сообщаем правку в вестник (toast). */
+        if (Array.isArray(warn)) warn.push('Отверстие Ø' + (src.d || '?') + ' на другой стороне — позиция не применена');
+        else if (typeof warn === 'function') warn('Отверстие Ø' + (src.d || '?') + ' на другой стороне — позиция не применена');
+      }
     }
     return src;
   });

@@ -264,3 +264,26 @@ test('sketchToOps: выборка (prof без traj) — роль остаётс
   assert.equal(out.cuts[0].ptype, '0');             // не стал «своим профилем»
   assert.equal(box(out.cuts[0].prof.elems).x0, 40);
 });
+
+// Правка координат отверстия переносится только со СВОЕЙ стороны; на чужой —
+// блокируется, но НЕ МОЛЧА: пользователь перемещал окружность и должен увидеть
+// причину («пропавшая связь» скриптовых отверстий Фасады_мастер).
+test('sketchToOps: перемещение отверстия на чужой стороне не применяется и предупреждает', () => {
+  const p = panel();
+  // отверстие входит с обратной стороны (z=0, сверло из Z0) — сторона bottom
+  p.holes = [{ x: 50, y: 40, z: 0, dz: 1, dx: 0, dy: 0, d: 8, r: 4, depth: 6, mode: '0' }];
+  const sk = opsToSketch(p, 16);
+  const circ = sk.entities.find((e) => e.meta && e.meta.role === 'hole' && e.type === 'circle');
+  M.pointOf(sk, circ.c).x = 90;                     // пользователь перетащил центр
+  const warns = [];
+  const blocked = { ...p, holes: [JSON.parse(JSON.stringify(p.holes[0]))] };
+  sketchToOps(sk, blocked, 16, 'top', warns);       // лицевая грань — не его сторона
+  assert.equal(blocked.holes[0].x, 50, 'координата не перезаписана');
+  assert.ok(warns.some((w) => w.includes('другой стороне')), warns.join('; '));
+  // СВОЯ сторона (обратная) — переносится
+  const own = { ...p, holes: [JSON.parse(JSON.stringify(p.holes[0]))] };
+  const warnsOwn = [];
+  sketchToOps(sk, own, 16, 'bottom', warnsOwn);
+  assert.equal(own.holes[0].x, 90, 'координата перенесена со своей стороны');
+  assert.equal(warnsOwn.length, 0);
+});

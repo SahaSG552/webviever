@@ -474,11 +474,11 @@ export function createDomRenderer(opts = {}) {
     if (scheduled) return;
     scheduled = true;
     const run = () => { scheduled = false; render(); };
-    if (doc && doc.defaultView && typeof doc.defaultView.requestAnimationFrame === 'function') {
-      doc.defaultView.requestAnimationFrame(run);
-    } else {
-      setTimeout(run, 0);
-    }
+    // rAF стоит в фоновой вкладке до нуля — форма скрипта не отрисуется, пока
+    // вкладка не на переднем плане (прогон агентом через мост как раз идёт в
+    // фоновой вкладке). Рисуем таймером: в скрытой вкладке это 1 кадр/с —
+    // для формы дашборда достаточно, лишних перерисовок нет (scheduled-guard).
+    setTimeout(run, 0);
   }
 
   return {

@@ -210,7 +210,7 @@ function walkDir(dir, base, limit, acc) {
     const full = nodePath.join(dir, name);
     const st = statSync(full);
     if (st.isDirectory()) walkDir(full, base, limit, acc);
-    else if (st.isFile()) acc.push({ path: full.slice(base.length).replace(/\\/g, '/'), b64: readFileSync(full).toString('base64') });
+    else if (st.isFile()) acc.push({ path: full.replace(/\\/g, '/'), b64: readFileSync(full).toString('base64') });
   }
   return acc;
 }

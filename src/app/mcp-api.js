@@ -25,7 +25,8 @@ export function createMcpApi(d = {}) {
     setDraft, setDraftBaseVisible, getModelGroup, collectBrepItems,
     exportStepWorld, exportMeshWorld, loadText, runtime, loadCatalog,
     rebuildScene, buildAllBrep,
-    scriptRun, scriptLogs, guiList, guiClick, guiSetValue,
+    scriptRun, scriptLogs, guiList, guiClick, guiSetValue, uiClickBid,
+    mountScriptsDirHost,
   } = d;
 
   const mcpTools = createMcpTools({
@@ -147,6 +148,18 @@ export function createMcpApi(d = {}) {
       const spec = args && (args.index != null ? args.index : args.text);
       if (!args || !('value' in args)) throw new Error('gui_set: нужно value');
       return guiSetValue(spec, args.value);
+    },
+    mountScriptsDirHost: async args => {
+      if (typeof mountScriptsDirHost !== 'function') throw new Error('mount_scripts_dir: панель скриптов недоступна');
+      const entries = (args && args.entries || []).map(e => ({
+        rel: e.rel,
+        bytes: Uint8Array.from(atob(e.b64), c => c.charCodeAt(0)),
+      }));
+      return mountScriptsDirHost(args && args.prefix, entries);
+    },
+    uiClick: async args => {
+      if (typeof uiClickBid !== 'function') throw new Error('ui_click недоступен');
+      return uiClickBid(args);
     },
     listFasteners: mcpTools.list_fasteners,
     listSchemes: mcpTools.list_schemes,

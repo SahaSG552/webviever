@@ -61,6 +61,8 @@ export async function dispatch(op, args, api) {
     case 'plan_scheme': return api.planScheme(args);
     case 'find_joints': return api.findJoints(args);
     case 'import_model_xml': return api.importModelB64(args.b64);
+    case 'mount_scripts_dir_host': return api.mountScriptsDirHost(args);
+    case 'ui_click': return api.uiClick(args);
     default: throw new Error('Неизвестный op: ' + op);
   }
 }

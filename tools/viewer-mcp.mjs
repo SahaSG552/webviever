@@ -198,6 +198,16 @@ const TOOLS = [
     description: 'Диалоги скриптов в режиме агента: block=false — не блокировать; confirm=true/false — ответ на confirm',
     inputSchema: { type: 'object', properties: { block: { type: 'boolean' }, confirm: { type: 'boolean' } } },
   },
+  {
+    name: 'mount_scripts_dir',
+    description: 'Подключить папку хоста как папку скриптов тем же путём, что пользователь (конвейер mounts.addFiles + панель: дерево, список папок, настройка папки)',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' }, prefix: { type: 'string' }, limit: { type: 'number' } }, required: ['path'] },
+  },
+  {
+    name: 'ui_click',
+    description: 'Клик по кнопке интерфейса вьювера по data-bid («bv.filetb:Создать») или подстроке title кнопки (тулбар/панели)',
+    inputSchema: { type: 'object', properties: { bid: { type: 'string' }, title: { type: 'string' } } },
+  },
 ];
 
 const TOOLS_JSON = TOOLS.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
@@ -232,6 +242,20 @@ async function runTool(name, args) {
     const base = nodePath.resolve(p);
     const files = walkDir(base, base, Math.min(Number(args.limit) > 0 ? Number(args.limit) : 500, 2000), []);
     return callViewer('preload_files', { files });
+  }
+  if (name === 'mount_scripts_dir') {
+    // Подключить папку хоста ТОЙ же дорогой, что пользователь («Подключить
+    // папку скриптов»): сервер читает файлы, вьювер кладёт их через
+    // panel.loadScriptFolderHost → mounts.addFiles (refresh/префиксы/дерево
+    // панели — весь конвейер подключения, не прямой засыл в виртуальную ФС).
+    const p = String(args.path || '').trim();
+    if (!p) throw new Error('mount_scripts_dir: нужен path');
+    const base = nodePath.resolve(p);
+    const files = walkDir(base, base, Math.min(Number(args.limit) > 0 ? Number(args.limit) : 500, 2000), []);
+    return callViewer('mount_scripts_dir_host', {
+      prefix: args.prefix || p,
+      entries: files.map(f => ({ rel: nodePath.relative(base, f.path).replace(/\\/g, '/'), b64: f.b64 })),
+    });
   }
   return callViewer(name, args);
 }

@@ -342,6 +342,41 @@ export function mountScriptPanel(opts = {}) {
   }
 
   /**
+   * Подключить папку скриптов БЕЗ File System Access API — тот же путь, что
+   * проходит пользователь («Подключить папку скриптов»), но файлы приходят
+   * готовым списком: агент/мост читает папку на стороне хоста (браузерный
+   * пикер агенту недоступен). Файлы заворачиваются в псевдо-File и идут через
+   * rt.mounts.addFiles — работает весь конвейер подключения (refresh,
+   * префиксы, resolveMissing), а не прямая засылка в виртуальную ФС.
+   * Доступа на запись нет (handle отсутствует) — как папка «только чтение».
+   * @param {string} prefix настоящий путь папки (как в скриптах)
+   * @param {{rel:string, bytes:Uint8Array}[]} entries файлы папки
+   */
+  async function loadScriptFolderHost(prefix, entries) {
+    const p = String(prefix || '').trim();
+    if (!p) throw new Error('укажите путь папки как в скриптах');
+    const prev = rt.mounts.list().find((m) => m.prefix.toLowerCase() !== p.toLowerCase()
+      && (directoryEntries.get(m.prefix) || {}).kind === 'scripts');
+    const folderName = p.replace(/\\/g, '/').split('/').filter(Boolean).pop();
+    const files = (entries || []).map((e) => {
+      const rel = String(e.rel || '').replace(/\\/g, '/');
+      return {
+        name: rel.split('/').pop(),
+        webkitRelativePath: folderName + '/' + rel,
+        arrayBuffer: async () => (e.bytes instanceof ArrayBuffer ? e.bytes : e.bytes.buffer.slice(e.bytes.byteOffset, e.bytes.byteOffset + e.bytes.byteLength)),
+      };
+    });
+    if (prev) rt.mounts.unmount(prev.prefix);
+    await rt.mounts.addFiles(p, files);
+    settings.setScriptDir(p);
+    mountPath.value = p;
+    registerMountedScripts(p);
+    refreshTree();
+    renderMounts();
+    return { prefix: p, mounts: rt.mounts.list() };
+  }
+
+  /**
    * Подключить папку, не падая из-за отдельных недоступных элементов:
    * Chromium бросает `NotFoundError`, если файл исчез между выбором папки и
    * чтением. Обход в mount.js такой элемент пропускает, но если папка не
@@ -921,6 +956,8 @@ export function mountScriptPanel(opts = {}) {
     refresh() { refreshTree(); renderMounts(); },
     /** Подключить папку скриптов по handle (используется вьювером). */
     loadScriptFolder,
+    /** Подключить папку скриптов списком файлов с хоста (мост/агент). */
+    loadScriptFolderHost,
     /** Восстановить доступ к сохранённым папкам. */
     restoreDirectories,
     dispose() { off(); offPick(); offFolder(); root.remove(); },

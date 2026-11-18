@@ -1383,7 +1383,7 @@ async function exportDoc(format) {
   }
 }
 
-function clearModel() {
+function clearModel(statusMsg) {
   if (modelGroup) { scene.remove(modelGroup); modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
   modelGroup = null;
   highlight(null);
@@ -1400,7 +1400,7 @@ function clearModel() {
   if (modelEl) modelEl.textContent = '';
   document.getElementById('stModel').textContent = '—';
   document.title = 'БАЗИС WebViewer';
-  setStats('документ закрыт');
+  setStats(statusMsg || 'документ закрыт');
 }
 
 let currentName = '';
@@ -1569,13 +1569,27 @@ window.__editops = {
   }
 };
 
-window.__fileops = {  newDoc: () => { if (currentModel && currentModel.root && (currentModel.root.children || []).length && hist.isDirty() && !confirm('Создать новый документ? Несохранённые правки будут потеряны.')) return; currentName = ''; clearModel(); },
+window.__fileops = {
+  newDoc: () => {
+    if (currentModel && currentModel.root && (currentModel.root.children || []).length && hist.isDirty() && !confirm('Создать новый документ? Несохранённые правки будут потеряны.')) return;
+    currentName = '';
+    clearModel('новый документ');
+  },
   openDoc: () => document.getElementById('file').click(),
   openMenu: () => {
     const items = [{ icon: 'open', title: 'Файл с диска…', onClick: () => document.getElementById('file').click() }];
     for (const o of document.getElementById('samples').options) {
       if (!o.value) continue;
-      items.push({ icon: 'open', title: 'Образец: ' + o.textContent, onClick: () => { const s = document.getElementById('samples'); s.value = o.value; s.dispatchEvent(new Event('change')); } });
+      items.push({ icon: 'open', title: 'образец тест (Test.model.xml)', onClick: () => { const s = document.getElementById('samples'); s.value = o.value; s.dispatchEvent(new Event('change')); } });
+    }
+    // Шаблоны пользователя: «Сохранить → Как шаблон» кладёт model.xml в
+    // снапшот-хранилище (ключ 'template:<имя>'), список имён — в localStorage.
+    for (const name of templateList()) {
+      items.push({
+        icon: 'open', title: 'Шаблон: ' + name,
+        onClick: () => loadTemplate(name),
+        del: { title: 'Удалить шаблон «' + name + '»', onClick: () => dropTemplate(name) },
+      });
     }
     return items;
   },
@@ -1592,8 +1606,45 @@ window.__fileops = {  newDoc: () => { if (currentModel && currentModel.root && (
   exportDoc,
   drawings: () => openDrawingPanel(),
   recent: e => showRecent((e && e.clientX || 100) + 6, (e && e.clientY || 100) + 6),
-  closeDoc: () => { if (hist.isDirty() && !confirm('Закрыть документ? Несохранённые правки будут потеряны.')) return; currentName = ''; clearModel(); }
+  closeDoc: () => { if (hist.isDirty() && !confirm('Закрыть документ? Несохранённые правки будут потеряны.')) return; currentName = ''; clearModel(); },
+  saveTemplate: () => saveTemplate(),
 };
+
+// ── Шаблоны документов ──────────────────────────────────────────────────────
+// Настроенный документ («Файл → Сохранить → Как шаблон») ложится в то же
+// снапшот-хранилище, что «сохранить изменения», под ключом 'template:<имя>';
+// список имён — в localStorage ('bv.templates'). Удалить шаблон можно
+// крестиком в меню «Открыть» (del у пункта).
+const TEMPLATE_LS = 'bv.templates';
+const TEMPLATE_KEY = 'template:';
+
+function templateList() {
+  try { return JSON.parse(localStorage.getItem(TEMPLATE_LS)) || []; } catch (e) { return []; }
+}
+function saveTemplateList(list) {
+  try { localStorage.setItem(TEMPLATE_LS, JSON.stringify(list)); } catch (e) {}
+}
+async function saveTemplate() {
+  if (!currentModel || !currentModel.root) return;
+  const def = templateList()[0] || (currentModel.article && currentModel.article.name) || 'Шаблон';
+  const name = prompt('Имя шаблона:', def);
+  if (!name) return;
+  const xml = serializeModel(currentModel);
+  await snapSave(TEMPLATE_KEY + name, cp1251(xml), { template: true });
+  saveTemplateList([name, ...templateList().filter(t => t !== name)]);
+  setStats('Шаблон «' + name + '» сохранён, ' + (xml.length / 1024).toFixed(0) + ' KB');
+}
+async function loadTemplate(name) {
+  const r = await snapLoad(TEMPLATE_KEY + name).catch(() => null);
+  if (!r) { alert('Шаблон «' + name + '» не найден'); dropTemplate(name); return; }
+  loadText(new TextDecoder('windows-1251').decode(r.xml), 'Шаблон: ' + name);
+  hist.checkpoint();
+}
+function dropTemplate(name) {
+  snapDrop(TEMPLATE_KEY + name).catch(() => {});
+  saveTemplateList(templateList().filter(t => t !== name));
+  setStats('Шаблон «' + name + '» удалён');
+}
 addEventListener('beforeunload', e => { if (hist.isDirty()) e.preventDefault(); });
 
 // Space/Esc/Ctrl+S (библиотека описаний — shortcuts.js, помощь — в тулбаре «Файл»)
@@ -2116,9 +2167,11 @@ async function handleElasticMove(node, delta) {
  * В отличие от loadModel — НЕ трогает историю и выделение.
  */
 function rebuildScene() {
-  if (!currentModel || !modelGroup) return;
-  scene.remove(modelGroup);
-  modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+  if (!currentModel) return;
+  // Новый документ (Создать/Закрыть) начинается с modelGroup = null — выше
+  // был ранний выход, и сцена скрипта, построившего панели в пустом документе,
+  // не собиралась вовсе: «панели построены», а канвас пуст.
+  if (modelGroup) { scene.remove(modelGroup); modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
   modelGroup = buildScene(currentModel, scene);
   modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
   applyDraft();
@@ -3952,10 +4005,9 @@ document.getElementById('file').addEventListener('change', async e => {
 
 // Образцы для проверки. MEBCOM12xx/MEBCOM1233 — боевые проекты с реальными
 // сверлениями (holes) и пазами (cuts): на них проверяется 2D-редактор.
-const SAMPLES = [
-  'Test.model.xml', 'MEBCOM1169.model.xml', 'MEBCOM1233.model.xml', 'MEBCOM1222.model.xml',
-  'MEBCOM1221.model.xml', 'Test.b3d', 'MEBCOM1217.b3d', 'MEBCOM1221.b3d'
-];
+// По запросу: в «Открыть» остаются только «Файл с диска» и «образец тест» —
+// прочие образцы вычищены (файлы в public/samples никуда не делись).
+const SAMPLES = ['Test.model.xml'];
 const sel = document.getElementById('samples');
 for (const s of SAMPLES) {
   const o = document.createElement('option');
@@ -4006,28 +4058,16 @@ async function loadSampleByName(name) {
   }
 }
 
-fetch('/samples/projects.json').then(r => (r.ok ? r.json() : [])).then(list => {
-  if (!list || !list.length) return;
-  const g = document.createElement('optgroup');
-  g.label = 'Проекты БАЗИС (рабочая папка)';
-  for (const p of list) {
-    const o = document.createElement('option');
-    o.value = p.name;
-    o.textContent = p.name.replace('.model.xml', '') + ' · ' + p.panels + ' пан.';
-    o.title = p.panels + ' панелей, сверлений ' + p.holes + ', пазов ' + p.cuts + ' (' + p.kb + ' КБ)';
-    g.appendChild(o);
-  }
-  sel.appendChild(g);
-});
-
 sel.addEventListener('change', () => {
   if (sel.value) loadSampleByName(sel.value);
 });
-sel.value = SAMPLES[0];
-// ?sample=<имя файла> — открыть сразу нужный проект (для проверки и для ссылок агента)
+sel.value = '';
+// ?sample=<имя файла> — открыть сразу нужный проект (для проверки и для ссылок агента).
+// Без него вьювер стартует с ПУСТЫМ документом: пользователь сам решает —
+// открыть файл (тулбар «Открыть») или работать в новом.
 const qSample = new URLSearchParams(location.search).get('sample');
-if (qSample) loadSampleByName(qSample);
-else sel.dispatchEvent(new Event('change'));
+if (qSample) { sel.value = SAMPLES.includes(qSample) ? qSample : ''; loadSampleByName(qSample); }
+else clearModel('новый документ');
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
@@ -4466,6 +4506,28 @@ function mcpGuiClick(spec) {
   target.click();
   return { ok: true, clicked: mcpGuiText(el) };
 }
+/**
+ * Клик по кнопке вьювера (не GUI-скрипта): тулбар и панели.
+ * spec.bid — точный data-bid кнопки («bv.filetb:Создать»); spec.title —
+ * подстрока title кнопки (по нему ищем, если bid не задан).
+ */
+function mcpUiClickBid(spec) {
+  const arg = spec || {};
+  let el = null;
+  if (arg.bid != null) {
+    el = document.querySelector('[data-bid="' + String(arg.bid).replace(/"/g, '\\"') + '"]');
+    if (!el) throw new Error('ui_click: кнопка data-bid не найдена: ' + arg.bid);
+  } else if (arg.title != null) {
+    const needle = String(arg.title).toLowerCase();
+    const list = [...document.querySelectorAll('button[data-bid], .tb-band button')];
+    el = list.find(b => (b.title || '').toLowerCase().includes(needle));
+    if (!el) throw new Error('ui_click: кнопка не найдена по title: ' + arg.title);
+  } else {
+    throw new Error('ui_click: нужен bid или title');
+  }
+  el.click();
+  return { ok: true, clicked: el.getAttribute('data-bid') || el.title || '' };
+}
 function mcpGuiSet(spec, value) {
   const el = mcpGuiFind(spec);
   if (!el) throw new Error('gui_set: контрол не найден: ' + spec);
@@ -4520,6 +4582,8 @@ initMcpApi({
   guiList: mcpGuiList,
   guiClick: mcpGuiClick,
   guiSetValue: mcpGuiSet,
+  uiClickBid: mcpUiClickBid,
+  mountScriptsDirHost: (prefix, entries) => scriptsPanel.loadScriptFolderHost(prefix, entries),
 });
 // debug hook (ponytail: временно для валидации скетча; убрать после QA)
 window.__sel = uid => selectByUids([String(uid)]);

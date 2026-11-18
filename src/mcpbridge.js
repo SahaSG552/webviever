@@ -41,6 +41,11 @@ export async function dispatch(op, args, api) {
     case 'export_step': return { b64: await api.exportB64('step') };
     case 'export_stl': return { b64: await api.exportB64('stl') };
     case 'run_script': return api.runScript(args);
+    case 'run_script_file': return api.runScriptFile(args);
+    case 'script_logs': return api.scriptLogs();
+    case 'gui_list': return api.guiList();
+    case 'gui_click': return api.guiClick(args);
+    case 'gui_set': return api.guiSetValue(args);
     case 'list_fasteners': return api.listFasteners(args);
     case 'list_schemes': return api.listSchemes(args);
     case 'validate_scheme': return api.validateScheme(args);

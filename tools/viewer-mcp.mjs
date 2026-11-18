@@ -129,7 +129,24 @@ const TOOLS = [
       },
     },
   },
-  { name: 'import_model_xml', description: 'Загрузить model.xml (base64 cp1251 или utf8)', inputSchema: { type: 'object', properties: { b64: { type: 'string' } }, required: ['b64'] } }
+  { name: 'import_model_xml', description: 'Загрузить model.xml (base64 cp1251 или utf8)', inputSchema: { type: 'object', properties: { b64: { type: 'string' } }, required: ['b64'] } },
+  {
+    name: 'run_script_file',
+    description: 'Запустить уже смонтированный скрипт по имени (полный прогон: GUI, ФС, создание модели). Логи прогона — в ответе и в script_logs.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'Имя/путь скрипта в движке, напр. Sudden/Фасады_мастер.js' } }, required: ['name'] },
+  },
+  { name: 'script_logs', description: 'Журнал движка скриптов (логи/alert/confirm последнего прогона)', inputSchema: { type: 'object', properties: {} } },
+  { name: 'gui_list', description: 'Контролы открытого GUI-скрипта (индекс, тип, текст, значение)', inputSchema: { type: 'object', properties: {} } },
+  {
+    name: 'gui_click',
+    description: 'Клик по контролу GUI-скрипта по индексу (gui_list) или подстроке текста кнопки',
+    inputSchema: { type: 'object', properties: { index: { type: 'number' }, text: { type: 'string' } } },
+  },
+  {
+    name: 'gui_set',
+    description: 'Ввести значение в поле GUI-скрипта (textedit/floatinput/combobox) по индексу или тексту',
+    inputSchema: { type: 'object', properties: { index: { type: 'number' }, text: { type: 'string' }, value: { type: 'string' } }, required: ['value'] },
+  },
 ];
 
 const TOOLS_JSON = TOOLS.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));

@@ -4448,6 +4448,61 @@ function applyEdgesToNodes(nodes, opts) {
 // --- MCP bridge api (?mcp=PORT → tools/viewer-mcp.mjs) ---
 // Сборка api — в src/app/mcp-api.js (П4): композиционный корень только
 // передаёт зависимости, прикладные модули MCP его не касаются.
+
+// GUI скриптов для MCP-моста: контролы UI скрипта — реальные DOM-элементы
+// с data-bv-ui (src/scripts/ui/dom.js). Агент их перечисляет, кликает и
+// заполняет — так тестируется полный флоу GUI-скрипта (дашборд → «Построить»).
+const MCP_GUI_KINDS = new Set([
+  'button', 'buttoninput', 'checkbox', 'textedit',
+  'floatinput', 'buttmaterialinput', 'combobox', 'listbox',
+]);
+function mcpGuiEls() {
+  return Array.from(document.querySelectorAll('[data-bv-ui]'))
+    .filter(el => MCP_GUI_KINDS.has(el.getAttribute('data-bv-ui')));
+}
+function mcpGuiText(el) {
+  const kind = el.getAttribute('data-bv-ui');
+  if (kind === 'checkbox') {
+    const s = el.querySelector('span');
+    return s ? s.textContent : '';
+  }
+  if (kind === 'combobox' || kind === 'listbox') {
+    const opt = el.selectedIndex >= 0 && el.options[el.selectedIndex] ? el.options[el.selectedIndex].text : '';
+    return (el.options ? el.options.length : 0) + ' item.' + (opt ? ' · выбрано: ' + opt : '');
+  }
+  return (el.textContent || '').trim();
+}
+function mcpGuiFind(spec) {
+  const els = mcpGuiEls();
+  if (spec == null || spec === '') return null;
+  if (typeof spec === 'number' || /^\d+$/.test(String(spec))) {
+    const i = Number(spec);
+    return els[i] || null;
+  }
+  const needle = String(spec).toLowerCase();
+  return els.find(el => mcpGuiText(el).toLowerCase().includes(needle)) || null;
+}
+function mcpGuiList() {
+  return mcpGuiEls().map((el, i) => ({
+    i, kind: el.getAttribute('data-bv-ui'), text: mcpGuiText(el), value: el.value == null ? null : String(el.value),
+  }));
+}
+function mcpGuiClick(spec) {
+  const el = mcpGuiFind(spec);
+  if (!el) throw new Error('gui_click: контрол не найден: ' + spec);
+  const target = el.getAttribute('data-bv-ui') === 'checkbox' ? (el.querySelector('input') || el) : el;
+  target.click();
+  return { ok: true, clicked: mcpGuiText(el) };
+}
+function mcpGuiSet(spec, value) {
+  const el = mcpGuiFind(spec);
+  if (!el) throw new Error('gui_set: контрол не найден: ' + spec);
+  if (typeof el.value === 'undefined') throw new Error('gui_set: контрол без значения: ' + spec);
+  el.value = String(value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  return { ok: true, set: mcpGuiText(el) };
+}
 initMcpApi({
   getModel: () => currentModel,
   findNode,
@@ -4471,6 +4526,11 @@ initMcpApi({
   loadCatalog: loadFurniture,
   rebuildScene: () => rebuildScene(),
   buildAllBrep,
+  scriptRun: name => scriptsRt.run(name),
+  scriptLogs: () => scriptsRt.lines(),
+  guiList: mcpGuiList,
+  guiClick: mcpGuiClick,
+  guiSetValue: mcpGuiSet,
 });
 // debug hook (ponytail: временно для валидации скетча; убрать после QA)
 window.__sel = uid => selectByUids([String(uid)]);

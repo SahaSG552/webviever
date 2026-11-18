@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createMcpTools } from '../src/mcp/tools.js';
+import { createMcpApi } from '../src/app/mcp-api.js';
 import { dispatch } from '../src/mcpbridge.js';
 
 function fixture() {
@@ -148,6 +149,51 @@ test('mcpbridge.dispatch: новые op маршрутизируются в API 
   await assert.rejects(() => dispatch('нет_такого', {}, api), /Неизвестный op/);
 });
 
+test('mcpbridge.dispatch: op скрипт-файла, журнала и GUI доходят до API', async () => {
+  const calls = [];
+  const api = {
+    runScriptFile: a => { calls.push(['run_script_file', a]); return { ok: true }; },
+    scriptLogs: () => { calls.push(['script_logs']); return [{ t: 'log', text: 'x' }]; },
+    guiList: () => { calls.push(['gui_list']); return { controls: [] }; },
+    guiClick: a => { calls.push(['gui_click', a]); return { ok: true }; },
+    guiSetValue: a => { calls.push(['gui_set', a]); return { ok: true }; },
+  };
+  assert.deepEqual(await dispatch('run_script_file', { name: 'Sudden/Фасады_мастер.js' }, api), { ok: true });
+  assert.deepEqual(await dispatch('gui_click', { text: 'Построить' }, api), { ok: true });
+  assert.deepEqual(await dispatch('gui_set', { index: 2, value: '3867' }, api), { ok: true });
+  assert.deepEqual((await dispatch('gui_list', {}, api)).controls, []);
+  assert.deepEqual(await dispatch('script_logs', {}, api), [{ t: 'log', text: 'x' }]);
+  assert.deepEqual(calls.map(c => c[0]), ['run_script_file', 'gui_click', 'gui_set', 'gui_list', 'script_logs']);
+});
+
+// ─────────────────── mcp-api: зависимости скрипт-файла/GUI ───────────────────
+
+test('mcp-api: run_script_file / script_logs / GUI-опсы пробрасываются в api', async () => {
+  const calls = [];
+  const api = createMcpApi({
+    runtime: {
+      run: n => { calls.push(['run', n]); return { ok: true, logs: ['l'] }; },
+      lines: () => [{ t: 'log' }],
+    },
+    guiList: () => { calls.push(['guiList']); return [{ i: 0, kind: 'button', text: 'Построить' }]; },
+    guiClick: a => { calls.push(['guiClick', a]); return { ok: true }; },
+    guiSetValue: a => { calls.push(['guiSet', a]); return { ok: true }; },
+  });
+  const r1 = await api.runScriptFile({ name: 'Фасады_мастер.js' });
+  assert.equal(r1.ok, true);
+  assert.deepEqual(r1.attemptLogs, ['l']);
+  assert.deepEqual(calls[0], ['run', 'Фасады_мастер.js']);
+  assert.deepEqual(await api.scriptLogs(), [{ t: 'log' }]);
+  await api.guiList();
+  assert.deepEqual((await api.guiClick({ text: 'Построить' })), { ok: true });
+  assert.deepEqual((await api.guiSetValue({ index: 1, value: '3867' })), { ok: true });
+  await assert.rejects(() => api.guiSetValue({ index: 1 }), /нужно value/);
+  // без зависимостей — понятные ошибки, а не молчание
+  const bare = createMcpApi({});
+  await assert.rejects(() => bare.runScriptFile({ name: 'x.js' }), /Движок скриптов недоступен/);
+  await assert.rejects(() => bare.guiList(), /guiList недоступен/);
+});
+
 // ─────────────────── сервер: инструменты объявляются по stdio ───────────────────
 
 /** Кадр MCP stdio: заголовок Content-Length + тело. */
@@ -186,7 +232,8 @@ test('viewer-mcp: сервер объявляет инструменты скр�
       child.stdin.write(frame({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }));
     });
     const names = answer.result.tools.map(t => t.name);
-    for (const n of ['run_script', 'list_fasteners', 'list_schemes', 'validate_scheme']) {
+    for (const n of ['run_script', 'list_fasteners', 'list_schemes', 'validate_scheme',
+      'run_script_file', 'script_logs', 'gui_list', 'gui_click', 'gui_set']) {
       assert.ok(names.includes(n), 'сервер должен объявлять инструмент ' + n);
     }
   } finally {

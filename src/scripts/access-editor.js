@@ -110,6 +110,8 @@ export function createAccessEditor(opts = {}) {
       del.title = 'Убрать';
       del.onclick = () => {
         settings.removeAccess(scriptPath, a.prefix);
+        // Размонтировать и убрать сохранённый handle (панель передаёт хук).
+        if (typeof opts.onRemoveAccess === 'function') opts.onRemoveAccess(a.prefix);
         render();
         if (typeof opts.onChanged === 'function') opts.onChanged();
       };

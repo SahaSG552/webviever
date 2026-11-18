@@ -25,6 +25,7 @@ const CSS = `
 .bv-scr-tree .bv-scr-dir{color:#e6c26a}
 .bv-scr-tree .bv-scr-file{color:#dfe3e8}
 .bv-scr-tree .bv-scr-toggle{width:14px;display:inline-block}
+.bv-scr-thead{display:flex;gap:4px;align-items:center;padding:3px 6px;flex:none}
 `;
 
 /**
@@ -67,8 +68,28 @@ export function createScriptBrowser(opts = {}) {
   const tbody = el('tbody');
   table.append(thead, tbody);
 
+  // Хеддер — как в «Структуре модели» (src/tree.js): поиск по названию и
+  // развернуть/свернуть всё.
+  const tools = el('div', 'bv-scr-thead');
+  const search = doc.createElement('input');
+  search.id = 'scrsearch';
+  search.placeholder = 'Поиск...';
+  search.style.cssText = 'flex:1 1 80px;min-width:60px;background:#23262d;color:#dfe3e8;border:1px solid #333945;border-radius:6px;padding:3px 7px;font:inherit';
+  search.setAttribute('data-role', 'script-search');
+  const expandBtn = el('button', null, '+');
+  expandBtn.title = 'Развернуть всё';
+  const collapseBtn = el('button', null, '−');
+  collapseBtn.title = 'Свернуть всё';
+  tools.append(search, expandBtn, collapseBtn);
+  search.oninput = () => render();
+  expandBtn.onclick = () => { collapsed.clear(); render(); };
+  collapseBtn.onclick = () => {
+    for (const n of flattenTree(tree, collapsed)) if (n.kind === 'dir') collapsed.add(n.path);
+    render();
+  };
+
   const root = el('div');
-  root.appendChild(table);
+  root.append(tools, table);
 
   /** Перерисовать дерево по новому списку файлов. */
   function setFiles(list) {
@@ -77,9 +98,27 @@ export function createScriptBrowser(opts = {}) {
     render();
   }
 
+  /** Отфильтровать дерево подстрокой поиска (путь целиком, без регистра). */
+  function filteredTree(q) {
+    if (!q) return tree;
+    const keep = (node) => {
+      const self = node.path.toLowerCase().includes(q);
+      const kids = [];
+      for (const c of node.children) if (keep(c)) kids.push(c);
+      node.children = kids;
+      return self || kids.length > 0;
+    };
+    const copy = JSON.parse(JSON.stringify(tree));
+    keep({ path: '', children: copy });
+    return copy;
+  }
+
   function render() {
     tbody.textContent = '';
-    const rows = flattenTree(tree, collapsed);
+    const q = (search.value || '').trim().toLowerCase();
+    const showTree = q ? filteredTree(q) : tree;
+    const useCollapsed = q ? collapsed : collapsed; // поиск раскрывает всё
+    const rows = flattenTree(showTree, q ? new Set() : useCollapsed);
     for (const row of rows) {
       const tr = el('tr');
       tr.setAttribute('data-path', row.path);

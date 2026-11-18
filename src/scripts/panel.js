@@ -257,6 +257,8 @@ export function mountScriptPanel(opts = {}) {
   }
 
   /** Полный путь скрипта (префикс + относительный путь). */
+  let setupEditMode = false; // пользователь правит путь папки скриптов
+
   function scriptPathOf(rel) {
     const prefix = scriptPrefix();
     if (!prefix) return String(rel);
@@ -266,7 +268,7 @@ export function mountScriptPanel(opts = {}) {
   /** Перерисовать дерево по подключённой папке скриптов. */
   function refreshTree() {
     const prefix = scriptPrefix();
-    setupRow.style.display = prefix ? 'none' : '';
+    setupRow.style.display = (prefix && !setupEditMode) ? 'none' : '';
     if (!prefix) {
       browser.setFiles([]);
       browser.el.style.display = 'none';
@@ -320,9 +322,14 @@ export function mountScriptPanel(opts = {}) {
     return added;
   }
 
+  /** Подключить (сменить) папку скриптов: размонтируем прежний префикс,
+   *  монтируем выбранную папку под вводным путём. */
   async function loadScriptFolder(handle) {
     const prefix = mountPath.value.trim();
     if (!prefix) throw new Error('укажите путь папки как в скриптах');
+    const prev = rt.mounts.list().find((m) => m.prefix.toLowerCase() !== prefix.toLowerCase()
+      && (directoryEntries.get(m.prefix) || {}).kind === 'scripts');
+    if (prev) rt.mounts.unmount(prev.prefix);
     await rt.mounts.addFsa(prefix, handle);
     settings.setScriptDir(prefix);
     mountPath.value = prefix;
@@ -358,16 +365,16 @@ export function mountScriptPanel(opts = {}) {
     const prefix = mountPath.value.trim();
     if (!prefix) { logLine('warn', 'укажите путь папки как в скриптах'); return; }
     const handle = await pickFolderHandle('readwrite');
-    if (!handle) { logLine('warn', 'браузер не умеет выбирать папку — используйте «Папка (файлы)…»'); return; }
+    if (!handle) { logLine('warn', 'браузер не умеет выбирать папку'); return; }
     try {
+      setupEditMode = false;
       await loadScriptFolder(handle);
       logLine('log', `папка скриптов подключена: ${prefix}`);
     } catch (e) {
       if (e && e.name === 'AbortError') return;
       const msg = e && e.message ? e.message : String(e);
       logLine('error', `не удалось подключить папку скриптов: ${msg}`);
-      logLine('log', 'проверьте путь в поле сверху — он должен совпадать с путём папки как в скриптах');
-      logLine('log', 'если часть файлов недоступна — подключите папку кнопкой «Папка (файлы)…» (обход без File System Access API)');
+      logLine('log', 'проверьте путь в поле — он должен совпадать с путём папки как в скриптах');
     }
   }
 
@@ -414,12 +421,29 @@ export function mountScriptPanel(opts = {}) {
     return restored;
   }
 
+  /** Префиксы доступа, заявленные в параметрах хотя бы одного скрипта. */
+  function declaredAccessPrefixes() {
+    const out = new Set();
+    try {
+      const sp = settings.get().scriptParams || {};
+      for (const k of Object.keys(sp)) for (const a of (sp[k].access || [])) out.add(String(a.prefix).toLowerCase());
+    } catch (e) { /* нет настроек — все mounts показываем */ }
+    return out;
+  }
+
   function renderMounts() {
     mountList.textContent = '';
+    // Папка скриптов — здесь; папки доступа конкретных скриптов — в ⚙ того
+    // скрипта. Здесь остаются только «осиротевшие» data-подключения (не
+    // заявленные ни в одном скрипте) — их можно отозвать крестиком.
+    const declared = declaredAccessPrefixes();
     for (const m of rt.mounts.list()) {
+      const kind = (directoryEntries.get(m.prefix) || {}).kind || (m.kind);
+      if (kind !== 'scripts' && declared.has(m.prefix.toLowerCase())) continue;
       const row = el('div', 'bv-scr-mount-row');
+      row.setAttribute('data-prefix', m.prefix);
       row.appendChild(el('b', null, m.prefix));
-      row.appendChild(el('span', null, `${m.count} файл.${m.writable ? ' · запись разрешена' : ' · только чтение'}`));
+      row.appendChild(el('span', null, `${m.count} файл.${m.writable ? ' · запись разрешена' : ' · только чтение'}${kind !== 'scripts' ? ' · доступ не закреплён' : ''}`));
       const reload = el('button', null, '↻');
       reload.title = 'Перечитать папку';
       reload.onclick = async () => {
@@ -433,16 +457,17 @@ export function mountScriptPanel(opts = {}) {
         }
       };
       const dropBtn = el('button', null, '×');
-      dropBtn.title = 'Отключить папку';
-      dropBtn.onclick = async () => {
+      dropBtn.title = 'Отозвать доступ';
+      dropBtn.onclick = () => {
         rt.mounts.unmount(m.prefix);
         directoryEntries.delete(m.prefix);
         settings.forgetMount(m.prefix);
-        try { if (directoryStore) await directoryStore.remove(m.prefix); } catch { /* уже отключено */ }
+        /* directoryStore в user-цикле — async: удаляем вне очереди */
+        Promise.resolve(directoryStore && directoryStore.remove(m.prefix)).catch(() => {});
         refreshTree();
         renderMounts();
       };
-      row.appendChild(reload, dropBtn);
+      row.append(reload, dropBtn);
       mountList.appendChild(row);
     }
   }
@@ -456,6 +481,14 @@ export function mountScriptPanel(opts = {}) {
         settings,
         scriptPath,
         onChanged: () => { renderMounts(); },
+        onRemoveAccess: (prefix) => {
+          // Отзыв доступа — вместе с монтированием и сохранённым handle.
+          rt.mounts.unmount(prefix);
+          directoryEntries.delete(prefix);
+          settings.forgetMount(prefix);
+          Promise.resolve(directoryStore && directoryStore.remove(prefix)).catch(() => {});
+          renderMounts();
+        },
         onPickFolder: async (prefix) => {
           const p = String(prefix || '').trim();
           if (!p) { logLine('warn', 'укажите путь папки в параметрах'); return null; }
@@ -747,6 +780,14 @@ export function mountScriptPanel(opts = {}) {
     try {
       const handle = await pickFolderHandle(writable ? 'readwrite' : 'read');
       if (!handle) { logLine('warn', 'браузер не умеет выбирать папку'); return; }
+      if (setupEditMode) {
+        // Правка пути папки скриптов (после «Подключить папку скриптов…»):
+        // подключаем именно как скрипт-папку, а не как data-доступ.
+        setupEditMode = false;
+        await loadScriptFolder(handle);
+        logLine('log', `папка скриптов подключена: ${prefix}`);
+        return;
+      }
       await mountFolder(prefix, handle, writable);
       logLine('log', `папка подключена (${writable ? 'чтение и запись' : 'только чтение'}): ${prefix}`);
     } catch (e) {
@@ -754,7 +795,19 @@ export function mountScriptPanel(opts = {}) {
       logLine('error', `не удалось подключить папку: ${e && e.message}`);
     }
   };
-  mountScriptsBtn.onclick = () => chooseScriptFolder();
+  mountScriptsBtn.onclick = () => {
+    if (scriptPrefix() && !setupEditMode) {
+      // Папка уже подключена — «Подключить папку скриптов…» означает «сменить»:
+      // открываем правку пути (реальный путь выбранной папки браузер не
+      // сообщает), путь точный — из шелла, копипастом.
+      setupEditMode = true;
+      refreshTree();
+      mountPath.focus();
+      logLine('log', 'правьте путь и нажмите «Подключить папку…» — прежняя папка отключится');
+      return;
+    }
+    chooseScriptFolder();
+  };
   refreshBtn.onclick = async () => {
     try {
       await rt.refreshMounts(null, { force: true }); // ⟳ — игнорировать снапшот-кэш

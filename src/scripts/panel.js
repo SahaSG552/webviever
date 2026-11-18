@@ -503,7 +503,7 @@ export function mountScriptPanel(opts = {}) {
   const MISSING_RE = /(?:no such file|no such directory|не удалось прочитать)[:\s]+([A-Za-z]:[\\/][^\s"']+)/i;
   /** Нормализовать путь из сообщения: слеши вправо, без хвостового разделителя. */
   function normalizeMissingPath(p) {
-    return String(p || '').split('\\').join('/').replace(/\/+$/, '').replace(/[.,;]+$/, '');
+    return String(p || '').split('\\').join('/').replace(/\/+$/, '').replace(/[.,;:]+$/, '').replace(/\/+$/, '');
   }
   function showMissing(text) {
     const hits = new Set();
@@ -524,16 +524,22 @@ export function mountScriptPanel(opts = {}) {
       const btn = el('button', null, 'Подключить…');
       btn.onclick = async () => {
         try {
-          const handle = await pickFolderHandle('read');
+          // Скрипты Базиса не только читают, но и пишут в подключённую папку
+          // (например, помечают заказ обработанным) — запрашиваем запись.
+          const handle = await pickFolderHandle('readwrite');
           if (!handle) return;
-          await mountFolder(p, handle, false);
+          await mountFolder(p, handle, true);
           // Запоминаем папку в параметрах СКРИПТА — в следующий раз доступ
           // восстановится автоматически (путь в настройках + handle в IndexedDB).
           if (lastRunPath) {
-            settings.addAccess(lastRunPath, p, false);
+            settings.addAccess(lastRunPath, p, true);
             logLine('log', `доступ к ${p} запомнен в параметрах скрипта`);
+            const path = lastRunPath;
+            missBox.style.display = 'none';
+            await runScript(path);
+          } else {
+            missBox.style.display = 'none';
           }
-          missBox.style.display = 'none';
         } catch (e) { /* отмена */ }
       };
       row.appendChild(btn);
@@ -601,8 +607,10 @@ export function mountScriptPanel(opts = {}) {
       logLine('log', `скрипт ждёт: ${res.pick ? res.pick.hint || 'выбор ребра' : res.folder ? res.folder.path : 'ответа'}`);
     } else if (res && res.error) {
       logLine('error', `${res.error.name}: ${res.error.message}`);
-      showMissing(rt.lines().slice(from).map((l) => l.text));
     }
+    // Скрипт сообщает о недостающей папке alert'ом и завершается без ошибки —
+    // поэтому сканируем все новые строки лога, а не только ветку res.error.
+    showMissing(rt.lines().slice(from).map((l) => l.text));
     refreshTree();
     return res;
   }

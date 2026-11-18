@@ -28,3 +28,9 @@ tools/.viewer-*.jsonl
 *.tmp
 Thumbs.db
 .DS_Store
+/c-*.json
+/tree*.json
+/node*.json
+/tmp-call.json
+/logs-now.json
+/first-panel-uid.txt

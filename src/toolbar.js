@@ -280,6 +280,9 @@ function makeToolbar(cfg) {
     if (b.sep) { const s = document.createElement('span'); s.className = 'sep'; body.appendChild(s); return; }
     const btn = document.createElement('button');
     btn.title = b.title;
+    // data-bid: «<полоса>:<подпись>» (напр. bv.filetb:Создать) — для
+    // автоматизации/моста: клик по кнопке без поиска по DOM.
+    btn.setAttribute('data-bid', (cfg.ls || '') + ':' + b.title);
     if (b.items) {
       // split: основной клик — первый item / меню, стрелка — меню
       const main = document.createElement('span');
@@ -307,7 +310,16 @@ function makeToolbar(cfg) {
           d.style.alignItems = 'center';
           d.style.gap = '8px';
           if (it.icon) { const ic = document.createElement('span'); ic.innerHTML = ICONS[it.icon]; ic.firstChild.style.width = '16px'; ic.firstChild.style.height = '16px'; d.appendChild(ic); }
-          const t = document.createElement('span'); t.textContent = it.title; d.appendChild(t);
+          const t = document.createElement('span'); t.textContent = it.title; t.style.flex = '1'; d.appendChild(t);
+          // крестик у пункта (шаблоны в «Открыть»): удалить запись списка
+          if (it.del) {
+            const x = document.createElement('span');
+            x.textContent = '×';
+            x.title = it.del.title || 'Убрать';
+            x.style.cssText = 'padding:0 4px;cursor:pointer;color:#8b93a1;border-radius:3px';
+            x.addEventListener('click', e3 => { e3.stopPropagation(); hideMenu(); it.del.onClick(); paint(); });
+            d.appendChild(x);
+          }
           if (it.disabled) { d.style.color = '#5a6270'; d.style.cursor = 'default'; }
           else d.addEventListener('click', e2 => { e2.stopPropagation(); hideMenu(); it.onClick(); paint(); });
           m.appendChild(d);
@@ -722,7 +734,8 @@ export function mountFileToolbar() {
         title: 'Сохранить', icon: 'save',
         items: [
           { icon: 'save', title: 'Сохранить в файл (model.xml)', onClick: () => ops().saveFile() },
-          { icon: 'save', title: 'Сохранить изменения (снапшот, войдёт в историю)', onClick: () => ops().saveChanges() }
+          { icon: 'save', title: 'Сохранить изменения (снапшот, войдёт в историю)', onClick: () => ops().saveChanges() },
+          { icon: 'save', title: 'Как шаблон…', onClick: () => ops().saveTemplate() }
         ]
       },
       { sep: 1 },

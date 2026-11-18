@@ -188,10 +188,23 @@ test('mcp-api: run_script_file / script_logs / GUI-опсы пробрасыва
   assert.deepEqual((await api.guiClick({ text: 'Построить' })), { ok: true });
   assert.deepEqual((await api.guiSetValue({ index: 1, value: '3867' })), { ok: true });
   await assert.rejects(() => api.guiSetValue({ index: 1 }), /нужно value/);
+  // mount_scripts_dir_host: b64 → байты → панель (тот же конвейер, что пикер)
+  const api2 = createMcpApi({
+    mountScriptsDirHost: (prefix, entries) => {
+      calls.push(['mount', prefix, entries.map(e => ({ rel: e.rel, n: e.bytes.length }))]);
+      return { prefix, mounts: [] };
+    },
+  });
+  assert.deepEqual(
+    await api2.mountScriptsDirHost({ prefix: 'E:/Скрипты', entries: [{ rel: 'a.js', b64: btoa('x') }] }),
+    { prefix: 'E:/Скрипты', mounts: [] });
+  assert.deepEqual(calls[calls.length - 1], ['mount', 'E:/Скрипты', [{ rel: 'a.js', n: 1 }]]);
   // без зависимостей — понятные ошибки, а не молчание
   const bare = createMcpApi({});
   await assert.rejects(() => bare.runScriptFile({ name: 'x.js' }), /Движок скриптов недоступен/);
   await assert.rejects(() => bare.guiList(), /guiList недоступен/);
+  await assert.rejects(() => bare.uiClick({ bid: 'bv.filetb:Создать' }), /ui_click недоступен/);
+  await assert.rejects(() => bare.mountScriptsDirHost({ path: 'x' }), /панель скриптов недоступна/);
 });
 
 // ─────────────────── сервер: инструменты объявляются по stdio ───────────────────
@@ -234,7 +247,7 @@ test('viewer-mcp: сервер объявляет инструменты скр�
     const names = answer.result.tools.map(t => t.name);
     for (const n of ['run_script', 'list_fasteners', 'list_schemes', 'validate_scheme',
       'run_script_file', 'script_logs', 'gui_list', 'gui_click', 'gui_set',
-      'run_script_path', 'preload_dir', 'set_dialogs']) {
+      'run_script_path', 'preload_dir', 'set_dialogs', 'mount_scripts_dir', 'ui_click']) {
       assert.ok(names.includes(n), 'сервер должен объявлять инструмент ' + n);
     }
   } finally {

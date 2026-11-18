@@ -36,6 +36,7 @@ import { createScriptSettings } from './script-settings.js';
 import { createScriptBrowser } from './script-browser.js';
 import { createAccessEditor } from './access-editor.js';
 import { fsNeeds, filterUncovered } from './fs-scan.js';
+import { pathKey } from './paths.js';
 
 // Палитра — как у хрома самого вьювера (панели/кнопки в index.html):
 // токены --rcad-* живут в СВЕТЛОЙ теме по умолчанию, а панели вьювера тёмные.
@@ -393,7 +394,15 @@ export function mountScriptPanel(opts = {}) {
     catch (e) { logLine('error', `не удалось прочитать сохранённые папки: ${e && e.message}`); return 0; }
     if (!entries || !entries.length) return 0;
     let restored = 0;
+    const declared = declaredAccessPrefixes();
     for (const entry of entries || []) {
+      // Data-папка (доступ скрипта) восстанавливается только если она всё ещё
+      // заявлена в параметрах: отозванный доступ не должен воскресать при
+      // перезагрузке страницы. Устаревшие записи подчищаем.
+      if (entry.kind !== 'scripts' && !declared.has(pathKey(entry.prefix))) {
+        Promise.resolve(directoryStore.remove(entry.prefix)).catch(() => {});
+        continue;
+      }
       // Уже подключено (авто-восстановлением при старте) — не трогаем.
       if (rt.mounts.list().some((m) => m.prefix.toLowerCase() === String(entry.prefix).toLowerCase())) continue;
       try {
@@ -426,24 +435,35 @@ export function mountScriptPanel(opts = {}) {
     const out = new Set();
     try {
       const sp = settings.get().scriptParams || {};
-      for (const k of Object.keys(sp)) for (const a of (sp[k].access || [])) out.add(String(a.prefix).toLowerCase());
-    } catch (e) { /* нет настроек — все mounts показываем */ }
+      for (const k of Object.keys(sp)) for (const a of (sp[k].access || [])) out.add(pathKey(a.prefix));
+    } catch (e) { /* нет настроек */ }
     return out;
+  }
+
+  /** Убрать из directoryStore ВСЕ варианты строки префикса ('E:\\x', 'E:/x',
+   *  с хвостом '/' и без): IndexedDB ключ — сырая строка, точечный remove по
+   *  не совпавшему варианту ничего не удаляет, и монтирование воскресает
+   *  при восстановлении на старте. */
+  async function forgetDirectory(prefix) {
+    if (!directoryStore) return;
+    try {
+      const k = pathKey(prefix);
+      for (const entry of await directoryStore.list()) {
+        if (pathKey(entry.prefix) === k) await directoryStore.remove(entry.prefix);
+      }
+    } catch (e) { logLine('warn', `не удалось забыть сохранённую папку: ${e && e.message}`); }
   }
 
   function renderMounts() {
     mountList.textContent = '';
-    // Папка скриптов — здесь; папки доступа конкретных скриптов — в ⚙ того
-    // скрипта. Здесь остаются только «осиротевшие» data-подключения (не
-    // заявленные ни в одном скрипте) — их можно отозвать крестиком.
-    const declared = declaredAccessPrefixes();
+    // Здесь только папка скриптов. Доступы конкретных скриптов — в ⚙ скрипта.
     for (const m of rt.mounts.list()) {
       const kind = (directoryEntries.get(m.prefix) || {}).kind || (m.kind);
-      if (kind !== 'scripts' && declared.has(m.prefix.toLowerCase())) continue;
+      if (kind !== 'scripts') continue;
       const row = el('div', 'bv-scr-mount-row');
       row.setAttribute('data-prefix', m.prefix);
       row.appendChild(el('b', null, m.prefix));
-      row.appendChild(el('span', null, `${m.count} файл.${m.writable ? ' · запись разрешена' : ' · только чтение'}${kind !== 'scripts' ? ' · доступ не закреплён' : ''}`));
+      row.appendChild(el('span', null, `${m.count} файл.${m.writable ? ' · запись разрешена' : ' · только чтение'}`));
       const reload = el('button', null, '↻');
       reload.title = 'Перечитать папку';
       reload.onclick = async () => {
@@ -462,8 +482,7 @@ export function mountScriptPanel(opts = {}) {
         rt.mounts.unmount(m.prefix);
         directoryEntries.delete(m.prefix);
         settings.forgetMount(m.prefix);
-        /* directoryStore в user-цикле — async: удаляем вне очереди */
-        Promise.resolve(directoryStore && directoryStore.remove(m.prefix)).catch(() => {});
+        forgetDirectory(m.prefix);
         refreshTree();
         renderMounts();
       };
@@ -482,11 +501,12 @@ export function mountScriptPanel(opts = {}) {
         scriptPath,
         onChanged: () => { renderMounts(); },
         onRemoveAccess: (prefix) => {
-          // Отзыв доступа — вместе с монтированием и сохранённым handle.
+          // Отзыв доступа — вместе с монтированием и сохранённым handle
+          // (все варианты строки префикса, иначе handle воскреснет на старте).
           rt.mounts.unmount(prefix);
           directoryEntries.delete(prefix);
           settings.forgetMount(prefix);
-          Promise.resolve(directoryStore && directoryStore.remove(prefix)).catch(() => {});
+          forgetDirectory(prefix);
           renderMounts();
         },
         onPickFolder: async (prefix) => {

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { parseBazisXml } from './parse.js';
 import { cutProfileName } from './ops/profiles.js';
-import { isB3d } from './b3d/readb3d.js';
+import { isB3d, statsFromTree } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
 import { buildScene, buildNode, highlight, selectionMaterial, applyModeProps, shapeFromContour, setDraftVisible, setDraftBaseVisible, draftSelMaterial, applyMaterialTextures } from './build.js';
 import { styleOf, edgePlan, SEL_EDGE_COLOR, modeMaterialProps, applyModePropsTo, kindOfSceneObject, kindOfNode, NODE_KIND } from './viewmodes.js';
@@ -455,14 +455,14 @@ const scriptsRt = createScriptRuntime({
   // При выборе ребра движок откатывает дерево к снимку перед повторным
   // запуском. Синхронизируем модель и пересобираем сцену вьювера.
   onModelRestored: (root) => {
-    if (currentModel) currentModel.root = root;
+    if (currentModel) { currentModel.root = root; currentModel.stats = statsFromTree(root); }
     objByUid.clear();
     rebuildScene();
   },
   // Скрипт создал объекты (панели, крепёж) — они уже в дереве модели,
   // значит сцену надо пересобрать: панель, построенная скриптом, видна сразу.
   onModelChanged: (root) => {
-    if (currentModel && root) currentModel.root = root;
+    if (currentModel && root) { currentModel.root = root; currentModel.stats = statsFromTree(root); }
     objByUid.clear();
     rebuildScene();
   },

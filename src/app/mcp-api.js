@@ -113,8 +113,7 @@ export function createMcpApi(d = {}) {
       if (!runtime || typeof runtime.lines !== 'function') throw new Error('Движок скриптов недоступен');
       return runtime.lines();
     },
-    preloadFiles: async args => {
-      if (!runtime || typeof runtime.addFile !== 'function') throw new Error('Движок скриптов недоступен');
+    preloadFiles: async args => {      if (!runtime || typeof runtime.addFile !== 'function') throw new Error('Движок скриптов недоступен');
       const files = Array.isArray(args && args.files) ? args.files : [];
       let n = 0;
       for (const f of files) {
@@ -126,6 +125,14 @@ export function createMcpApi(d = {}) {
         n++;
       }
       return { ok: true, count: n };
+    },
+    setDialogs: args => {
+      if (typeof window === 'undefined' || !window.__bridgeDialogs) {
+        throw new Error('set_dialogs: мост не подключён (window.__bridgeDialogs нет)');
+      }
+      if (args && 'block' in args) window.__bridgeDialogs.block = !!args.block;
+      if (args && 'confirm' in args) window.__bridgeDialogs.confirm = !!args.confirm;
+      return { ok: true, dialogs: { ...window.__bridgeDialogs } };
     },
     guiList: async () => {
       if (typeof guiList !== 'function') throw new Error('guiList недоступен');

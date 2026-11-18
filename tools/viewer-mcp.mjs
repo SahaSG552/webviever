@@ -28,6 +28,7 @@ function pickViewer() {
   let best = null;
   for (const ws of wss.clients) {
     if (ws.readyState !== 1) continue;
+    console.error('[viewer-mcp] кандидат: v=' + (helloV.get(ws) || 1));
     if (!best) { best = ws; continue; }
     const bv = helloV.get(best) || 1, wv = helloV.get(ws) || 1;
     if (wv > bv || (wv === bv && (helloAt.get(ws) || 0) > (helloAt.get(best) || 0))) best = ws;
@@ -42,7 +43,7 @@ wss.on('connection', ws => {
   console.error('[viewer-mcp] вьювер подключён');
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch (e) { return; }
-    if (m.t === 'hello') { helloAt.set(ws, Date.now()); helloV.set(ws, +m.v || 1); return; }
+    if (m.t === 'hello') { helloAt.set(ws, Date.now()); helloV.set(ws, +m.v || 1); console.error('[viewer-mcp] hello v=' + m.v); return; }
     const p = pending.get(m.id);
     if (!p) return;
     pending.delete(m.id);
@@ -176,6 +177,11 @@ const TOOLS = [
     name: 'preload_dir',
     description: 'Файлы папки с диска хоста → виртуальная ФС вьювера (то, что скрипт читает из настоящих папок)',
     inputSchema: { type: 'object', properties: { path: { type: 'string' }, limit: { type: 'number' } }, required: ['path'] },
+  },
+  {
+    name: 'set_dialogs',
+    description: 'Диалоги скриптов в режиме агента: block=false — не блокировать; confirm=true/false — ответ на confirm',
+    inputSchema: { type: 'object', properties: { block: { type: 'boolean' }, confirm: { type: 'boolean' } } },
   },
 ];
 

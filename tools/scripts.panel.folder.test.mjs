@@ -65,9 +65,12 @@ test('панель: восстановление папки запрашивае
   folder.requestPermission = async ({ mode }) => { calls.push(['request', mode]); return 'granted'; };
   const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
   const panel = mountScriptPanel({ runtime: rt, document: dom.document, directoryStore: store });
-  assert.deepEqual(await panel.restoreDirectories(), 1);
+  // Восстановление выполняется автоматически при создании панели; явный
+  // вызов идемпотентен — повторных запросов разрешения не делает.
+  await panel.restoreDirectories();
   assert.deepEqual(calls, [['query', 'readwrite'], ['request', 'readwrite']]);
   assert.ok(rt.scripts().includes('main.js'));
+  assert.equal(await panel.restoreDirectories(), 0, 'повторное восстановление — без дублирования');
   panel.dispose();
 });
 
@@ -84,7 +87,7 @@ test('панель: восстановление папки «только чт�
   folder.requestPermission = async ({ mode }) => { calls.push(['request', mode]); return 'granted'; };
   const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
   const panel = mountScriptPanel({ runtime: rt, document: dom.document, directoryStore: store });
-  assert.deepEqual(await panel.restoreDirectories(), 1);
+  await panel.restoreDirectories();
   assert.deepEqual(calls, [['query', 'read'], ['request', 'read']]);
   const mount = rt.mounts.list()[0];
   assert.equal(mount.writable, false, 'папка смонтирована только для чтения');

@@ -150,7 +150,7 @@ export function createScriptRuntime(opts = {}) {
 
   // Фаза Ф3: GUI-слой (VCL → DOM) — фабрики `UI.components`, константы, мост
   // кликов в realm, глобалы `alert`/`confirm` и namespace `interaction`.
-  const ui = createUiApi({ realm, host, document: opts.document });
+  const ui = createUiApi({ realm, host, document: opts.document, onGuiHandled: () => adoptCreated() });
 
   // Ф3: проекции камеры для скриптов (`SetCamera(p3dFront)`) — вид меняет
   // провайдер вьювера (см. ./api/camera.js).

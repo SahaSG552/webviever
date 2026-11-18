@@ -1,0 +1,826 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<bazis ver="2.0" enc-test="тест" file="E:\Работа\YandexDisk\Bazis8\Скрипты\Кабанизм\AGENTS\СРБ209.b3d" exported="2026-11-18T11:15:02.955Z">
+<article name="СРБ209" code="3867" order="СРБ209" fileType="1"/>
+<node type="model" uid="1" name="Model" visible="1" pos="0;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="14889;1350;550" gsize="14889;1350;550" gabmin="0;0;0" gabmax="14889;1350;550" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+ <children>
+  <node type="limits" uid="105" name="Габаритная рамка" visible="1" pos="0;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="700;1350;550" gsize="700;1350;550" gabmin="0;0;0" gabmax="700;1350;550" color="8421376" cutting="1" docs="1" estimate="1" inspect="1">
+   <body mat="~$$$ModelLimits" matColor="808000" w="700" h="1350" d="550">
+   </body>
+  </node>
+  <node type="fastener" uid="113" name="5x13" visible="1" salonType="0" pos="14077;62;0" quat="0;0;0;1" gmin="-2.5;-2.5;0" gmax="2.5;2.5;13" gsize="5;5;13" gabmin="14074.5;59.5;0" gabmax="14079.5;64.5;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="5" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="114" name="8x13" visible="1" salonType="0" pos="14077;94;0" quat="0;0;0;1" gmin="-4;-4;0" gmax="4;4;13" gsize="8;8;13" gabmin="14073;90;0" gabmax="14081;98;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="8" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="115" name="8x13" visible="1" salonType="0" pos="14077;326;0" quat="0;0;0;1" gmin="-4;-4;0" gmax="4;4;13" gsize="8;8;13" gabmin="14073;322;0" gabmax="14081;330;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="8" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="116" name="5x13" visible="1" salonType="0" pos="14077;358;0" quat="0;0;0;1" gmin="-2.5;-2.5;0" gmax="2.5;2.5;13" gsize="5;5;13" gabmin="14074.5;355.5;0" gabmax="14079.5;360.5;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="5" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="117" name="8x13" visible="1" salonType="0" pos="14077;390;0" quat="0;0;0;1" gmin="-4;-4;0" gmax="4;4;13" gsize="8;8;13" gabmin="14073;386;0" gabmax="14081;394;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="8" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="118" name="8x13" visible="1" salonType="0" pos="14077;622;0" quat="0;0;0;1" gmin="-4;-4;0" gmax="4;4;13" gsize="8;8;13" gabmin="14073;618;0" gabmax="14081;626;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="8" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="119" name="5x13" visible="1" salonType="0" pos="14077;654;0" quat="0;0;0;1" gmin="-2.5;-2.5;0" gmax="2.5;2.5;13" gsize="5;5;13" gabmin="14074.5;651.5;0" gabmax="14079.5;656.5;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="5" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="121" name="3x1" visible="1" salonType="0" pos="6995;46;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="6993.5;44.5;0" gabmax="6996.5;47.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="122" name="35x13" visible="1" salonType="0" pos="7001;70;0" quat="0;0;0;1" gmin="-17.5;-17.5;0" gmax="17.5;17.5;13" gsize="35;35;13" gabmin="6983.5;52.5;0" gabmax="7018.5;87.5;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="35" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="123" name="3x1" visible="1" salonType="0" pos="6995;94;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="6993.5;92.5;0" gabmax="6996.5;95.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="124" name="3x1" visible="1" salonType="0" pos="6995;367;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="6993.5;365.5;0" gabmax="6996.5;368.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="125" name="35x13" visible="1" salonType="0" pos="7001;391;0" quat="0;0;0;1" gmin="-17.5;-17.5;0" gmax="17.5;17.5;13" gsize="35;35;13" gabmin="6983.5;373.5;0" gabmax="7018.5;408.5;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="35" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="126" name="3x1" visible="1" salonType="0" pos="6995;415;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="6993.5;413.5;0" gabmax="6996.5;416.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="128" name="3x1" visible="1" salonType="0" pos="7201;46;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="7199.5;44.5;0" gabmax="7202.5;47.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="129" name="35x13" visible="1" salonType="0" pos="7195;70;0" quat="0;0;0;1" gmin="-17.5;-17.5;0" gmax="17.5;17.5;13" gsize="35;35;13" gabmin="7177.5;52.5;0" gabmax="7212.5;87.5;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="35" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="130" name="3x1" visible="1" salonType="0" pos="7201;94;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="7199.5;92.5;0" gabmax="7202.5;95.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="131" name="3x1" visible="1" salonType="0" pos="7201;367;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="7199.5;365.5;0" gabmax="7202.5;368.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="132" name="35x13" visible="1" salonType="0" pos="7195;391;0" quat="0;0;0;1" gmin="-17.5;-17.5;0" gmax="17.5;17.5;13" gsize="35;35;13" gabmin="7177.5;373.5;0" gabmax="7212.5;408.5;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="35" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="133" name="3x1" visible="1" salonType="0" pos="7201;415;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="7199.5;413.5;0" gabmax="7202.5;416.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="135" name="3x1" visible="1" salonType="0" pos="541.5;79;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="540;77.5;0" gabmax="543;80.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="136" name="3x1" visible="1" salonType="0" pos="541.5;111;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="540;109.5;0" gabmax="543;112.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="137" name="3x1" visible="1" salonType="0" pos="541.5;175;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="540;173.5;0" gabmax="543;176.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="138" name="3x1" visible="1" salonType="0" pos="541.5;207;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="540;205.5;0" gabmax="543;208.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="139" name="3x1" visible="1" salonType="0" pos="29.5;207;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="28;205.5;0" gabmax="31;208.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="140" name="3x1" visible="1" salonType="0" pos="29.5;175;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="28;173.5;0" gabmax="31;176.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="141" name="3x1" visible="1" salonType="0" pos="29.5;111;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="28;109.5;0" gabmax="31;112.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="142" name="3x1" visible="1" salonType="0" pos="29.5;79;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="28;77.5;0" gabmax="31;80.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="144" name="3x1" visible="1" salonType="0" pos="1263;79;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="1261.5;77.5;0" gabmax="1264.5;80.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="145" name="3x1" visible="1" salonType="0" pos="1263;111;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="1261.5;109.5;0" gabmax="1264.5;112.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="146" name="3x1" visible="1" salonType="0" pos="750;111;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="748.5;109.5;0" gabmax="751.5;112.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="147" name="3x1" visible="1" salonType="0" pos="750;79;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="748.5;77.5;0" gabmax="751.5;80.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="149" name="3x1" visible="1" salonType="0" pos="3450.5;79;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="3449;77.5;0" gabmax="3452;80.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="150" name="3x1" visible="1" salonType="0" pos="3450.5;111;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="3449;109.5;0" gabmax="3452;112.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="151" name="3x1" visible="1" salonType="0" pos="3450.5;175;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="3449;173.5;0" gabmax="3452;176.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="152" name="3x1" visible="1" salonType="0" pos="3450.5;207;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="3449;205.5;0" gabmax="3452;208.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="153" name="3x1" visible="1" salonType="0" pos="2913.5;207;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="2912;205.5;0" gabmax="2915;208.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="154" name="3x1" visible="1" salonType="0" pos="2913.5;175;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="2912;173.5;0" gabmax="2915;176.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="155" name="3x1" visible="1" salonType="0" pos="2913.5;111;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="2912;109.5;0" gabmax="2915;112.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="156" name="3x1" visible="1" salonType="0" pos="2913.5;79;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="2912;77.5;0" gabmax="2915;80.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="158" name="3x1" visible="1" salonType="0" pos="4194;71;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="4192.5;69.5;0" gabmax="4195.5;72.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="159" name="3x1" visible="1" salonType="0" pos="4194;135;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="4192.5;133.5;0" gabmax="4195.5;136.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="160" name="3x1" visible="1" salonType="0" pos="4194;199;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="4192.5;197.5;0" gabmax="4195.5;200.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="161" name="3x1" visible="1" salonType="0" pos="3662;199;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="3660.5;197.5;0" gabmax="3663.5;200.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="162" name="3x1" visible="1" salonType="0" pos="3662;135;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="3660.5;133.5;0" gabmax="3663.5;136.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="163" name="3x1" visible="1" salonType="0" pos="3662;71;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="3660.5;69.5;0" gabmax="3663.5;72.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="165" name="3x1" visible="1" salonType="0" pos="5682;79;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="5680.5;77.5;0" gabmax="5683.5;80.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="166" name="3x1" visible="1" salonType="0" pos="5682;111;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="5680.5;109.5;0" gabmax="5683.5;112.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="167" name="3x1" visible="1" salonType="0" pos="5144;111;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="5142.5;109.5;0" gabmax="5145.5;112.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="168" name="3x1" visible="1" salonType="0" pos="5144;79;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="5142.5;77.5;0" gabmax="5145.5;80.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="170" name="3x1" visible="1" salonType="0" pos="5889;176;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="5887.5;174.5;0" gabmax="5890.5;177.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="171" name="35x13" visible="1" salonType="0" pos="5883;200;0" quat="0;0;0;1" gmin="-17.5;-17.5;0" gmax="17.5;17.5;13" gsize="35;35;13" gabmin="5865.5;182.5;0" gabmax="5900.5;217.5;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="35" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="172" name="3x1" visible="1" salonType="0" pos="5889;224;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="5887.5;222.5;0" gabmax="5890.5;225.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="173" name="3x1" visible="1" salonType="0" pos="5889;746;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="5887.5;744.5;0" gabmax="5890.5;747.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="174" name="35x13" visible="1" salonType="0" pos="5883;770;0" quat="0;0;0;1" gmin="-17.5;-17.5;0" gmax="17.5;17.5;13" gsize="35;35;13" gabmin="5865.5;752.5;0" gabmax="5900.5;787.5;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="35" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="175" name="3x1" visible="1" salonType="0" pos="5889;794;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="5887.5;792.5;0" gabmax="5890.5;795.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="178" name="3x1" visible="1" salonType="0" pos="1983.5;79;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="1982;77.5;0" gabmax="1985;80.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="179" name="3x1" visible="1" salonType="0" pos="1983.5;111;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="1982;109.5;0" gabmax="1985;112.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="180" name="3x1" visible="1" salonType="0" pos="1983.5;175;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="1982;173.5;0" gabmax="1985;176.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="181" name="3x1" visible="1" salonType="0" pos="1983.5;207;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="1982;205.5;0" gabmax="1985;208.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="182" name="3x1" visible="1" salonType="0" pos="1471.5;207;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="1470;205.5;0" gabmax="1473;208.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="183" name="3x1" visible="1" salonType="0" pos="1471.5;175;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="1470;173.5;0" gabmax="1473;176.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="184" name="3x1" visible="1" salonType="0" pos="1471.5;111;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="1470;109.5;0" gabmax="1473;112.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="185" name="3x1" visible="1" salonType="0" pos="1471.5;79;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="1470;77.5;0" gabmax="1473;80.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="187" name="3x1" visible="1" salonType="0" pos="2705;79;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="2703.5;77.5;0" gabmax="2706.5;80.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="188" name="3x1" visible="1" salonType="0" pos="2705;111;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="2703.5;109.5;0" gabmax="2706.5;112.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="189" name="3x1" visible="1" salonType="0" pos="2192;111;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="2190.5;109.5;0" gabmax="2193.5;112.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="190" name="3x1" visible="1" salonType="0" pos="2192;79;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="2190.5;77.5;0" gabmax="2193.5;80.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="192" name="3x1" visible="1" salonType="0" pos="14486;84;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="14484.5;82.5;0" gabmax="14487.5;85.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="193" name="35x13" visible="1" salonType="0" pos="14480.5;110;0" quat="0;0;0;1" gmin="-17.5;-17.5;0" gmax="17.5;17.5;13" gsize="35;35;13" gabmin="14463;92.5;0" gabmax="14498;127.5;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="35" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="194" name="3x1" visible="1" salonType="0" pos="14486;136;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="14484.5;134.5;0" gabmax="14487.5;137.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="195" name="3x1" visible="1" salonType="0" pos="14486;580;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="14484.5;578.5;0" gabmax="14487.5;581.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="196" name="35x13" visible="1" salonType="0" pos="14480.5;606;0" quat="0;0;0;1" gmin="-17.5;-17.5;0" gmax="17.5;17.5;13" gsize="35;35;13" gabmin="14463;588.5;0" gabmax="14498;623.5;13" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="35" depth="13" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="fastener" uid="197" name="3x1" visible="1" salonType="0" pos="14486;632;0" quat="0;0;0;1" gmin="-1.5;-1.5;0" gmax="1.5;1.5;1" gsize="3;3;1" gabmin="14484.5;630.5;0" gabmax="14487.5;633.5;1" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <fast datum="2">
+    <holes>
+     <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="3" depth="1" mode="0"/>
+    </holes>
+   </fast>
+  </node>
+  <node type="panel" uid="106" name="МДФ 16мм_Система_NCS S 6020-R80B мат одностор (Маргарян)-3867_302001" artPos="1" visible="1" pos="7739;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="1310;117;16" gsize="1310;117;16" gabmin="7739;0;0" gabmax="9049;117;16" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="16" front="0" tex="2" mat="МДФ 16мм_Система_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="16" lowZ="0" zthick="16">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="1310;0"/>
+     <e t="line" p1="1310;0" p2="1310;117"/>
+     <e t="line" p1="1310;117" p2="0;117"/>
+     <e t="line" p1="0;0" p2="0;117"/>
+    </contour>
+    <holes>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="107" name="МДФ 16мм_Система_NCS S 6020-R80B мат одностор (Маргарян)-3867_312001" artPos="2" visible="1" pos="9199;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="2470;117;16" gsize="2470;117;16" gabmin="9199;0;0" gabmax="11669;117;16" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="16" front="0" tex="2" mat="МДФ 16мм_Система_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="16" lowZ="0" zthick="16">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="2470;0"/>
+     <e t="line" p1="2470;0" p2="2470;117"/>
+     <e t="line" p1="2470;117" p2="0;117"/>
+     <e t="line" p1="0;0" p2="0;117"/>
+    </contour>
+    <holes>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="108" name="МДФ 16мм_Система_NCS S 6020-R80B мат одностор (Маргарян)-3867_322001" artPos="3" visible="1" pos="11819;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="600;117;16" gsize="600;117;16" gabmin="11819;0;0" gabmax="12419;117;16" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="16" front="0" tex="2" mat="МДФ 16мм_Система_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="16" lowZ="0" zthick="16">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="600;0"/>
+     <e t="line" p1="600;0" p2="600;117"/>
+     <e t="line" p1="600;117" p2="0;117"/>
+     <e t="line" p1="0;0" p2="0;117"/>
+    </contour>
+    <holes>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="109" name="МДФ 16мм_Система_NCS S 6020-R80B мат одностор (Маргарян)-3867_332001" artPos="4" visible="1" pos="12569;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="600;117;16" gsize="600;117;16" gabmin="12569;0;0" gabmax="13169;117;16" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="16" front="0" tex="2" mat="МДФ 16мм_Система_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="16" lowZ="0" zthick="16">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="600;0"/>
+     <e t="line" p1="600;0" p2="600;117"/>
+     <e t="line" p1="600;117" p2="0;117"/>
+     <e t="line" p1="0;0" p2="0;117"/>
+    </contour>
+    <holes>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="110" name="МДФ 16мм_Система_NCS S 6020-R80B мат одностор (Маргарян)-3867_342001" artPos="5" visible="1" pos="13319;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="600;117;16" gsize="600;117;16" gabmin="13319;0;0" gabmax="13919;117;16" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="16" front="0" tex="2" mat="МДФ 16мм_Система_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="16" lowZ="0" zthick="16">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="600;0"/>
+     <e t="line" p1="600;0" p2="600;117"/>
+     <e t="line" p1="600;117" p2="0;117"/>
+     <e t="line" p1="0;0" p2="0;117"/>
+    </contour>
+    <holes>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="111" name="МДФ 19мм_Система_NCS S 6020-R80B мат одностор (Маргарян)-3867_72007" artPos="6" visible="1" pos="14279;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="30;716;19" gsize="30;716;19" gabmin="14279;0;0" gabmax="14309;716;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Система_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="30;0"/>
+     <e t="line" p1="30;0" p2="30;716"/>
+     <e t="line" p1="30;716" p2="0;716"/>
+     <e t="line" p1="0;0" p2="0;716"/>
+    </contour>
+    <holes>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="112" name="МДФ 19мм_Система_NCS S 6020-R80B мат одностор (Маргарян)-3867_72010" artPos="7" visible="1" pos="14069;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="60;716;19" gsize="60;716;19" gabmin="14069;0;0" gabmax="14129;716;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Система_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="60;0"/>
+     <e t="line" p1="60;0" p2="60;716"/>
+     <e t="line" p1="60;716" p2="0;716"/>
+     <e t="line" p1="0;0" p2="0;716"/>
+    </contour>
+    <holes>
+     <h src="engine" x="8" y="62" z="0" dx="0" dy="0" dz="1" d="5" depth="13" r="2.5" mode="2" fast="113"/>
+     <h src="engine" x="8" y="94" z="0" dx="0" dy="0" dz="1" d="8" depth="13" r="4" mode="2" fast="114"/>
+     <h src="engine" x="8" y="326" z="0" dx="0" dy="0" dz="1" d="8" depth="13" r="4" mode="2" fast="115"/>
+     <h src="engine" x="8" y="358" z="0" dx="0" dy="0" dz="1" d="5" depth="13" r="2.5" mode="2" fast="116"/>
+     <h src="engine" x="8" y="390" z="0" dx="0" dy="0" dz="1" d="8" depth="13" r="4" mode="2" fast="117"/>
+     <h src="engine" x="8" y="622" z="0" dx="0" dy="0" dz="1" d="8" depth="13" r="4" mode="2" fast="118"/>
+     <h src="engine" x="8" y="654" z="0" dx="0" dy="0" dz="1" d="5" depth="13" r="2.5" mode="2" fast="119"/>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="120" name="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)-3867_102007" artPos="8" visible="1" pos="6607;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="416;461;19" gsize="416;461;19" gabmin="6607;0;0" gabmax="7023;461;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="416;0"/>
+     <e t="line" p1="416;0" p2="416;461"/>
+     <e t="line" p1="416;461" p2="0;461"/>
+     <e t="line" p1="0;0" p2="0;461"/>
+    </contour>
+    <holes>
+     <h src="engine" x="388" y="46" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="121"/>
+     <h src="engine" x="394" y="70" z="0" dx="0" dy="0" dz="1" d="35" depth="13" r="17.5" mode="2" fast="122"/>
+     <h src="engine" x="388" y="94" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="123"/>
+     <h src="engine" x="388" y="367" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="124"/>
+     <h src="engine" x="394" y="391" z="0" dx="0" dy="0" dz="1" d="35" depth="13" r="17.5" mode="2" fast="125"/>
+     <h src="engine" x="388" y="415" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="126"/>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="127" name="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)-3867_102008" artPos="9" visible="1" pos="7173;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="416;461;19" gsize="416;461;19" gabmin="7173;0;0" gabmax="7589;461;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="416;0"/>
+     <e t="line" p1="416;0" p2="416;461"/>
+     <e t="line" p1="416;461" p2="0;461"/>
+     <e t="line" p1="0;0" p2="0;461"/>
+    </contour>
+    <holes>
+     <h src="engine" x="28" y="46" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="128"/>
+     <h src="engine" x="22" y="70" z="0" dx="0" dy="0" dz="1" d="35" depth="13" r="17.5" mode="2" fast="129"/>
+     <h src="engine" x="28" y="94" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="130"/>
+     <h src="engine" x="28" y="367" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="131"/>
+     <h src="engine" x="22" y="391" z="0" dx="0" dy="0" dz="1" d="35" depth="13" r="17.5" mode="2" fast="132"/>
+     <h src="engine" x="28" y="415" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="133"/>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="134" name="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)-3867_12007" artPos="10" visible="1" pos="0;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="571;356;19" gsize="571;356;19" gabmin="0;0;0" gabmax="571;356;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="571;0"/>
+     <e t="line" p1="571;0" p2="571;356"/>
+     <e t="line" p1="571;356" p2="0;356"/>
+     <e t="line" p1="0;0" p2="0;356"/>
+    </contour>
+    <holes>
+     <h src="engine" x="541.5" y="79" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="135"/>
+     <h src="engine" x="541.5" y="111" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="136"/>
+     <h src="engine" x="541.5" y="175" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="137"/>
+     <h src="engine" x="541.5" y="207" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="138"/>
+     <h src="engine" x="29.5" y="207" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="139"/>
+     <h src="engine" x="29.5" y="175" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="140"/>
+     <h src="engine" x="29.5" y="111" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="141"/>
+     <h src="engine" x="29.5" y="79" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="142"/>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="143" name="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)-3867_12013" artPos="11" visible="1" pos="721;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="571;356;19" gsize="571;356;19" gabmin="721;0;0" gabmax="1292;356;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="571;0"/>
+     <e t="line" p1="571;0" p2="571;356"/>
+     <e t="line" p1="571;356" p2="0;356"/>
+     <e t="line" p1="0;0" p2="0;356"/>
+    </contour>
+    <holes>
+     <h src="engine" x="542" y="79" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="144"/>
+     <h src="engine" x="542" y="111" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="145"/>
+     <h src="engine" x="29" y="111" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="146"/>
+     <h src="engine" x="29" y="79" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="147"/>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="148" name="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)-3867_122007" artPos="12" visible="1" pos="2884;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="596;356;19" gsize="596;356;19" gabmin="2884;0;0" gabmax="3480;356;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="596;0"/>
+     <e t="line" p1="596;0" p2="596;356"/>
+     <e t="line" p1="596;356" p2="0;356"/>
+     <e t="line" p1="0;0" p2="0;356"/>
+    </contour>
+    <holes>
+     <h src="engine" x="566.5" y="79" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="149"/>
+     <h src="engine" x="566.5" y="111" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="150"/>
+     <h src="engine" x="566.5" y="175" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="151"/>
+     <h src="engine" x="566.5" y="207" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="152"/>
+     <h src="engine" x="29.5" y="207" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="153"/>
+     <h src="engine" x="29.5" y="175" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="154"/>
+     <h src="engine" x="29.5" y="111" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="155"/>
+     <h src="engine" x="29.5" y="79" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="156"/>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="157" name="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)-3867_122013" artPos="13" visible="1" pos="3630;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="596;356;19" gsize="596;356;19" gabmin="3630;0;0" gabmax="4226;356;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="596;0"/>
+     <e t="line" p1="596;0" p2="596;356"/>
+     <e t="line" p1="596;356" p2="0;356"/>
+     <e t="line" p1="0;0" p2="0;356"/>
+    </contour>
+    <holes>
+     <h src="engine" x="564" y="71" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="158"/>
+     <h src="engine" x="564" y="135" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="159"/>
+     <h src="engine" x="564" y="199" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="160"/>
+     <h src="engine" x="32" y="199" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="161"/>
+     <h src="engine" x="32" y="135" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="162"/>
+     <h src="engine" x="32" y="71" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="163"/>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="164" name="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)-3867_162007" artPos="14" visible="1" pos="5115;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="596;356;19" gsize="596;356;19" gabmin="5115;0;0" gabmax="5711;356;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="596;0"/>
+     <e t="line" p1="596;0" p2="596;356"/>
+     <e t="line" p1="596;356" p2="0;356"/>
+     <e t="line" p1="0;0" p2="0;356"/>
+    </contour>
+    <holes>
+     <h src="engine" x="567" y="79" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="165"/>
+     <h src="engine" x="567" y="111" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="166"/>
+     <h src="engine" x="29" y="111" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="167"/>
+     <h src="engine" x="29" y="79" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="168"/>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="169" name="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)-3867_162030" artPos="15" visible="1" pos="5861;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="596;880;19" gsize="596;880;19" gabmin="5861;0;0" gabmax="6457;880;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="596;0"/>
+     <e t="line" p1="596;0" p2="596;880"/>
+     <e t="line" p1="596;880" p2="0;880"/>
+     <e t="line" p1="0;0" p2="0;880"/>
+    </contour>
+    <holes>
+     <h src="engine" x="28" y="176" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="170"/>
+     <h src="engine" x="22" y="200" z="0" dx="0" dy="0" dz="1" d="35" depth="13" r="17.5" mode="2" fast="171"/>
+     <h src="engine" x="28" y="224" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="172"/>
+     <h src="engine" x="28" y="746" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="173"/>
+     <h src="engine" x="22" y="770" z="0" dx="0" dy="0" dz="1" d="35" depth="13" r="17.5" mode="2" fast="174"/>
+     <h src="engine" x="28" y="794" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="175"/>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="176" name="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)-3867_292001" artPos="16" visible="1" pos="4376;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="589;834;19" gsize="589;834;19" gabmin="4376;0;0" gabmax="4965;834;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="589;0"/>
+     <e t="line" p1="589;0" p2="589;834"/>
+     <e t="line" p1="589;834" p2="0;834"/>
+     <e t="line" p1="0;0" p2="0;834"/>
+    </contour>
+    <holes>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="177" name="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)-3867_42007" artPos="17" visible="1" pos="1442;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="571;356;19" gsize="571;356;19" gabmin="1442;0;0" gabmax="2013;356;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="571;0"/>
+     <e t="line" p1="571;0" p2="571;356"/>
+     <e t="line" p1="571;356" p2="0;356"/>
+     <e t="line" p1="0;0" p2="0;356"/>
+    </contour>
+    <holes>
+     <h src="engine" x="541.5" y="79" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="178"/>
+     <h src="engine" x="541.5" y="111" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="179"/>
+     <h src="engine" x="541.5" y="175" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="180"/>
+     <h src="engine" x="541.5" y="207" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="181"/>
+     <h src="engine" x="29.5" y="207" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="182"/>
+     <h src="engine" x="29.5" y="175" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="183"/>
+     <h src="engine" x="29.5" y="111" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="184"/>
+     <h src="engine" x="29.5" y="79" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="185"/>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="186" name="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)-3867_42013" artPos="18" visible="1" pos="2163;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="571;356;19" gsize="571;356;19" gabmin="2163;0;0" gabmax="2734;356;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="571;0"/>
+     <e t="line" p1="571;0" p2="571;356"/>
+     <e t="line" p1="571;356" p2="0;356"/>
+     <e t="line" p1="0;0" p2="0;356"/>
+    </contour>
+    <holes>
+     <h src="engine" x="542" y="79" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="187"/>
+     <h src="engine" x="542" y="111" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="188"/>
+     <h src="engine" x="29" y="111" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="189"/>
+     <h src="engine" x="29" y="79" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="190"/>
+    </holes>
+   </panel>
+  </node>
+  <node type="panel" uid="191" name="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)-3867_72012" artPos="19" visible="1" pos="14459;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="430;716;19" gsize="430;716;19" gabmin="14459;0;0" gabmax="14889;716;19" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+   <panel thickness="19" front="0" tex="2" mat="МДФ 19мм_Фрезеровка см рис_NCS S 6020-R80B мат одностор (Маргарян)" matWidth="-1" matColor="ff00" highZ="19" lowZ="0" zthick="19">
+    <contour ccw="1">
+     <e t="line" p1="0;0" p2="430;0"/>
+     <e t="line" p1="430;0" p2="430;716"/>
+     <e t="line" p1="430;716" p2="0;716"/>
+     <e t="line" p1="0;0" p2="0;716"/>
+    </contour>
+    <holes>
+     <h src="engine" x="27" y="84" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="192"/>
+     <h src="engine" x="21.5" y="110" z="0" dx="0" dy="0" dz="1" d="35" depth="13" r="17.5" mode="2" fast="193"/>
+     <h src="engine" x="27" y="136" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="194"/>
+     <h src="engine" x="27" y="580" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="195"/>
+     <h src="engine" x="21.5" y="606" z="0" dx="0" dy="0" dz="1" d="35" depth="13" r="17.5" mode="2" fast="196"/>
+     <h src="engine" x="27" y="632" z="0" dx="0" dy="0" dz="1" d="3" depth="1" r="1.5" mode="2" fast="197"/>
+    </holes>
+   </panel>
+  </node>
+ </children>
+</node>
+<stats nodes="94" panels="19" fasteners="73" holes="73" ownholes="0" butts="0" cuts="0" bodies="1" drill="ok">
+</stats>
+</bazis>

@@ -1,0 +1,82 @@
+// scripts/adopt-drill.js — движок сверления для созданных скриптом объектов.
+//
+// При загрузке .b3d/model.xml сверления панелей считает адаптер
+// (src/b3d/adapter.js → drillHoles) по мировым рамкам панелей и деталям
+// форм фурнитуры (каталог форм). Объекты, созданные скриптом Базиса
+// (objects3d.NewFastener / панели), попадают в дерево вьюера МИМО адаптера:
+// у такой фурнитуры вместо каталога — собственные записи `fast.drill`
+// (r / depth / mode / axis / sign), которые скрипт задал через API отверстий.
+//
+// Этот модуль переносит ТУ ЖЕ геометрию сверления на скриптовое поддерево:
+//   * собирает панели (мировая рамка: pos/quat по цепочке вложенности);
+//   * превращает записи fast.drill в детали форм (обратное отображение
+//     fastenerFast: axis/sign → flags[i]);
+//   * зовёт adapter.drillHoles — правила, допуски и формат записей <h>
+//     те же, что у загруженной из b3d модели (см. §drilling).
+//
+// Записи fast.drill и «part» формы обратимы (adapter.js:fastenerFast):
+//   flags[i] = sign (i = axis), у детали берутся r, depth, mode.
+
+import { drillHoles } from '../b3d/adapter.js';
+import { quatMul, quatRot } from '../b3d/xform.js';
+
+/** Кватернион узла {x,y,z,w} → массив [x,y,z,w] (единичный — по умолчанию). */
+const quatOfNode = (n) => {
+  const q = n.quat || {};
+  return [q.x || 0, q.y || 0, q.z || 0, q.w === undefined ? 1 : q.w];
+};
+
+/**
+ * Собрать из поддерева панели и детали сверления (мировые рамки).
+ * Возвращает { panels: [{node, q, p}], parts: [{uid, part, p, q, p0}] } —
+ * входные данные drillHoles (§drilling).
+ */
+function collectDrillInput(node, parentQ, parentP, out) {
+  const q = quatMul(parentQ, quatOfNode(node));
+  const pos = node.pos || {};
+  const p = quatRot(parentQ, [pos.x || 0, pos.y || 0, pos.z || 0]).map((v, i) => v + parentP[i]);
+  if (node.type === 'panel' && node.panel) {
+    out.panels.push({ node, q, p });
+  }
+  if (node.type === 'fastener' && node.fast && Array.isArray(node.fast.drill)) {
+    for (const d of node.fast.drill) {
+      if (!d || !(d.r > 0) || !(Math.abs(d.depth || 0) > 0)) continue;
+      const flags = [0, 0, 0];
+      if (d.axis === 0 || d.axis === 1 || d.axis === 2) flags[d.axis] = d.sign >= 0 ? 1 : -1;
+      out.parts.push({
+        uid: node.uid,
+        part: { r: d.r, depth: d.depth, mode: d.mode || 0, flags },
+        p: quatRot(q, [d.x || 0, d.y || 0, d.z || 0]).map((v, i) => v + p[i]),
+        q,
+        p0: p.slice(),
+      });
+    }
+  }
+  for (const c of node.children || []) collectDrillInput(c, q, p, out);
+  return out;
+}
+
+/**
+ * Вычислить отверстия панелей для созданного скриптом: панели и фурнитура
+ * передаются ВМЕСТЕ (они соседи в created-списке, а не вложены друг в друга).
+ * @param {Array|Object} nodes — список созданных узлов либо один узел.
+ * Опасностей нет: drillHoles пишет только panel.node.panel.holes.
+ * Возвращает число панелей, получивших записи отверстий.
+ */
+export function drillCreated(nodes) {
+  const list = Array.isArray(nodes) ? nodes : [nodes];
+  if (!list.length) return 0;
+  const out = { panels: [], parts: [] };
+  for (const rootNode of list) {
+    if (rootNode) collectDrillInput(rootNode, [0, 0, 0, 1], [0, 0, 0], out);
+  }
+  if (!out.panels.length || !out.parts.length) return 0;
+  const before = out.panels.map((pl) => (pl.node.panel.holes || []).length);
+  drillHoles(out.panels, out.parts);
+  let count = 0;
+  out.panels.forEach((pl, i) => {
+    const n = (pl.node.panel.holes || []).length;
+    if (n > (before[i] || 0)) count++;
+  });
+  return count;
+}

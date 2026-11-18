@@ -640,7 +640,7 @@ export function mountScriptPanel(opts = {}) {
       row.appendChild(btn);
       missBox.appendChild(row);
     }
-    missBox.style.display = '';
+    missBox.style.display = 'flex';
   }
 
   /** Добавить файл скрипта вручную (загрузка файла/перетаскивание). */
@@ -671,7 +671,7 @@ export function mountScriptPanel(opts = {}) {
       return;
     }
     zipText.textContent = `Файлов вне подключённых папок: ${pendingZip.length} — сохранить zip?`;
-    zipBox.style.display = '';
+    zipBox.style.display = 'flex';
   }
   function flushToDisk() {
     flushChain = flushChain.then(async () => {
@@ -726,7 +726,7 @@ export function mountScriptPanel(opts = {}) {
       return;
     }
     pickText.textContent = 'Выбор ребра: ' + pickPrompt(state.hint, state.axis);
-    pickBox.style.display = '';
+    pickBox.style.display = 'flex';
   }
   pickCancel.onclick = () => {
     try { rt.cancelPick(); } catch (e) { logLine('error', `не удалось отменить выбор: ${e && e.message}`); }
@@ -742,7 +742,7 @@ export function mountScriptPanel(opts = {}) {
     }
     folderText.textContent = `Скрипт просит папку: ${state.path}`
       + (state.mode === 'read' ? ' (только чтение)' : '');
-    folderBox.style.display = '';
+    folderBox.style.display = 'flex';
   }
   folderChoose.onclick = async () => {
     const req = folderRequest;

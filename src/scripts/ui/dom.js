@@ -304,6 +304,11 @@ export function createDomRenderer(opts = {}) {
     const count = el.children.length;
     if (ctl.itemIndex >= 0 && ctl.itemIndex < count && el.selectedIndex !== ctl.itemIndex) {
       el.selectedIndex = ctl.itemIndex;
+    } else if (ctl.itemIndex < 0 && el.selectedIndex !== -1) {
+      // Как в Базисе: пустой ItemIndex = ничего не выбрано. Без этого <select>
+      // сам подставляет первый пункт — UI показывает выбор, которого скрипт
+      // не делал (логика дашборда «Обработанные» идёт дальше пустого состояния).
+      el.selectedIndex = -1;
     }
   }
 

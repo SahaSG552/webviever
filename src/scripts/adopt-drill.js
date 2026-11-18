@@ -45,6 +45,7 @@ function collectDrillInput(node, parentQ, parentP, out) {
       if (d.axis === 0 || d.axis === 1 || d.axis === 2) flags[d.axis] = d.sign >= 0 ? 1 : -1;
       out.parts.push({
         uid: node.uid,
+        name: node.name,
         part: { r: d.r, depth: d.depth, mode: d.mode || 0, flags },
         p: quatRot(q, [d.x || 0, d.y || 0, d.z || 0]).map((v, i) => v + p[i]),
         q,

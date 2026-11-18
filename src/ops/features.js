@@ -132,8 +132,10 @@ function kindOrder(f, thk) {
   return (ENTITY_KINDS[f.kind] || {}).order || 99;
 }
 
-/** Имя отверстия: по диаметру/глубине, как в списке операций Базиса. */
+/** Имя отверстия: по diameter/глубине, как в списке операций Базиса. */
 export function holeName(h, i) {
+  // Имя фурнитуры от движка сверления — осмысленное; uid — фолбэк.
+  if (h && h.name) return h.name;
   if (h && h.fast != null && h.fast !== '') return 'Крепёж ' + h.fast;
   const d = num(h && h.d);
   const dp = num(h && h.depth);

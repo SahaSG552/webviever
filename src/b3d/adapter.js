@@ -1139,6 +1139,7 @@ function mkHole(rel, dx, dy, dz, fp, z0, depth, rest) {
     mode: dz !== 0 && depth >= rest - 0.5 ? 1 : 2,
     src: 'engine',
     fast: fp.uid,
+    name: fp.name,
   };
 }
 
@@ -1383,11 +1384,12 @@ export function collectModel(roots, opts = {}) {
       drillParts = (parts && parts.length) ? parts : null;
       if (parts && parts.length) {
         const uid = uidOf(rec);
+        const fName = nameOf(rec, type);
         for (const part of parts) {
           const wp = quatRot(q, [part.x, part.y, part.z]).map((v, i) => v + p[i]);
           // p0 — мировое положение крепежа (начало его СК): движок сверления
           // строит сверло по ОСИ детали, а точка крепления задаёт грань входа.
-          fastParts.push({ uid, part, p: wp, q, p0: p.slice() });
+          fastParts.push({ uid, name: fName, part, p: wp, q, p0: p.slice() });
         }
       }
     }

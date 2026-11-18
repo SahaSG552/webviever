@@ -131,6 +131,12 @@ test('Фасады_мастер e2e: «Построить» из GUI вклад�
   const holesTotal = panels.reduce((s, p) => s + holesOf(p).length, 0);
   assert.equal(holesTotal, 73, 'отверстий на панелях 73 — движок сверления применился');
 
+  // У каждой записи отверстия — ИМЯ фурнитуры (а не «Крепёж 900xxx»).
+  // Раскладка эталона: 58×'3x1', 8×'35x13', 4×'8x13', 3×'5x13'.
+  const holesByName = {};
+  for (const p of panels) for (const h of holesOf(p)) holesByName[h.name] = (holesByName[h.name] || 0) + 1;
+  assert.deepEqual(holesByName, { '3x1': 58, '35x13': 8, '8x13': 4, '5x13': 3 }, 'имена отверстий — типоразмеры фурнитуры');
+
   // Крепёж имеет свои параметры сверления (r/depth/mode/axis/sign)
   const withDrill = fasteners.filter((f) => (f.fast && f.fast.drill || []).some((d) => d.r > 0 && d.depth > 0)).length;
   assert.equal(withDrill, 73, 'каждая фурнитура несёт записи drill');

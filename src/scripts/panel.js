@@ -35,6 +35,7 @@ import { createDirectoryStore } from './directory-store.js';
 import { createScriptSettings } from './script-settings.js';
 import { createScriptBrowser } from './script-browser.js';
 import { createAccessEditor } from './access-editor.js';
+import { fsNeeds, filterUncovered } from './fs-scan.js';
 
 // Палитра — как у хрома самого вьювера (панели/кнопки в index.html):
 // токены --rcad-* живут в СВЕТЛОЙ теме по умолчанию, а панели вьювера тёмные.
@@ -499,23 +500,40 @@ export function mountScriptPanel(opts = {}) {
     }
   }
 
-  // ── недостающий доступ (скрипт сам сказал, что папки нет) ─────────────
+  // ── недостающий доступ (статика по исходнику + alert-ы прогона) ────────
   const MISSING_RE = /(?:no such file|no such directory|не удалось прочитать)[:\s]+([A-Za-z]:[\\/][^\s"']+)/i;
   /** Нормализовать путь из сообщения: слеши вправо, без хвостового разделителя. */
   function normalizeMissingPath(p) {
     return String(p || '').split('\\').join('/').replace(/\/+$/, '').replace(/[.,;:]+$/, '').replace(/\/+$/, '');
   }
-  function showMissing(text) {
+  /** Пути из строк лога (alert-ы и ошибки о недостающих папках). */
+  function missingFromLines(text) {
     const hits = new Set();
     for (const line of text || []) {
       const m = MISSING_RE.exec(line);
       if (m) hits.add(normalizeMissingPath(m[1]));
     }
+    return [...hits];
+  }
+  /** Недостающие папки по исходнику скрипта: пути ФС, не покрытые
+   *  монтированиями и заявленными доступами (./fs-scan.js). */
+  function preRunNeeds(scriptPath) {
+    let src = '';
+    try { src = (rt.sourceOf(scriptPath) || {}).text || ''; } catch (e) { src = ''; }
+    if (!src) return [];
+    const covered = [
+      ...rt.mounts.list().map((m) => m.prefix),
+      ...settings.paramsOf(scriptPath).map((a) => a.prefix),
+    ];
+    return filterUncovered(fsNeeds(src), covered);
+  }
+  function showMissing(paths) {
     const known = new Set(rt.mounts.list().map((m) => m.prefix.toLowerCase()));
-    const list = [...hits].filter((p) => p && !known.has(p.toLowerCase()));
+    const list = [...new Set((paths || []).filter(Boolean))]
+      .filter((p) => p && !known.has(p.toLowerCase()));
     if (!list.length) return;
     missBox.textContent = '';
-    const title = el('div', null, 'Скрипту не хватило доступа — подключите папку:');
+    const title = el('div', null, 'Скрипту нужны эти папки — выберите их на диске:');
     missBox.appendChild(title);
     for (const p of list) {
       const row = el('div', 'bv-scr-miss-row');
@@ -534,11 +552,12 @@ export function mountScriptPanel(opts = {}) {
           if (lastRunPath) {
             settings.addAccess(lastRunPath, p, true);
             logLine('log', `доступ к ${p} запомнен в параметрах скрипта`);
-            const path = lastRunPath;
+          }
+          row.remove();
+          if (!missBox.querySelector('.bv-scr-miss-row')) {
             missBox.style.display = 'none';
-            await runScript(path);
-          } else {
-            missBox.style.display = 'none';
+            // Запускаем только когда подключены ВСЕ недостающие папки.
+            if (lastRunPath) await runScript(lastRunPath);
           }
         } catch (e) { /* отмена */ }
       };
@@ -608,9 +627,12 @@ export function mountScriptPanel(opts = {}) {
     } else if (res && res.error) {
       logLine('error', `${res.error.name}: ${res.error.message}`);
     }
-    // Скрипт сообщает о недостающей папке alert'ом и завершается без ошибки —
-    // поэтому сканируем все новые строки лога, а не только ветку res.error.
-    showMissing(rt.lines().slice(from).map((l) => l.text));
+    // Дозапуск: скрипт сообщает о нехватке доступа alert-ом/ошибкой (точный,
+    // но вычисленный путь) — приоритет. Нет точных путей — берём статический
+    // скан исходника (./fs-scan.js): вычислить их иначе не получится.
+    const misses = missingFromLines(rt.lines().slice(from).map((l) => l.text));
+    const list = misses.length ? misses : preRunNeeds(path);
+    if (list.length) showMissing(list);
     refreshTree();
     return res;
   }

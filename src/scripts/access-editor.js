@@ -20,6 +20,7 @@ const CSS = `
 .bv-scr-acc-row button:hover{background:#384049}
 .bv-scr-acc-tools{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
 .bv-scr-acc-empty{color:#8b93a1;padding:4px 0}
+.bv-scr-acc-err{color:#ff9d92;min-height:16px;padding:2px 0}
 `;
 
 /**
@@ -68,8 +69,11 @@ export function createAccessEditor(opts = {}) {
   const tools = el('div', 'bv-scr-acc-tools');
   const closeBtn = el('button', null, 'Закрыть');
   tools.append(closeBtn);
-  box.append(title, hint, list, addRow, tools);
+  const errEl = el('div', 'bv-scr-acc-err');
+  box.append(title, hint, list, addRow, errEl, tools);
   overlay.appendChild(box);
+
+  function showErr(text) { errEl.textContent = String(text || ''); }
 
   function render() {
     list.textContent = '';
@@ -98,9 +102,16 @@ export function createAccessEditor(opts = {}) {
   addBtn.onclick = async () => {
     if (typeof onPickFolder !== 'function') return;
     const prefix = String(pathInput.value || '').trim();
+    if (!prefix) {
+      // Браузер не сообщает настоящий путь выбранной папки, поэтому путь
+      // скрипт должен получить ровно тот, что зашит в его CONFIG.
+      showErr('Сначала введите путь, под которым папку ищет скрипт (как в CONFIG), затем выберите саму папку.');
+      return;
+    }
     try {
       const picked = await onPickFolder(prefix);
       if (!picked) return;
+      showErr('');
       settings.addAccess(scriptPath, picked.prefix || prefix, picked.writable !== false);
       pathInput.value = '';
       render();

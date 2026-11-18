@@ -113,6 +113,20 @@ export function createMcpApi(d = {}) {
       if (!runtime || typeof runtime.lines !== 'function') throw new Error('Движок скриптов недоступен');
       return runtime.lines();
     },
+    preloadFiles: async args => {
+      if (!runtime || typeof runtime.addFile !== 'function') throw new Error('Движок скриптов недоступен');
+      const files = Array.isArray(args && args.files) ? args.files : [];
+      let n = 0;
+      for (const f of files) {
+        if (!f || typeof f.path !== 'string' || typeof f.b64 !== 'string') continue;
+        const bin = atob(f.b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        runtime.addFile(f.path, bytes);
+        n++;
+      }
+      return { ok: true, count: n };
+    },
     guiList: async () => {
       if (typeof guiList !== 'function') throw new Error('guiList недоступен');
       return { controls: guiList() };

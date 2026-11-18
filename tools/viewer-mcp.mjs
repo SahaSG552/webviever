@@ -23,16 +23,31 @@ const pending = new Map();
 // из ?v=N в адресе. callViewer идёт в самую свежую по версии и времени вкладку.
 const helloAt = new WeakMap(); // ws → время hello
 const helloV = new WeakMap();  // ws → версия протокола
+let pinnedViewer = null;       // выбранная вкладка: preload и run должны идти в одну ФС
 
+// Прилипание: пока выбранная вкладка жива, все команды — в неё. Новая вкладка
+// перехватывает сессию только с большей версией протокола (или если прежняя умерла).
 function pickViewer() {
+  if (pinnedViewer && pinnedViewer.readyState === 1) {
+    const pv = helloV.get(pinnedViewer) || 1;
+    let better = null;
+    for (const ws of wss.clients) {
+      if (ws !== pinnedViewer && ws.readyState === 1 && (helloV.get(ws) || 1) > pv) { better = ws; break; }
+    }
+    if (!better) return pinnedViewer;
+    pinnedViewer = better;
+    console.error('[viewer-mcp] вкладка переключена: v=' + (helloV.get(better) || 1));
+    return pinnedViewer;
+  }
   let best = null;
   for (const ws of wss.clients) {
     if (ws.readyState !== 1) continue;
-    console.error('[viewer-mcp] кандидат: v=' + (helloV.get(ws) || 1));
     if (!best) { best = ws; continue; }
     const bv = helloV.get(best) || 1, wv = helloV.get(ws) || 1;
     if (wv > bv || (wv === bv && (helloAt.get(ws) || 0) > (helloAt.get(best) || 0))) best = ws;
   }
+  pinnedViewer = best;
+  if (best) console.error('[viewer-mcp] вкладка выбрана: v=' + (helloV.get(best) || 1));
   return best;
 }
 

@@ -53,6 +53,7 @@ const AXES = [
 const FACE_PICK = 14;      // мм, «хват» грани
 const HANDLE_PICK = 12;    // мм, «хват» манипулятора
 const AXIS_LEN = 0.18;     // доля размера bbox — длина стрелки оси
+const AXIS_MOVE_LEN = 60;  // фикс. длина стрелок у манипулятора операции (мм)
 const RING_TUBE = 3.5;     // мм, толщина видимого кольца поворота
 const RING_GRAB = 10;      // мм, «хват» кольца (невидимая зона захвата)
 
@@ -313,6 +314,41 @@ export class ElasticHandles {
     this.axisDirs = this.localFrame
       ? AXES.map((a) => new THREE.Vector3(a.dir.x, a.dir.y, a.dir.z))
       : this.localAxes;
+
+    // ── МАНИПУЛЯТОР ОПЕРАЦИИ (отверстия): только три оси переноса в ЛСК
+    //    панели из точки операции. Рамка/кольца/грани/углы не имеют смысла
+    //    (тянутся только стрелки — точный перенос точки входа по x/y/z).
+    if (info.moveOnly) {
+      const up = new THREE.Vector3(0, 1, 0);
+      for (let i = 0; i < 3; i++) {
+        const a = AXES[i];
+        const dir = this.axisDirs[i];
+        const len = AXIS_MOVE_LEN;
+        const qq = new THREE.Quaternion().setFromUnitVectors(up, dir);
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, len, 10), mat(a.color));
+        m.renderOrder = 999;
+        m.quaternion.copy(qq);
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(7, 18, 12), mat(a.color));
+        tip.renderOrder = 999;
+        tip.quaternion.copy(qq);
+        const start = new THREE.Vector3(anchor[0], anchor[1], anchor[2]);
+        const mid = start.clone().addScaledVector(dir, len / 2);
+        const end = start.clone().addScaledVector(dir, len);
+        m.position.copy(mid);
+        tip.position.copy(end.clone().addScaledVector(dir, 7));
+        this.group.add(m); this.group.add(tip);
+        const it = {
+          kind: 'axis', mesh: m, axis: i, base: start.toArray(),
+          dir: dir.toArray(),                        // направление в системе группы
+          worldDir: this.localAxes[i].toArray(),     // направление в МИРЕ (перетаскивание)
+          len, localAxis: i,
+        };
+        this.items.push(it);
+        this.items.push({ ...it, mesh: tip, tip: true });
+      }
+      this.group.visible = true;
+      return;
+    }
 
     // 1. Рамка габарита (рёбра) — при перетаскивании показывает новый габарит
     this.frame = new THREE.LineSegments(this.frameGeometry(min, max), lineMat(0x4a90d9, 0.95));

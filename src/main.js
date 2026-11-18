@@ -15,7 +15,7 @@ import { toViewerModel } from './b3d/adapter.js';
 import { planElasticResize } from './b3d/elastic.js';
 import { ElasticHandles } from './elastic-handles.js';
 import { mountDraft3DToolbar as mountDraft3D } from './draft3d/index.js';
-import { quatRot } from './b3d/xform.js';
+import { quatRot, quatConj } from './b3d/xform.js';
 import { loadFurniture } from './furn/catalog.js';
 import { initMcpApi } from './app/mcp-api.js';
 import { openFurnitureModal } from './furn/ui.js';
@@ -774,6 +774,24 @@ const treeApi = {
     const f = featuresOfNode(node).find(x => x.id === String(fid));
     if (!f) { setStats('обработка не найдена'); return; }
     selectOpRow(node, f.source, f.index);
+  },
+  // Дублировать отверстие-обработку из структуры (меню обработки): копия
+  // рядом (+10 мм по X ЛСК панели), связь с фурнитурой у копии нет.
+  onDuplicateFeature: (node, fid) => {
+    if (!node || !node.panel || !fid) return;
+    const f = featuresOfNode(node).find(x => x.id === String(fid));
+    if (!f || f.source !== 'hole') return;
+    editNode(node, 'Дублировать: ' + f.name, nn => {
+      const src = (nn.panel.holes || [])[f.index];
+      if (!src) return;
+      const copy = JSON.parse(JSON.stringify(src));
+      copy.x = round3((src.x || 0) + 10);
+      delete copy.fast;
+      nn.panel.holes.splice(f.index + 1, 0, copy);
+    });
+    setTimeout(() => {
+      if (node.panel && (node.panel.holes || [])[f.index + 1]) selectOpRow(node, 'hole', f.index + 1);
+    }, 0);
   },
   // РЕЖИМ ЧЕРТЕЖА: проекция сцены на плоскость детали (по текущему повороту камеры)
   onPartDrawing: node => openPartDrawing(node),
@@ -1849,6 +1867,7 @@ function localBoxOfObject(o) {
  * манипуляторы. Для прочих узлов — только перемещение.
  */
 function updateElasticHandles(n) {
+  opGumball = null;                            // узловой манипулятор — не операционный
   if (!n || n.uid === undefined || n.uid === null) { elasticHandles.hide(); return; }
   if (!gumballState.on) { elasticHandles.hide(); return; }
   const box = worldBoxOf(n);
@@ -1902,15 +1921,97 @@ function refreshElasticHandles() {
   // всех его панелей, и по нему «выделено» столько узлов, что манипулятор
   // после отката прятался.
   const sel = (getSelected() || []).map(x => String(x));
-  if (!sel.length) { elasticHandles.hide(); return; }
+  if (!sel.length) { opGumball = null; elasticHandles.hide(); return; }
   if (sel.length === 1) {
     const n = findNode(sel[0]);
     if (!n || n.uid === undefined || n.uid === null) { elasticHandles.hide(); return; }
+    // ВЫБРАНА ОБРАБОТКА-ОТВЕРСТИЕ (одна) — манипулятор переноса силяет её:
+    // три оси в точке входа, в ЛСК панели (см. updateElasticHandlesForHole).
+    if (gumballState.on && n.panel && selOps.length === 1 && selOps[0].kind === 'hole'
+      && (n.panel.holes || [])[selOps[0].i]) {
+      updateElasticHandlesForHole(n, selOps[0]);
+      return;
+    }
     updateElasticHandles(n);
     return;
   }
   updateElasticHandlesMulti(sel);
 }
+
+/** Состояние манипулятора выбранной операции (отверстия) — см. updateElasticHandlesForHole. */
+let opGumball = null;
+
+/**
+ * МАНИПУЛЯТОР ОТВЕРСТИЯ (opGumball): три стрелки переноса из точки входа,
+ * в ЛСК панели — как gumball панели, но перемещает ЗАПИСЬ отверстия
+ * (panel.holes[i].x/y/z), а не узел. Перетаскивание — по мировой оси,
+ * дельта переводится обратным поворотом панели в её ЛСК (handleHoleMove).
+ */
+function updateElasticHandlesForHole(n, s) {
+  if (!gumballState.on) { opGumball = null; elasticHandles.hide(); return; }
+  const h = (n.panel.holes || [])[s.i];
+  if (!h) { opGumball = null; elasticHandles.hide(); return; }
+  const frame = modelWorldFrame(currentModel.root, n.uid);
+  const quat = frame ? frame.quat : [0, 0, 0, 1];
+  const r = Math.max(2, (h.d || (h.r || 0) * 2) / 2);
+  const e = { x: h.x || 0, y: h.y || 0, z: (h.z == null ? 0 : h.z) };
+  opGumball = { node: n, kind: 'hole', idx: s.i };
+  elasticHandles.show(n, {
+    bbox: { min: [e.x, e.y, e.z], max: [e.x + 0.001, e.y + 0.001, e.z + 0.001] },
+    localBox: { min: [e.x - r, e.y - r, e.z - r], max: [e.x + r, e.y + r, e.z + r] },
+    origin: frame ? frame.pos : [0, 0, 0],
+    quat, rot: { 0: 0, 1: 0, 2: 0 },
+    anchor: { kind: 'center' }, snap: 0,
+    moveOnly: true,
+  });
+}
+
+/**
+ * Перенос отверстия манипулятором: мировая дельта → ЛСК панели → запись
+ * x/y/z (точка входа). Глубина (вдоль оси сверла) не трогается: z зажимается
+ * в полосу панели [0..толщина].
+ */
+function handleHoleMove(n, idx, delta) {
+  const h = (n.panel.holes || [])[idx];
+  if (!h || !delta) return;
+  const frame = modelWorldFrame(currentModel.root, n.uid);
+  const q = frame ? frame.quat : [0, 0, 0, 1];
+  const local = quatRot(quatConj(q), [delta.x, delta.y, delta.z]);
+  const thk = Math.abs(n.panel.thickness || 16);
+  const to = {
+    x: round3((h.x || 0) + local[0]),
+    y: round3((h.y || 0) + local[1]),
+    z: Math.min(thk, Math.max(0, round3((h.z == null ? 0 : h.z) + local[2]))),
+  };
+  editNode(n, 'Отверстие: перенос манипулятором', nn => {
+    const hh = (nn.panel.holes || [])[idx];
+    if (!hh) return;
+    hh.x = to.x; hh.y = to.y; hh.z = to.z;
+  });
+  // маркер и манипулятор — на новом месте
+  refreshElasticHandles();
+}
+
+/** Дублировать выбранное отверстие: копия со сдвигом +10 мм по X ЛСК панели. */
+function duplicateSelectedHole() {
+  if (!(selOps.length === 1 && selOps[0].kind === 'hole' && infoNode && infoNode.panel)) return;
+  const idx = selOps[0].i;
+  editNode(infoNode, 'Дублировать отверстие #' + (idx + 1), nn => {
+    const hh = (nn.panel.holes || [])[idx];
+    if (!hh) return;
+    const copy = JSON.parse(JSON.stringify(hh));
+    copy.x = round3((hh.x || 0) + 10);
+    delete copy.fast;                                   // связь с фурнитурой — у копии нет
+    nn.panel.holes.splice(idx + 1, 0, copy);
+  });
+  // восстановить выделение на копии (индекс idx+1)
+  setTimeout(() => {
+    if (infoNode && infoNode.panel && (infoNode.panel.holes || [])[idx + 1]) {
+      selectOpRow(infoNode, 'hole', idx + 1);
+    }
+  }, 0);
+}
+
 
 /**
  * МНОЖЕСТВЕННОЕ выделение: манипулятор работает на общем bbox выделенных
@@ -2112,6 +2213,8 @@ async function handleElasticRotate(node, rot) {
 /** Перемещение узла манипулятором (ось gumball): сдвиг в мировой системе. */
 async function handleElasticMove(node, delta) {
   if (!node || !delta) return;
+  // БЫЛА ВЫБРАНА ОБРАБОТКА-отверстие: переносим ЗАПИСЬ отверстия, не узел
+  if (opGumball && opGumball.node === node) { handleHoleMove(opGumball.node, opGumball.idx, delta); return; }
   // МНОЖЕСТВЕННОЕ выделение: сдвигаем все выделенные узлы
   if (Array.isArray(node.uids) && node.uids.length) {
     const list = node.uids.map(findNode).filter(Boolean);
@@ -4086,8 +4189,19 @@ document.addEventListener('keydown', e => {
   const tag = document.activeElement && document.activeElement.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
   if (e.key === 'Delete') {
+    // выбранное отверстие (обработка) удаляется само, без узла-панели
+    if (selOps.length === 1 && selOps[0].kind === 'hole' && infoNode && infoNode.panel
+      && (infoNode.panel.holes || [])[selOps[0].i]) {
+      const idx = selOps[0].i;
+      editNode(infoNode, 'Удалить отверстие #' + (idx + 1), nn => { nn.panel.holes.splice(idx, 1); });
+      return;
+    }
     const sel = getSelected();
     if (sel.length) treeApi.onDelete(null);
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+    // Дублировать выбранное отверстие рядом (+10 мм по X панели)
+    e.preventDefault();
+    duplicateSelectedHole();
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
     if (e.shiftKey) hist.redo(); else hist.undo();

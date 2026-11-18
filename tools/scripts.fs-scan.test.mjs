@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { fsNeeds, filterUncovered } from '../src/scripts/fs-scan.js';
+import { fsNeeds, filterUncovered, missingFromLogLines } from '../src/scripts/fs-scan.js';
 
 test('fs-scan: CONFIG + конкатенации дают точные папки, а не корень диска', () => {
   // Схема боевого Фасады_мастер.js: пути с удвоенными слешами в CONFIG,
@@ -92,4 +92,23 @@ test('fs-scan: filterUncovered убирает покрытых и оставля
   const needs = ['E:/Работа/YandexDisk', 'C:/Другое', 'E:/scripts/Sudden/внутрь'];
   const covered = ['E:/scripts/Sudden'];
   assert.deepEqual(filterUncovered(needs, covered), ['E:/Работа/YandexDisk', 'C:/Другое']);
+});
+
+test('fs-scan: путь из alert-а прогона - с ПРОБЕЛАМИ в имени папки, без обрезки', () => {
+  // Фасады_сохранить: `E:/Работа/YandexDisk/Спецификации и фасады_базис` -
+  // раньше регулярка обрезала путь по первому пробелу ("...Спецификации").
+  const dir = 'E:/Работа/YandexDisk/Спецификации и фасады_базис';
+  const lines = [
+    'alert: Не удалось прочитать ' + dir + ': ENOENT: no such directory: ' + dir + ' - Фасады_сохранить.js:54:15',
+    'ENOENT: ENOENT: no such directory: ' + dir,
+    'alert: Нет заказов: ни params-файлов, ни ORD-папок.',
+  ];
+  assert.deepEqual(missingFromLogLines(lines), [dir]);
+});
+
+test('fs-scan: двойные слеши бэкслешей и путь с хвостом в alert-е прогона', () => {
+  const lines = [
+    'alert: Не удалось прочитать E:\Работа\YandexDisk\bazis_import\ORD\: ENOENT: no such directory: E:/Работа/YandexDisk/bazis_import/ORD',
+  ];
+  assert.deepEqual(missingFromLogLines(lines), ['E:/Работа/YandexDisk/bazis_import/ORD']);
 });

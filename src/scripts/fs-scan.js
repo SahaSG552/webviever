@@ -189,3 +189,50 @@ export function filterUncovered(needs, covered) {
     return !cov.some((c) => low === c || low.startsWith(c + '/') || c.startsWith(low + '/'));
   });
 }
+
+// ── пути из alert-ов и ошибок прогона (точные — от движка ФС) ──────────────
+
+/** Путь от движка ФС (`ENOENT: no such directory: E:/…`) — точный, до конца строки. */
+const LOG_PATH_FS = /no such (?:file|directory)[:\s]+([A-Za-z]:.*)$/i;
+/** Путь из текста скрипта (`Не удалось прочитать E:\…`, `нет доступа к папке E:\…`). */
+const LOG_PATH_ALT = /(?:не удалось прочитать|нет доступа к папке|ENOENT)[:\s]+([A-Za-z]:.*)$/i;
+
+/** Хвосты строки лога, не относящиеся к пути (источник ошибки `— s.js:5:1`, кавычки). */
+export function trimPathTail(s) {
+  let out = String(s || '');
+  out = out.replace(/\s+[-–—]\s*[^:\s]*\.(?:js|mjs|ts):\d+(?::\d+)?\s*$/i, '');
+  out = out.replace(/\s+[-–—][^:/]*:\d+(?::\d+)?\s*$/i, '');
+  out = out.replace(/["'`]+$/, '');
+  return out;
+}
+
+/** Нормализовать путь из сообщения: слеши вправо, схлопнуть повторы
+ *  (боевые скрипты пишут `E:\\…` в разных количествах), срезать хвостовые
+ *  разделители; путь-файл → родительская папка. */
+export function normalizeLogPath(p) {
+  let n = String(p || '').split('\\').join('/').replace(/\/{2,}/g, '/');
+  n = trimPathTail(n);
+  n = n.replace(/\/+$/, '').replace(/[.,;:]+$/, '').replace(/\/+$/, '').trim();
+  if (/(^|\/)[^/]*\.[A-Za-z0-9]{1,8}$/.test(n)) n = n.replace(/\/[^/]*$/, '');
+  return n;
+}
+
+/**
+ * Пути недостающих папок из строк лога прогона (alert-ы и ошибки).
+ * Путь может содержать ПРОБЕЛЫ (`Спецификации и фасады_базис`), поэтому до
+ * конца строки; приоритет у встроенной ошибки движка ФС — она точнее текста
+ * скрипта, который её процитировал.
+ * @param {string[]} lines строки лога
+ * @returns {string[]} уникальные нормализованные пути
+ */
+export function missingFromLogLines(lines) {
+  const hits = new Map(); // lower → canonical
+  for (const line of lines || []) {
+    const s = String(line);
+    const m = LOG_PATH_FS.exec(s) || LOG_PATH_ALT.exec(s);
+    if (!m) continue;
+    const n = normalizeLogPath(m[1]);
+    if (n && !hits.has(n.toLowerCase())) hits.set(n.toLowerCase(), n);
+  }
+  return [...hits.values()];
+}

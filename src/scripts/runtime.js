@@ -1014,6 +1014,19 @@ export function createScriptRuntime(opts = {}) {
       return added;
     },
 
+    /** Убрать скрипты подключённой папки из реестра (смена папки скриптов).
+     *  Вызывать ДО mounts.unmount — пока список файлов ещё доступен. */
+    removeMountedScripts(prefix) {
+      const rels = mounts.files(prefix).map((f) => normalizePath(f.rel));
+      let n = 0;
+      for (const rel of rels) {
+        const lower = rel.toLowerCase();
+        if (!lower.endsWith('.js') && !lower.endsWith('.mjs')) continue;
+        if (scripts.delete(rel)) n++;
+      }
+      return n;
+    },
+
     /** Положить данные (`.bxf2`, `.json`, CSV) по пути, под которым их ищет скрипт. */
     addFile(path, data) { putQuiet(path, data); return normalizePath(path); },
     addFiles(map) { for (const p of Object.keys(map)) this.addFile(p, map[p]); return this; },

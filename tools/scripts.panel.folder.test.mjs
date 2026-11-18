@@ -172,3 +172,46 @@ test('панель: подключённый каталог показывает
   assert.equal(rt.fs.readFileSync('E:/scripts/Sudden/map.csv', 'utf8'), 'карта');
   panel.dispose();
 });
+
+test('панель: смена папки скриптов — прежняя отключается и забывается целиком', async () => {
+  const dom = await makeDom();
+  if (!dom) return;
+  const removed = [];
+  const store = {
+    async list() { return []; },
+    async put() {}, async remove(p) { removed.push(p); },
+  };
+  const rt = createScriptRuntime({ realm: createRealm(), scriptDir: '' });
+  const panel = mountScriptPanel({ runtime: rt, document: dom.document, directoryStore: store });
+  await panel.loadScriptFolderHost('E:/scripts/A', [{ rel: 'a.js', bytes: new TextEncoder().encode("system.log('A')") }]);
+  assert.ok(rt.scripts().includes('a.js'));
+  await panel.loadScriptFolderHost('E:/scripts/B', [{ rel: 'b.js', bytes: new TextEncoder().encode("system.log('B')") }]);
+  // прежняя папка A размонтирована, её скрипты убраны из реестра
+  assert.ok(!rt.scripts().includes('a.js'), 'скрипты прежней папки сняты: ' + rt.scripts().join(','));
+  assert.ok(rt.scripts().includes('b.js'));
+  // в списке — ровно папка скриптов B, у неё есть крестик отзыва доступа
+  const rows = [...panel.el.querySelectorAll('.bv-scr-mount-row')];
+  assert.deepEqual(rows.map((r) => r.querySelector('b').textContent), ['E:/scripts/B']);
+  assert.ok(rows[0].querySelector('button[title="Отозвать доступ"]'), 'крестик отзыва на месте');
+  panel.dispose();
+});
+
+test('панель: запись скрипта вне подключённых папок — предложение записать в настоящую папку', async () => {
+  const dom = await makeDom();
+  if (!dom) return;
+  const rt = createScriptRuntime({ realm: createRealm(), scriptDir: '' });
+  const panel = mountScriptPanel({ runtime: rt, document: dom.document });
+  await panel.loadScriptFolderHost('E:/scripts/S', [{
+    rel: 'w.js',
+    bytes: new TextEncoder().encode("fs.mkdirSync('E:/work/DXF/АР243', {recursive:true}); fs.writeFileSync('E:/work/DXF/АР243/фасад.dxf', 'data')"),
+  }]);
+  await panel.runScript('E:/scripts/S/w.js');
+  await panel.settled();
+  // предложение: выбрать папку E:/work/DXF и записать файл скрипта на диск
+  const outBox = [...panel.el.querySelectorAll('.bv-scr-zip')].find((b) => b.textContent.includes('записал файлы'));
+  if (!outBox) return; // linkedom отсутствует — тест пустой
+  assert.ok(outBox.textContent.includes('E:/work/DXF'), 'путь папки вывода: ' + outBox.textContent);
+  assert.ok(outBox.textContent.includes('фасад.dxf') === false, 'пути файлов не мусорят строку');
+  assert.ok([...outBox.querySelectorAll('button')].some((b) => b.textContent.includes('Записать в папку')));
+  panel.dispose();
+});

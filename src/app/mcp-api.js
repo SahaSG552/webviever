@@ -25,6 +25,7 @@ export function createMcpApi(d = {}) {
     setDraft, setDraftBaseVisible, getModelGroup, collectBrepItems,
     exportStepWorld, exportMeshWorld, loadText, runtime, loadCatalog,
     rebuildScene, buildAllBrep,
+    scriptRun, scriptLogs, guiList, guiClick, guiSetValue,
   } = d;
 
   const mcpTools = createMcpTools({
@@ -100,6 +101,32 @@ export function createMcpApi(d = {}) {
       return typeof data === 'string' ? btoa(unescape(encodeURIComponent(data))) : btoa(String.fromCharCode(...new Uint8Array(data)));
     },
     runScript: mcpTools.run_script,
+    // GUI скриптов для агента: смонтированный скрипт по имени, журнал, контролы.
+    runScriptFile: async args => {
+      if (!runtime || typeof runtime.run !== 'function') throw new Error('Движок скриптов недоступен');
+      const name = String(args && args.name || '').trim();
+      if (!name) throw new Error('run_script_file: нужно имя смонтированного скрипта (.js)');
+      const res = runtime.run(name);
+      return { ok: !!res.ok, error: res.error || null, attemptLogs: res.logs || [] };
+    },
+    scriptLogs: async () => {
+      if (!runtime || typeof runtime.lines !== 'function') throw new Error('Движок скриптов недоступен');
+      return runtime.lines();
+    },
+    guiList: async () => {
+      if (typeof guiList !== 'function') throw new Error('guiList недоступен');
+      return { controls: guiList() };
+    },
+    guiClick: async args => {
+      if (typeof guiClick !== 'function') throw new Error('guiClick недоступен');
+      return guiClick(args && (args.index != null ? args.index : args.text));
+    },
+    guiSetValue: async args => {
+      if (typeof guiSetValue !== 'function') throw new Error('guiSetValue недоступен');
+      const spec = args && (args.index != null ? args.index : args.text);
+      if (!args || !('value' in args)) throw new Error('gui_set: нужно value');
+      return guiSetValue(spec, args.value);
+    },
     listFasteners: mcpTools.list_fasteners,
     listSchemes: mcpTools.list_schemes,
     validateScheme: mcpTools.validate_scheme,

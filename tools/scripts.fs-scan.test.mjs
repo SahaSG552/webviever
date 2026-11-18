@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 
 import { fsNeeds, filterUncovered } from '../src/scripts/fs-scan.js';
 
-test('fs-scan: CONFIG-паттерн Фасады_мастер — абсолютный корень схлопывает потомков', () => {
+test('fs-scan: CONFIG-паттерн Фасады_мастер — комбинации, от конкретного к общему', () => {
   const src = [
     'var CONFIG = {',
     '  yandexdisk: "E:\\\\Работа\\\\YandexDisk\\\\",',
@@ -16,7 +16,11 @@ test('fs-scan: CONFIG-паттерн Фасады_мастер — абсолю�
     '  mapCsv: "map.csv",',
     '};',
   ].join('\n');
-  assert.deepEqual(fsNeeds(src), ['E:/Работа/YandexDisk']);
+  assert.deepEqual(fsNeeds(src), [
+    'E:/Работа/YandexDisk/bazis_import/ORD/params',
+    'E:/Работа/YandexDisk/bazis_import/ORD',
+    'E:/Работа/YandexDisk',
+  ]);
 });
 
 test('fs-scan: абсолютный путь-файл даёт родительскую папку', () => {
@@ -32,9 +36,9 @@ test('fs-scan: одинарные кавычки и одиночные лите�
   assert.deepEqual(fsNeeds("readdir('C:/Temp/orders')"), ['C:/Temp/orders']);
 });
 
-test('fs-scan: корень-предок перекрывает своих потомков', () => {
+test('fs-scan: потомки идут раньше предка', () => {
   const src = "var a = 'E:/root/data'; var b = 'E:/root/data/sub/x';";
-  assert.deepEqual(fsNeeds(src), ['E:/root/data']);
+  assert.deepEqual(fsNeeds(src), ['E:/root/data/sub/x', 'E:/root/data']);
 });
 
 test('fs-scan: filterUncovered убирает покрытых и оставляет непересекающихся', () => {

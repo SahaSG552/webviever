@@ -9,10 +9,11 @@
 //   * абсолютные пути диска (`E:\...`, `E:/...`) — корни кандидатов;
 //   * относительные пути-литералы, похожие на папки (`a\b\`, `a/b`) —
 //     комбинируются с каждым корнем.
-// Потом кандидаты нормализуются, дублируются по регистру и «схлопываются»
-// к коротким корням: если один кандидат — предок другого, остаётся предок.
-// Например, `E:\Работа\YandexDisk\` + `bazis_import\ORD\params\` и
-// `bazis_import\ORD\` дают один кандидат `E:/Работа/YandexDisk`.
+// Потом кандидаты нормализуются и дублируются по регистру, далее сортируются
+// от КОНКРЕТНОГО к общему (по убыванию длины пути). НЕ схлопываем к предкам:
+// подключать ради папки ORD весь `E:/Работа/YandexDisk` — перебор.
+// Например, `E:\\Работа\\YandexDisk\\` + `bazis_import\\ORD\\params\\` дают
+// `.../ORD/params`, `.../ORD` и `.../YandexDisk` в этом порядке.
 
 /** Строковые литералы одинарных/двойных кавычек (без переносов внутри). */
 const LITERAL_RE = /(['"])((?:\\.|(?!\1)[^\\\n])*)\1/g;
@@ -36,7 +37,9 @@ function dirOf(p) {
   return n;
 }
 
-/** Похоже ли на путь «внутри корня» (для относительных литералов). */
+/** Похоже ли на путь «внутри корня» (для относительных литералов).
+ *  Отсекаем и тексты UI-подсказок скриптов (двойной клик — …): в сегментах
+ *  пути недопустимы ';=!?[]{}' и типографские знаки «—», «⚠», «…» и т.п. */
 function isRelDirLike(s) {
   if (!s || s.length < 4) return false;
   if (!/[\\/]/.test(s)) return false;               // нет разделителей — не путь
@@ -47,6 +50,11 @@ function isRelDirLike(s) {
   const last = n.replace(/\/+$/, '').split('/').pop();
   if (!last) return false;
   if (/\.[A-Za-z0-9]{1,8}$/.test(last)) return false; // похоже на файл
+  for (const seg of n.replace(/\/+$/, '').split('/')) {
+    if (!seg || seg.length > 80) return false;
+    if (/[;=!?\[\]{}]/.test(seg)) return false;
+    if (/[\u2010-\u205E\u2190-\u2BFF\u3000-\u303F\u00AB\u00BB\u2026]/.test(seg)) return false;
+  }
   return true;
 }
 
@@ -82,13 +90,10 @@ export function fsNeeds(source) {
   for (const r of rels) {
     for (const a of abs) put(a + '/' + r);
   }
-  // Схлопнуть потомков: остаётся короткий предок.
-  const all = [...cand.values()];
-  const keep = all.filter((p) => {
-    const low = p.toLowerCase();
-    return !all.some((q) => q !== low && low.startsWith(q.toLowerCase() + '/'));
-  });
-  return keep.sort((x, y) => x.length - y.length);
+  // От конкретного к общему: самые узкие кандидаты первыми —
+  // пользователь подключает минимум нужного, filterUncovered отсекает
+  // покрытое (подключённый предок покрывает и потомков).
+  return [...cand.values()].sort((x, y) => y.length - x.length);
 }
 
 /**

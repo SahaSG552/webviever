@@ -24,6 +24,7 @@
 // папка выгрузки (`ДАНАТА/DXF`). При совпадении выигрывает самый длинный префикс.
 
 import { normalizePath, pathKey, baseName } from './paths.js';
+import { createFolderSnapshot } from './folder-snapshot.js';
 
 /** Нормализовать префикс папки: без завершающего слэша. */
 function normPrefix(p) {
@@ -44,10 +45,30 @@ function relativeTo(prefix, path) {
  *   vfs  — виртуальная ФС (скриптов)
  *   host — { log(text), warn(text) }
  */
-export function createMounts({ vfs, host, put } = {}) {
+export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {}) {
   const mounts = new Map();     // key(префикс) → mount
   const dirty = new Map();      // key(путь) → { path, bytes }
   const deletes = new Map();    // key(путь) → { path } — файлы, переименованные скриптом
+
+  // Быстрый путь перечитывания (folder-snapshot.js): метаданные
+  // без чтения содержимого + байты неизменённых файлов из локального кэша
+  // (OPFS-контейнер + IDB-индекс). snapshot === null — явно выключить;
+  // undefined — создать свой общий store (src/store/opfs.js).
+  // snapshotEnabled() — рантайм-флажок (панель, settings.cacheFolder):
+  // проверяется на КАЖДОМ refresh — переключение без перезагрузки страницы.
+  let snapP = null;
+  const getSnap = () => {
+    if (!snapP) {
+      snapP = (snapshot === null)
+        ? Promise.resolve(null)
+        : createFolderSnapshot({ host, store: snapshot || undefined })
+            .catch((e) => {
+              if (host) host.warn(`быстрый кэш папок не поднялся: ${e && e.message}`);
+              return null;
+            });
+    }
+    return snapP;
+  };
   // Глушилка «грязности»: файлы, которые кладёт сам монтаж (чтение папки на диск),
   // не считаются изменёнными скриптом — иначе flush записал бы их обратно.
   let quiet = 0;
@@ -129,6 +150,57 @@ export function createMounts({ vfs, host, put } = {}) {
     return out;
   }
 
+  /** Быстрый путь: метаданные + кэш (folder-snapshot.js). */
+  async function refreshSnap(m, snap, force = false) {
+    const entries = m.kind === 'fsa'
+      ? await snap.scanFsa(m.handle)
+      : snap.scanFiles(m.sources);
+    const readBytes = m.kind === 'fsa'
+      ? async (e) => new Uint8Array(await (await e.handle.getFile()).arrayBuffer())
+      : async (e) => new Uint8Array(await e.file.arrayBuffer());
+    m.files.clear();
+    const res = await snap.refresh({
+      prefix: m.prefix,
+      entries,
+      readBytes,
+      force,
+      putFile: (rel, bytes) => {
+        const full = normalizePath(`${m.prefix}/${rel}`);
+        m.files.set(pathKey(rel), { rel, bytes, path: full });
+        putFile(full, bytes);
+      },
+    });
+    m.snapshot = { hits: res.hits, misses: res.misses, mode: res.mode, cached: res.cached, at: Date.now() };
+    if (host && res.mode !== 'cache') {
+      host.log(`${m.prefix}: файлов ${res.count}, из кэша ${res.hits}, с диска ${res.misses}`
+        + (res.removed ? `, исчезло ${res.removed}` : '') + ` [${res.mode}]`);
+    }
+    return { prefix: m.prefix, count: res.count, cached: res.cached, mode: res.mode, hits: res.hits, misses: res.misses, removed: res.removed };
+  }
+
+  /** Фолбэк (снапшот не поднялся): полный обход и чтение, как было. */
+  async function refreshPlain(m) {
+    let files = [];
+    if (m.kind === 'fsa') {
+      files = await walkHandle(m.handle, '', []);
+    } else {
+      for (const s of m.sources) {
+        try {
+          files.push({ rel: s.rel, bytes: new Uint8Array(await s.file.arrayBuffer()) });
+        } catch (e) {
+          if (host) host.warn(`не удалось прочитать ${s.rel}: ${e && e.message}`);
+        }
+      }
+    }
+    m.files.clear();
+    for (const f of files) {
+      const full = normalizePath(`${m.prefix}/${f.rel}`);
+      m.files.set(pathKey(f.rel), { rel: f.rel, bytes: f.bytes, path: full });
+      putFile(full, f.bytes);
+    }
+    return { prefix: m.prefix, count: files.length, cached: false, mode: 'plain' };
+  }
+
   const manager = {
     /** Подключить папку по File System Access API. */
     async addFsa(prefix, handle, options = {}) {
@@ -188,32 +260,31 @@ export function createMounts({ vfs, host, put } = {}) {
      * Перечитать папку с диска и положить файлы в виртуальную ФС под настоящими
      * путями (`prefix + относительный`). Вызывается ДО запуска скрипта — тогда
      * скрипт читает конфиги синхронно, как в Базисе.
+     *
+     * Быстрый путь (`folder-snapshot.js`): метаданные без чтения содержимого,
+     * неизменённые файлы — из локального кэша (OPFS). Повторные перечитывания
+     * большой папки ускоряются в разы; новые/изменённые файлы читаются с диска
+     * как раньше. `options.force` — игнорировать снапшот и перечитать всё
+     * (кнопка «⟳» в панели).
      */
-    async refresh(prefix) {
+    async refresh(prefix, options = {}) {
+      const force = options.force === true;
+      const cacheOff = snapshot === null || (snapshotEnabled ? !snapshotEnabled() : false);
       const targets = prefix
         ? [mounts.get(pathKey(normPrefix(prefix)))].filter(Boolean)
         : [...mounts.values()];
+      const snap = await (cacheOff ? Promise.resolve(null) : getSnap());
       const report = [];
       for (const m of targets) {
-        let files = [];
-        if (m.kind === 'fsa') {
-          files = await walkHandle(m.handle, '', []);
-        } else {
-          for (const s of m.sources) {
-            try {
-              files.push({ rel: s.rel, bytes: new Uint8Array(await s.file.arrayBuffer()) });
-            } catch (e) {
-              if (host) host.warn(`не удалось прочитать ${s.rel}: ${e && e.message}`);
-            }
+        if (snap && (m.kind === 'fsa' || m.kind === 'files')) {
+          try {
+            report.push(await refreshSnap(m, snap, force));
+            continue;
+          } catch (e) {
+            if (host) host.warn(`снапшот не удался (${e && e.message}) — полное перечитывание`);
           }
         }
-        m.files.clear();
-        for (const f of files) {
-          const full = normalizePath(`${m.prefix}/${f.rel}`);
-          m.files.set(pathKey(f.rel), { rel: f.rel, bytes: f.bytes, path: full });
-          putFile(full, f.bytes);
-        }
-        report.push({ prefix: m.prefix, count: files.length });
+        report.push(await refreshPlain(m));
       }
       return report;
     },

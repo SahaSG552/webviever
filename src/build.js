@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { chainElems, chainArea, isCcw } from './contour.js';
 import { sampleChain, sweep } from './b3d/sweep.js';
 import { loadMaterialMap, resolveMaterial } from './mattex.js';
+import { textureUrlSoft } from './store/tex-cache.js';
 import { MODE_STYLE } from './viewmodes.js';
 
 const matCache = new Map();
@@ -536,6 +537,19 @@ export async function applyMaterialTextures(group) {
   try { map = await loadMaterialMap(); } catch { return 0; }
   if (!map || !map.byName || !map.byName.size) return 0;
   const loader = new THREE.TextureLoader();
+  // Сборка уникальных URL: один blob: URL на текстуру, материалы — после
+  // загрузки байтов из локального кэша (src/store/tex-cache.js).
+  const urls = new Map(); // url → gsize примера (для repeat)
+  group.traverse((o) => {
+    const node = o.userData && o.userData.node;
+    if (!node || !node.panel || !node.panel.mat || !o.isMesh) return;
+    const r = resolveMaterial(map, node.panel.mat);
+    if (!r.url) return;
+    if (!urls.has(r.url)) urls.set(r.url, node.gsize || { x: 1000, y: 1000 });
+  });
+  // miss → fetch → store; сети при повторе нет
+  const blobUrl = new Map(); // url → blob: URL (фолбэк — сам url)
+  await Promise.all([...urls.keys()].map(async (u) => blobUrl.set(u, await textureUrlSoft(u))));
   let n = 0;
   group.traverse((o) => {
     const node = o.userData && o.userData.node;
@@ -544,7 +558,7 @@ export async function applyMaterialTextures(group) {
     if (!r.url) return;
     let tex = texCache.get(r.url);
     if (!tex) {
-      tex = loader.load(r.url);
+      tex = loader.load(blobUrl.get(r.url) || r.url);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;

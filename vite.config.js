@@ -24,6 +24,17 @@ function texServer() {
     const ext = path.extname(abs).toLowerCase();
     const mime = ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg');
     res.setHeader('Content-Type', mime);
+    // 304 по If-Modified-Since: нет — перевозится в HTTP (клиентский кэш
+    // текстур в src/store/tex-cache.js ходит в сеть один раз на файл)
+    const mtime = fs.statSync(abs).mtime;
+    res.setHeader('Last-Modified', mtime.toUTCString());
+    const ims = req.headers['if-modified-since'];
+    // HTTP-дата — с точностью до секунды: миллисекунды mtime отбрасываем
+    if (ims && Math.floor(mtime.getTime() / 1000) === Math.floor(new Date(ims).getTime() / 1000)) {
+      res.statusCode = 304;
+      res.end();
+      return;
+    }
     res.setHeader('Cache-Control', 'no-cache');
     fs.createReadStream(abs).pipe(res);
   };

@@ -26,6 +26,7 @@ import { onLayout } from './panels.js';
 import { mountViewsToolbar, mountFileToolbar, mountEditToolbar, toolbarLayout, mountToolbarsDone } from './toolbar.js';
 import { serializeModel, cp1251 } from './modelxml.js';
 import { snapSave, snapLoad, snapDrop } from './modeldb.js';
+import { cacheSource, loadSource, dropSource } from './store/source-cache.js';
 import { initShortcuts, showShortcutsHelp } from './shortcuts.js';
 import { buildCommands, openPalette, closePalette, paletteOpen } from './commands.js';
 import { openMatEditor } from './mateditor.js';
@@ -440,6 +441,8 @@ mountToolbarsDone();
 // `treeHighlight()` — любой толчок отсюда читал бы ПРЕЖНЕЕ выделение.
 const scriptsRt = createScriptRuntime({
   document,
+  // флажок «кэш папки скриптов» (settings) — включается/выключается на лету
+  folderCache: () => scriptsSettings.get().cacheFolder !== false,
   getModelState: () => ({
     root: currentModel && currentModel.root,
     file: currentModel && currentModel.file,
@@ -1430,7 +1433,14 @@ function showRecent(x, y) {
     d.addEventListener('click', async () => {
       m.remove();
       if (r.snap) { await loadSnapshot(r.name); return; }
-      if (r.kind !== 'sample') { alert('«' + r.name + '» был загружен с диска — открой его снова (Файл → Открыть)'); return; }
+      if (r.kind !== 'sample') {
+        // «Недавние» из кэша: байты загруженного файла оседают в store при
+        // открытии; в кэше нет (вытеснен LRU, очищен) — как раньше, через alert.
+        const bytes = await loadSource(r.name);
+        if (bytes) { await openUploaded(bytes, r.name); return; }
+        alert('«' + r.name + '» был загружен с диска — открой его снова (Файл → Открыть)');
+        return;
+      }
       const sel = document.getElementById('samples');
       if ([...sel.options].some(o => o.value === r.name)) { sel.value = r.name; sel.dispatchEvent(new Event('change')); }
     });
@@ -1445,6 +1455,7 @@ function showRecent(x, y) {
         if (confirm('«' + r.name + '» изменён. Сохранить изменения перед удалением из списка?')) await saveChanges();
       }
       await snapDrop(r.name).catch(() => {});
+      dropSource(r.name).catch(() => {});
       pushRecentDrop(r.name);
       m.remove();
     });
@@ -3911,16 +3922,15 @@ function fitView() {
 }
 
 // загрузчики
-document.getElementById('file').addEventListener('change', async e => {
-  const f = e.target.files[0];
-  if (!f) return;
-  const buf = new Uint8Array(await f.arrayBuffer());
+
+/** Открытие загруженного файла (input/drop/«Недавние» из кэша). */
+async function openUploaded(buf, name) {
   if (isB3d(buf)) {
     setStats('читаю .b3d (' + Math.round(buf.byteLength / 1048576) + ' МБ)…');
     b3dBuf = buf;
     try {
       const r = await readB3dSmart(buf);
-      loadModel(r.model, f.name);
+      loadModel(r.model, name);
       setStats('.b3d: ' + r.stats.panels + ' панелей, ' + r.stats.records + ' записей'
         + (r.stats.truncated ? ' ⚠ ' + r.stats.warning : ''));
     }
@@ -3928,7 +3938,16 @@ document.getElementById('file').addEventListener('change', async e => {
     return;
   }
   b3dBuf = null;
-  loadText(new TextDecoder('windows-1251').decode(buf), f.name);
+  loadText(new TextDecoder('windows-1251').decode(buf), name);
+}
+
+document.getElementById('file').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const buf = new Uint8Array(await f.arrayBuffer());
+  // байты — в локальный кэш: «Недавние» переоткроют файл без повторного выбора
+  cacheSource(f.name, buf).catch(() => {});
+  await openUploaded(buf, f.name);
 });
 
 // Образцы для проверки. MEBCOM12xx/MEBCOM1233 — боевые проекты с реальными

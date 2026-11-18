@@ -199,7 +199,23 @@ export function mountScriptPanel(opts = {}) {
 
   const logBox = el('div', 'bv-scr-log');
 
-  root.append(tools, mountList, treeWrap, pickBox, folderBox, zipBox, missBox, logBox);
+  // ── локальный кэш: статус + выключатель + очистка ─────────────────────
+  // Единый store снапшота папки, «Недавних» и текстур (src/store/opfs.js);
+  // directory-store, modeldb (снапшоты моделей) и настройки НЕ трогаются.
+  const cacheBox = el('div', 'bv-scr-cache');
+  cacheBox.style.cssText = 'display:flex;gap:8px;align-items:center;margin:4px 0;font-size:12px;color:#5a6270;';
+  const cacheChk = doc.createElement('input');
+  cacheChk.type = 'checkbox';
+  cacheChk.checked = settings.get().cacheFolder !== false;
+  cacheChk.setAttribute('aria-label', 'Кэш папки скриптов');
+  cacheChk.style.margin = '0';
+  const cacheLbl = el('span', null, 'кэш папки (OPFS)');
+  const cacheStatus = el('span', null, '');
+  cacheStatus.style.flex = '1';
+  const cacheClearBtn = el('button', null, 'Очистить кэш');
+  cacheBox.append(cacheChk, cacheLbl, cacheStatus, cacheClearBtn);
+
+  root.append(tools, mountList, treeWrap, pickBox, folderBox, zipBox, missBox, cacheBox, logBox);
 
   let selected = null;
   /** Последний запущенный скрипт — к нему привязываем запомненный доступ. */
@@ -721,19 +737,52 @@ export function mountScriptPanel(opts = {}) {
   restoreBtn.onclick = () => restoreDirectories();
   refreshBtn.onclick = async () => {
     try {
-      await rt.refreshMounts();
+      await rt.refreshMounts(null, { force: true }); // ⟳ — игнорировать снапшот-кэш
       refreshTree();
       renderMounts();
-      logLine('log', 'папки перечитаны');
+      logLine('log', 'папки перечитаны с диска');
     } catch (e) {
       logLine('error', `не удалось перечитать папки: ${e && e.message}`);
     }
+    refreshCacheStatus();
+  };
+  cacheChk.onchange = () => {
+    try {
+      settings.update((s) => { s.cacheFolder = cacheChk.checked; });
+      logLine('log', 'кэш папки скриптов ' + (cacheChk.checked ? 'включён' : 'выключен'));
+    } catch (e) { /* storage отключён */ }
   };
   favBtn.onclick = () => {
     if (opts.onFavorites) opts.onFavorites();
     else logLine('log', 'панель быстрого запуска недоступна');
   };
   mountPath.oninput = () => { try { settings.setScriptDir(mountPath.value.trim()); } catch (e) { /* storage отключён */ } };
+
+  // ── статус локального кэша (store общий для снапшота/«Недавних»/текстур) ──
+  async function refreshCacheStatus(note) {
+    try {
+      const { getSharedStore } = await import('../store/opfs.js');
+      const store = await getSharedStore();
+      const st = await store.stats();
+      const persisted = await store.ensurePersisted();
+      const mb = (v) => (v ? Math.round(v / 1048576) : 0);
+      cacheStatus.textContent = (note ? note + ' · ' : '')
+        + `${store.kind}: ${mb(st && st.usage)} МБ / квота ${mb(st && st.quota)} МБ`
+        + ` · persist: ${persisted ? 'да' : 'нет'}`;
+    } catch (e) {
+      cacheStatus.textContent = 'кэш недоступен: ' + (e && e.message);
+    }
+  }
+  cacheClearBtn.onclick = async () => {
+    try {
+      const { getSharedStore } = await import('../store/opfs.js');
+      const n = await (await getSharedStore()).clearAll();
+      logLine('log', `локальный кэш очищен (записей: ${n})`);
+      refreshCacheStatus('очищен');
+    } catch (e) {
+      logLine('error', `очистка кэша не удалась: ${e && e.message}`);
+    }
+  };
 
   // ── подписки движка ────────────────────────────────────────────────────
   const off = rt.on((ev) => {
@@ -750,6 +799,7 @@ export function mountScriptPanel(opts = {}) {
 
   renderMounts();
   refreshTree();
+  refreshCacheStatus();
 
   return {
     /** корневой элемент — его и регистрирует система панелей вьювера */

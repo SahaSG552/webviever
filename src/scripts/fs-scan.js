@@ -1,19 +1,20 @@
 // src/scripts/fs-scan.js — статический поиск папок ФС в исходнике скрипта.
 //
-// Зачем: до первого запуска понять, какие папки скрипт будет искать
-// (паттерн боевых скриптов Базиса: `CONFIG.yandexdisk` — абсолютный корень,
-// плюс относительные литералы `bazis_import\\ORD\\`), и предложить
-// подключить их ДО прогона, не дожидаясь «скрипту не хватило доступа».
+// Зачем: до первого запуска понять, какие папки скрипт будет искать, и
+// предложить подключить их ДО прогона, не дожидаясь «скрипту не хватило
+// доступа».
 //
-// Как: из строковых литералов исходника вынимаются
-//   * абсолютные пути диска (`E:\...`, `E:/...`) — корни кандидатов;
-//   * относительные пути-литералы, похожие на папки (`a\b\`, `a/b`) —
-//     комбинируются с каждым корнем.
-// Потом кандидаты нормализуются и дублируются по регистру, далее сортируются
-// от КОНКРЕТНОГО к общему (по убыванию длины пути). НЕ схлопываем к предкам:
-// подключать ради папки ORD весь `E:/Работа/YandexDisk` — перебор.
-// Например, `E:\\Работа\\YandexDisk\\` + `bazis_import\\ORD\\params\\` дают
-// `.../ORD/params`, `.../ORD` и `.../YandexDisk` в этом порядке.
+// Как (лёгкий констант-анализ, без AST):
+//   1. свойства конфиг-объектов (`yandexdisk: "E:\\…"`) запоминаются;
+//   2. присваивания-конкатенации (`paramsDir = CONFIG.a + CONFIG.b`)
+//      раскрываются — значения известны, это литералы;
+//   3. в точках обращения к ФС (readFileSync, readdirSync, writeFileSync…)
+//      аргумент-конкатенация литералов и известных имён разворачивается в
+//      конкретный путь;
+//   4. абсолютные пути-литералы дают корни-кандидаты.
+// Слепая комбинация «каждый относительный литерал × каждый корень» не
+// подходит: относительный хвост (`done\`) приклеивается не к корню диска,
+// а к вычисленной переменной `paramsDir`.
 
 /** Строковые литералы одинарных/двойных кавычек (без переносов внутри). */
 const LITERAL_RE = /(['"])((?:\\.|(?!\1)[^\\\n])*)\1/g;
@@ -24,7 +25,7 @@ function decodeEscapes(raw) {
 
 /** Нормализовать путь-кандидат: backslash → slash, схлопнуть слэши. */
 function normSlashes(s) {
-  return s.split('\\').join('/').replace(/\/{2,}/g, '/');
+  return String(s).split('\\').join('/').replace(/\/{2,}/g, '/');
 }
 
 /**
@@ -37,59 +38,127 @@ function dirOf(p) {
   return n;
 }
 
-/** Похоже ли на путь «внутри корня» (для относительных литералов).
- *  Отсекаем и тексты UI-подсказок скриптов (двойной клик — …): в сегментах
- *  пути недопустимы ';=!?[]{}' и типографские знаки «—», «⚠», «…» и т.п. */
-function isRelDirLike(s) {
-  if (!s || s.length < 4) return false;
-  if (!/[\\/]/.test(s)) return false;               // нет разделителей — не путь
-  if (s.includes('://')) return false;              // URL
-  if (/^[.\\/]/.test(s)) return false;              // './x', '/x'
-  const n = normSlashes(s);
-  if (/[<>:"|?*\n\r\t]/.test(n)) return false;      // запрещённые в путях Windows
-  const last = n.replace(/\/+$/, '').split('/').pop();
-  if (!last) return false;
-  if (/\.[A-Za-z0-9]{1,8}$/.test(last)) return false; // похоже на файл
-  for (const seg of n.replace(/\/+$/, '').split('/')) {
-    if (!seg || seg.length > 80) return false;
-    if (/[;=!?\[\]{}]/.test(seg)) return false;
-    if (/[\u2010-\u205E\u2190-\u2BFF\u3000-\u303F\u00AB\u00BB\u2026]/.test(seg)) return false;
+/**
+ * Разбор выражения-конкатенации: токены между `+` вне кавычек.
+ * Неразрешимый токен (незнакомая переменная, вызов функции) → null,
+ * частичные догадки не годятся: путь должен быть точным.
+ */
+function resolveExpr(rhs, vars) {
+  if (!rhs) return null;
+  const toks = [];
+  let cur = '';
+  let q = null;
+  const s = String(rhs);
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) {
+      cur += ch;
+      if (ch === '\\') { cur += s[i + 1] || ''; i++; }
+      else if (ch === q) q = null;
+      continue;
+    }
+    if (ch === '\'' || ch === '"') { q = ch; cur += ch; continue; }
+    if (ch === '+') { toks.push(cur); cur = ''; continue; }
+    if (ch === '(') { cur = null; break; } // вызов/выражение — не разрешаем
+    cur += ch;
   }
-  return true;
+  if (cur === null) return null;
+  toks.push(cur);
+  let out = '';
+  for (const tok of toks) {
+    const t = tok.trim();
+    if (!t) continue;
+    const qm = t.match(/^'([^'\n]*)'$|^"([^"\n]*)"$/);
+    if (qm) { out += decodeEscapes(qm[1] !== undefined ? qm[1] : qm[2]); continue; }
+    const key = t.toLowerCase().replace(/\s+/g, '');
+    if (Object.prototype.hasOwnProperty.call(vars, key)) { out += vars[key]; continue; }
+    // CONFIG.paramsRel ищем и под голым именем ключа (object-литералы
+    // запоминаются без имени объекта).
+    if (key.includes('.')) {
+      const bare = key.slice(key.lastIndexOf('.') + 1);
+      if (Object.prototype.hasOwnProperty.call(vars, bare)) { out += vars[bare]; continue; }
+    }
+    return null;
+  }
+  return out;
 }
 
 /**
- * Кандидаты-папки из исходника скрипта.
+ * Кандидаты-папки из исходника скрипта (лёгкий констант-анализ).
  * @param {string} source исходник (js)
- * @returns {string[]} нормализованные корни-кандидаты, от коротких к длинным
+ * @returns {string[]} нормализованные абсолютные пути-кандидаты
+ *          (от конкретного к общему)
  */
 export function fsNeeds(source) {
-  const abs = new Set();
-  const rels = new Set();
+  const src = String(source || '');
+  const abs = new Set();   // корни из абсолютных литералов
+  const vars = {};         // разрешённые имена: config.x, x → строковое значение
+  const cand = new Map();  // lower → canonical
+  const put = (p) => {
+    if (!p) return;
+    const n = dirOf(p);
+    if (/^[A-Za-z]:\/.+/.test(n) && !cand.has(n.toLowerCase())) cand.set(n.toLowerCase(), n);
+  };
+
+  // ── строковые литералы: абсолютные корни-кандидаты ──────────────────────
   LITERAL_RE.lastIndex = 0;
   let m;
-  while ((m = LITERAL_RE.exec(String(source || ''))) !== null) {
+  while ((m = LITERAL_RE.exec(src)) !== null) {
     const s = decodeEscapes(m[2]);
-    if (!s || s.length < 4 || s.includes('\n')) continue;
+    if (s == null || s.length < 4 || s.includes('\n')) continue;
     const n = normSlashes(s);
     if (n.includes('://')) continue;
     if (/^[A-Za-z]:\//.test(n)) {
       const dirs = dirOf(n);
       // нужен хотя бы один сегмент на диске, кроме корня диска
       if (/^[A-Za-z]:\/.+/.test(dirs)) abs.add(dirs);
-    } else if (isRelDirLike(s)) {
-      rels.add(n.replace(/\/+$/, ''));
     }
   }
-  const cand = new Map(); // lower → canonical
-  const put = (p) => {
-    const low = p.toLowerCase();
-    if (!cand.has(low)) cand.set(low, p);
-  };
-  for (const a of abs) put(a);
-  for (const r of rels) {
-    for (const a of abs) put(a + '/' + r);
+
+  // ── выражения-строки: object-ключи и присваивания ────────────────────────
+  // `x: 'литерал'` (object-ключ, имя доступа по последнему сегменту);
+  // `var X = литерал/конкатенация`; `CONF.key = …`. Несколько проходов:
+  // переменные строятся друг из друга (paramsDir из CONFIG, чтение — из
+  // paramsDir + 'done\').
+  const PROP_RE = /[{,;(\n]\s*([A-Za-z_][\w$]*)\s*:\s*(['"])((?:\\.|(?!\2)[^\\\n])*)\2/g;
+  let pm;
+  while ((pm = PROP_RE.exec(src)) !== null) {
+    const val = decodeEscapes(pm[3]);
+    if (val != null) vars[pm[1].toLowerCase()] = val;
   }
+  const ASSIGN_RE = /(?:^|[\n;}{])\s*(?:var|let|const)\s+([\w$]+)\s*=(?!=)\s*([^\n;]+)/g;
+  const MEMBER_RE = /(?:^|[\n;}{])\s*([\w$]+(?:\.[\w$]+)+)\s*=(?!=)\s*([^\n;]+)/g;
+  for (let pass = 0; pass < 3; pass++) {
+    let grew = false;
+    let am;
+    ASSIGN_RE.lastIndex = 0;
+    while ((am = ASSIGN_RE.exec(src)) !== null) {
+      const val = resolveExpr(am[2], vars);
+      if (val != null && vars[am[1].toLowerCase()] !== val) {
+        vars[am[1].toLowerCase()] = val;
+        grew = true;
+      }
+    }
+    let mm;
+    MEMBER_RE.lastIndex = 0;
+    while ((mm = MEMBER_RE.exec(src)) !== null) {
+      const val = resolveExpr(mm[2], vars);
+      if (val != null) vars[mm[1].toLowerCase()] = val;
+    }
+    if (!grew) break;
+  }
+
+  // ── точки обращения к ФС: разворачиваем аргумент-конкатенацию ───────────
+  const CALL_RE = /\b(?:readFileSync|readdirSync|existsSync|statSync|writeFileSync|appendFileSync|unlinkSync|renameSync|mkdirSync|readFile|writeFile|readdir|stat|createReadStream|createWriteStream)\s*\(([^)\n;{]*)/g;
+  let cm;
+  while ((cm = CALL_RE.exec(src)) !== null) {
+    // первый аргумент (до запятой верхнего уровня — скобки не считаем:
+    // вызов/выражение внутри всё равно не разрешается)
+    put(resolveExpr(cm[1].split(',')[0], vars));
+  }
+
+  for (const a of abs) put(a);
+
   // От конкретного к общему: самые узкие кандидаты первыми —
   // пользователь подключает минимум нужного, filterUncovered отсекает
   // покрытое (подключённый предок покрывает и потомков).

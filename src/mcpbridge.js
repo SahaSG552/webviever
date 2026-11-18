@@ -10,7 +10,9 @@ export function initMcpBridge(api) {
   const connect = () => {
     try { sock = new WebSocket('ws://localhost:' + port); } catch (e) { setTimeout(connect, 3000); return; }
     sock.onopen = () => {
-      // Версия протокола?mcp=3 — сервер выбирает самую свежую вкладку, если их несколько.
+      // Режим агента: диалоги скриптов не блокируют прогон (confirm — флаг на окне,
+      // меняется op-ом set_dialogs). Версия протокола — сервер выбирает самую свежую вкладку.
+      window.__bridgeDialogs = { block: false, confirm: false };
       const v = 3;
       try { sock.send(JSON.stringify({ t: 'hello', v })); } catch (e) {}
       console.info('[mcp] подключён к :' + port);
@@ -52,6 +54,7 @@ export async function dispatch(op, args, api) {
     case 'gui_list': return api.guiList();
     case 'gui_click': return api.guiClick(args);
     case 'gui_set': return api.guiSetValue(args);
+    case 'set_dialogs': return api.setDialogs(args);
     case 'list_fasteners': return api.listFasteners(args);
     case 'list_schemes': return api.listSchemes(args);
     case 'validate_scheme': return api.validateScheme(args);

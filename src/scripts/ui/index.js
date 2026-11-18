@@ -323,7 +323,15 @@ export function createUiApi(opts = {}) {
   function nativeDialog(kind, message) {
     const text = String(message == null ? '' : message);
     host.log(`${kind}: ${text}`);
+    // Режим агента (мост запущен): блокирующие modal-окна не показываем —
+    // прогон должен идти без человека у экрана. Ответ — из window.__bridgeDialogs:
+    // confirm → confirm (по умолчанию false), alert/prompt → undefined.
     const view = doc && doc.defaultView;
+    const bridge = view && view.__bridgeDialogs;
+    if (bridge && bridge.block !== true) {
+      if (kind === 'confirm') return !!bridge.confirm;
+      return undefined;
+    }
     if (view && typeof view[kind] === 'function') return view[kind](text);
     // Диалога нет (Node/тесты или браузер без `window[kind]`):
     //   confirm → false, alert/prompt → undefined (значения нет).

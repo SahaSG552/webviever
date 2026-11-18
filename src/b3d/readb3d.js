@@ -52,6 +52,33 @@ export function countersFromExtras(extras) {
 }
 
 /**
+ * Счётчики модели по её дереву (без разбора файла). Модель, изменённая
+ * скриптом после загрузки, остаётся с парс-счётчиками из .b3d — «панелей 4,
+ * крепежа 0», когда на сцене построенная модель. Пересчёт той же конвенцией,
+ * что и в адаптере (§b3d adapter counters): узлы дерева, панели с отверстиями
+ * (движок сверления кладёт их в panel.holes), пазы и торцы панелей.
+ */
+export function statsFromTree(root) {
+  const s = { errors: [], panels: 0, cuts: 0, nodes: 0, fasteners: 0, holes: 0, butts: 0, bodies: 0 };
+  const walk = (n) => {
+    if (!n || typeof n !== 'object') return;
+    if (n.type === 'panel') {
+      s.panels++;
+      const p = n.panel || {};
+      s.holes += (p.holes || []).length;
+      s.cuts += (p.cuts || []).length;
+      s.butts += (p.butts || []).length;
+      if (p.body) s.bodies++;
+    } else if (n.type === 'fastener') {
+      s.fasteners++;
+    }
+    for (const c of n.children || []) { s.nodes++; walk(c); }
+  };
+  if (root) walk(root);
+  return s;
+}
+
+/**
  * Прочитать .b3d: вернуть { model, stats } — модель в формате parse.js
  * (model.root + model.file/article/stats) и счётчики { records, panels, unknown }.
  * opts.classmap — per-file карта типов узлов (пробрасывается в toViewerModel, S1.8).

@@ -6,38 +6,58 @@
 
 import { WebSocketServer } from 'ws';
 import { createInterface } from 'node:readline';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import nodePath from 'node:path';
 
 const PORT = +(process.env.VIEWER_WS_PORT || 8765);
+const HTTP_PORT = +(process.env.VIEWER_HTTP_PORT || PORT + 1);
 const TOOL_TIMEOUT = 60000;
 
 // --- WS к вьюверу (ожидаем подключения вкладки) ---
-let viewer = null;
-const pending = new Map();
 let nextId = 1;
+const pending = new Map();
+
+// Вкладок-вьюверов может быть несколько (панель/DevTools/старые сессии).
+// При подключении вкладка присылает {t:'hello', v} — версию протокола она берёт
+// из ?v=N в адресе. callViewer идёт в самую свежую по версии и времени вкладку.
+const helloAt = new WeakMap(); // ws → время hello
+const helloV = new WeakMap();  // ws → версия протокола
+
+function pickViewer() {
+  let best = null;
+  for (const ws of wss.clients) {
+    if (ws.readyState !== 1) continue;
+    if (!best) { best = ws; continue; }
+    const bv = helloV.get(best) || 1, wv = helloV.get(ws) || 1;
+    if (wv > bv || (wv === bv && (helloAt.get(ws) || 0) > (helloAt.get(best) || 0))) best = ws;
+  }
+  return best;
+}
 
 const wss = new WebSocketServer({ port: PORT });
 console.error('[viewer-mcp] ws://localhost:' + PORT + ' — откройте вьювер с ?mcp=' + PORT);
 
 wss.on('connection', ws => {
-  viewer = ws;
   console.error('[viewer-mcp] вьювер подключён');
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch (e) { return; }
+    if (m.t === 'hello') { helloAt.set(ws, Date.now()); helloV.set(ws, +m.v || 1); return; }
     const p = pending.get(m.id);
     if (!p) return;
     pending.delete(m.id);
     if (m.error) p.reject(new Error(m.error)); else p.resolve(m.result);
   });
-  ws.on('close', () => { if (viewer === ws) viewer = null; });
 });
 
 function callViewer(op, args) {
   return new Promise((resolve, reject) => {
-    if (!viewer || viewer.readyState !== 1) return reject(new Error('Вьювер не подключён. Откройте http://localhost:5173/?mcp=' + PORT));
+    const ws = pickViewer();
+    if (!ws) return reject(new Error('Вьювер не подключён. Откройте http://localhost:5173/?mcp=' + PORT));
     const id = nextId++;
     const t = setTimeout(() => { pending.delete(id); reject(new Error('Таймаут: ' + op)); }, TOOL_TIMEOUT);
     pending.set(id, { resolve: v => { clearTimeout(t); resolve(v); }, reject: e => { clearTimeout(t); reject(e); } });
-    viewer.send(JSON.stringify({ t: 'cmd', id, op, args: args || {} }));
+    ws.send(JSON.stringify({ t: 'cmd', id, op, args: args || {} }));
   });
 }
 
@@ -147,9 +167,81 @@ const TOOLS = [
     description: 'Ввести значение в поле GUI-скрипта (textedit/floatinput/combobox) по индексу или тексту',
     inputSchema: { type: 'object', properties: { index: { type: 'number' }, text: { type: 'string' }, value: { type: 'string' } }, required: ['value'] },
   },
+  {
+    name: 'run_script_path',
+    description: 'Прочитать .js с диска хоста и запустить во вьювере как скрипт (не нужна смонтированная папка скриптов)',
+    inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'Полный путь к .js на диске' } }, required: ['path'] },
+  },
+  {
+    name: 'preload_dir',
+    description: 'Файлы папки с диска хоста → виртуальная ФС вьювера (то, что скрипт читает из настоящих папок)',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' }, limit: { type: 'number' } }, required: ['path'] },
+  },
 ];
 
 const TOOLS_JSON = TOOLS.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+
+// Диспетчер инструментов: общий для stdio-клиентов и HTTP-канала агента.
+function walkDir(dir, base, limit, acc) {
+  if (acc.length >= limit) return acc;
+  for (const name of readdirSync(dir)) {
+    if (acc.length >= limit) break;
+    const full = nodePath.join(dir, name);
+    const st = statSync(full);
+    if (st.isDirectory()) walkDir(full, base, limit, acc);
+    else if (st.isFile()) acc.push({ path: full.slice(base.length).replace(/\\/g, '/'), b64: readFileSync(full).toString('base64') });
+  }
+  return acc;
+}
+
+async function runTool(name, args) {
+  if (name === 'run_script_path') {
+    // Файл лежит на диске хоста — сервер сам читает и запускает код во вьювере
+    // через run_script: у агента появляется полный прогон без смонтированных папок.
+    const p = String(args.path || '').trim();
+    if (!p) throw new Error('run_script_path: нужен path');
+    const code = readFileSync(p, 'utf8');
+    return callViewer('run_script', { code, name: nodePath.basename(p) });
+  }
+  if (name === 'preload_dir') {
+    // Папка с диска хоста → файлы в виртуальную ФС вьювера: те же данные,
+    // что скрипт читал бы из настоящей ФС. Лимит — защита от огромных папок.
+    const p = String(args.path || '').trim();
+    if (!p) throw new Error('preload_dir: нужен path');
+    const base = nodePath.resolve(p);
+    const files = walkDir(base, base, Math.min(Number(args.limit) > 0 ? Number(args.limit) : 500, 2000), []);
+    return callViewer('preload_files', { files });
+  }
+  return callViewer(name, args);
+}
+
+// --- HTTP-канал агента: POST /call {name,args} — без перекодировок ConPTY ---
+createServer((req, res) => {
+  if (req.method === 'GET' && req.url === '/status') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ connected: !!pickViewer(), port: PORT }));
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/call') {
+    let body = '';
+    req.on('data', c => { body += c; });
+    req.on('end', async () => {
+      let name = '', args = {};
+      try { const m = JSON.parse(body); name = m.name; args = m.args || {}; }
+      catch (e) { res.writeHead(400); res.end(JSON.stringify({ error: 'bad json' })); return; }
+      try {
+        const result = await runTool(name, args);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ result }));
+      } catch (e) {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: e.message }));
+      }
+    });
+    return;
+  }
+  res.writeHead(404); res.end();
+}).listen(HTTP_PORT, () => console.error('[viewer-mcp] http://localhost:' + HTTP_PORT + ' — POST /call {name, args}'));
 
 // --- stdio JSON-RPC (LSP-стиль: Content-Length заголовки как в MCP stdio) ---
 let buf = '';
@@ -188,7 +280,7 @@ async function handle(raw) {
   } else if (method === 'tools/call') {
     const name = params && params.name, args = (params && params.arguments) || {};
     try {
-      const result = await callViewer(name, args);
+      const result = await runTool(name, args);
       send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
     } catch (e) {
       send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: 'Ошибка: ' + e.message }], isError: true } });

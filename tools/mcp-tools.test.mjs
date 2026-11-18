@@ -233,7 +233,8 @@ test('viewer-mcp: сервер объявляет инструменты скр�
     });
     const names = answer.result.tools.map(t => t.name);
     for (const n of ['run_script', 'list_fasteners', 'list_schemes', 'validate_scheme',
-      'run_script_file', 'script_logs', 'gui_list', 'gui_click', 'gui_set']) {
+      'run_script_file', 'script_logs', 'gui_list', 'gui_click', 'gui_set',
+      'run_script_path', 'preload_dir']) {
       assert.ok(names.includes(n), 'сервер должен объявлять инструмент ' + n);
     }
   } finally {

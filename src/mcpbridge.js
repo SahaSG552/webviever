@@ -9,7 +9,12 @@ export function initMcpBridge(api) {
   const port = +m[1];
   const connect = () => {
     try { sock = new WebSocket('ws://localhost:' + port); } catch (e) { setTimeout(connect, 3000); return; }
-    sock.onopen = () => console.info('[mcp] подключён к :' + port);
+    sock.onopen = () => {
+      // Версия протокола?mcp=3 — сервер выбирает самую свежую вкладку, если их несколько.
+      const v = 3;
+      try { sock.send(JSON.stringify({ t: 'hello', v })); } catch (e) {}
+      console.info('[mcp] подключён к :' + port);
+    };
     sock.onclose = () => { sock = null; setTimeout(connect, 2000); };
     sock.onerror = () => { try { sock.close(); } catch (e) {} };
     sock.onmessage = async ev => {
@@ -43,6 +48,7 @@ export async function dispatch(op, args, api) {
     case 'run_script': return api.runScript(args);
     case 'run_script_file': return api.runScriptFile(args);
     case 'script_logs': return api.scriptLogs();
+    case 'preload_files': return api.preloadFiles(args);
     case 'gui_list': return api.guiList();
     case 'gui_click': return api.guiClick(args);
     case 'gui_set': return api.guiSetValue(args);

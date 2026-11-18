@@ -38,6 +38,22 @@ let pickTarget = false;   // true → следующий клик по стро�
 let pickBtn = null;       // кнопка «Вложение/извлечение» (подсветка режима)
 let blockSeq = 0;         // авто-имя нового блока: «Блок 1», «Блок 2»…
 
+/**
+ * Фурнитура-сверление (параметрическое): узел фурнитуры, несущий только
+ * записи fast.drill. Её содержимое после адаптации живёт ВЛОЖЕННЫМ в панели
+ * (panel.holes, см. scripts/adopt-drill.js), поэтому в структуре она не
+ * показывается отдельной сущностью — только в статус-строке и в модели.
+ */
+export function isDrillFastener(c) {
+  return !!c && c.type === 'fastener' && c.fast && Array.isArray(c.fast.drill)
+    && c.fast.drill.length > 0 && !c.body;
+}
+
+/** Обход дерева (дети узла, показываемые в структуре): фурнитура-сверления — мимо. */
+function walkableChildren(node) {
+  return (node.children || []).filter((c) => !isDrillFastener(c));
+}
+
 // ── ПЕРЕТАСКИВАНИЕ В СТРУКТУРЕ (drag & drop) ───────────────────────────────
 // Что перетаскивают: {kind:'node', node} | {kind:'feature', node, fid}.
 let dragPayload = null;
@@ -450,6 +466,8 @@ function showFeatureMenu(x, y, node, f, api) {
   m.style.top = y + 'px';
   const items = [
     [f.suppressed ? 'Восстановить' : 'Подавить', () => api.onToggleFeature && api.onToggleFeature(node, f.id)],
+    // дублирование — только отверстие-обработка (копия сместится на +10 мм по X)
+    ...(f.source === 'hole' && api.onDuplicateFeature ? [['Дублировать', () => api.onDuplicateFeature(node, f.id)]] : []),
     ['Удалить обработку', () => api.onDeleteFeature && api.onDeleteFeature(node, f.id)],
   ];
   items.forEach(([t, fn]) => {
@@ -463,7 +481,7 @@ function showFeatureMenu(x, y, node, f, api) {
 }
 
 function appendKids(node, ul, api, keepOpen, depth) {
-  for (const c of node.children || []) {
+  for (const c of walkableChildren(node)) {
     const kids = c.children || [];
     const cats = featureCategories(c);           // обработки детали — её собственные дети
     const hasKids = kids.length > 0;

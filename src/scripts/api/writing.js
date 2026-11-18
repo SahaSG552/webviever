@@ -38,6 +38,7 @@
 import { writeModelB3d } from '../../b3d/model-writer.js';
 import { readB3dSync } from '../../b3d/readb3d.js';
 import { normalizePath } from '../paths.js';
+import { drillCreated } from '../adopt-drill.js';
 
 const DEFAULT_THICKNESS = 16;
 
@@ -184,6 +185,14 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     if (!created.length) return 0;
     const base = findModelBranch(state().root || null);
     if (!base) return 0;
+    // Сверления созданного: у фурнитуры скрипта свои записи fast.drill
+    // (r/depth/mode/axis/sign — через API отверстий). Считаем по ним
+    // отверстия панелей тем же движком, что при загрузке .b3d (§drilling),
+    // чтобы панели получили <h>-записи, как в Базисе. Считаем ДО вложения:
+    // created-узлы лежат на уровне ветки модели (родитель — единичный
+    // перенос), их мировые рамки — pos/quat самих узлов. Панели и фурнитура
+    // — соседи по списку, поэтому движение ОДНО на весь created-список.
+    try { drillCreated(created); } catch (e) { /* сверление не роняет построение */ }
     const kids = base.children || (base.children = []);
     for (const node of created) kids.push(node);
     adopted.push(...created);

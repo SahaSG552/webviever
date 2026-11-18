@@ -41,7 +41,8 @@ const SENDER_GLOBAL = '__bvUiSender';
 
 /**
  * GUI-слой скриптов: `UI`, `interaction`, `alert`, `confirm`.
- * @param {{realm:object, host?:object, document?:Document, interaction?:object}} opts
+ * @param {{realm:object, host?:object, document?:Document, interaction?:object,
+ *   onGuiHandled?:Function}} opts
  */
 export function createUiApi(opts = {}) {
   const realm = opts.realm;
@@ -79,6 +80,15 @@ export function createUiApi(opts = {}) {
     const handler = ctl.handlerFor(eventName);
     if (typeof handler !== 'function') return;
     const res = callHandler(handler, ctl);
+    // Обработчик GUI мог СОЗДАТЬ объекты модели (кнопка «Построить» боевого
+    // «Фасады_мастер.js» кладёт панели и крепёж). Прогон уже завершён —
+    // если не вложить созданное в дерево сейчас, сцена вьювера не узнает о
+    // новых узлах: «панели построены», а канвас пуст. Хук пуст, когда
+    // обработчик ничего не создал (adoptCreated → 0 без домов).
+    if (typeof opts.onGuiHandled === 'function') {
+      try { opts.onGuiHandled(); }
+      catch (e) { host.warn('сцена не обновлена: ' + (e && e.message)); }
+    }
     if (!res.ok) host.warn(`обработчик ${eventName}: ${res.error.message} (${res.error.at})`);
   }
 

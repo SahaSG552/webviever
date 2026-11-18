@@ -190,8 +190,84 @@ test('панель: подключённая по запросу папка за
   await row.querySelector('button').onclick();
 
   assert.deepEqual(settings.paramsOf(`${SCRIPT_DIR}/s.js`),
-    [{ prefix: 'E:/Работа/YandexDisk/bazis_import/ORD', writable: false }],
+    [{ prefix: 'E:/Работа/YandexDisk/bazis_import/ORD', writable: true }],
     'доступ запомнен в параметрах скрипта');
+  panel.dispose();
+});
+
+// Реальный сценарий Фасады_мастер.js: путь собирается в рантайме (конкатенация),
+// статический скан его не видит — папку показывает парсер alert-а/ошибки прогона.
+// Путь в alert-е — Windows-стиль с хвостовым `\\: ` перед сообщением (ENOENT).
+test('панель: папка предлагается по alert скрипта; подключение перезапускает скрипт', async () => {
+  const doc = await makeDom();
+  if (!doc) return;
+  const src = `var part = ['Работа', 'YandexDisk', 'bazis_import', 'ORD'].join('/');
+  try {
+    fs.readdirSync('E:' + '/' + part);
+  } catch (e) {
+    alert('Не удалось прочитать E:\\\\' + part + '\\\\: ' + e.message);
+  }`;
+  const rt = makeRuntime({ 's.js': src });
+  const settings = createScriptSettings({ storage: memStorage() });
+  const panel = mountScriptPanel({ runtime: rt, document: doc, settings });
+  await panel.loadScriptFolder(tree);
+
+  const res = await panel.runScript(`${SCRIPT_DIR}/s.js`);
+  assert.equal(res.ok, true, 'скрипт завершился alert-ом, а не ошибкой');
+
+  const row = panel.el.querySelector('.bv-scr-miss-row[data-prefix]');
+  assert.ok(row, 'папка предложена по alert-у прогона');
+  assert.equal(row.getAttribute('data-prefix'), 'E:/Работа/YandexDisk/bazis_import/ORD',
+    'хвостовые \\ и : в пути из alert-а срезаны');
+
+  doc.defaultView.showDirectoryPicker = async () => dir('ORD', [file('1.bxf2', 'данные')]);
+  await row.querySelector('button').onclick();
+
+  const wanted = 'E:/Работа/YandexDisk/bazis_import/ORD';
+  assert.ok(rt.mounts.list().some((m) => m.prefix === wanted), 'папка подключена');
+  assert.deepEqual(settings.paramsOf(`${SCRIPT_DIR}/s.js`),
+    [{ prefix: wanted, writable: true }]);
+  assert.equal(rt.mounts.files(wanted).length, 1,
+    'скрипт перезапущен после подключения и прочёл папку');
+  panel.dispose();
+});
+
+// Статический скан исходника (CONFIG-паттерн боевых скриптов: абсолютный корень
+// + относительные литералы) предлагает корень, но если прогон назвал точный
+// путь (alert/ошибка) — он приоритетнее: предлагается он, узкий.
+test('панель: статический скан исходника; точный путь прогона приоритетнее', async () => {
+  const doc = await makeDom();
+  if (!doc) return;
+  const src = `var CONFIG = {
+    yandexdisk: "E:\\\\Работа\\\\YandexDisk\\\\",
+    ordRel: "bazis_import\\\\ORD\\\\",
+    paramsRel: "bazis_import\\\\ORD\\\\params\\\\",
+    mapCsv: "map.csv",
+  };
+  var files = fs.readdirSync(CONFIG.yandexdisk + CONFIG.ordRel);`;
+  const rt = makeRuntime({ 's.js': src });
+  const settings = createScriptSettings({ storage: memStorage() });
+  const panel = mountScriptPanel({ runtime: rt, document: doc, settings });
+  await panel.loadScriptFolder(tree);
+
+  const res = await panel.runScript(`${SCRIPT_DIR}/s.js`);
+  assert.equal(res.ok, false, 'прогон упал на отсутствующей папке');
+  const row = panel.el.querySelector('.bv-scr-miss-row[data-prefix]');
+  assert.ok(row, 'папка предложена после прогона');
+  assert.equal(row.getAttribute('data-prefix'), 'E:/Работа/YandexDisk/bazis_import/ORD',
+    'точный путь из ошибки прогона, а не статический корень');
+
+  doc.defaultView.showDirectoryPicker = async () => dir('ORD', [
+    file('params/queue.json', '[]'),
+  ]);
+  await row.querySelector('button').onclick();
+
+  const wanted = 'E:/Работа/YandexDisk/bazis_import/ORD';
+  assert.ok(rt.mounts.list().some((m) => m.prefix === wanted), 'папка подключена');
+  assert.deepEqual(settings.paramsOf(`${SCRIPT_DIR}/s.js`),
+    [{ prefix: wanted, writable: true }]);
+  assert.equal(rt.mounts.files(wanted).length, 1,
+    'скрипт перезапущен после подключения и прочёл папку');
   panel.dispose();
 });
 

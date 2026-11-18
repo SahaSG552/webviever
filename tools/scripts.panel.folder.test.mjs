@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { createScriptRuntime } from '../src/scripts/runtime.js';
 import { mountScriptPanel } from '../src/scripts/panel.js';
+import { createScriptSettings } from '../src/scripts/script-settings.js';
 
 function createRealm() {
   const ctx = vm.createContext({});
@@ -65,9 +66,12 @@ test('панель: восстановление папки запрашивае
   folder.requestPermission = async ({ mode }) => { calls.push(['request', mode]); return 'granted'; };
   const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
   const panel = mountScriptPanel({ runtime: rt, document: dom.document, directoryStore: store });
-  assert.deepEqual(await panel.restoreDirectories(), 1);
+  // Восстановление выполняется автоматически при создании панели; явный
+  // вызов идемпотентен — повторных запросов разрешения не делает.
+  await panel.restoreDirectories();
   assert.deepEqual(calls, [['query', 'readwrite'], ['request', 'readwrite']]);
   assert.ok(rt.scripts().includes('main.js'));
+  assert.equal(await panel.restoreDirectories(), 0, 'повторное восстановление — без дублирования');
   panel.dispose();
 });
 
@@ -83,11 +87,31 @@ test('панель: восстановление папки «только чт�
   folder.queryPermission = async ({ mode }) => { calls.push(['query', mode]); return 'prompt'; };
   folder.requestPermission = async ({ mode }) => { calls.push(['request', mode]); return 'granted'; };
   const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
-  const panel = mountScriptPanel({ runtime: rt, document: dom.document, directoryStore: store });
-  assert.deepEqual(await panel.restoreDirectories(), 1);
+  // Папка 'E:/data' — доступ скрипта: заявлена в его параметрах.
+  const settings = createScriptSettings({ storage: { getItem: null, setItem: null, removeItem: null } });
+  settings.addAccess('E:/scripts/Sudden/main.js', 'E:/data', false);
+  const panel = mountScriptPanel({ runtime: rt, document: dom.document, directoryStore: store, settings });
+  await panel.restoreDirectories();
   assert.deepEqual(calls, [['query', 'read'], ['request', 'read']]);
   const mount = rt.mounts.list()[0];
   assert.equal(mount.writable, false, 'папка смонтирована только для чтения');
+  panel.dispose();
+});
+
+test('панель: восстановление подчистывает отозванные data-папки (не воскресают после перезагрузки)', async () => {
+  const dom = await makeDom();
+  if (!dom) return;
+  const folder = dir('ORD', [file('map.csv', 'x')]);
+  const removed = [];
+  const store = {
+    async list() { return [{ prefix: 'E:/Работа/YandexDisk/bazis_import/ORD', handle: folder, kind: 'data', writable: true }]; },
+    async put() {}, async remove(p) { removed.push(p); },
+  };
+  const rt = createScriptRuntime({ realm: createRealm(), scriptDir: 'E:/scripts/Sudden' });
+  const panel = mountScriptPanel({ runtime: rt, document: dom.document, directoryStore: store });
+  await panel.restoreDirectories();
+  assert.equal(rt.mounts.list().length, 0, 'незаявленная data-папка не монтируется');
+  assert.ok(removed.includes('E:/Работа/YandexDisk/bazis_import/ORD'), 'устаревшая запись удалена из store');
   panel.dispose();
 });
 

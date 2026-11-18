@@ -141,7 +141,7 @@ export function createScriptRuntime(opts = {}) {
     quiet++;
     try { return vfs.put(p, data); } finally { quiet--; }
   };
-  const mounts = createMounts({ vfs, host, put: putQuiet });
+  const mounts = createMounts({ vfs, host, put: putQuiet, snapshotEnabled: opts.folderCache });
   vfs.setHooks({
     onWrite: (p, bytes) => { if (!quiet) mounts.markDirty(p, bytes); },
     onRename: (src, dst) => { if (!quiet) mounts.markRename(src, dst); },
@@ -944,8 +944,9 @@ export function createScriptRuntime(opts = {}) {
     /** Монтирования Ф4 (папки с настоящими файлами). */
     mounts,
 
-    /** Перечитать подключённые папки с диска (делается ДО запуска скрипта). */
-    async refreshMounts(prefix) { return mounts.refresh(prefix); },
+    /** Перечитать подключённые папки с диска (делается ДО запуска скрипта).
+     *  `options.force` — игнорировать локальный кэш (кнопка «⟳»). */
+    async refreshMounts(prefix, options) { return mounts.refresh(prefix, options); },
 
     /** Записать изменённые скриптом файлы обратно в подключённые папки. */
     async flushMounts() {

@@ -24,6 +24,9 @@ const DEFAULTS = {
   favorites: [],
   scriptParams: {},
   mounts: [],
+  // кэш папки скриптов в OPFS (folder-snapshot); галочка в панели
+  // переключает его на лету (mount.createMounts → snapshotEnabled)
+  cacheFolder: true,
 };
 
 function clone(v) {
@@ -35,6 +38,7 @@ export function normalize(raw) {
   const out = clone(DEFAULTS);
   if (!raw || typeof raw !== 'object') return out;
   if (typeof raw.scriptDir === 'string') out.scriptDir = raw.scriptDir;
+  if (raw.cacheFolder !== undefined) out.cacheFolder = !!raw.cacheFolder;
   if (Array.isArray(raw.favorites)) {
     out.favorites = raw.favorites
       .filter((f) => f && typeof f.path === 'string' && f.path)

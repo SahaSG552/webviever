@@ -20,6 +20,10 @@ const CSS = `
 .bv-scr-acc-row button:hover{background:#384049}
 .bv-scr-acc-tools{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
 .bv-scr-acc-empty{color:#8b93a1;padding:4px 0}
+.bv-scr-acc-err{color:#ff9d92;min-height:16px;padding:2px 0}
+.bv-scr-acc-sug{margin-bottom:8px}
+.bv-scr-acc-sug button{display:inline-block;margin:2px 4px 2px 0;background:#2c313a;color:#8fd8ff;border:1px dashed #3a4150;border-radius:6px;padding:2px 7px;font:11px ui-monospace,monospace;cursor:pointer;word-break:break-all}
+.bv-scr-acc-sug button:hover{background:#384049;border-color:#4a5568}
 `;
 
 /**
@@ -34,7 +38,7 @@ const CSS = `
 export function createAccessEditor(opts = {}) {
   const doc = opts.document || document;
   const settings = opts.settings;
-  const scriptPath = opts.scriptPath;
+  let scriptPath = opts.scriptPath;
   const onPickFolder = opts.onPickFolder;
 
   if (doc.head) {
@@ -68,8 +72,27 @@ export function createAccessEditor(opts = {}) {
   const tools = el('div', 'bv-scr-acc-tools');
   const closeBtn = el('button', null, 'Закрыть');
   tools.append(closeBtn);
-  box.append(title, hint, list, addRow, tools);
+  const errEl = el('div', 'bv-scr-acc-err');
+  // Пути, найденные статическим сканом исходника (панель подставляет) —
+  // клик по подсказке заполняет поле: путь обязан быть как в CONFIG скрипта.
+  const sugRow = el('div', 'bv-scr-acc-sug');
+  sugRow.style.display = 'none';
+  box.append(title, hint, sugRow, list, addRow, errEl, tools);
   overlay.appendChild(box);
+
+  function showErr(text) { errEl.textContent = String(text || ''); }
+  function renderSuggestions() {
+    sugRow.textContent = '';
+    const list = opts.suggestions || [];
+    if (!list.length) { sugRow.style.display = 'none'; return; }
+    sugRow.appendChild(el('div', 'bv-scr-acc-hint', 'Пути из исходника скрипта — клик, чтобы подставить:'));
+    for (const s of list) {
+      const b = el('button', null, s);
+      b.onclick = () => { pathInput.value = s; showErr(''); };
+      sugRow.appendChild(b);
+    }
+    sugRow.style.display = '';
+  }
 
   function render() {
     list.textContent = '';
@@ -87,6 +110,8 @@ export function createAccessEditor(opts = {}) {
       del.title = 'Убрать';
       del.onclick = () => {
         settings.removeAccess(scriptPath, a.prefix);
+        // Размонтировать и убрать сохранённый handle (панель передаёт хук).
+        if (typeof opts.onRemoveAccess === 'function') opts.onRemoveAccess(a.prefix);
         render();
         if (typeof opts.onChanged === 'function') opts.onChanged();
       };
@@ -98,9 +123,16 @@ export function createAccessEditor(opts = {}) {
   addBtn.onclick = async () => {
     if (typeof onPickFolder !== 'function') return;
     const prefix = String(pathInput.value || '').trim();
+    if (!prefix) {
+      // Браузер не сообщает настоящий путь выбранной папки, поэтому путь
+      // скрипт должен получить ровно тот, что зашит в его CONFIG.
+      showErr('Сначала введите путь, под которым папку ищет скрипт (как в CONFIG), затем выберите саму папку.');
+      return;
+    }
     try {
       const picked = await onPickFolder(prefix);
       if (!picked) return;
+      showErr('');
       settings.addAccess(scriptPath, picked.prefix || prefix, picked.writable !== false);
       pathInput.value = '';
       render();
@@ -113,6 +145,7 @@ export function createAccessEditor(opts = {}) {
   overlay.onclick = (e) => { if (e.target === overlay) close(); };
 
   function open() {
+    renderSuggestions();
     render();
     overlay.style.display = '';
   }
@@ -120,5 +153,11 @@ export function createAccessEditor(opts = {}) {
     overlay.style.display = 'none';
   }
 
-  return { el: overlay, open, close, render };
+  return {
+    el: overlay, open, close, render,
+    get scriptPath() { return scriptPath; },
+    set scriptPath(v) { scriptPath = v; },
+    get suggestions() { return opts.suggestions || []; },
+    set suggestions(v) { opts.suggestions = v || []; },
+  };
 }

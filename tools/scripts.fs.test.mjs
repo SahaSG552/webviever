@@ -328,7 +328,10 @@ test('панель: есть подключение папки и выгрузк
   const panel = mountScriptPanel({ runtime: rt, document });
   const html = panel.el.textContent;
   assert.ok(html.includes('Подключить папку'), 'кнопка подключения папки');
-  assert.ok(html.includes('Сохранить выгрузку (zip)'), 'кнопка выгрузки zip');
+  // Дизайн 12.11: ручная кнопка zip убрана — выгрузка предлагается сама
+  // (zipBox) после прогона, когда файлы остались вне подключённых папок.
+  assert.ok(!html.includes('Сохранить выгрузку (zip)'), 'ручной кнопки zip нет');
+  assert.equal(typeof rt.outputsZip, 'function', 'выгрузка доступна после прогона');
   assert.ok(rt.scriptDir, 'путь папки подставлен по умолчанию');
   panel.dispose();
 });

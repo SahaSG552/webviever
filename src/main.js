@@ -4497,11 +4497,28 @@ function mcpGuiClick(spec) {
 function mcpGuiSet(spec, value) {
   const el = mcpGuiFind(spec);
   if (!el) throw new Error('gui_set: контрол не найден: ' + spec);
+  const kind = el.getAttribute('data-bv-ui');
+  if (el.tagName === 'SELECT') {
+    // option-ы создаются без value — выбор только по тексту пункта.
+    const needle = String(value).toLowerCase();
+    let idx = -1;
+    for (let i = 0; i < el.options.length; i++) {
+      if ((el.options[i].text || '').toLowerCase().indexOf(needle) >= 0) { idx = i; break; }
+    }
+    if (idx < 0) throw new Error('gui_set: пункт не найден: ' + value);
+    el.selectedIndex = idx;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return { ok: true, set: selectedIndexText(el) };
+  }
   if (typeof el.value === 'undefined') throw new Error('gui_set: контрол без значения: ' + spec);
   el.value = String(value);
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
   return { ok: true, set: mcpGuiText(el) };
+}
+function selectedIndexText(el) {
+  if (el.selectedIndex >= 0 && el.options[el.selectedIndex]) return el.options[el.selectedIndex].text;
+  return '';
 }
 initMcpApi({
   getModel: () => currentModel,

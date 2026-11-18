@@ -38,6 +38,52 @@
     background:var(--panel);border-right:1px solid var(--line);
     overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px;
   }
+  #cats{display:flex;flex-direction:column;gap:6px}
+  .container-settings{border:1px solid var(--accent);border-radius:7px;background:var(--panel2);padding:8px}
+  .container-settings h3{margin:0 0 7px;font-size:13px}
+  .container-settings .row{gap:6px;margin:4px 0}
+  .container-settings .row>label:first-child{min-width:108px}
+  .container-settings input[type=number]{width:58px}
+  .layout-designer{display:none!important}
+  .layout-setting{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0}
+  .layout-setting input{width:80px}
+  .layout-cell-editor{border:1px solid var(--accent);border-radius:7px;background:var(--panel2);padding:8px}
+  .layout-cell-editor:empty{display:none}
+  .layout-cell-editor .flex-cell-menu{position:static;transform:none!important;min-width:0;max-width:none;padding:0;border:0;border-radius:0;background:transparent;color:var(--ink);box-shadow:none;pointer-events:auto}
+  .layout-cell-editor .flex-cell-menu>strong{font-size:13px}
+  .layout-library{border:1px solid var(--line);border-radius:7px;background:var(--panel2);padding:8px}
+  .layout-library:empty{display:none}
+  .layout-library .flex-library{position:static;max-width:none;padding:0;background:transparent;color:var(--ink);flex-direction:column;align-items:stretch}
+  .layout-library .flex-library strong{font-size:12px;color:var(--ink)}
+  .layout-library .flex-library-item{font-size:11px;color:var(--ink)}
+  .layout-cell-editor .flex-cell-menu button,.layout-cell-editor .flex-cell-menu select,.layout-cell-editor .flex-cell-menu input{background:var(--panel);color:var(--ink);border-color:var(--line)}
+  .paper{position:relative}
+  .flex-overlay{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:5}
+  .flex-hit-cell{position:absolute;box-sizing:border-box;border:1px solid transparent;pointer-events:auto;transition:background .12s,border-color .12s;cursor:pointer}
+  .flex-hit-cell.is-hovered{background:rgba(78,201,165,.08);border-color:rgba(25,145,112,.55)}
+  .flex-hit-cell.is-selected{background:rgba(25,145,112,.09);border:1.5px solid #14936f;box-shadow:inset 0 0 0 1px #ffffff88}
+  .flex-hit-cell.drag-target{background:rgba(255,180,84,.22);border:2px solid #e89932}
+  .flex-cell-label{position:absolute;left:5px;top:4px;max-width:calc(100% - 10px);padding:2px 5px;border-radius:4px;background:#102019d9;color:#eafff6;font:11px/1.3 system-ui,sans-serif;opacity:0;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .flex-hit-cell.is-hovered .flex-cell-label,.flex-hit-cell.is-selected .flex-cell-label{opacity:1}
+  .flex-divider{position:absolute;z-index:8;pointer-events:auto;touch-action:none;background:transparent;transform:none}
+  .flex-divider.is-vertical{width:9px;cursor:col-resize;transform:translateX(-50%)}.flex-divider.is-horizontal{height:9px;cursor:row-resize;transform:translateY(-50%)}
+  .flex-divider::after{content:"";position:absolute;background:#15946f;opacity:.0;transition:opacity .1s}
+  .flex-divider.is-vertical::after{left:3px;top:0;bottom:0;width:3px}.flex-divider.is-horizontal::after{top:3px;left:0;right:0;height:3px}
+  .flex-divider:hover::after,.flex-divider.is-dragging::after{opacity:1}
+  .flex-divider.is-dragging{filter:drop-shadow(0 0 3px #15946f)}
+  .flex-cell-menu{display:flex;flex-direction:column;gap:6px;font:12px/1.35 system-ui,sans-serif}
+  .flex-cell-menu>strong{font-size:12px}
+  .flex-cell-menu button,.flex-cell-menu select,.flex-cell-menu summary,.flex-cell-menu input{pointer-events:auto}
+  .flex-menu-actions{display:flex;gap:4px;flex-wrap:wrap}
+  .flex-cell-menu button,.flex-cell-menu select,.flex-cell-menu input{font:inherit;padding:3px 6px;background:#26342f;color:#effff8;border:1px solid #52665e;border-radius:4px}
+  .flex-cell-menu button:hover{border-color:#54d5a8}
+  .flex-cell-menu select{width:100%}
+  .flex-more-settings summary{cursor:pointer;color:#b7d6ca}
+  .flex-cell-settings{max-height:220px;overflow:auto}
+  .flex-library{position:absolute;z-index:10;left:8px;bottom:8px;max-width:45%;display:flex;gap:4px;align-items:center;flex-wrap:wrap;padding:5px;border-radius:6px;background:#14201ee8;color:#effff8;pointer-events:auto}
+  .flex-library strong{font-size:10px;color:#b7d6ca}
+  .flex-library-item{padding:3px 6px;border:1px dashed #709587;border-radius:4px;background:#21352d;font:10px/1.3 system-ui,sans-serif;cursor:grab;user-select:none}
+  .flex-library-item:active{cursor:grabbing}
   .cat{border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--panel2)}
   .cat>summary{
     padding:7px 10px;cursor:pointer;font-weight:600;list-style:none;
@@ -53,6 +99,10 @@
   .cat>summary .badge.changed{color:#fff;background:var(--accent);border-color:transparent}
   .cat .body{padding:4px 10px 10px;display:flex;flex-direction:column;gap:7px}
   .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .row.is-changed{background:rgba(255,77,82,.13);outline:1px solid rgba(255,77,82,.45);border-radius:5px;padding:3px 5px;margin:-3px -5px}
+  .field-reset{padding:2px 5px;color:var(--warn);line-height:1}
+  .row.is-changed input:not([type=checkbox]),.row.is-changed select{border-color:var(--warn);color:#ffe0a8}
+  .ov text.box-size{font-size:2.5px;fill:#17212b;font-family:system-ui,sans-serif;stroke:#fff;stroke-width:.65px;paint-order:stroke;pointer-events:none}
   .row>label:first-child{min-width:132px;color:var(--dim)}
   .row input[type=number]{width:68px}
   .cols{display:flex;flex-wrap:wrap;gap:4px}
@@ -69,15 +119,20 @@
   .sheetbar .stat{color:var(--dim)}
   .paper{
     background:#fff;border-radius:4px;box-shadow:0 4px 22px rgba(0,0,0,.55);
-    align-self:flex-start;
+    align-self:flex-start;transform-origin:top left;touch-action:none;
   }
+  .paper.panning{cursor:grabbing;user-select:none}
   .paper svg{display:block}
   .ov rect.box{fill:none;stroke:#ff4d52;stroke-width:.4;stroke-dasharray:2 1.4;pointer-events:all;cursor:move}
+  .ov rect.box.multi{stroke:#ffb454}
+  .align-tools{display:flex;gap:2px}
+  .align-tools button{padding:2px 5px;line-height:1.2}
   .ov rect.box.sel{stroke:#4ec9a5;stroke-dasharray:none;stroke-width:.6}
   .ov rect.handle{fill:#ff4d52;stroke:#fff;stroke-width:.2;cursor:nwse-resize;pointer-events:all}
+  .snap-guides line{stroke:#1e88e5;stroke-width:.35;stroke-dasharray:2 1;pointer-events:none}
   .ov text{font-size:2.6px;fill:#ff4d52;font-family:system-ui,sans-serif;pointer-events:none}
 
-  .diff{border:1px solid var(--line);border-radius:7px;background:var(--panel2);padding:8px 10px}
+  .diff{display:none;border:1px solid var(--line);border-radius:7px;background:var(--panel2);padding:8px 10px}
   .diff h3{margin:0 0 6px;font-size:12px;color:var(--dim);font-weight:600}
   .diff table{width:100%;border-collapse:collapse;font-size:12px}
   .diff td{padding:2px 4px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -95,6 +150,7 @@
   <button id="loadSample" class="ghost">Загрузить</button>
   <span class="sp"></span>
   <button id="reset">Сбросить к дефолту</button>
+  <button id="saveDefaults" class="ghost">Сохранить в дефолт</button>
   <button id="save" class="ghost">Сохранить</button>
   <button id="load" class="ghost">Загрузить настройки</button>
   <button id="export" class="ghost">Экспорт JSON</button>
@@ -103,17 +159,22 @@
   <button id="pdf" class="primary">Скачать PDF</button>
 </header>
 <main>
-  <aside id="cats"></aside>
+  <aside>
+    <section id="layoutCellSettings" class="layout-cell-editor" aria-label="Настройки flex-ячейки"></section>
+    <section id="layoutLibrary" class="layout-library" aria-label="Свободный контент"></section>
+    <section id="layoutDesigner" class="layout-designer" hidden></section>
+    <div id="cats"></div>
+  </aside>
   <section class="preview">
     <div class="sheetbar">
       <button id="prev" class="ghost">◀</button>
       <span id="page" class="stat">—</span>
       <button id="next" class="ghost">▶</button>
-      <label class="stat">листов деталей <input type="number" id="detailIndex" min="1" step="1" value="1" style="width:64px"></label>
+      <label class="stat">деталь № <input type="number" id="detailIndex" min="1" step="1" value="1" style="width:64px"></label>
+      <span id="sheetKind" class="stat"></span>
       <span class="sp"></span>
       <label class="stat">масштаб <input type="number" id="zoom" min="1" max="12" step="0.5" value="3" style="width:60px"> px/мм</label>
       <label class="stat"><input type="checkbox" id="showBoxes" checked> контейнеры</label>
-      <label class="stat"><input type="checkbox" id="showDiff" checked> отличия</label>
     </div>
     <div class="paper" id="paper"></div>
     <div class="diff" id="diff"></div>

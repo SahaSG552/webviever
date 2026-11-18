@@ -8,8 +8,9 @@
 //
 // Модуль без DOM: считается и в браузере, и в node (CLI/тесты).
 
-import { Matrix4, Vector3, Quaternion, PerspectiveCamera } from 'three';
+import { Matrix4, Vector3, Quaternion, PerspectiveCamera, OrthographicCamera } from 'three';
 import { line } from './scene.js';
+import { grooveGeom, grooveOutline } from './groove.js';
 
 const EPS = 1e-4;
 
@@ -26,6 +27,44 @@ export function drawWireSegments(scene, segments, format) {
     } else {
       scene.push(line(s.a.x, s.a.y, s.b.x, s.b.y, { w: format.line.thin * 1.4, s: '#111' }));
     }
+  }
+}
+
+/**
+ * Операции на перспективном виде: окружности отверстий и контуры пазов.
+ * Рисуются поверх каркаса (как в рентген-режиме 3D-окна) — цветом операций.
+ */
+export function drawWireOps(scene, opPolys, format) {
+  for (const op of opPolys || []) {
+    const w = op.kind === 'groove' ? format.line.thin * 1.6 : format.line.thin * 1.2;
+    for (let i = 0; i < op.pts.length; i++) {
+      const a = op.pts[i], b = op.pts[(i + 1) % op.pts.length];
+      scene.push(line(a.x, a.y, b.x, b.y, { w, s: '#1a6fb5' }));
+    }
+  }
+}
+
+/**
+ * Размеры 3D на перспективе: база, выносные линии, размерная линия и
+ * подпись значения (как в БАЗИС — размеры стоят внутри 3D-вида).
+ */
+export function drawWireDims(scene, dimPolys, format) {
+  const size = format.text.table * 1.15;
+  for (const d of dimPolys || []) {
+    const w = format.line.dim;
+    scene.push(line(d.a.x, d.a.y, d.b.x, d.b.y, { w, s: '#333' }));
+    scene.push(line(d.a.x, d.a.y, d.c.x, d.c.y, { w, s: '#333' }));
+    scene.push(line(d.b.x, d.b.y, d.d.x, d.d.y, { w, s: '#333' }));
+    scene.push(line(d.c.x, d.c.y, d.d.x, d.d.y, { w, s: '#333' }));
+    // подпись: вертикальный размер — повёрнутая (читается снизу вверх),
+    // горизонтальный — прямая, как в БАЗИС
+    const vertical = Math.abs(d.d.y - d.c.y) >= Math.abs(d.d.x - d.c.x);
+    const mx = (d.c.x + d.d.x) / 2, my = (d.c.y + d.d.y) / 2;
+    scene.push({
+      t: 'text', x: mx, y: my, s: String(Math.round(d.val * 1000) / 1000),
+      size, anchor: 'middle', rot: vertical ? -90 : 0, bold: false, italic: false,
+      color: '#111', dim: null, tag: null
+    });
   }
 }
 
@@ -128,10 +167,12 @@ export function contourChains(contour) {
  * Сбор мировой геометрии модели.
  * @returns {{faces: Array, edges: Array, parts: Array}} грани, рёбра, детали
  */
-export function collectWorld(model, only) {
+export function collectWorld(model, only, brepMeshes = null) {
   const faces = [];     // полигоны (мировые координаты)
   const edges = [];     // отрезки (мировые)
   const parts = [];     // детали для выносок: {pos, desig, pts:[world], center}
+  const ops = [];       // операции в 3D: {kind, pts:[world]} — отверстия и пазы
+  const dims = [];      // размеры 3D (size3d): {a, b, val} — мировые концы линии
 
   // Поддерево: обход по глубине. Внутри поддерева — узлы глубже `baseDepth`;
   // как только встретился узел не глубже базового (вышли из поддерева) —
@@ -147,7 +188,13 @@ export function collectWorld(model, only) {
     }
     if (!inside) return;
     if (node.panel && node.panel.contour) {
-      addSolid(node.panel.contour, Math.abs(node.panel.thickness || 0), world, faces, edges);
+      const thk = Math.abs(node.panel.thickness || 0);
+      const mesh = brepMeshes && (brepMeshes.get?.(String(node.uid)) || brepMeshes[String(node.uid)]);
+      if (mesh && mesh.verts && mesh.tris) addBrepMesh(mesh, world, faces, edges);
+      else {
+        addSolid(node.panel.contour, thk, world, faces, edges);
+        addPanelOps(node, thk, world, ops);
+      }
       const chains = contourChains(node.panel.contour);
       const pts = [];
       for (const ch of chains) for (const p of ch.pts) pts.push(new Vector3(p.x, p.y, 0).applyMatrix4(world));
@@ -161,9 +208,60 @@ export function collectWorld(model, only) {
       // экструзия: контур — сечение профиля, body.thick — ДЛИНА вдоль локальной Z
       // (знак важен: профиль может идти в обратную сторону)
       addSolid(node.body.contour, node.body.thick || 0, world, faces, edges);
+    } else if (node.type === 'size3d' && node.body) {
+      // РАЗМЕР 3D (класс 9000): база вдоль локальной X длиной body.size,
+      // размерная линия — на отводе body.len по локальной Y. Рисуем на
+      // перспективе, как в БАЗИС (размеры внутри 3D-вида).
+      const b = node.body;
+      const L = Number(b.size) || 0;
+      const off = Number(b.len) || 0;
+      if (L > 0) {
+        const A = new Vector3(0, 0, 0).applyMatrix4(world);
+        const B = new Vector3(L, 0, 0).applyMatrix4(world);
+        const C = new Vector3(0, off, 0).applyMatrix4(world);
+        const D = new Vector3(L, off, 0).applyMatrix4(world);
+        dims.push({ a: A, b: B, c: C, d: D, val: Number(b.val) || L });
+      }
     }
   });
-  return { faces, edges, parts };
+  return { faces, edges, parts, ops, dims };
+}
+
+/**
+ * Операции панели в мировых координатах: отверстия (окружность на грани
+ * входа) и пазы (контур выемки). Рисуются поверх каркаса — как операции
+ * в рентген-режиме 3D-окна.
+ */
+function addPanelOps(node, thk, world, ops) {
+  const panel = node.panel || {};
+  const P = (x, y, z) => new Vector3(x, y, z).applyMatrix4(world);
+  // отверстия: окружность на грани входа (z — точка входа по толщине)
+  for (const h of panel.holes || []) {
+    const d = Number(h.d) || 0;
+    if (!(d > 0)) continue;
+    const r = d / 2;
+    const z = h.z != null ? h.z : 0;
+    const pts = [];
+    const n = Math.max(8, Math.min(28, Math.round(d * 2)));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      pts.push(P(h.x + Math.cos(a) * r, h.y + Math.sin(a) * r, z));
+    }
+    ops.push({ kind: 'hole', pts, dia: d });
+  }
+  // пазы: контур выемки на грани, с которой паз режет материал
+  for (const c of panel.cuts || []) {
+    const prof = c && c.prof && c.prof.elems ? c.prof.elems : null;
+    const traj = c && c.traj && c.traj.elems ? c.traj.elems : null;
+    if (!prof || !traj || !traj.length) continue;
+    const g = grooveGeom(c, thk);
+    const loops = grooveOutline(g);
+    for (const loop of loops) {
+      if (!loop || loop.length < 2) continue;
+      const z = g.face === 'bottom' ? 0 : thk;
+      ops.push({ kind: 'groove', pts: loop.map(p => P(p.x, p.y, z)) });
+    }
+  }
 }
 
 /**
@@ -231,42 +329,60 @@ function addSolid(contour, thick, world, faces, edges) {
   for (const ch of chains) {
     if (ch.pts.length < 2) continue;
     const P = (x, y, z) => new Vector3(x, y, z).applyMatrix4(world);
-    // рёбра: по исходным элементам (дуги — ломаными)
-    for (const e of ch.elems) {
+    // Рёбра строим по ИСХОДНЫМ элементам цепи (ch.elems), а не по мелкой
+    // ломане ch.pts: у дуги pts — это dozens точек, и рёбер получалось
+    // на порядок больше, чем нужно. Направление обхода элемента при этом
+    // может быть ОБРАТНЫМ (элемент включён в цепь задом наперёд) —
+    // учитываем это, иначе теряются угловые рёбра на стыках.
+    const elems = ch.elems || [];
+    // стартовая точка цепи и «текущая» после каждого элемента
+    let cur = { x: elems[0] && elems[0].p1 ? elems[0].p1.x : ch.pts[0].x, y: elems[0] && elems[0].p1 ? elems[0].p1.y : ch.pts[0].y };
+    const joints = [];               // стыки элементов (углы контура)
+    for (const e of elems) {
       if (e.t === 'circle') {
         const cp = circlePoints(e, 15);
         for (let i = 0; i < cp.length; i++) {
           const a = P(cp[i].x, cp[i].y, z0), b = P(cp[(i + 1) % cp.length].x, cp[(i + 1) % cp.length].y, z0);
           edges.push({ a, b });
+          edges.push({ a: P(cp[i].x, cp[i].y, z1), b: P(cp[(i + 1) % cp.length].x, cp[(i + 1) % cp.length].y, z1) });
         }
+        cur = null;
         continue;
       }
       if (e.t === 'arc') {
         const ap = arcPoints(e, 15);
-        for (let i = 0; i < ap.length - 1; i++) {
-          edges.push({ a: P(ap[i].x, ap[i].y, z0), b: P(ap[i + 1].x, ap[i + 1].y, z0) });
-          edges.push({ a: P(ap[i].x, ap[i].y, z1), b: P(ap[i + 1].x, ap[i + 1].y, z1) });
+        // направление обхода: от cur к следующей точке цепи
+        const forward = near(ap[0], cur) ? ap : ap.slice().reverse();
+        for (let i = 0; i < forward.length - 1; i++) {
+          edges.push({ a: P(forward[i].x, forward[i].y, z0), b: P(forward[i + 1].x, forward[i + 1].y, z0) });
+          edges.push({ a: P(forward[i].x, forward[i].y, z1), b: P(forward[i + 1].x, forward[i + 1].y, z1) });
         }
+        cur = forward[forward.length - 1];
+        joints.push(cur);
         continue;
       }
-      const a = P(e.p1.x, e.p1.y, z0), b = P(e.p2.x, e.p2.y, z0);
-      const a2 = P(e.p1.x, e.p1.y, z1), b2 = P(e.p2.x, e.p2.y, z1);
-      edges.push({ a, b }, { a: a2, b: b2 });
+      // прямая: направление по цепи
+      const forward = near(e.p1, cur) ? { p1: e.p1, p2: e.p2 } : { p1: e.p2, p2: e.p1 };
+      edges.push({ a: P(forward.p1.x, forward.p1.y, z0), b: P(forward.p2.x, forward.p2.y, z0) });
+      edges.push({ a: P(forward.p1.x, forward.p1.y, z1), b: P(forward.p2.x, forward.p2.y, z1) });
+      cur = forward.p2;
+      joints.push(cur);
     }
-    // соединительные рёбра — только в углах (стыки элементов)
-    for (let i = 0; i < ch.elems.length; i++) {
-      const e = ch.elems[i];
-      const next = ch.elems[(i + 1) % ch.elems.length];
-      if (!next) break;
-      const p = { x: e.p2.x, y: e.p2.y };
-      const q = { x: next.p1 ? next.p1.x : p.x, y: next.p1 ? next.p1.y : p.y };
-      if (!near(p, q)) continue;
+    // Вертикальные рёбра — на стыках элементов (углы контура). Точка стыка
+    // берётся из ФАКТИЧЕСКОГО обхода цепи: элемент может входить в цепь
+    // задом наперёд, и тогда его исходный p2 — не конец обхода.
+    for (let i = 0; i < joints.length; i++) {
+      const p = joints[i];
       edges.push({ a: P(p.x, p.y, z0), b: P(p.x, p.y, z1) });
     }
-    // грани: торцы (только внешний контур) + боковые стенки
+    // Грани: торцы (только внешний контур) + боковые стенки.
+    // Стенки есть и у ВНУТРЕННИХ контуров (вырезы в панели): иначе вырез
+    // не закрывает материал, и дальние детали просвечивали сквозь него.
     if (!ch.hole && ch.closed && ch.pts.length > 2) {
       faces.push({ pts: ch.pts.map(p => P(p.x, p.y, z0)) });
       faces.push({ pts: ch.pts.map(p => P(p.x, p.y, z1)) });
+    }
+    if (ch.closed && ch.pts.length > 2) {
       // стенки: между соседними точками контура
       const n = ch.pts.length - 1;          // последняя точка совпадает с первой
       for (let i = 0; i < n; i++) {
@@ -277,6 +393,32 @@ function addSolid(contour, thick, world, faces, edges) {
       }
     }
   }
+}
+
+/** Тесселлированный результат BREP → мировой каркас и грани для скрытия рёбер. */
+function addBrepMesh(mesh, world, faces, edges) {
+  const verts = mesh.verts, tris = mesh.tris;
+  const p = i => new Vector3(verts[i * 3], verts[i * 3 + 1], verts[i * 3 + 2]).applyMatrix4(world);
+  const key = (a, b) => a < b ? `${a}:${b}` : `${b}:${a}`;
+  const unique = new Map();
+  const creaseCos = Math.cos(20 * Math.PI / 180);
+  for (let i = 0; i + 2 < tris.length; i += 3) {
+    const ids = [tris[i], tris[i + 1], tris[i + 2]];
+    const pts = ids.map(p);
+    if (!pts.every(v => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z))) continue;
+    faces.push({ pts });
+    const n = pts[1].clone().sub(pts[0]).cross(pts[2].clone().sub(pts[0])).normalize();
+    for (let e = 0; e < 3; e++) {
+      const a = ids[e], b = ids[(e + 1) % 3];
+      const k = key(a, b), prev = unique.get(k);
+      if (!prev) unique.set(k, { a: p(a), b: p(b), n, crease: false, count: 1 });
+      else {
+        prev.count++;
+        if (prev.n.dot(n) < creaseCos) prev.crease = true;
+      }
+    }
+  }
+  for (const edge of unique.values()) if (edge.count === 1 || edge.crease) edges.push({ a: edge.a, b: edge.b });
 }
 
 /* ------------------------------------------------------------------ *
@@ -292,7 +434,7 @@ function addSolid(contour, thick, world, faces, edges) {
  * @param {number} el угол места, рад
  * @param {number} fov угол обзора, град
  */
-function makeCamera(center, size, area, az, el, fov) {
+function makeCamera(center, size, area, az, el, fov, projection = 'perspective') {
   const dir = new Vector3(
     Math.cos(el) * Math.sin(az),      // вправо
     Math.sin(el),                     // вверх
@@ -302,7 +444,9 @@ function makeCamera(center, size, area, az, el, fov) {
   // расстояние подобрано так, чтобы перспектива была «длиннофокусной»:
   // модель не «раздувается» и не сжимается по краям
   const dist = (size * 0.5) / Math.tan(fov * Math.PI / 360) * 1.35 + size * 0.5;
-  const cam = new PerspectiveCamera(fov, aspect, Math.max(1, size * 0.01), size * 20);
+  const cam = projection === 'axonometric'
+    ? new OrthographicCamera(-size * aspect / 2, size * aspect / 2, size / 2, -size / 2, Math.max(1, size * 0.01), size * 20)
+    : new PerspectiveCamera(fov, aspect, Math.max(1, size * 0.01), size * 20);
   cam.position.copy(center).addScaledVector(dir, dist);
   cam.lookAt(center);
   cam.updateMatrixWorld(true);
@@ -334,14 +478,14 @@ function pickView(center, size, area, pts, opts) {
     for (const del of [-16, -8, 0, 8, 16]) {
       const az = az0 + daz * Math.PI / 180;
       const el = Math.max(6 * Math.PI / 180, Math.min(70 * Math.PI / 180, el0 + del * Math.PI / 180));
-      const { cam } = makeCamera(center, size, area, az, el, fov);
+      const { cam } = makeCamera(center, size, area, az, el, fov, opts.projection);
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       for (const v of pts) {
         tmp.copy(v).project(cam);
         if (tmp.x < minX) minX = tmp.x; if (tmp.x > maxX) maxX = tmp.x;
         if (tmp.y < minY) minY = tmp.y; if (tmp.y > maxY) maxY = tmp.y;
       }
-      const dx = Math.max(1e-6, maxX - minX), dy = Math.max(1e-6, maxY - minY);
+      const dx = Math.max(1e-6, (maxX - minX) * area.w / area.h), dy = Math.max(1e-6, maxY - minY);
       const sc = Math.min(aw / dx, ah / dy);
       const coverage = (dx * sc * dy * sc) / (aw * ah);
       const aspectProj = dx / dy;
@@ -363,7 +507,7 @@ function pickView(center, size, area, pts, opts) {
  * @param {object} opts {azimuth, elevation, margin, cell, subtree, autoView}
  */
 export function wireView(model, area, opts = {}) {
-  const world = collectWorld(model, opts.subtree);
+  const world = collectWorld(model, opts.subtree, opts.brepMeshes);
   if (!world.edges.length) return { segments: [], labels: [], parts: [] };
 
   // габарит (важно: min/max по двум точкам раздельно, иначе max(min(a,b),b) ≡ b)
@@ -390,7 +534,7 @@ export function wireView(model, area, opts = {}) {
     const v = pickView(center, size, area, pts, opts);
     az = v.az; el = v.el;
   }
-  const { cam, dir, dist } = makeCamera(center, size, area, az, el, fov);
+  const { cam, dir, dist } = makeCamera(center, size, area, az, el, fov, opts.projection);
   const inv = cam.matrixWorldInverse;
   const aspect = area.w / area.h;
 
@@ -398,11 +542,14 @@ export function wireView(model, area, opts = {}) {
   const margin = opts.margin != null ? opts.margin : 3;
   const tmp = new Vector3();
   const camTmp = new Vector3();
+  const ortho = opts.projection === 'axonometric';
   const proj = v => {
     tmp.copy(v).project(cam);
     camTmp.copy(v).applyMatrix4(inv);
-    const d = camTmp.length() || 1e-6;
-    return { x: tmp.x, y: tmp.y, d, cx: camTmp.x, cy: camTmp.y, cz: camTmp.z };
+    const d = ortho ? Math.max(1e-6, -camTmp.z) : (camTmp.length() || 1e-6);
+    // Convert camera NDC to an aspect-correct plane before fitting. Scaling
+    // raw NDC X and Y equally stretches the projected model on non-square areas.
+    return { x: tmp.x * aspect * (opts.stretch || 1), y: tmp.y, ndcX: tmp.x, ndcY: tmp.y, d, cx: camTmp.x, cy: camTmp.y, cz: camTmp.z };
   };
   // подгонка: сначала NDC, потом масштаб по габариту проекции
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -416,12 +563,21 @@ export function wireView(model, area, opts = {}) {
   const aw = area.w - margin * 2, ah = area.h - margin * 2;
   const sx = aw / Math.max(1e-6, (maxX - minX));
   const sy = ah / Math.max(1e-6, (maxY - minY));
-  const sc = Math.min(sx, sy);
+  const sc = opts.fitMode === 'cover' ? Math.max(sx, sy) : Math.min(sx, sy);
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
   const ox = area.x + area.w / 2, oy = area.y + area.h / 2;
   const toSheet = v => {
     const p = proj(v);
     return { x: ox + (p.x - cx) * sc, y: oy - (p.y - cy) * sc, d: p.d, cx: p.cx, cy: p.cy, cz: p.cz };
+  };
+  const rayAtSheet = (px, py) => {
+    const ndcX = (((px - ox) / sc + cx) / (aspect * (opts.stretch || 1)));
+    const ndcY = cy - (py - oy) / sc;
+    if (ortho) return {
+      origin: new Vector3(ndcX * (cam.right - cam.left) / 2, ndcY * (cam.top - cam.bottom) / 2, 0),
+      dir: new Vector3(0, 0, -1)
+    };
+    return { origin: new Vector3(), dir: new Vector3(ndcX * tanHalf * aspect, ndcY * tanHalf, -1).normalize() };
   };
 
   // буфер «ближайшая грань»: сетка ~0.4 мм по области
@@ -467,14 +623,12 @@ export function wireView(model, area, opts = {}) {
       for (let ix = i0; ix <= i1; ix++) {
         const px = area.x + (ix + 0.5) * cell, py = area.y + (iy + 0.5) * cell;
         if (!pointInPoly(px, py, scr)) continue;
-        // луч камеры через эту точку листа (видовые координаты)
-        const ndcX = (px - ox) / sc + cx;
-        const ndcY = cy - (py - oy) / sc;
-        const dx = ndcX * tanHalf * aspect, dy = ndcY * tanHalf;
-        const dl = Math.hypot(dx, dy, 1);
-        const denom = (n.x * dx + n.y * dy + n.z * -1) / dl;
+        // Тот же луч, что и для проекции: у ортографической камеры он
+        // параллелен направлению взгляда, у перспективной выходит из центра.
+        const ray = rayAtSheet(px, py);
+        const denom = n.dot(ray.dir);
         if (Math.abs(denom) < 1e-9) continue;
-        const t = fD[fi] / denom;
+        const t = (fD[fi] - n.dot(ray.origin)) / denom;
         if (t <= 0) continue;
         const i = iy * gw + ix;
         if (t < depth[i]) { depth[i] = t; fidx[i] = fi; }
@@ -501,14 +655,11 @@ export function wireView(model, area, opts = {}) {
       if (ix >= 0 && iy >= 0 && ix < gw && iy < gh) {
         const fi = fidx[iy * gw + ix];
         if (fi >= 0) {
-          // луч из камеры в точку ребра: направление = camPoint / |camPoint|
-          // ЗНАК НОРМАЛИ НЕ ВАЖЕН: грань, обращённая к камере, имеет
-          // (n·P) < 0. Раньше здесь стояла проверка denom > 1e-9 — из-за неё
-          // БЛИЖАЙШИЕ грани (нормаль к камере) вообще не проверялись, и дальние
-          // детали «просвечивали» насквозь.
-          const denom = (fN[fi * 3] * s.cx + fN[fi * 3 + 1] * s.cy + fN[fi * 3 + 2] * s.cz) / s.d;
+          const ray = rayAtSheet(s.x, s.y);
+          const n = new Vector3(fN[fi * 3], fN[fi * 3 + 1], fN[fi * 3 + 2]);
+          const denom = n.dot(ray.dir);
           if (Math.abs(denom) > 1e-9) {
-            const tf = fD[fi] / denom;      // расстояние до плоскости грани по лучу
+            const tf = (fD[fi] - n.dot(ray.origin)) / denom;
             if (tf > 0 && tf < s.d - depthEps) hidden = true;
           }
         }
@@ -537,8 +688,19 @@ export function wireView(model, area, opts = {}) {
     }
     labels.push({ center: s, node: p.node, box: { x0, y0, x1, y1 }, pts });
   }
+  // Операции (отверстия, пазы) и размеры 3D — проецируем на лист.
+  const opPolys = [];
+  for (const op of world.ops) {
+    const pts = op.pts.map(v => toSheet(v));
+    if (pts.length >= 2) opPolys.push({ kind: op.kind, pts, dia: op.dia });
+  }
+  const dimPolys = [];
+  for (const d of world.dims) {
+    const a = toSheet(d.a), b = toSheet(d.b), c = toSheet(d.c), e = toSheet(d.d);
+    dimPolys.push({ a, b, c, d: e, val: d.val });
+  }
   return {
-    segments, labels,
+    segments, labels, opPolys, dimPolys,
     rect: { x0: rx0, y0: ry0, x1: rx1, y1: ry1 },
     box: { minX, maxX, minY, maxY }, scale: sc,
     // мировая точка → координаты листа (для габаритов блоков)

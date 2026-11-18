@@ -12,10 +12,10 @@ import { opsToSketch, endHoleRect, cutSide } from '../sketch/ops.js';
 import { autoDims, visibleHoles } from '../sketch/autodim.js';
 import { buildHoleTable, holeType, HOLE } from '../ops/holetable.js';
 import { edgeRows, edgeGeometry } from '../sketch/edges.js';
-import { isCcw } from '../contour.js';
+import { isCcw, arcSweepRad } from '../contour.js';
 import { contourBBox } from '../ops/edit.js';
 import { line, poly, circle, rect, text, arcToCubics, textWidth } from './scene.js';
-import { fmtNum, fitScale } from './format.js';
+import { fmtNum, fitScale, detailScale } from './format.js';
 import {
   grooveGeom, grooveOutline, grooveVisibleOn, grooveSideText, grooveEdgeOffset,
   drawGrooveSection, SECTION_VIEW, panelPolygon, clipLoopToPolygon
@@ -32,20 +32,35 @@ import {
  */
 export const DIM_LAYOUT = {
   gap: 10.4,    // от детали до ближней размерной линии — замер БАЗИС
-  level: 9.0,   // шаг между уровнями размерных линий — замер БАЗИС
-  text: 1.6,    // зазор между линией и текстом
+  level: 0,     // шаг между уровнями — считается от текста (см. planDims)
+  text: 1.6,    // зазор между линией и текстом (замер БАЗИС)
+  pad: 2.6,     // «нижний» отступ между цепочками: up padding + текст + down padding
   ext: 1.5      // отступ выносной линии от размерной линии
 };
+
+function dimLayout(format) {
+  const d = (format && format.detail) || {};
+  return {
+    ...DIM_LAYOUT,
+    gap: d.dimFirstGap != null ? d.dimFirstGap : DIM_LAYOUT.gap,
+    level: d.dimChainGap != null ? d.dimChainGap : DIM_LAYOUT.level,
+    text: d.dimTextGap != null ? d.dimTextGap : DIM_LAYOUT.text,
+    padTop: d.dimPadTop != null ? d.dimPadTop : 0,
+    padBottom: d.dimPadBottom != null ? d.dimPadBottom : 0,
+    padLeft: d.dimPadLeft != null ? d.dimPadLeft : 0,
+    padRight: d.dimPadRight != null ? d.dimPadRight : 0
+  };
+}
 
 /**
  * Колонки таблиц: ключ → заголовок. Ключи используются в format.layout.tables
  * (состав и порядок колонок настраиваются в редакторе компоновки).
  */
 export const OPS_COLS = { n: '№', d: 'D', h: 'H', x: 'X', y: 'Y', type: 'Тип' };
-export const EDGE_COLS = { n: '№', mat: 'Материал', t: 'Т', w: 'Ш', len: 'Длина' };
+export const EDGE_COLS = { n: '№', mat: 'Материал', art: 'Артикул', t: 'Т', w: 'Ш', len: 'Длина', clip: 'Подрезка', allow: 'Припуск' };
 export const GROOVE_COLS = { n: 'Паз', w: 'W', d: 'D', side: 'Сторона', off: 'Отступ' };
 export const OPS_COL_KEYS = ['n', 'd', 'h', 'x', 'y', 'type'];
-export const EDGE_COL_KEYS = ['n', 'mat', 't', 'w', 'len'];
+export const EDGE_COL_KEYS = ['n', 'mat', 'art', 't', 'w', 'len', 'clip', 'allow'];
 export const GROOVE_COL_KEYS = ['n', 'w', 'd', 'side', 'off'];
 /** Прочерк вместо пустого значения в таблице кромок. */
 export const EDGE_MAT_FALLBACK = '—';
@@ -91,6 +106,14 @@ function partBox(panel) {
   return { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, w: b.x1 - b.x0, h: b.y1 - b.y0 };
 }
 
+function coaxialOppositeHoleIndices(sk, face) {
+  if (face !== 'bottom') return [];
+  const top = visibleHoles(sk, 'top').filter(h => h.side === 'top');
+  return visibleHoles(sk, 'bottom').filter(h => h.side === 'bottom' && top.some(t =>
+    Math.abs(t.x - h.x) < 0.05 && Math.abs(t.y - h.y) < 0.05
+  )).map(h => h.idx);
+}
+
 /** Содержимое вида для одной стороны панели. */
 export function viewContent(part, face, format, k) {
   const panel = part.panel;
@@ -99,7 +122,7 @@ export function viewContent(part, face, format, k) {
   const box = partBox(panel);
   // все отверстия (в т.ч. с другой стороны) — на виде чужие рисуются пунктиром
   const holes = sk ? visibleHoles(sk, face, true) : [];
-  const dims = (sk && format.detail.dims) ? autoDims(sk, { face }).dims : [];
+  const dims = (sk && format.detail.dims) ? autoDims(sk, { face, skipHoleIdx: coaxialOppositeHoleIndices(sk, face) }).dims : [];
   const cuts = (panel.cuts || []).map((c, i) => ({ cut: c, i, side: cutSide(c, thk) }))
     .filter(c => c.side === 'both' || c.side === (face === 'top' ? 'top' : 'bottom'));
   const edges = format.detail.edges ? edgeRows(panel) : [];
@@ -131,23 +154,29 @@ export function dimMargins(content, lay = DIM_LAYOUT) {
   const subStep = tH + lay.text + 0.6;     // шаг подлиний (цепочки в одном уровне)
   const sub = side => Math.max(0, (sc[side] || 1) - 1) * subStep;
   // ВЕРХ: текст горизонтальной цепочки — НАД линией (в сторону поля).
-  const top = lay.gap + Math.max(0, plan.nTop - 1) * plan.gapX + lay.text + tH + sub('top');
-  // НИЗ: под цепочками — линия габаритного размера (X), текст на ней самой.
-  const bottom = lay.gap + plan.nBottom * plan.gapX + lay.level + lay.text + tH * 0.6 + sub('bottom');
+  const top = lay.gap + Math.max(0, plan.nTop - 1) * plan.gapX + lay.text + tH + sub('top') + (lay.padTop || 0);
+  // НИЗ: под цепочками — линия габаритного размера (X); она занимает тот же
+  // шаг, что и цепочки, поэтому её текст помещается в поле без «провала».
+  const bottom = lay.gap + plan.nBottom * plan.gapX + lay.text + tH * 0.85 + sub('bottom') + (lay.padBottom || 0);
   // ЛЕВО/ПРАВО: текст вертикальной цепочки — СЛЕВА от её линии. Для цепочек
   // слева это наружу (место нужно), для цепочек справа — внутрь.
   const chainSide = n => lay.gap + Math.max(0, n - 1) * plan.gapY;
-  const leftChains = chainSide(plan.nLeft) + lay.text + tH + sub('left');
-  const rightChains = chainSide(plan.nRight) + sub('right');
-  // линия габаритного размера Y — за цепочками своей стороны
-  const overallLeft = lay.gap + plan.nLeft * plan.gapY + lay.level;
-  const overallRight = lay.gap + plan.nRight * plan.gapY + lay.level;
+  const leftChains = chainSide(plan.nLeft) + lay.text + tH + sub('left') + (lay.padLeft || 0);
+  const rightChains = chainSide(plan.nRight) + sub('right') + (lay.padRight || 0);
+  // линия габаритного размера Y — за цепочками своей стороны, тем же шагом
+  const overallLeft = lay.gap + plan.nLeft * plan.gapY + lay.text + tH + (lay.padLeft || 0);
+  const overallRight = lay.gap + plan.nRight * plan.gapY + lay.text + tH + (lay.padRight || 0);
   return {
     top,
     bottom,
-    left: plan.ySide === 'left' ? Math.max(leftChains, overallLeft) : leftChains,
-    right: plan.ySide === 'right' ? Math.max(rightChains, overallRight) : rightChains
+    left: Math.max(leftChains, overallLeft),
+    right: Math.max(rightChains, overallRight)
   };
+}
+
+/** Поля размеров конкретной стороны — для совместного выравнивания сторон. */
+export function viewMargins(part, face, format) {
+  return dimMargins(viewContent(part, face, format), dimLayout(format));
 }
 
 /** Контур панели → линия на листе. */
@@ -158,7 +187,7 @@ function drawContour(scene, panel, xf, o) {
       if (e.t === 'list') { walk(e.contour); continue; }
       if (e.t === 'line') {
         const p1 = xf(e.p1), p2 = xf(e.p2);
-        scene.push(line(p1.x, p1.y, p2.x, p2.y, { w: lw, s: o.color }));
+        scene.push(line(p1.x, p1.y, p2.x, p2.y, { w: lw, s: o.color, tag: 'contour' }));
       } else if (e.t === 'arc') {
         const r = e.r > 0 ? e.r : Math.hypot(e.p1.x - e.c.x, e.p1.y - e.c.y);
         let a1 = Math.atan2(e.p1.y - e.c.y, e.p1.x - e.c.x);
@@ -171,12 +200,12 @@ function drawContour(scene, panel, xf, o) {
         let cur = xf({ x: e.c.x + r * Math.cos(a1), y: e.c.y + r * Math.sin(a1) });
         for (const cb of cub) {
           const c1 = xf(cb.c1), c2 = xf(cb.c2), p = xf(cb.p);
-          scene.push({ t: 'cubic', p0: cur, c1, c2, p, w: lw, s: o.color });
+          scene.push({ t: 'cubic', p0: cur, c1, c2, p, w: lw, s: o.color, tag: 'contour' });
           cur = { x: p.x, y: p.y };
         }
       } else if (e.t === 'circle') {
         const c = xf(e.c);
-        scene.push(circle(c.x, c.y, e.r * o.k, { w: lw, s: o.color }));
+        scene.push(circle(c.x, c.y, e.r * o.k, { w: lw, s: o.color, tag: 'contour' }));
       }
     }
   };
@@ -198,6 +227,7 @@ function drawHoles(scene, content, xf, o) {
     const face = content.face;
     const other = (face === 'top' && h.side === 'bottom') || (face === 'bottom' && h.side === 'top');
     const r0 = (h.d || 0) / 2;
+    const opLw = o.operationLw || o.lw;
     const dash = other ? dashFor(r0) : null;
     if (type === HOLE.END) {
       const ent = content.sk.entities.find(e => e.meta && e.meta.role === 'hole' && e.meta.idx === h.idx);
@@ -205,15 +235,15 @@ function drawHoles(scene, content, xf, o) {
       const d = meta.dir || { x: 1, y: 0 };
       const dep = meta.depth || h.depth || 0;
       const r = endHoleRect({ x: h.x, y: h.y }, d, dep, h.d / 2);
-      scene.push(poly(r.corners.map(p => xf(p)), { close: true, w: o.lw * 1.6, s: o.color, dash, tag: 'endhole' }));
+      scene.push(poly(r.corners.map(p => xf(p)), { close: true, w: opLw * 1.6, s: o.color, dash, tag: 'endhole' }));
       const a = xf(r.c), b = xf(r.tip);
-      scene.push(line(a.x, a.y, b.x, b.y, { w: o.lw * 0.8, s: o.color, dash: dash ? dashFor(r0) : '3 1.5' }));
+      scene.push(line(a.x, a.y, b.x, b.y, { w: opLw * 0.8, s: o.color, dash: dash ? dashFor(r0) : '3 1.5' }));
     } else {
       const r = r0 * o.k;
-      scene.push(circle(c.x, c.y, r, { w: o.lw * 1.4, s: o.color, dash }));
+      scene.push(circle(c.x, c.y, r, { w: opLw * 1.4, s: o.color, dash }));
       const t = r * 1.8;
-      scene.push(line(c.x - t, c.y, c.x + t, c.y, { w: o.lw * 0.8, s: o.color, dash }));
-      scene.push(line(c.x, c.y - t, c.x, c.y + t, { w: o.lw * 0.8, s: o.color, dash }));
+      scene.push(line(c.x - t, c.y, c.x + t, c.y, { w: opLw * 0.8, s: o.color, dash }));
+      scene.push(line(c.x, c.y - t, c.x, c.y + t, { w: opLw * 0.8, s: o.color, dash }));
     }
   }
 }
@@ -247,15 +277,101 @@ function drawGrooves(scene, content, xf, o) {
     if (!g || g.kind === 'none') continue;
     if (!grooveVisibleOn(g, content.face)) continue;
     // 1. РЕАЛЬНЫЙ КОНТУР ПАЗА (выемка в материале)
+    const drawn = [];
     for (const loop of grooveOutline(g)) {
       if (!loop || loop.length < 2) continue;
       for (const part of clipLoopToPolygon(loop, panelPts)) {
         if (part.length < 2) continue;
-        scene.push(poly(part.map(p => xf(p)), { close: false, w: o.lw * 1.6, s: o.color }));
+        scene.push(poly(part.map(p => xf(p)), { close: false, w: (o.operationLw || o.lw) * 1.6, s: o.color, tag: 'groove' }));
+        drawn.push(part);
       }
     }
     // 2. траектория — тонкой пунктирной линией (ориентация)
     drawGrooveTrajectory(scene, g, xf, o);
+    // 3. ВЫНОСКА с обозначением паза: номер + «(Паз W/D)» у контура выемки.
+    //    Номер совпадает с номером строки в таблице пазов. Рисуется ПОСЛЕ
+    //    размеров (см. drawGrooveCallouts), чтобы не наезжать на подписи.
+    if (drawn.length) {
+      if (!content.grooveCallouts) content.grooveCallouts = [];
+      content.grooveCallouts.push({ g, index: gc.i, loops: drawn });
+    }
+  }
+}
+
+/**
+ * Выноски пазов: от контура выемки — короткая линия и подпись
+ * «N (Паз W/D)» (в БАЗИС — «1 (Паз 16/20/4)»).
+ *
+ * Подписи разводятся: сначала пробуются разные длины выноски и сдвиги
+ * вдоль касательной; занятые места (подписи размеров и другие выноски)
+ * обходятся.
+ */
+function drawGrooveCallouts(scene, content, xf, o, placed) {
+  const list = content.grooveCallouts || [];
+  if (!list.length) return;
+  const size = o.dimSize || 2.4;
+  const busy = [];
+  // занятые места: подписи размеров + ВСЕ уже нарисованные тексты сцены
+  // (номера кромок, подписи таблиц) — выноска паза их обходит
+  const taken = (placed || []).slice();
+  for (const it of scene) {
+    if (it.t !== 'text' || !it.s) continue;
+    taken.push(sceneTextBox(it));
+  }
+  const hit = (a, b) =>
+    Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0.05 &&
+    Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.05;
+  const boxOf = (s, x, y) => {
+    const w = textWidth(s, size);
+    return { x0: x - w / 2, x1: x + w / 2, y0: y - size * 0.8, y1: y + size * 0.25 };
+  };
+  for (const item of list) {
+    const g = item.g;
+    // точка привязки — середина контура выемки, ближайшая к центру детали
+    let best = null, bestLen = Infinity;
+    for (const loop of item.loops) {
+      let cx = 0, cy = 0;
+      for (const p of loop) { cx += p.x; cy += p.y; }
+      cx /= loop.length; cy /= loop.length;
+      const q = xf({ x: cx, y: cy });
+      const len = Math.hypot(q.x - o.center.x, q.y - o.center.y);
+      if (len < bestLen) { bestLen = len; best = { x: q.x, y: q.y }; }
+    }
+    if (!best) continue;
+    const dx = best.x - o.center.x, dy = best.y - o.center.y;
+    const l = Math.hypot(dx, dy) || 1;
+    const ux = dx / l, uy = dy / l;
+    const px = -uy, py = ux;                 // касательная
+    const label = `${item.index + 1} (Паз ${fmtNum(g.w, o.locale)}/${fmtNum(g.depth, o.locale)})`;
+    const anchor = ux < -0.2 ? 'end' : (ux > 0.2 ? 'start' : 'middle');
+    const w = textWidth(label, size);
+    // перебираем варианты: длина выноски × сдвиг вдоль касательной
+    let chosen = null;
+    const lengths = [3.2, 4.4, 5.6, 6.8, 8, 9.5, 11, 13];
+    const shifts = [0, 1.4, -1.4, 2.8, -2.8, 4.2, -4.2, 5.6, -5.6, 7, -7];
+    for (const len of lengths) {
+      for (const shift of shifts) {
+        const tx = best.x + ux * len + px * shift;
+        const ty = best.y + uy * len + py * shift;
+        const tx2 = tx + ux * 0.8, ty2 = ty + uy * 0.8;
+        const b = anchor === 'end'
+          ? { x0: tx2 - w, x1: tx2, y0: ty2 - size * 0.8, y1: ty2 + size * 0.25 }
+          : anchor === 'start'
+            ? { x0: tx2, x1: tx2 + w, y0: ty2 - size * 0.8, y1: ty2 + size * 0.25 }
+            : boxOf(label, tx2, ty2);
+        if (taken.some(t => hit(t, b))) continue;
+        if (busy.some(t => hit(t, b))) continue;
+        chosen = { tx, ty, tx2, ty2, b };
+        break;
+      }
+      if (chosen) break;
+    }
+    // Свободного места не нашлось — рисуем только выносную линию, подпись
+    // пропускаем: лучше нет подписи, чем подпись поверх другой.
+    if (!chosen) continue;
+    scene.push(line(best.x, best.y, chosen.tx, chosen.ty, { w: o.dimW * 0.8, s: '#333', tag: 'grooveext' }));
+    scene.push(text(chosen.tx2, chosen.ty2, label, { size, anchor, color: '#111' }));
+    busy.push(chosen.b);
   }
 }
 
@@ -264,7 +380,7 @@ function drawGrooveTrajectory(scene, g, xf, o) {
   const st = g.stations;
   if (!st || st.length < 2) return;
   const pts = st.map(s => xf(s.p));
-  scene.push(poly(pts, { close: false, w: o.lw * 0.8, s: '#999', dash: '4 2' }));
+  scene.push(poly(pts, { close: false, w: (o.operationLw || o.lw) * 0.8, s: '#999', dash: '4 2' }));
 }
 
 /**
@@ -289,7 +405,7 @@ function drawEdgeHighlights(scene, panel, xf, o) {
     if (!e) return;
     if (e.t === 'line') {
       const p1 = xf(e.p1), p2 = xf(e.p2);
-      scene.push(line(p1.x, p1.y, p2.x, p2.y, { w: o.lw * 2.4, s: '#1a6fb5' }));
+      scene.push(line(p1.x, p1.y, p2.x, p2.y, { w: (o.operationLw || o.lw) * 2.4, s: '#1a6fb5' }));
     } else if (e.t === 'arc') {
       const r = e.r > 0 ? e.r : Math.hypot(e.p1.x - e.c.x, e.p1.y - e.c.y);
       const [a1, a2] = arcAngles(e);
@@ -298,7 +414,7 @@ function drawEdgeHighlights(scene, panel, xf, o) {
       let cur = xf({ x: e.c.x + r * Math.cos(a1), y: e.c.y + r * Math.sin(a1) });
       for (const cb of cub) {
         const c1 = xf(cb.c1), c2 = xf(cb.c2), p = xf(cb.p);
-        scene.push({ t: 'cubic', p0: cur, c1, c2, p, w: o.lw * 2.4, s: '#1a6fb5' });
+        scene.push({ t: 'cubic', p0: cur, c1, c2, p, w: (o.operationLw || o.lw) * 2.4, s: '#1a6fb5' });
         cur = { x: p.x, y: p.y };
       }
     } else if (e.t === 'circle') {
@@ -307,7 +423,7 @@ function drawEdgeHighlights(scene, panel, xf, o) {
       const c = xf(e.c);
       const p = xf({ x: e.c.x + (e.r || 0), y: e.c.y });
       const rr = Math.hypot(p.x - c.x, p.y - c.y);
-      if (rr > 1e-6) scene.push(circle(c.x, c.y, rr, { w: o.lw * 2.4, s: '#1a6fb5' }));
+      if (rr > 1e-6) scene.push(circle(c.x, c.y, rr, { w: (o.operationLw || o.lw) * 2.4, s: '#1a6fb5' }));
     }
   });
 }
@@ -424,8 +540,8 @@ function drawEdgeCallouts(scene, panel, xf, o) {
       };
     }
     // линия-выноска от грани к кружку с номером
-    scene.push(line(at.anchor.x, at.anchor.y, at.cx, at.cy, { w: o.lw * 0.8, s: '#1a6fb5' }));
-    scene.push(circle(at.cx, at.cy, rLabel, { w: o.lw * 0.9, s: '#1a6fb5', fill: '#fff' }));
+    scene.push(line(at.anchor.x, at.anchor.y, at.cx, at.cy, { w: (o.operationLw || o.lw) * 0.8, s: '#1a6fb5' }));
+    scene.push(circle(at.cx, at.cy, rLabel, { w: (o.operationLw || o.lw) * 0.9, s: '#1a6fb5', fill: '#fff' }));
     scene.push(text(at.cx, at.cy + rLabel * 0.38, String(i + 1), {
       size: rLabel * 1.3, anchor: 'middle', bold: true, color: '#1a6fb5'
     }));
@@ -559,7 +675,7 @@ function splitChains(chains, size, k) {
  * @param {number|null} k масштаб вида (мм панели → мм листа); нужен для разбиения
  */
 function planDims(content, format, k) {
-  const lay = DIM_LAYOUT;
+  const lay = dimLayout(format);
   const size = format.text.dim;
   const chains = groupChains(content.dims);
   const b = content.box || { x0: 0, x1: 0, y0: 0, y1: 0 };
@@ -630,13 +746,15 @@ function planDims(content, format, k) {
     for (const d of s.dims) { d.lvl = s.lvl; d.sub = 0; }
   }
 
-  // интервалы между уровнями: по высоте текста цепочки. Текст вертикальной
-  // цепочки повёрнут и идёт вдоль цепочки, поэтому между ЛИНИЯМИ нужен зазор
-  // по ВЫСОТЕ текста, а не по его ширине (иначе поля разрастаются впустую).
+  // Интервал между размерными цепочками — «up padding + высота текста +
+  // down padding»: текст стоит над своей линией (зазор lay.text), поэтому
+  // между ЛИНИЯМИ нужно lay.text + высота текста + минимальный зазор.
+  // Одинаковый шаг для всех сторон ⇒ отступы между цепочками равномерны.
   const margin = size * 0.45;
   const textH = size * 1.05;                       // высота подписи размера
-  const gapX = Math.max(lay.level, textH + margin * 2);
-  const gapY = gapX;
+  const pad = lay.pad != null ? lay.pad : margin;
+  const gapX = Math.max(lay.level || 0, lay.text + textH + pad + (lay.padTop || 0) + (lay.padBottom || 0));
+  const gapY = Math.max(lay.level || 0, lay.text + textH + pad + (lay.padLeft || 0) + (lay.padRight || 0));
 
   // габаритный размер Y — с той стороны, где цепочек меньше
   const ySide = lvl.left >= lvl.right ? 'right' : 'left';
@@ -718,6 +836,20 @@ function drawDims(scene, content, xf, o, seed) {
     gapX: lay.level, gapY: lay.level, margin: size * 0.45, textH: size * 1.05,
     nTop: 0, nBottom: 0, nLeft: 0, nRight: 0
   };
+  // Для каждой стороны число уровней планируем совместно с габаритным
+  // размером: его линия следует за последней цепочкой с тем же компактным
+  // шагом, а не получает ещё один полный дополнительный уровень.
+  const levelCounts = { top: 0, bottom: 0, left: 0, right: 0 };
+  for (const ch of plan.chains.values()) {
+    if (ch.side && levelCounts[ch.side] != null) levelCounts[ch.side] = Math.max(levelCounts[ch.side], ch.sideLevel || 1);
+  }
+  for (const d of content.dims) {
+    if (d.kind === 'chain') {
+      const chain = plan.chains.get(chainKey(d));
+      const side = chain && chain.side;
+      if (side && levelCounts[side] != null) levelCounts[side] = Math.max(levelCounts[side], d.lvl || chain.sideLevel || d.level || 1);
+    }
+  }
 
   const chainOf = d => plan.chains.get(chainKey(d));
 
@@ -730,9 +862,11 @@ function drawDims(scene, content, xf, o, seed) {
   };
   // линия габаритного размера — за цепочками своей стороны
   const overallLine = side => {
-    if (side === 'left') return part.l - lay.gap - (plan.nLeft || 0) * plan.gapY - lay.level;
-    if (side === 'right') return part.r + lay.gap + (plan.nRight || 0) * plan.gapY + lay.level;
-    if (side === 'bottom') return part.b + lay.gap + (plan.nBottom || 0) * plan.gapX + lay.level;
+    const levels = levelCounts[side] || 0;
+    if (side === 'left') return part.l - lay.gap - levels * plan.gapY;
+    if (side === 'right') return part.r + lay.gap + levels * plan.gapY;
+    if (side === 'bottom') return part.b + lay.gap + levels * plan.gapX;
+    if (side === 'top') return part.t - lay.gap - levels * plan.gapX;
     return null;
   };
 
@@ -766,6 +900,22 @@ function drawDims(scene, content, xf, o, seed) {
     Math.min(p.x1, b.x1) - Math.max(p.x0, b.x0) > 0.08 &&
     Math.min(p.y1, b.y1) - Math.max(p.y0, b.y0) > 0.08);
 
+  // Габаритные размеры рисуются после цепочек, но их подписи нужно учитывать
+  // заранее: иначе подпись типа отверстия в конце цепочки могла занять то же
+  // место (особенно на коротких деталях и при малом масштабе).
+  for (const d of content.dims) {
+    if (d.kind !== 'overall') continue;
+    const a = xf(d.a), b = xf(d.b);
+    const horizontal = d.axis === 'x';
+    const overallSide = horizontal ? 'bottom' : plan.ySide;
+    const at = overallLine(overallSide);
+    const mid = horizontal
+      ? { x: (a.x + b.x) / 2, y: at }
+      : { x: at, y: (a.y + b.y) / 2 };
+    const label = d.text || fmtNum(d.value);
+    placed.push(textBox(label, size, mid.x, mid.y, horizontal ? 0 : -90));
+  }
+
   const desc = size * 0.25;
 
   /**
@@ -790,8 +940,8 @@ function drawDims(scene, content, xf, o, seed) {
       // кусок короче 0,4 кегля не читается: он целиком лежит внутри острия
       // стрелки, которая рисуется на этом же конце, и лишь удваивает кончик
       if (b - a < size * 0.4) return;
-      if (horizontal) scene.push(line(a, at, b, at, { w: dimW, s: '#333', tag: 'dimline' }));
-      else scene.push(line(at, a, at, b, { w: dimW, s: '#333', tag: 'dimline' }));
+      if (horizontal) scene.push(line(a, at, b, at, { w: dimW, s: '#333', tag: 'dimension' }));
+      else scene.push(line(at, a, at, b, { w: dimW, s: '#333', tag: 'dimension' }));
     };
     for (const g of sorted) {
       const a = Math.max(from, Math.min(to, g.from));
@@ -809,8 +959,8 @@ function drawDims(scene, content, xf, o, seed) {
     const len = Math.hypot(dx, dy) || 1;
     const ux = dx / len, uy = dy / len;
     const L = size * 0.85;
-    scene.push(line(to.x, to.y, to.x - ux * L - uy * L * 0.28, to.y - uy * L + ux * L * 0.28, { w: dimW, s: '#333', tag: 'dimarrow' }));
-    scene.push(line(to.x, to.y, to.x - ux * L + uy * L * 0.28, to.y - uy * L - ux * L * 0.28, { w: dimW, s: '#333', tag: 'dimarrow' }));
+    scene.push(line(to.x, to.y, to.x - ux * L - uy * L * 0.28, to.y - uy * L + ux * L * 0.28, { w: dimW, s: '#333', tag: 'dimension' }));
+    scene.push(line(to.x, to.y, to.x - ux * L + uy * L * 0.28, to.y - uy * L - ux * L * 0.28, { w: dimW, s: '#333', tag: 'dimension' }));
   };
 
   /** Выносная линия: от измеряемой точки до размерной линии (с зазором). */
@@ -819,7 +969,7 @@ function drawDims(scene, content, xf, o, seed) {
     const L = Math.hypot(dx, dy);
     if (L < 0.05) return;
     const k = Math.max(0, L - lay.ext) / L;
-    scene.push(line(pt.x, pt.y, pt.x + dx * k, pt.y + dy * k, { w: dimW, s: '#333', tag: 'dimext' }));
+    scene.push(line(pt.x, pt.y, pt.x + dx * k, pt.y + dy * k, { w: dimW, s: '#333', tag: 'dimension' }));
   };
 
   /** Стрелки по сегменту: внутрь, а если текст не влезает — наружу (ISO). */
@@ -827,7 +977,8 @@ function drawDims(scene, content, xf, o, seed) {
     const seg = Math.hypot(p2.x - p1.x, p2.y - p1.y);
     const tw = textWidth(txt, size);
     const arrowLen = size * 0.85;
-    if (tw + arrowLen * 2 <= seg) {
+    // нужен зазор между стрелками и подписью (иначе остриё упирается в цифры)
+    if (tw + arrowLen * 2 + size * 0.35 <= seg) {
       arrow(p1, p2); arrow(p2, p1);
       return;
     }
@@ -865,7 +1016,6 @@ function drawDims(scene, content, xf, o, seed) {
     const side = g.side || (g.axis === 'x' ? 'top' : 'right');
     const horizontal = g.axis === 'x';
     const at = lineAt(side, g.lvl - 1) + (g.sub || 0) * subStep * outSign(side);
-    const gaps = [];
     let from = Infinity, to = -Infinity;
 
     // 1. подписи цепочки: считаем позиции и разводим вдоль линии, если
@@ -899,6 +1049,24 @@ function drawDims(scene, content, xf, o, seed) {
         cur.lp.y += shift; cur.b.y0 += shift; cur.b.y1 += shift; cur.axisPos += shift;
       }
     }
+    // Разводим также с подписями уже построенных цепочек и габаритов.
+    // Это необходимо, поскольку текст типа отверстия ставится в конце своей
+    // цепочки и может встретить подпись цепочки, которая рисуется позже.
+    const occupied = placed.slice();
+    for (const it of items) {
+      let guard = 0;
+      while (occupied.some(b =>
+        Math.min(b.x1, it.b.x1) - Math.max(b.x0, it.b.x0) > 0.08 &&
+        Math.min(b.y1, it.b.y1) - Math.max(b.y0, it.b.y0) > 0.08) && guard++ < 100) {
+        const shift = size * 0.35;
+        if (horizontal) {
+          it.lp.x += shift; it.b.x0 += shift; it.b.x1 += shift; it.axisPos += shift;
+        } else {
+          it.lp.y += shift; it.b.y0 += shift; it.b.y1 += shift; it.axisPos += shift;
+        }
+      }
+      occupied.push(it.b);
+    }
 
     // 2. рисуем: выносные линии, стрелки, подписи, разрывы линии
     let prevPt = null;
@@ -921,34 +1089,37 @@ function drawDims(scene, content, xf, o, seed) {
       const t = text(it.lp.x, it.lp.y, it.txt, horizontal
         ? { size, anchor: 'middle', color: '#111', dim: 'chain' }
         : { size, anchor: 'middle', color: '#111', rot: -90, dim: 'chain' });
+      t.tag = 'dimension';
       t.dimTag = `цепочка ${side}/${g.lvl}/${ch.group}`;
+      t.mov = true;           // разводка подписей — только вдоль размерной линии
       scene.push(t);
       placed.push(it.b);
     }
 
-    // 3. подпись типа отверстия — на этой же линии, за последним размером
+    // 3. Примечание операции сразу после конца размерной цепочки по её
+    // направлению (не на противоположном конце и не в другой строке).
     const last = g.dims[g.dims.length - 1];
+    const first = g.dims[0];
+    const forward = horizontal
+      ? (xf(last.b).x >= xf(first.a).x ? 1 : -1)
+      : (xf(last.b).y >= xf(first.a).y ? 1 : -1);
     if (ch.dims[ch.dims.length - 1] === last && ch.label) {
       const fs = size * 0.92;
       const lw = textWidth(ch.label, fs);
-      const firstA = xf(g.dims[0].a), lastB = xf(last.b);
-      const dir = horizontal
-        ? (lastB.x >= firstA.x ? 1 : -1)
-        : (lastB.y >= firstA.y ? 1 : -1);
-      const cands = [
-        horizontal
-          ? { x: to + dir * (lw / 2 + 0.8), y: at - lay.text - fs * 0.25 }
-          : { x: at - lay.text - fs * 0.25, y: to + dir * (lw / 2 + 0.8) },
-        horizontal
-          ? { x: from - dir * (lw / 2 + 0.8), y: at - lay.text - fs * 0.25 }
-          : { x: at - lay.text - fs * 0.25, y: from - dir * (lw / 2 + 0.8) }
-      ];
+      const end = horizontal ? to : to;
+      const labelCenter = end + forward * (lw / 2 + 0.8);
+      const c = horizontal
+        ? { x: labelCenter, y: at - lay.text - fs * 0.25 }
+        : { x: at - lay.text - fs * 0.25, y: labelCenter };
+      const cands = [c];
       for (const c of cands) {
         const b = textBox(ch.label, fs, c.x, c.y, horizontal ? 0 : -90);
         if (busy(b)) continue;
-        scene.push(text(c.x, c.y, ch.label, horizontal
+        const ht = text(c.x, c.y, ch.label, horizontal
           ? { size: fs, anchor: 'middle', color: '#111', dim: 'holeType' }
-          : { size: fs, anchor: 'middle', color: '#111', rot: -90, dim: 'holeType' }));
+          : { size: fs, anchor: 'middle', color: '#111', rot: -90, dim: 'holeType' });
+        ht.mov = true;          // подпись можно сдвинуть вдоль своей линии
+        scene.push(ht);
         placed.push(b);
         from = Math.min(from, horizontal ? c.x - (b.x1 - b.x0) / 2 : from);
         to = Math.max(to, horizontal ? c.x + (b.x1 - b.x0) / 2 : to);
@@ -956,8 +1127,8 @@ function drawDims(scene, content, xf, o, seed) {
       }
     }
 
-    // 4. сама размерная линия — с разрывами под подписями
-    lineWithGaps(from, to, gaps, at, horizontal);
+    // 4. Размерная линия продолжается под текстом подписи, как в БАЗИС.
+    lineWithGaps(from, to, [], at, horizontal);
   }
 
   // ---- габаритные размеры: своя линия, текст на ней ----
@@ -972,19 +1143,24 @@ function drawDims(scene, content, xf, o, seed) {
     extension(a, p1);
     extension(b, p2);
     const txt = d.text || fmtNum(d.value);
+    // Габаритный размер оформлен ТАК ЖЕ, как цепочка: горизонтальный —
+    // текст над линией (зазор 1.6 мм), вертикальный — слева от линии.
+    // Никакой подложки и разрыва линии под текстом.
+    const mid = horizontal ? { x: (p1.x + p2.x) / 2, y: at } : { x: at, y: (p1.y + p2.y) / 2 };
+    const lp = horizontal
+      ? { x: mid.x, y: at - lay.text - size * 0.25 }
+      : { x: at - lay.text - size * 0.25, y: mid.y };
+    const labelBox = textBox(txt, size, lp.x, lp.y, horizontal ? 0 : -90);
     segArrows(p1, p2, txt);
-    // текст — по центру своей линии (линия разрывается под ним)
-    const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
-    scene.push(text(mid.x, mid.y, txt, horizontal
+    const dimText = text(lp.x, lp.y, txt, horizontal
       ? { size, anchor: 'middle', color: '#111', dim: 'overall' }
-      : { size, anchor: 'middle', color: '#111', rot: -90, dim: 'overall' }));
-    const tb = textBox(txt, size, mid.x, mid.y, horizontal ? 0 : -90);
-    placed.push(tb);
-    const half = (horizontal ? tb.x1 - tb.x0 : tb.y1 - tb.y0) / 2;
-    const c = horizontal ? mid.x : mid.y;
-    const s0 = horizontal ? Math.min(p1.x, p2.x) : Math.min(p1.y, p2.y);
-    const s1 = horizontal ? Math.max(p1.x, p2.x) : Math.max(p1.y, p2.y);
-    lineWithGaps(s0, s1, [{ from: c - half - 0.35, to: c + half + 0.35 }], at, horizontal);
+      : { size, anchor: 'middle', color: '#111', rot: -90, dim: 'overall' });
+    dimText.tag = 'dimension';
+    scene.push(dimText);
+    placed.push(labelBox);
+    const dimFrom = horizontal ? Math.min(p1.x, p2.x) : Math.min(p1.y, p2.y);
+    const dimTo = horizontal ? Math.max(p1.x, p2.x) : Math.max(p1.y, p2.y);
+    lineWithGaps(dimFrom, dimTo, [], at, horizontal);
   }
 
   return placed;
@@ -1049,21 +1225,31 @@ function resolveTextCollisions(scene, area) {
  * Масштаб вида для одной стороны (по тем же правилам, что и в drawView).
  * Нужен, чтобы у двух сторон детали был ОДИН масштаб (как в БАЗИС).
  */
-export function viewScale(part, face, area, format) {
+function viewFitCore(part, face, area, format, sharedMargins = null) {
   const content = viewContent(part, face, format);
   const b = content.box;
   const pw = b.x1 - b.x0, ph = b.y1 - b.y0;
+  const lay = dimLayout(format);
   const fitFor = m => Math.min(
     (area.w - m.left - m.right) / (pw || 1),
     (area.h - m.top - m.bottom) / (ph || 1)
   );
-  let k = null;
-  let plan = content.dimPlan;
-  // тот же расчёт, что и в drawView: разбиение — по масштабу без разбиения
+  // разбиение — по масштабу без разбиения (как в drawView/viewScale)
   const plan0 = planDims(content, format, null);
-  const k0 = fitScale(fitFor(dimMargins({ dimPlan: plan0 }, DIM_LAYOUT)), format.scaleList);
-  plan = planDims(content, format, k0);
-  return fitScale(fitFor(dimMargins({ dimPlan: plan }, DIM_LAYOUT)), format.scaleList);
+  const k0 = fitScale(fitFor(sharedMargins || dimMargins({ dimPlan: plan0 }, lay)), format.scaleList);
+  const plan = planDims(content, format, k0);
+  const margins = dimMargins({ dimPlan: plan }, lay);
+  const k = detailScale(fitFor(sharedMargins || margins), format.detail);
+  return { content, plan, margins, k };
+}
+
+/** Полный расчёт вида (масштаб, план размеров, поля) — для выравнивания сторон. */
+export function viewFit(part, face, area, format, sharedMargins = null) {
+  return viewFitCore(part, face, area, format, sharedMargins);
+}
+
+export function viewScale(part, face, area, format, sharedMargins = null) {
+  return viewFitCore(part, face, area, format, sharedMargins).k;
 }
 
 /**
@@ -1071,10 +1257,11 @@ export function viewScale(part, face, area, format) {
  * @param {object} o {blank: заготовка без размеров, k: заданный масштаб}
  */
 export function drawView(scene, part, face, area, format, o = {}) {
-  const content = viewContent(part, face, format);
+  const fit = o.fit || null;
+  const content = fit ? fit.content : viewContent(part, face, format);
   const b = content.box;
   const pw = b.x1 - b.x0, ph = b.y1 - b.y0;
-  const lay = DIM_LAYOUT;
+  const lay = dimLayout(format);
   // масштаб и план размеров связаны: разбиение цепочек меняет поля, поля —
   // масштаб. Считаем в несколько проходов; важно, что ИТОГОВЫЙ план и
   // масштаб согласованы (масштаб — строго по полям этого плана), иначе
@@ -1087,6 +1274,10 @@ export function drawView(scene, part, face, area, format, o = {}) {
   let plan = content.dimPlan;
   if (o.blank) {
     k = o.k || fitFor({ top: 2, bottom: 2, left: 2, right: 2 });
+  } else if (fit) {
+    plan = fit.plan;
+    k = fit.k;
+    content.dimPlan = plan;
   } else {
     // Разбиение цепочек зависит от масштаба, а масштаб — от полей плана.
     // Чтобы план и масштаб были согласованы (и не «схлопывались» в ничто),
@@ -1097,28 +1288,41 @@ export function drawView(scene, part, face, area, format, o = {}) {
     const k0 = fitScale(fitFor(dimMargins({ dimPlan: plan0 }, lay)), format.scaleList);
     plan = planDims(content, format, k0);
     const kFit = fitFor(dimMargins({ dimPlan: plan }, lay));
-    k = o.k ? Math.min(o.k, kFit) : fitScale(kFit, format.scaleList);
+    k = o.k != null ? o.k : detailScale(kFit, format.detail);
   }
   content.dimPlan = plan;
-  const margins = o.blank ? { top: 2, bottom: 2, left: 2, right: 2 } : dimMargins(content, lay);
+  const margins = o.blank
+    ? { top: 2, bottom: 2, left: 2, right: 2 }
+    : (o.sharedMargins || (fit ? fit.margins : dimMargins(content, lay)));
   const mirror = face === 'bottom';
 
   // бумажный габарит детали (без размеров)
   const partW = pw * k, partH = ph * k;
   const totalW = partW + margins.left + margins.right;
   const totalH = partH + margins.top + margins.bottom;
-  const ox = area.x + (area.w - totalW) / 2 + margins.left;
-  const oy = area.y + (area.h - totalH) / 2 + margins.top;
+  const boxAlignX = o.alignX || format.layout?.view?.alignX || 'center';
+  const boxAlignY = o.alignY || format.layout?.view?.alignY || 'center';
+  const freeX = area.w - totalW;
+  const freeY = area.h - totalH;
+  const offset = (free, mode) => mode === 'start' ? 0 : mode === 'end' ? free : free / 2;
+  const ox = area.x + offset(freeX, boxAlignX) + margins.left;
+  // Shared margins of both sides give the two views the same paper origin, so
+  // their contours coincide instead of drifting with per-side dimension fields.
+  const oy = o.alignBottom && !o.sharedMargins
+    ? area.y + area.h - margins.bottom - partH
+    : area.y + offset(freeY, boxAlignY) + margins.top;
   const partPaper = { l: ox, r: ox + partW, t: oy, b: oy + partH };
 
   const xf = p => {
     const px = mirror ? (b.x1 - p.x) : (p.x - b.x0);
     return { x: ox + px * k, y: oy + (b.y1 - p.y) * k };
   };
-  const lw = format.line.thin;
-  const dop = { lw, k, color: '#111', dimW: format.line.dim, dimSize: format.text.dim, lay, part: partPaper, box: b, area, format, margins };
+  const lw = format.line.contour ?? format.line.thin;
+  // центр детали на листе — для выносок (пазы, кромки)
+  const center = { x: ox + partW / 2, y: oy + partH / 2 };
+  const dop = { lw: format.line.thin, operationLw: format.line.operation ?? format.line.thin, k, color: '#111', dimW: format.line.dim, dimSize: format.text.dim, lay, part: partPaper, box: b, area, format, margins, center, locale: format.locale };
 
-  drawContour(scene, part.panel, xf, dop);
+  drawContour(scene, part.panel, xf, { ...dop, lw });
   if (format.detail.grain) drawGrain(scene, b, xf, dop);
   if (o.blank) {
     const cx = xf({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 });
@@ -1128,23 +1332,60 @@ export function drawView(scene, part, face, area, format, o = {}) {
     return { k, xf, content };
   }
   drawHoles(scene, content, xf, dop);
-  if (format.detail.grooves) drawGrooves(scene, content, xf, dop);
+  // Видимость таблицы пазов не влияет на отображение самих операций.
+  drawGrooves(scene, content, xf, dop);
   // обводка кромок — до размеров; выноски номеров — после (чтобы они
   // обходили подписи размеров, а не наоборот)
   if (format.detail.edges) drawEdgeHighlights(scene, part.panel, xf, dop);
   const placed = format.detail.dims ? drawDims(scene, content, xf, dop) : [];
+  if (format.detail.dims) drawCutoutRadiusDims(scene, part.panel, xf, dop);
   if (format.detail.edges) {
     dop.busy = b => placed.some(p =>
       Math.min(p.x1, b.x1) - Math.max(p.x0, b.x0) > 0.08 &&
       Math.min(p.y1, b.y1) - Math.max(p.y0, b.y0) > 0.08);
     drawEdgeCallouts(scene, part.panel, xf, dop);
   }
+  // выноски пазов — последними: их подписи обходят все уже нарисованные
+  // подписи (размеры, номера кромок, таблицы) и не наезжают на них
+  drawGrooveCallouts(scene, content, xf, dop, placed);
   // финальная расчистка подписей (последний шанс развести наложившиеся —
   // только вдоль своих размерных линий)
   resolveTextCollisions(scene, area);
   // Знак ЛСК ставится НЕ у детали, а у углов таблицы операций (см. sheets.js):
   // от него считаются координаты X/Y в таблице.
   return { k, xf, content };
+}
+
+function drawCutoutRadiusDims(scene, panel, xf, o) {
+  const dim = (panel.contour && panel.contour.elems) || [];
+  const visit = (elems, isCutout = false) => {
+    for (const e of elems || []) {
+      if (e.t === 'list') { visit(e.contour?.elems, true); continue; }
+      if (!isCutout) continue;
+      if (e.t === 'line') {
+        const a = xf(e.p1), b = xf(e.p2), len = Math.hypot(b.x - a.x, b.y - a.y);
+        if (len < 1) continue;
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        const nx = (b.y - a.y) / len, ny = (a.x - b.x) / len;
+        const offset = 3.2;
+        const p = { x: mx + nx * offset, y: my + ny * offset };
+        scene.push(line(a.x, a.y, p.x, p.y, { w: o.dimW, s: '#555', tag: 'dimension' }));
+        scene.push(line(b.x, b.y, p.x, p.y, { w: o.dimW, s: '#555', tag: 'dimension' }));
+        scene.push(line(p.x - nx * len * .45, p.y - ny * len * .45, p.x + nx * len * .45, p.y + ny * len * .45, { w: o.dimW, s: '#333', tag: 'dimension' }));
+        scene.push(text(p.x, p.y - 1, fmtNum(len / (o.k || 1), o.locale), { size: o.dimSize, anchor: 'middle', color: '#333', dim: 'cutout' }));
+      } else if (e.t === 'arc') {
+        const { a1, a2, r } = arcSweepRad(e);
+        const am = (a1 + a2) / 2;
+        const edge = xf({ x: e.c.x + r * Math.cos(am), y: e.c.y + r * Math.sin(am) });
+        const center = xf(e.c);
+        const radius = Math.hypot(edge.x - center.x, edge.y - center.y);
+        if (radius < 0.5) continue;
+        scene.push(line(center.x, center.y, edge.x, edge.y, { w: o.dimW, s: '#333', tag: 'dimension' }));
+        scene.push(text((center.x + edge.x) / 2, (center.y + edge.y) / 2 - 1, `R${fmtNum(r, o.locale)}`, { size: o.dimSize, anchor: 'middle', color: '#333', dim: 'cutout-radius' }));
+      }
+    }
+  };
+  visit(dim);
 }
 
 /**
@@ -1168,6 +1409,7 @@ export function drawView(scene, part, face, area, format, o = {}) {
 function opsTableLayout(part, sides, format, maxW, opts = {}, sizeIn) {
   const thk = Math.abs(part.panel.thickness || 16);
   const rows = buildHoleTable(part.panel.holes || [], thk);
+  if (!rows.length) return { rows, keys: [], cells: [], widths: [], size: format.text.table, totalW: 0, totalH: 0 };
   const list = Array.isArray(sides) ? sides : [sides];
   const box = partBox(part.panel);
   const r1 = v => Math.round(v * 10) / 10;
@@ -1207,24 +1449,26 @@ function opsTableLayout(part, sides, format, maxW, opts = {}, sizeIn) {
     });
   });
   const pad = 1.2;
+  // Общий кегль всех таблиц сохраняется; узкие контейнеры сжимают только
+  // ширину ячеек. Переполнение по высоте решается пагинацией/контейнером.
   let size = sizeIn != null ? sizeIn : format.text.table;
   const minSize = opts.minSize != null ? opts.minSize : 1.4;
   const widthsAt = sz => keys.map((k, i) => {
-    let mx = textWidth(OPS_COLS[k], sz);
-    for (const row of cells) mx = Math.max(mx, textWidth(row[i], sz));
+    let mx = textWidth(OPS_COLS[k], sz, format.text.font);
+    for (const row of cells) mx = Math.max(mx, textWidth(row[i], sz, format.text.font));
     return mx + pad;
   });
   let widths = widthsAt(size);
-  // вписываемся в контейнер: сначала уменьшаем кегль, потом сжимаем колонки
-  if (opts.fit) {
-    while (size > minSize && widths.reduce((a, b) => a + b, 0) > maxW) {
-      size -= 0.1;
-      widths = widthsAt(size);
-    }
+  let naturalW = widths.reduce((a, b) => a + b, 0);
+  // Контейнеру разрешено занимать выделенное ему flex-раскладчиком место.
+  // Если рамка листа не даёт расширить его, уменьшаем кегль пропорционально,
+  // сохраняя все колонки и полный текст ячеек.
+  if (Number.isFinite(maxW) && maxW > 0 && naturalW > maxW) {
+    size *= maxW / naturalW;
+    widths = widthsAt(size);
+    naturalW = widths.reduce((a, b) => a + b, 0);
   }
-  const total = widths.reduce((a, b) => a + b, 0);
-  const k = total > maxW ? maxW / total : 1;
-  const cw = widths.map(v => v * k);
+  const cw = widths;
   const totalW = cw.reduce((a, b) => a + b, 0);
   return {
     rows: sorted, keys, cells, size, cw, totalW,
@@ -1233,22 +1477,31 @@ function opsTableLayout(part, sides, format, maxW, opts = {}, sizeIn) {
 }
 
 export function drawHoleTable(scene, part, sides, x, y, w, format, maxH, opts = {}) {
+  const target = [];
+  const naturalH = drawHoleTableNatural(target, part, sides, x, y, w, format, opts);
+  if (maxH > 0 && naturalH > maxH) {
+    const k = maxH / naturalH;
+    scene.push(...target.map(item => scaleSceneItem(item, x, y, k)));
+    return maxH;
+  }
+  scene.push(...target);
+  return naturalH;
+}
+
+function drawHoleTableNatural(scene, part, sides, x, y, w, format, opts = {}) {
   const thk = Math.abs(part.panel.thickness || 16);
   const allRows = buildHoleTable(part.panel.holes || [], thk);
+  if (!allRows.length) return 0;
   const nGroups = new Set(allRows.map(r => r.group)).size;
-  const nLines = allRows.length + nGroups + 1;     // + шапка
   let size = format.text.table;
-  let rowH = format.text.row || size * 1.3;
-  if (maxH && nLines > 0) {
-    // таблица не должна вылезать за ячейку — ужимаем высоту строки (и шрифт)
-    const fit = (maxH - rowH) / Math.max(1, nLines - 1);
-    if (fit < rowH) { rowH = Math.max(0.9, fit); size = rowH / 1.3; }
-  }
+  const rowH = format.text.row || size * 1.3;
+  // Высота зависит от полного набора операций. Ряды не скрываются и не
+  // ужимаются по maxH: это задача flex-компоновки соседних контейнеров.
   const headH = rowH;
 
   const lay = opsTableLayout(part, sides, format, w, opts, size);
   const keys = lay.keys, cells = lay.cells, cw = lay.cw, totalW = lay.totalW;
-  const sorted = lay.rows;
+  let sorted = lay.rows;
 
   // полосы таблицы: шапка → (заголовок группы → строки)…
   // у полосы-заголовка группы НЕТ вертикальных разделителей (единая строка)
@@ -1266,6 +1519,8 @@ export function drawHoleTable(scene, part, sides, x, y, w, format, maxH, opts = 
     bands.push({ y: ry, h: rowH, type: 'row', cells: cells[ri] });
     ry += rowH;
   });
+  // Данные операций никогда не скрываются по высоте: контейнер получает
+  // фактическую высоту, а соседние контейнеры располагаются после него.
   const h = ry - y;
 
   // содержимое полос
@@ -1280,6 +1535,10 @@ export function drawHoleTable(scene, part, sides, x, y, w, format, maxH, opts = 
       scene.push(text(x + totalW / 2, b.y + rowH * 0.66, b.label, {
         size, anchor: 'middle', bold: true, color: '#111'
       }));
+    } else if (b.type === 'more') {
+      scene.push(text(x + 1, b.y + rowH * 0.66, b.label, {
+        size, color: '#666', italic: true
+      }));
     } else {
       let cx = x;
       b.cells.forEach((s, ci) => {
@@ -1289,7 +1548,8 @@ export function drawHoleTable(scene, part, sides, x, y, w, format, maxH, opts = 
     }
   });
 
-  // горизонтальные линии — по каждой границе полос
+  // Горизонтальные линейки — под каждой строкой (в БАЗИС так же), включая
+  // строки-группы; линейка под шапкой — общая граница с первой строкой.
   for (const b of bands) scene.push(line(x, b.y, x + totalW, b.y, { w: format.line.table, s: '#111' }));
   scene.push(line(x, ry, x + totalW, ry, { w: format.line.table, s: '#111' }));
   // вертикальные разделители — только в шапке и строках (не в заголовках групп)
@@ -1307,9 +1567,10 @@ export function drawHoleTable(scene, part, sides, x, y, w, format, maxH, opts = 
 }
 
 /** Ширина таблицы сверления (для раскладки листа) — мм. */
-export function holeTableWidth(part, sides, format, maxW, opts = {}) {
+export function holeTableWidth(part, sides, format, maxW = Infinity, opts = {}) {
+  if (!(part.panel.holes || []).length) return 0;
   const lay = opsTableLayout(part, sides, format, maxW, opts);
-  return lay.totalW > maxW ? maxW : lay.totalW;
+  return lay.totalW;
 }
 
 /**
@@ -1322,11 +1583,65 @@ export function holeTableWidth(part, sides, format, maxW, opts = {}) {
  *  * под таблицей — схематичные СЕЧЕНИЯ пазов (мини-виды) с размерами W и D.
  */
 export function drawGrooveTable(scene, part, x, y, w, format, opts = {}) {
+  const target = [];
+  const naturalH = drawGrooveTableNatural(target, part, x, y, w, format, opts);
+  // Высота — содержимое, а ширина — контейнер. Изотропное ужатие по высоте
+  // одновременно сужает столбцы и делает таблицу нечитаемой, поэтому maxH
+  // намеренно не масштабирует таблицу.
+  scene.push(...target);
+  return naturalH;
+}
+
+function scaleSceneItem(item, ox, oy, k) {
+  const out = { ...item };
+  const xy = key => { if (Number.isFinite(out[key])) out[key] = oy + (out[key] - oy) * k; };
+  for (const key of ['y', 'y1', 'y2', 'cy']) xy(key);
+  for (const key of ['x', 'x1', 'x2', 'cx']) if (Number.isFinite(out[key])) out[key] = ox + (out[key] - ox) * k;
+  if (item.t === 'rect' || item.t === 'img') {
+    for (const key of ['w', 'h']) if (Number.isFinite(out[key])) out[key] *= k;
+  }
+  if (['line', 'poly', 'arc', 'circle', 'rect'].includes(item.t) && Number.isFinite(out.w)) out.w *= k;
+  if (Number.isFinite(out.lw)) out.lw *= k;
+  for (const key of ['r', 'size']) if (Number.isFinite(out[key])) out[key] *= k;
+  if (Array.isArray(out.pts)) out.pts = out.pts.map(p => ({ x: ox + (p.x - ox) * k, y: oy + (p.y - oy) * k }));
+  if (Number.isFinite(out.x) && Number.isFinite(out.y) && Number.isFinite(out.w) && Number.isFinite(out.h) && item.t === 'rect') {
+    out.x = ox + (item.x - ox) * k; out.y = oy + (item.y - oy) * k;
+    out.w = item.w * k; out.h = item.h * k;
+  }
+  return out;
+}
+
+export function grooveTableWidth(part, format, opts = {}) {
+  const cuts = part.panel.cuts || [];
+  if (!cuts.length) return 0;
+  const thk = Math.abs(part.panel.thickness || 16);
+  const geoms = cuts.map(c => grooveGeom(c, thk));
+  const offsets = geoms.map(g => grooveEdgeOffset(g, part.panel.contour));
+  const keys = (opts.columns && opts.columns.length ? opts.columns : GROOVE_COL_KEYS).filter(k => GROOVE_COLS[k]);
+  const kk = keys.length ? keys : GROOVE_COL_KEYS;
+  const cells = geoms.map((g, i) => kk.map(k => {
+    switch (k) {
+      case 'n': return String(i + 1);
+      case 'w': return fmtNum(g.w, format.locale);
+      case 'd': return fmtNum(g.depth, format.locale);
+      case 'side': return grooveSideText(g);
+      case 'off': return offsets[i] != null ? fmtNum(offsets[i], format.locale) : '—';
+      default: return '';
+    }
+  }));
+  return kk.reduce((sum, k, i) => {
+    let width = textWidth(GROOVE_COLS[k], format.text.table, format.text.font);
+    for (const row of cells) width = Math.max(width, textWidth(row[i], format.text.table, format.text.font));
+    return sum + width + 1.2;
+  }, 0);
+}
+
+function drawGrooveTableNatural(scene, part, x, y, w, format, opts = {}) {
   const cuts = part.panel.cuts || [];
   if (!cuts.length) return 0;
   const thk = Math.abs(part.panel.thickness || 16);
   const size = format.text.table;
-  const rowH = size * 1.55;
+  let rowH = size * 1.55;
   const geoms = cuts.map(c => grooveGeom(c, thk));
   const offsets = geoms.map(g => grooveEdgeOffset(g, part.panel.contour));
   const keys = (opts.columns && opts.columns.length ? opts.columns : GROOVE_COL_KEYS)
@@ -1343,30 +1658,35 @@ export function drawGrooveTable(scene, part, x, y, w, format, opts = {}) {
     }
   }));
   // ширины колонок — по содержимому (шапка + значения)
-  const widths = kk.map((k, i) => {
-    let mx = textWidth(GROOVE_COLS[k], size);
-    for (const row of cells) mx = Math.max(mx, textWidth(row[i], size));
+  let widths = kk.map((k, i) => {
+    let mx = textWidth(GROOVE_COLS[k], size, format.text.font);
+    for (const row of cells) mx = Math.max(mx, textWidth(row[i], size, format.text.font));
     return mx + 1.2;
   });
-  const total = widths.reduce((a, b) => a + b, 0);
-  const k = total > w ? w / total : 1;
-  const cw = widths.map(v => v * k);
+  let total = widths.reduce((a, b) => a + b, 0);
+  let actualSize = size;
+  if (total > w && w > 0) {
+    actualSize *= w / total;
+    widths = widths.map(value => value * actualSize / size);
+    total = widths.reduce((a, b) => a + b, 0);
+  }
+  rowH *= actualSize / size;
+  const cw = widths;
   const totalW = cw.reduce((a, b) => a + b, 0);
-  scene.push(text(x, y + size, 'Пазы', { size, bold: true, color: '#111' }));
-  let cy = y + size * 1.4;
+  scene.push(text(x, y + actualSize, 'Пазы', { size: actualSize, bold: true, color: '#111' }));
+  let cy = y + actualSize * 1.4;
   let cx = x;
   kk.forEach((c, i) => {
-    const t = clipText(GROOVE_COLS[c], size, cw[i] - 0.6);
-    scene.push(text(cx + cw[i] / 2, cy + rowH * 0.72, t, { size, anchor: 'middle', bold: true, color: '#111' }));
+    const t = GROOVE_COLS[c];
+    scene.push(text(cx + cw[i] / 2, cy + rowH * 0.72, t, { size: actualSize, anchor: 'middle', bold: true, color: '#111' }));
     cx += cw[i];
   });
-  scene.push(line(x, cy, x + totalW, cy, { w: format.line.table, s: '#111' }));
+  scene.push(line(x, cy + rowH, x + totalW, cy + rowH, { w: format.line.table, s: '#111' }));
   cy += rowH;
   cells.forEach(vals => {
     let vx = x;
     vals.forEach((v, ci) => {
-      const t = clipText(v, size, cw[ci] - 0.6);
-      scene.push(text(vx + cw[ci] / 2, cy + rowH * 0.72, t, { size, anchor: 'middle', color: '#111' }));
+      scene.push(text(vx + cw[ci] / 2, cy + rowH * 0.72, v, { size: actualSize, anchor: 'middle', color: '#111' }));
       vx += cw[ci];
     });
     // горизонтальная линия строки + вертикальные разделители
@@ -1378,7 +1698,7 @@ export function drawGrooveTable(scene, part, x, y, w, format, opts = {}) {
     }
     cy += rowH;
   });
-  scene.push(rect(x, y + size * 1.4, totalW, cy - (y + size * 1.4), { lw: format.line.table, s: '#111' }));
+  scene.push(rect(x, y + actualSize * 1.4, totalW, cy - (y + actualSize * 1.4), { lw: format.line.table, s: '#111' }));
   const tableH = cy - y;
   // схематичные сечения пазов — рядом с таблицей (под ней, в той же колонке)
   const secH = drawGrooveSections(scene, geoms, x, cy + 1.5, w, format);
@@ -1402,13 +1722,20 @@ function drawGrooveSections(scene, geoms, x, y, w, format) {
   return rows ? rows * S.h + (rows - 1) * gap : 0;
 }
 
-/** Обрезать текст по ширине (многоточие). */
-function clipText(s, size, maxW) {
+/**
+ * Обрезать текст по ширине (многоточие).
+ * Результат ГАРАНТИРОВАННО укладывается в maxW: иначе обрезанные ячейки
+ * наезжали бы друг на друга в узких колонках.
+ */
+function clipText(s, size, maxW, font = 'roboto') {
   const str = String(s == null ? '' : s);
-  if (textWidth(str, size) <= maxW) return str;
+  if (!(maxW > 0)) return '';
+  if (textWidth(str, size, font) <= maxW) return str;
+  const dot = '…';
   let out = str;
-  while (out.length > 1 && textWidth(out + '…', size) > maxW) out = out.slice(0, -1);
-  return out + '…';
+  while (out.length > 1 && textWidth(out + dot, size, font) > maxW) out = out.slice(0, -1);
+  while (out.length > 0 && textWidth(out + dot, size, font) > maxW) out = out.slice(0, -1);
+  return out + dot;
 }
 
 /** Естественная ширина таблицы кромок (мм) — по содержимому. */
@@ -1423,15 +1750,18 @@ export function edgeTableWidth(part, format, opts = {}) {
     switch (k) {
       case 'n': return String(i + 1);
       case 'mat': return r.mat || r.sign || '—';
+      case 'art': return r.matArt || r.sign || '';
       case 't': return fmtNum(r.thick, format.locale);
       case 'w': return fmtNum(r.width, format.locale);
       case 'len': return fmtNum(r.len, format.locale);
+      case 'clip': return r.clip ? 'Да' : 'Нет';
+      case 'allow': return fmtNum(r.allow, format.locale);
       default: return '';
     }
   }));
   const widths = kk.map((k, i) => {
-    let mx = textWidth(EDGE_COLS[k], size);
-    for (const row of cells) mx = Math.max(mx, textWidth(row[i], size));
+    let mx = textWidth(EDGE_COLS[k], size, format.text.font);
+    for (const row of cells) mx = Math.max(mx, textWidth(row[i], size, format.text.font));
     return mx + 1.2;
   });
   return widths.reduce((a, b) => a + b, 0);
@@ -1442,6 +1772,22 @@ export function edgeTableWidth(part, format, opts = {}) {
  * Номера соответствуют выноскам на чертеже детали.
  */
 export function drawEdgeTable(scene, part, face, x, y, w, format, maxH, opts = {}) {
+  const target = [];
+  const naturalH = drawEdgeTableNatural(target, part, face, x, y, w, format, opts);
+  if (naturalH <= 0) {
+    scene.push(text(x, y + format.text.table, 'Кромки (нет облицованных граней)', { size: format.text.table, color: '#777', italic: true }));
+    return format.text.table * 1.55;
+  }
+  if (maxH > 0 && naturalH > maxH) {
+    const k = maxH / naturalH;
+    scene.push(...target.map(item => scaleSceneItem(item, x, y, k)));
+    return maxH;
+  }
+  scene.push(...target);
+  return naturalH;
+}
+
+function drawEdgeTableNatural(scene, part, face, x, y, w, format, opts = {}) {
   const rows = edgeRowsDrawn(part.panel);
   if (!rows.length) return 0;
   const keys = (opts.columns && opts.columns.length ? opts.columns : EDGE_COL_KEYS)
@@ -1451,37 +1797,41 @@ export function drawEdgeTable(scene, part, face, x, y, w, format, maxH, opts = {
     switch (k) {
       case 'n': return String(i + 1);
       case 'mat': return r.mat || r.sign || EDGE_MAT_FALLBACK;
+      case 'art': return r.matArt || r.sign || '';
       case 't': return fmtNum(r.thick, format.locale);
       case 'w': return fmtNum(r.width, format.locale);
       case 'len': return fmtNum(r.len, format.locale);
+      case 'clip': return r.clip ? 'Да' : 'Нет';
+      case 'allow': return fmtNum(r.allow, format.locale);
       default: return '';
     }
   }));
-  // ширины колонок — по содержимому; если не влезает — ужимаем шрифт
+  // Кегль таблиц единый. Сначала ограничиваем ширину заголовками и значениями,
+  // затем уменьшаем только горизонтальный масштаб колонок — высота символов
+  // остаётся равна text.table, как в спецификациях.
   let size = format.text.table;
-  const widthsAt = sz => kk.map((k, i) => {
-    let mx = textWidth(EDGE_COLS[k], sz);
-    for (const row of cells) mx = Math.max(mx, textWidth(row[i], sz));
+  // Ширина колонки = самая широкая строка этой колонки (заголовок или
+  // значение), а не только заголовок: иначе данные обрезаются, хотя место
+  // в ячейке есть. Это то же правило, что у остальных таблиц.
+  let widths = kk.map((key, i) => {
+    let mx = textWidth(EDGE_COLS[key], size, format.text.font);
+    for (const row of cells) mx = Math.max(mx, textWidth(String(row[i] ?? ''), size, format.text.font));
     return mx + 1.2;
   });
-  let widths = widthsAt(size);
-  while (size > 1.3 && widths.reduce((a, b) => a + b, 0) > w) {
-    size -= 0.1;
-    widths = widthsAt(size);
+  let naturalW = widths.reduce((a, b) => a + b, 0);
+  // Сохраняем каждый столбец и каждую строку. Только если рамка листа
+  // ограничила доступную ширину — уменьшается кегль, а не текст/колонки.
+  if (w > 0 && naturalW > w) {
+    size *= w / naturalW;
+    widths = widths.map(v => v * size / format.text.table);
+    naturalW = widths.reduce((a, b) => a + b, 0);
   }
-  const sum = widths.reduce((a, b) => a + b, 0);
-  const k = sum > w ? w / sum : 1;
-  const cw = widths.map(v => v * k);
+  const cw = widths;
   const totalW = cw.reduce((a, b) => a + b, 0);
-  // высота строки — по содержимому, но не больше доступной высоты
-  let rowH = size * 1.55;
-  if (maxH) {
-    const need = (rows.length + 1) * rowH + size * 1.4;
-    if (need > maxH) {
-      rowH = Math.max(0.9, (maxH - size * 1.4) / (rows.length + 1));
-      size = Math.min(size, rowH / 1.3);
-    }
-  }
+  const rowH = size * 1.55;
+  const titleH = size * 1.4;
+  const shown = cells;
+  const hidden = 0;
 
   // face — сторона, которую показывает лист. Кромки в .model.xml стороны не
   // хранят, поэтому подпись только уточняет, к какому виду относится
@@ -1490,8 +1840,8 @@ export function drawEdgeTable(scene, part, face, x, y, w, format, maxH, opts = {
   const faceLabel = face === 'top' ? 'лицевая' : face === 'bottom' ? 'обратная' : '';
   scene.push(text(x, y + size, title, { size, bold: true, color: '#111' }));
   if (faceLabel) {
-    const tw = textWidth(title, size);
-    const lw = textWidth(faceLabel, size);
+    const tw = textWidth(title, size, format.text.font);
+    const lw = textWidth(faceLabel, size, format.text.font);
     if (tw + 1.2 + lw <= totalW) {
       scene.push(text(x + tw + 1.2, y + size, faceLabel, { size, color: '#777' }));
     }
@@ -1499,15 +1849,19 @@ export function drawEdgeTable(scene, part, face, x, y, w, format, maxH, opts = {
   let cy = y + size * 1.4;
   let cx = x;
   kk.forEach((k, i) => {
-    scene.push(text(cx + cw[i] / 2, cy + rowH * 0.72, EDGE_COLS[k], { size, anchor: 'middle', bold: true, color: '#111' }));
+    scene.push(text(cx + cw[i] / 2, cy + rowH * 0.72,
+      clipText(EDGE_COLS[k], size, cw[i] - 0.4, format.text.font), {
+        size, anchor: 'middle', bold: true, color: '#111'
+      }));
     cx += cw[i];
   });
-  scene.push(line(x, cy, x + totalW, cy, { w: format.line.table, s: '#111' }));
+  // Нижняя граница шапки отделяет заголовки от строк данных.
+  scene.push(line(x, cy + rowH, x + totalW, cy + rowH, { w: format.line.table, s: '#111' }));
   cy += rowH;
-  cells.forEach(row => {
+  shown.forEach(row => {
     let vx = x;
     row.forEach((v, ci) => {
-      const t = clipText(v, size, cw[ci] - 0.6);
+      const t = clipText(v, size, cw[ci] - 0.6, format.text.font);
       scene.push(text(vx + cw[ci] / 2, cy + rowH * 0.72, t, { size, anchor: 'middle', color: '#111' }));
       vx += cw[ci];
     });
@@ -1519,6 +1873,12 @@ export function drawEdgeTable(scene, part, face, x, y, w, format, maxH, opts = {
     }
     cy += rowH;
   });
+  if (hidden > 0) {
+    scene.push(text(x + 1, cy + rowH * 0.72, `… ещё ${hidden}`, {
+      size, color: '#666', italic: true
+    }));
+    cy += rowH;
+  }
   scene.push(rect(x, y + size * 1.4, totalW, cy - (y + size * 1.4), { lw: format.line.table, s: '#111' }));
   return cy - y;
 }
@@ -1531,7 +1891,7 @@ export function drawEdgeTable(scene, part, face, x, y, w, format, maxH, opts = {
  * (x, y) — центр кружка; возвращает длину луча.
  */
 export function drawLsk(scene, face, x, y, format, opts = {}) {
-  const size = format.text.table;
+  const size = opts.textSize > 0 ? opts.textSize : format.text.table;
   const arm = opts.arm > 0 ? opts.arm : 22;
   const r = opts.circle != null ? opts.circle : 1.2;
   // Направления лучей: ось смотрит ВНУТРЬ контейнера, к которому привязан знак

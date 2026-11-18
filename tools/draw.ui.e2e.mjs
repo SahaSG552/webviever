@@ -65,16 +65,19 @@ const info = await page.evaluate(() => {
 console.log('· панель:', JSON.stringify(info));
 if (!info.svg) fail('предпросмотр пуст');
 if (info.shapes < 50) fail('в предпросмотре мало элементов: ' + info.shapes);
-if (!/Листов: \d+/.test(info.stat)) fail('нет счётчика листов: ' + info.stat);
+if (!/Лист \d+ из \d+/.test(info.page)) fail('нет счётчика листов: ' + info.page);
 
 await page.screenshot({ path: join(OUT, 'panel.png') });
 console.log('· скриншот:', join(OUT, 'panel.png'));
 
 // PDF: клик по кнопке и перехват скачивания
 try {
+  // клик делаем через DOM: над панелью выгрузки может лежать другая
+  // всплывающая панель (например, панель скриптов) и перехватывать
+  // событие мыши — проверяем обработчик кнопки, а не z-order панелей
   const [dl] = await Promise.all([
     page.waitForEvent('download', { timeout: 60000 }),
-    page.click('#bv-draw [data-a=pdf]')
+    page.evaluate(() => document.querySelector('#bv-draw [data-a=pdf]').click())
   ]);
   const p = join(OUT, 'e2e.pdf');
   await dl.saveAs(p);

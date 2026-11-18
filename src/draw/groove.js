@@ -111,14 +111,27 @@ export function elemsToPolyline(elems) {
  */
 export function trajStations(elems) {
   const st = [];
+  const push = (p, d) => {
+    const len = Math.hypot(d.x, d.y);
+    if (len < 1e-9) return;
+    const next = { x: d.x / len, y: d.y / len };
+    const prev = st[st.length - 1];
+    if (prev && Math.hypot(prev.p.x - p.x, prev.p.y - p.y) < 1e-6) {
+      // Станция стыка хранит направление ВЫХОДЯЩЕГО сегмента. offsetPath
+      // пересечёт смещённую входящую прямую (предыдущая станция) с исходящей.
+      prev.d = next;
+      return;
+    }
+    st.push({ p: { x: p.x, y: p.y }, d: next });
+  };
   for (const e of elems || []) {
     if (e.t === 'line') {
       const dx = e.p2.x - e.p1.x, dy = e.p2.y - e.p1.y;
       const len = Math.hypot(dx, dy);
       if (len < 1e-9) continue;
       const d = { x: dx / len, y: dy / len };
-      if (!st.length) st.push({ p: { x: e.p1.x, y: e.p1.y }, d });
-      st.push({ p: { x: e.p2.x, y: e.p2.y }, d });
+      push(e.p1, d);
+      push(e.p2, d);
     } else if (e.t === 'arc') {
       const { r, a1, a2 } = arcAngles(e);
       const n = Math.max(1, Math.ceil(Math.abs(a2 - a1) / ARC_STEP));
@@ -127,11 +140,7 @@ export function trajStations(elems) {
         const a = a1 + (a2 - a1) * i / n;
         const p = { x: e.c.x + r * Math.cos(a), y: e.c.y + r * Math.sin(a) };
         const d = { x: -Math.sin(a) * sgn, y: Math.cos(a) * sgn };
-        if (i === 0 && st.length) {
-          const prev = st[st.length - 1];
-          if (Math.hypot(prev.p.x - p.x, prev.p.y - p.y) < 1e-6) continue;  // точка уже есть
-        }
-        st.push({ p, d });
+        push(p, d);
       }
     }
   }

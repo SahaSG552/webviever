@@ -11,9 +11,10 @@
 import { Vector3 } from 'three';
 import { line, rect, text, circle, textWidth } from './scene.js';
 import { fmtNum, sheetSize } from './format.js';
-import { drawFrame, drawHeader, drawTitleBlock, frameRect } from './sheets.js';
-import { drawTable } from './spec.js';
-import { wireView, layoutCallouts, layoutCalloutsLocal, subtreeBox, drawWireSegments } from './wire.js';
+import { drawFrame, drawHeader, frameRect } from './sheets.js';
+import { drawTable, tableExtent } from './spec.js';
+import { applyLayoutTemplate } from './layout.js';
+import { wireView, layoutCallouts, layoutCalloutsLocal, subtreeBox, drawWireSegments, drawWireOps, drawWireDims } from './wire.js';
 
 /** Габарит в виде строки «Ш×В×Г» (мм). */
 function sizeText(box, format) {
@@ -45,11 +46,11 @@ function tableNeedW(cols, rows, format) {
   const size = format.text.table;
   let sum = 0;
   cols.forEach((c, i) => {
-    let mx = textWidth(c.title, size);
+    let mx = textWidth(c.title, size, format.text.font);
     for (const r of rows) {
       const v = Array.isArray(r) ? r[i] : '';
       if (v == null) continue;
-      mx = Math.max(mx, textWidth(String(v), size));
+      mx = Math.max(mx, textWidth(String(v), size, format.text.font));
     }
     sum += mx + 1.6;
   });
@@ -138,6 +139,9 @@ function blockItems(wire, blocks) {
 function drawWire(scene, wire, format, items, area, opts = {}) {
   // видимые рёбра — чёрные, скрытые — светло-серые сплошные
   drawWireSegments(scene, wire.segments, format);
+  // операции (отверстия, пазы) и размеры 3D — поверх каркаса
+  if (opts.ops !== false) drawWireOps(scene, wire.opPolys, format);
+  if (opts.dims !== false) drawWireDims(scene, wire.dimPolys, format);
   const co = opts.mode === 'ring'
     ? layoutCallouts(items, wire.rect, area, { pad: 4.5, step: 6.0 })
     : layoutCalloutsLocal(items, wire.rect, area, { r: opts.r || 1.9 });
@@ -182,13 +186,11 @@ export function buildOverviewSheet(doc, format, opts = {}) {
   const headerH = format.header.enabled ? format.header.height : 0;
   const tbH = 0; // сборочные листы без штампа
   const titleSize = format.text.title;
+  const headerInset = format.header.enabled ? Math.max(0, Number(format.header.height) || 0) + 2 : 0;
   const scene = [];
   const f = drawFrame(scene, format);
-  let y = f.y + headerH + 2;
-  scene.push(text(f.x + 2, y + titleSize, 'Общий вид изделия', {
-    size: titleSize, bold: true, color: '#111'
-  }));
-  y += titleSize * 1.5;
+  const editableStart = scene.length;
+  const y = f.y + headerH + 2;
 
   // таблица блоков — справа
   const blocks = doc.blocks || [];
@@ -212,8 +214,11 @@ export function buildOverviewSheet(doc, format, opts = {}) {
   };
 
   // каркас изделия
+  const viewStart = scene.length;
   const wire = opts.model ? wireView(opts.model, viewArea, {
-    azimuth: opts.azimuth, elevation: opts.elevation, margin: 7
+    azimuth: opts.azimuth ?? format.title.azimuth, elevation: opts.elevation ?? format.title.elevation,
+    projection: format.title.projection, fov: format.title.fov, autoView: format.title.autoView,
+    fitMode: format.title.fitMode, stretch: format.title.stretch, margin: 7, brepMeshes: opts.brepMeshes
   }) : null;
   if (wire && wire.segments.length) {
     const items = blockItems(wire, blocks);
@@ -224,21 +229,33 @@ export function buildOverviewSheet(doc, format, opts = {}) {
       }));
   }
 
+  const viewEnd = scene.length;
   // таблица блоков
-  let ty = y;
-  scene.push(text(f.x + f.w - tableW - 2, ty + titleSize * 0.8, 'Сборочные узлы', {
-    size: titleSize * 0.8, bold: true, color: '#111'
-  }));
-  ty += titleSize * 1.3;
-  drawTable(scene, f.x + f.w - tableW - 2, ty, tableW, cols, rows, format);
+  const tableX = f.x + f.w - tableW - 2;
+  const tableY = y;
+  const tableStart = scene.length;
+  const extent = tableExtent(cols, rows, tableW, format);
+  const tableH = drawTable(scene, tableX, tableY, tableW, cols, rows, format);
+  const tableEnd = scene.length;
+  // Шапка — отдельная ячейка flex-дерева, поэтому контент листа занимает
+  // всю внутреннюю рамку; вычитать её здесь нельзя (иначе двойной отступ).
+  const boxes = { content: { x: f.x + 2, y: f.y + 2, w: f.w - 4, h: Math.max(4, f.h - 4) } };
+  applyLayoutTemplate(scene, boxes, 'overview', format, [
+    { content: 'view', start: viewStart, end: viewEnd, source: viewArea },
+    { content: 'blocks', start: tableStart, end: tableEnd, source: { x: tableX, y: tableY, w: extent.w, h: tableH } }
+  ], boxes.content);
 
   return [{
     kind: 'overview',
+    layoutKey: 'overview',
+    editableStart,
     name: 'Общий вид',
     title: 'Общая схема сборки',
     width: s.w,
     height: s.h,
-    scene
+    scene,
+    editableStart,
+    boxes
   }];
 }
 
@@ -277,12 +294,9 @@ export function buildBlockSheet(doc, format, opts = {}) {
   chunks.forEach((chunk, ci) => {
     const scene = [];
     const f = drawFrame(scene, format);
-    let y = f.y + headerH + 2;
-    const head = ci === 0
-      ? `Сборочный чертёж. Поз ${block.pos} — ${block.name}`
-      : `Сборочный чертёж. Поз ${block.pos} — ${block.name} (продолжение)`;
-    scene.push(text(f.x + 2, y + titleSize, head, { size: titleSize, bold: true, color: '#111' }));
-    y += titleSize * 1.5;
+    const editableStart = scene.length;
+    const headerInset = format.header.enabled ? Math.max(0, Number(format.header.height) || 0) + 2 : 0;
+    const y = f.y + headerH + 2;
 
     const tableW = Math.min(tableNeedW(cols, partRows.map(r => r.cells), format), f.w * 0.42);
     const viewArea = {
@@ -292,10 +306,13 @@ export function buildBlockSheet(doc, format, opts = {}) {
     };
 
     // каркас блока + выноски позиций (только на первом листе)
+    const viewStart = scene.length;
     if (ci === 0 && opts.model) {
       const wire = wireView(opts.model, viewArea, {
-        azimuth: opts.azimuth, elevation: opts.elevation, margin: 7,
-        subtree: block.node
+        azimuth: opts.azimuth ?? format.title.azimuth, elevation: opts.elevation ?? format.title.elevation,
+        projection: format.title.projection, fov: format.title.fov, autoView: format.title.autoView,
+        fitMode: format.title.fitMode, stretch: format.title.stretch, margin: 7,
+        subtree: block.node, brepMeshes: opts.brepMeshes
       });
       if (wire && wire.segments.length) {
         const byUid = new Map(doc.parts.map(p => [String(p.node.uid), p.pos]));
@@ -312,23 +329,36 @@ export function buildBlockSheet(doc, format, opts = {}) {
       }
     }
 
+    const viewEnd = scene.length;
     // таблица деталей блока
-    let ty = y;
-    scene.push(text(f.x + f.w - tableW - 2, ty + titleSize * 0.8, 'Детали блока', {
-      size: titleSize * 0.8, bold: true, color: '#111'
-    }));
-    ty += titleSize * 1.3;
-    drawTable(scene, f.x + f.w - tableW - 2, ty, tableW, cols, chunk.map(r => r.cells), format);
+    const tableX = f.x + f.w - tableW - 2;
+    const tableSourceY = y;
+    const tableStart = scene.length;
+    const tableRows = chunk.map(r => r.cells);
+    const extent = tableExtent(cols, tableRows, tableW, format);
+    const tableH = drawTable(scene, tableX, tableSourceY, tableW, cols, tableRows, format);
+    const tableEnd = scene.length;
+    // Шапка — отдельная ячейка flex-дерева: контент занимает всю рамку.
+    const boxes = { content: { x: f.x + 2, y: f.y + 2, w: f.w - 4, h: Math.max(4, f.h - 4) } };
+    const ranges = [
+      { content: 'view', start: viewStart, end: viewEnd, source: viewArea },
+      { content: 'positions', start: tableStart, end: tableEnd, source: { x: tableX, y: tableSourceY, w: extent.w, h: tableH },
+        visible: format.layout?.templates?.assembly?.positionsVisible !== false }
+    ];
+    applyLayoutTemplate(scene, boxes, 'assembly', format, ranges, boxes.content);
 
     // штамп на схеме сборки не нужен (информация — в шапке и таблице деталей)
     sheets.push({
       kind: 'assembly',
+      layoutKey: 'assembly',
       name: `Сборка поз ${block.pos} — ${block.name}`,
       title: `Схема сборки блока «${block.name}»`,
       width: s.w,
       height: s.h,
       scene,
-      block
+      block,
+      editableStart,
+      boxes
     });
   });
 

@@ -152,10 +152,13 @@ function charWidth(ch) {
   return 0.55;
 }
 
-/** Оценка ширины строки (Roboto) с запасом 6 % — текст не должен вылезать из ячейки. */
-export function textWidth(s, size) {
+/** Оценка ширины строки с запасом; для моноширинных шрифтов учитываем их фиксированную ширину знака. */
+export function textWidth(s, size, font = 'roboto') {
+  const value = normalizeGlyphs(s);
+  if (font === 'jetbrains' || font === 'robotomono') return [...value].length * 0.62 * size * 1.06;
+  if (font === 'gost') return [...value].length * 0.72 * size * 1.06;
   let em = 0;
-  for (const ch of normalizeGlyphs(s)) em += charWidth(ch);
+  for (const ch of value) em += charWidth(ch);
   return em * size * 1.06;
 }
 

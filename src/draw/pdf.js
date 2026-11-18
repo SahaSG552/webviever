@@ -27,7 +27,8 @@ function dashArray(dash) {
 
 /** Текст → SVG-путь не нужен: рисуем шрифтом. Ширина — по метрикам шрифта. */
 function drawText(page, it, ctx) {
-  const font = it.bold ? ctx.fontBold : ctx.font;
+  const selected = ctx.fonts?.[ctx.fontFamily] || ctx.fonts?.roboto || {};
+  const font = it.bold ? (selected.fontBold || selected.font || ctx.fontBold) : (selected.font || ctx.font);
   if (!font) return;
   const size = it.size * MM;
   const w = font.widthOfTextAtSize(it.s, size);
@@ -150,6 +151,15 @@ export async function renderPdf(sheets, opts = {}) {
   if (opts.font) ctx.font = await doc.embedFont(opts.font, { subset: true });
   if (opts.fontBold) ctx.fontBold = await doc.embedFont(opts.fontBold, { subset: true });
   else ctx.fontBold = ctx.font;
+  ctx.fontFamily = opts.fontFamily || 'roboto';
+  ctx.fonts = {};
+  for (const [name, pair] of Object.entries(opts.fonts || {})) {
+    ctx.fonts[name] = {
+      font: pair.font ? await doc.embedFont(pair.font, { subset: true }) : null,
+      fontBold: pair.fontBold ? await doc.embedFont(pair.fontBold, { subset: true }) : null
+    };
+    if (!ctx.fonts[name].fontBold) ctx.fonts[name].fontBold = ctx.fonts[name].font;
+  }
 
   // растры (снимок 3D-сцены на титульном листе) — встраиваем один раз
   for (const sheet of sheets) {

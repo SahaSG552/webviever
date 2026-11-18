@@ -32,13 +32,22 @@ page.on('pageerror', e => errors.push('pageerror: ' + e.message));
 
 await page.goto(URL_, { waitUntil: 'load' });
 await page.waitForTimeout(800);
+const layoutApiAvailable = await page.evaluate(async () => {
+  const r = await fetch('/api/draw-layout');
+  return r.status !== 404;
+});
+const baselineFormat = layoutApiAvailable ? await page.evaluate(async () => {
+  const r = await fetch('/api/draw-layout', { cache: 'no-store' });
+  return r.ok ? r.json() : null;
+}) : null;
 
 const fails = [];
 const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if (!cond) fails.push(msg); };
 
 // 1. страница открылась
 ok(await page.locator('#cats .cat').count() > 0, 'категории настроек отрисованы');
-ok(await page.locator('#cats .cat').count() >= 8, `категорий: ${await page.locator('#cats .cat').count()}`);
+ok(await page.locator('#cats .cat').count() >= 10, `категорий: ${await page.locator('#cats .cat').count()}`);
+ok(await page.locator('#diff').isHidden(), 'список отличий убран из интерфейса');
 
 // 2. образец загрузился
 await page.selectOption('#sample', 'MEBCOM1221.model.xml');
@@ -51,38 +60,282 @@ ok(/Поз/.test(pageText), 'модель загрузилась: ' + pageText);
 ok(await page.locator('#paper svg').count() > 0, 'лист отрисован в предпросмотре');
 const boxes = await page.locator('#paper .ov .box').count();
 ok(boxes > 0, `контейнеров на листе: ${boxes}`);
-
+ok(await page.locator('#layoutDesigner').isHidden(), 'отдельный мини-конструктор удалён');
+const sheetCategory = page.locator('#cats .cat[data-cat="sheet"]');
+if (!(await sheetCategory.evaluate(el => el.open))) await sheetCategory.locator('summary').click();
+await page.waitForTimeout(200);
+ok(await sheetCategory.locator('.row[data-path="layout.mode"]').count() === 0, 'выбор отдельного движка компоновки удалён: лист всегда на flex-ячейках');
+ok(await page.locator('#paper .flex-overlay .flex-hit-cell').count() >= 5, 'flex-ячейки интерактивны прямо на листе');
+const firstCell = page.locator('#paper .flex-overlay .flex-hit-cell').first();
+await firstCell.hover();
+ok(await firstCell.evaluate(el => el.classList.contains('is-hovered')), 'ячейка подсвечивается при наведении');
+const layoutTargetCell = page.locator('#paper .flex-hit-cell[data-cell-id="detail-view"]');
+await (await layoutTargetCell.count() ? layoutTargetCell : firstCell).click();
+ok(await page.locator('#layoutCellSettings .flex-cell-menu').isVisible(), 'выбор ячейки открывает её настройки в боковой панели');
+ok(await page.locator('#layoutCellSettings .flex-cell-menu [data-setting="priority"]').count() === 1, 'приоритет доступен в боковой панели настроек ячейки');
+ok(await page.locator('#paper .flex-cell-menu').count() === 0 && await page.locator('#paper .flex-library').count() === 0,
+  'панель свойств и библиотека контента не перекрывают лист');
+ok(await page.locator('#layoutCellSettings [data-margin="top"]').count() === 1,
+  'для контента доступны отдельные отступы ячейки по четырём сторонам');
+ok(await page.locator('#layoutCellSettings .flex-cell-menu button[title^="Разделить"]').count() === 2, 'меню позволяет разделить ячейку по горизонтали и вертикали');
+const headerCell = page.locator('#paper .flex-hit-cell[data-cell-id="detail-header"]');
+if (await headerCell.count()) {
+  await headerCell.click();
+  const headerSettings = page.locator('#layoutCellSettings');
+  ok(await headerSettings.locator('[data-content-setting="header.orderOverride"]').count() === 0,
+    'название заказа не вводится вручную — оно берётся из параметров изделия');
+  ok(await headerSettings.locator('[data-content-setting="header.fields.title"]').count() === 1,
+    'наполнение шапки редактируется из параметров её контента');
+  await headerSettings.locator('[data-content-setting="header.fields.title"]').uncheck();
+  await page.waitForTimeout(200);
+  ok(await headerSettings.locator('.flex-more-settings').evaluate(el => el.open),
+    'меню параметров контента остаётся раскрытым после изменения настройки');
+  await headerSettings.locator('[data-content-setting="header.fields.title"]').check();
+  await page.waitForTimeout(180);
+} else ok(false, 'ячейка шапки доступна на листе детали');
+const library = page.locator('#layoutLibrary .flex-library');
+ok(await page.locator('#layoutLibrary').isVisible(), 'библиотека незанятого контента находится в боковой панели');
+const cellCountBeforeSplit = await page.locator('#paper .flex-overlay .flex-hit-cell').count();
+await page.locator('#layoutCellSettings .flex-cell-menu button[title="Разделить вертикально: левая и правая ячейки"]').click();
+await page.waitForTimeout(120);
+ok(await page.locator('#paper .flex-overlay .flex-hit-cell').count() === cellCountBeforeSplit + 1, 'разделение создаёт новую ячейку на листе');
+ok(await page.locator('#paper .flex-overlay .flex-divider').count() >= 1, 'между flex-ячейками виден перетаскиваемый разделитель');
+const freeChip = page.locator('#layoutLibrary .flex-library-item').first();
+const initialEmptyCell = page.locator('#paper .flex-hit-cell.is-empty.is-selected');
+if (await freeChip.count() && await initialEmptyCell.count()) {
+  await freeChip.dragTo(initialEmptyCell);
+  await page.waitForTimeout(120);
+  ok(await page.locator('#paper .flex-hit-cell.has-content').count() > 0, 'контент из библиотеки назначается ячейке листа');
+} else ok(await page.locator('#layoutLibrary .hint').count() === 1, 'библиотека показывает, что обязательный контент уже размещён');
+const divider = page.locator('#paper .flex-divider.is-vertical').last();
+const dividerBefore = await page.evaluate(() => JSON.parse(localStorage.getItem('bv.drawfmt.editor.workspace.v2') || '{}').layout?.templates?.detail);
+if (await divider.count()) {
+  const db = await divider.boundingBox();
+  const dragX = db.x + db.width / 2, dragY = db.y + db.height / 2;
+  await page.mouse.move(dragX, dragY);
+  await page.mouse.down(); await page.mouse.move(dragX + 25, dragY, { steps: 4 }); await page.mouse.up();
+  await page.waitForTimeout(180);
+  const dividerAfter = await page.evaluate(() => JSON.parse(localStorage.getItem('bv.drawfmt.editor.workspace.v2') || '{}').layout?.templates?.detail);
+  ok(JSON.stringify(dividerBefore) !== JSON.stringify(dividerAfter), 'перетаскивание разделителя меняет flex-пропорции');
+} else ok(false, 'разделитель доступен для изменения размера');
 // 4. гамошка раскрывается
 await page.locator('#cats .cat').first().click();
 await page.waitForTimeout(200);
 ok(await page.locator('#cats .cat[open]').count() > 0, 'гармошка раскрывается');
 
-// 5. перетаскивание контейнера меняет настройки
-const before = await page.evaluate(() => localStorage.getItem('bv.drawfmt.editor.v1'));
-const box = page.locator('#paper .ov .box[data-key="edges"]').first();
-if (await box.count()) {
-  const b = await box.boundingBox();
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(b.x + b.width / 2 - 90, b.y + b.height / 2 + 60, { steps: 12 });
-  await page.mouse.up();
-  await page.waitForTimeout(600);
-  const after = await page.evaluate(() => localStorage.getItem('bv.drawfmt.editor.v1'));
-  ok(after !== before, 'перетаскивание контейнера изменило настройки');
-  const hasEdgeBox = await page.evaluate(() => {
-    const f = JSON.parse(localStorage.getItem('bv.drawfmt.editor.v1') || '{}');
-    return !!(f.layout && f.layout.edges && f.layout.edges.x != null);
+// 5. категория остаётся раскрытой после редактирования, параметры размеров вынесены отдельно
+ok(await page.locator('#cats .cat[data-cat="dimensions"]').count() === 1, 'настройки размерных цепочек вынесены в отдельное меню');
+await page.locator('#cats .cat[data-cat="dimensions"] summary').click();
+const dimGap = page.locator('#cats .cat[data-cat="dimensions"] input[type=number]').nth(5);
+await dimGap.focus();
+await page.waitForTimeout(100);
+ok(await page.locator('#paper svg .dimension[stroke="#e11d48"], #paper svg text[fill="#e11d48"]').count() > 0, 'фокус на настройке размера подсвечивает размерные элементы в листе');
+await page.locator('#cats .cat[data-cat="lsk"] summary').click();
+const lskSize = page.locator('#cats .cat[data-cat="lsk"] input[type=number]').nth(3);
+ok(await lskSize.count() === 1, 'настройка высоты текста ЛСК доступна');
+await page.locator('#cats .cat[data-cat="lsk"] input[type=checkbox]').check();
+await lskSize.fill('3.1');
+await lskSize.dispatchEvent('change');
+await page.waitForTimeout(150);
+ok(await page.locator('#cats .cat[data-cat="lsk"]').evaluate(el => el.open), 'категория настроек не сворачивается после изменения');
+ok((await page.evaluate(() => JSON.parse(localStorage.getItem('bv.drawfmt.editor.workspace.v2') || '{}').layout?.lsk?.textSize)) === 3.1, 'высота текста ЛСК сохранена отдельно');
+if (layoutApiAvailable) {
+  await page.waitForFunction(async () => {
+    const r = await fetch('/api/draw-layout', { cache: 'no-store' });
+    if (!r.ok) return false;
+    const fmt = await r.json();
+    return fmt.layout?.lsk?.textSize === 3.1;
   });
-  ok(hasEdgeBox, 'контейнер таблицы кромок получил явные координаты');
-} else {
-  ok(false, 'нет контейнера таблицы кромок на листе');
+  ok(true, 'изменённая настройка сохранена в файл на сервере');
+  await page.evaluate(async () => {
+    const fmt = JSON.parse(localStorage.getItem('bv.drawfmt.editor.workspace.v2'));
+    fmt.layout.lsk.textSize = 2.4;
+    localStorage.setItem('bv.drawfmt.editor.workspace.v2', JSON.stringify(fmt));
+    localStorage.setItem('bv.drawfmt.v1', JSON.stringify(fmt));
+  });
+  await page.reload();
+  await page.waitForTimeout(500);
+  ok((await page.evaluate(() => JSON.parse(localStorage.getItem('bv.drawfmt.v1') || '{}').layout?.lsk?.textSize)) === 3.1, 'настройки из файла применены и в формат панели экспорта');
+  await page.selectOption('#sample', 'MEBCOM1221.model.xml');
+  await page.click('#loadSample');
+  await page.waitForTimeout(1800);
+}
+ok((await page.locator('#paper svg text').allTextContents()).includes('ЛСК'), 'изменённый текстовый стиль ЛСК попал в предпросмотр');
+
+// 7. все типы листов доступны для просмотра
+await page.locator('#next').click();
+await page.waitForTimeout(500);
+ok(await page.locator('#sheetKind').innerText() !== '', 'переключение листов показывает тип листа');
+await page.locator('#detailIndex').fill('2');
+await page.locator('#detailIndex').dispatchEvent('change');
+await page.waitForTimeout(400);
+ok(/Поз/.test(await page.locator('#page').innerText()), 'переход к номеру детали работает');
+
+// 8. legacy-редактора больше нет: все листы живут на flex-ячейках
+ok(await page.locator('#cats .cat[data-cat="layout"]').count() === 0, 'категория legacy-контейнеров удалена');
+ok(await page.locator('#containerSettings').count() === 0, 'панель legacy-контейнера удалена');
+let foundOverview = false;
+for (let i = 0; i < 55; i++) {
+  if ((await page.locator('#sheetKind').innerText()).includes('overview')) { foundOverview = true; break; }
+  await page.locator('#next').click();
+  await page.waitForTimeout(80);
+}
+ok(foundOverview && await page.locator('#paper .flex-hit-cell[data-cell-id="overview-view"]').count() === 1,
+  'общий вид управляется flex-ячейками');
+// 9. таблица отличий удалена; изменения подсвечиваются в самих настройках.
+ok(await page.locator('#diff').isHidden(), 'таблица отличий не отображается');
+const changedRows = await page.locator('#cats .row.is-changed').count();
+ok(changedRows > 0, `изменённые настройки подсвечены (${changedRows})`);
+
+// 10. спецификация и схема сборки: таблица/вид реально принадлежат своим ячейкам
+const gotoKind = async kind => {
+  for (let i = 0; i < 70; i++) {
+    if ((await page.locator('#sheetKind').innerText()).includes(kind)) return true;
+    await page.locator('#next').click();
+    await page.waitForTimeout(60);
+  }
+  return false;
+};
+const insideCell = async (textLocator, cellId) => {
+  const cell = page.locator(`#paper .flex-hit-cell[data-cell-id="${cellId}"]`);
+  if (!(await cell.count()) || !(await textLocator.count())) return false;
+  const cb = await cell.boundingBox(), tb = await textLocator.boundingBox();
+  if (!cb || !tb) return false;
+  const pad = 3;
+  return tb.x >= cb.x - pad && tb.y >= cb.y - pad
+    && tb.x + tb.width <= cb.x + cb.width + pad && tb.y + tb.height <= cb.y + cb.height + pad;
+};
+
+if (await gotoKind('spec')) {
+  await page.waitForTimeout(300);
+  const specTitle = page.locator('#paper svg text', { hasText: 'Спецификация на панели' }).first();
+  ok(await insideCell(specTitle, 'spec'), 'таблица спецификации находится внутри своей flex-ячейки');
+  const specCell = page.locator('#paper .flex-hit-cell[data-cell-id="spec"]');
+  await specCell.click();
+  await page.locator('#layoutCellSettings .flex-cell-menu button[title="Разделить горизонтально: верхняя и нижняя ячейки"]').click();
+  await page.waitForTimeout(250);
+  ok(await page.locator('#paper .flex-hit-cell[data-cell-id="spec-a"]').count() === 1, 'ячейка спецификации разделяется на две');
+  ok(await insideCell(page.locator('#paper svg text', { hasText: 'Спецификация на панели' }).first(), 'spec-a'),
+    'после разделения таблица остаётся в ячейке с контентом, а не на фоне');
 }
 
-// 6. список отличий
-const diffRows = await page.locator('#diff table tr').count();
-ok(diffRows > 0, `строк в списке отличий: ${diffRows}`);
+if (await gotoKind('assembly')) {
+  await page.waitForTimeout(300);
+  ok(await insideCell(page.locator('#paper svg text', { hasText: /^Поз$/ }).first(), 'assembly-positions'),
+    'таблица позиций сборочного листа находится внутри своей flex-ячейки');
+  const positionsCell = page.locator('#paper .flex-hit-cell[data-cell-id="assembly-positions"]');
+  await positionsCell.click();
+  const rowHeader = page.locator('#paper svg text', { hasText: /^Поз$/ }).first();
+  const headerBeforeAlign = await rowHeader.boundingBox();
+  await page.locator('#layoutCellSettings select[data-setting="alignX"]').selectOption('center');
+  await page.waitForTimeout(300);
+  const headerAfterAlign = await rowHeader.boundingBox();
+  ok(!!headerBeforeAlign && !!headerAfterAlign && Math.abs(headerAfterAlign.x - headerBeforeAlign.x) > 2
+    && await insideCell(rowHeader, 'assembly-positions'),
+    'выравнивание X внутри ячейки реально смещает таблицу и не выводит её за границы');
+  const viewCell = page.locator('#paper .flex-hit-cell[data-cell-id="assembly-view"]');
+  await viewCell.click();
+  await page.locator('#layoutCellSettings .flex-content-select').selectOption('positions');
+  await page.waitForTimeout(300);
+  ok(await insideCell(page.locator('#paper svg text', { hasText: /^Поз$/ }).first(), 'assembly-view'),
+    'переназначение контента ячейки переносит в неё таблицу, а не оставляет прежнюю графику');
+}
+
+// 11. «заполнить ячейку» больше не растягивает контент
+if (await gotoKind('spec')) {
+  await page.waitForTimeout(300);
+  const specCell = page.locator('#paper .flex-hit-cell[data-cell-id^="spec"]').first();
+  await specCell.click();
+  const fitOptions = await page.locator('#layoutCellSettings select[data-setting="fit"] option').allTextContents();
+  ok(fitOptions.length === 2 && !fitOptions.some(text => /растянуть|заполнить/i.test(text)),
+    'вариант «заполнить ячейку» убран из вписывания');
+}
+
+// 12. изменение выравнивания не прокручивает панель настроек наверх
+{
+  const aside = page.locator('main > aside');
+  await page.evaluate(() => { document.querySelector('main > aside').scrollTop = 240; });
+  const alignX = page.locator('#layoutCellSettings select[data-setting="alignX"]');
+  await alignX.selectOption('end');
+  await page.waitForTimeout(300);
+  ok(await aside.evaluate(el => Math.abs(el.scrollTop - 240) < 6), 'меню параметров не перескакивает наверх при смене выравнивания');
+}
+
+// 13. вид детали: параметры перспективы не дублируются, выравнивание работает
+if (await gotoKind('detail')) {
+  await page.waitForTimeout(350);
+  const viewCell = page.locator('#paper .flex-hit-cell[data-cell-id="detail-view"]');
+  await viewCell.click();
+  const settingsText = await page.locator('#layoutCellSettings').innerText();
+  ok(!/Показывать перспективу|Проекция/.test(settingsText),
+    'в параметрах вида детали нет дублей настроек перспективы');
+  const contour = page.locator('#paper svg [data-tag="contour"]');
+  const contourBox = () => page.evaluate(() => {
+    const els = [...document.querySelectorAll('#paper svg [data-tag="contour"]')];
+    if (!els.length) return null;
+    const bs = els.map(el => el.getBBox());
+    return {
+      x0: Math.min(...bs.map(b => b.x)), x1: Math.max(...bs.map(b => b.x + b.width)),
+      y0: Math.min(...bs.map(b => b.y)), y1: Math.max(...bs.map(b => b.y + b.height))
+    };
+  });
+  const flexInput = page.locator('#layoutCellSettings input[data-setting="flex"]');
+  await flexInput.fill('2');
+  await flexInput.dispatchEvent('change');
+  await page.waitForTimeout(250);
+  await page.locator('#layoutCellSettings button', { hasText: 'По размеру контента' }).click();
+  await page.waitForTimeout(300);
+  const savedDetail = await page.evaluate(() => JSON.parse(localStorage.getItem('bv.drawfmt.editor.workspace.v2') || '{}').layout?.templates?.detail);
+  const findNode = (node, id) => node?.id === id ? node : (node?.children || []).map(child => findNode(child, id)).find(Boolean);
+  const viewNode = findNode(savedDetail, 'detail-view');
+  ok(viewNode?.flex === 0 && (viewNode?.basis ?? 0) === 0,
+    'кнопка «По размеру контента» снимает flex и оставляет ячейке натуральный размер');
+  const before = await contourBox();
+  const alignX = page.locator('#layoutCellSettings select[data-setting="alignX"]');
+  const alignY = page.locator('#layoutCellSettings select[data-setting="alignY"]');
+  await alignX.selectOption('end');
+  await alignY.selectOption('end');
+  await page.waitForTimeout(350);
+  const after = await contourBox();
+  ok(!!before && !!after && (after.x0 > before.x0 + 0.5 || after.y0 > before.y0 + 0.5),
+    'выравнивание ячейки вида детали действительно смещает контур');
+}
+
+// 14. чекбоксы и списки параметров контента не сбрасывают прокрутку меню
+if (await gotoKind('spec')) {
+  await page.waitForTimeout(300);
+  await page.locator('#paper .flex-hit-cell[data-cell-id^="spec"]').first().click();
+  const inner = page.locator('#layoutCellSettings .flex-cell-settings');
+  await inner.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  const top = await inner.evaluate(el => el.scrollTop);
+  ok(top > 0, 'параметры контента прокручиваются внутри меню');
+  const box = page.locator('#layoutCellSettings input[type=checkbox][data-content-setting]').first();
+  const hasBox = await box.count() > 0;
+  ok(hasBox, 'в параметрах контента есть переключатели');
+  if (hasBox) {
+    await box.uncheck();
+    await page.waitForTimeout(350);
+    const topAfter = await inner.evaluate(el => el.scrollTop);
+    ok(Math.abs(topAfter - top) < 6, 'переключение чекбокса не сбрасывает прокрутку меню параметров');
+    await box.check();
+    await page.waitForTimeout(250);
+  }
+}
 
 await page.screenshot({ path: join(OUT, 'editor.png'), fullPage: false });
+
+// E2E редактирует шаблоны и серверный JSON, поэтому возвращаем сохранённую
+// конфигурацию, с которой тест стартовал, вместо побочных настроек прогона.
+if (baselineFormat) {
+  await page.evaluate(async format => {
+    await fetch('/api/draw-layout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(format) });
+    const json = JSON.stringify(format);
+    localStorage.setItem('bv.drawfmt.editor.workspace.v2', json);
+    localStorage.setItem('bv.drawfmt.v1', json);
+  }, baselineFormat);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(250);
+}
 
 console.log(errors.length ? '\nОшибки консоли:\n' + errors.slice(0, 10).join('\n') : '\nОшибок консоли нет.');
 console.log(fails.length ? `\n✗ провалено: ${fails.length}` : '\n✓ все проверки пройдены');

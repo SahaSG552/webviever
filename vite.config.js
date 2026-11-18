@@ -15,6 +15,42 @@ const TEX_ROOTS = [
 ];
 
 /** Плагин: /tex/<encodeURIComponent(путь)> → файл с диска (только из корней текстур). */
+const DRAW_LAYOUT_FILE = path.resolve(import.meta.dirname, 'draw-layout.json');
+
+/** Настройки чертежей сохраняются отдельным локальным JSON-файлом проекта. */
+function drawLayoutServer() {
+  const middleware = (req, res, next) => {
+    if (req.method === 'GET') {
+      if (!fs.existsSync(DRAW_LAYOUT_FILE)) { res.statusCode = 404; res.end('{"error":"not-found"}'); return; }
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      fs.createReadStream(DRAW_LAYOUT_FILE).pipe(res);
+      return;
+    }
+    if (req.method !== 'POST') { res.statusCode = 405; res.end('{"error":"method-not-allowed"}'); return; }
+    let body = '';
+    req.on('data', chunk => {
+      body += chunk;
+      if (body.length > 1_000_000) { res.statusCode = 413; res.end('{"error":"too-large"}'); req.destroy(); }
+    });
+    req.on('end', () => {
+      try {
+        const value = JSON.parse(body);
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('expected object');
+        fs.writeFileSync(DRAW_LAYOUT_FILE, JSON.stringify(value, null, 2) + '\n', 'utf8');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end('{"ok":true}');
+      } catch (error) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: error.message }));
+      }
+    });
+  };
+  return {
+    name: 'draw-layout-server',
+    configureServer(server) { server.middlewares.use('/api/draw-layout', middleware); }
+  };
+}
+
 function texServer() {
   const middleware = (req, res, next) => {
     let rel = decodeURIComponent((req.url || '').replace(/^\/+/, ''));
@@ -42,7 +78,7 @@ function texServer() {
 }
 
 export default defineConfig({
-  plugins: [texServer()],
+  plugins: [texServer(), drawLayoutServer() ],
   build: {
     rollupOptions: {
       input: {

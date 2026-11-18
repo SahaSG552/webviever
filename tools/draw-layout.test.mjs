@@ -20,8 +20,11 @@ globalThis.DOMParser = DOMParser;
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const imp = p => import(pathToFileURL(resolve(ROOT, p)).href);
 const { parseBazisXml } = await imp('src/parse.js');
-const { collectDrawing, buildDetailSheets, DEFAULT_FORMAT, mergeFormat } = await imp('src/draw/index.js');
-const { drawHoleTable } = await imp('src/draw/detail.js');
+const { collectDrawing, buildDetailSheets, buildDrawing, resizeAnchoredBox, DEFAULT_FORMAT, mergeFormat } = await imp('src/draw/index.js');
+const { drawHoleTable, drawGrooveTable, grooveTableWidth, dimMargins } = await imp('src/draw/detail.js');
+const { detailScale } = await imp('src/draw/format.js');
+const { textWidth } = await imp('src/draw/scene.js');
+const { layoutFlexTree, DEFAULT_LAYOUT_TEMPLATES, cloneLayout, setLayoutContent, insetLayoutCell, fitSceneRange, normalizeLayoutTree, removeLayoutNode } = await imp('src/draw/layout.js');
 
 let fails = 0;
 const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if (!cond) fails++; };
@@ -30,9 +33,312 @@ const model = parseBazisXml(readFileSync(resolve(ROOT, 'public/samples/MEBCOM122
 const doc = collectDrawing(model);
 const part = doc.parts.find(p => p.pos === 3) || doc.parts[0];
 
-function build(patch) {
+function build(patch = {}, p = part) {
   const fmt = mergeFormat(DEFAULT_FORMAT, patch);
-  return buildDetailSheets(doc, fmt, { parts: [part] })[0];
+  return buildDetailSheets(doc, fmt, { parts: [p] })[0];
+}
+
+const buildFlex = build;
+
+/* 0. настраиваемые поля размерных цепей и шкала масштаба */
+{
+  const base = dimMargins({ dimPlan: { gapX: 1, gapY: 1, nTop: 0, nBottom: 0, nLeft: 0, nRight: 0, ySide: 'right', textH: 3, subCount: { left: 1, right: 1, top: 1, bottom: 1 } } });
+  const custom = dimMargins({ dimPlan: { gapX: 1, gapY: 1, nTop: 0, nBottom: 0, nLeft: 0, nRight: 0, ySide: 'right', textH: 3, subCount: { left: 1, right: 1, top: 1, bottom: 1 } } }, { ...DEFAULT_FORMAT.layout, gap: 10.4, level: 0, text: 1.6, padTop: 2, padBottom: 3, padLeft: 4, padRight: 5 });
+  ok(custom.top >= base.top + 2 && custom.bottom >= base.bottom + 3, 'верхний и нижний отступ размерных цепей учитываются');
+  ok(custom.left >= base.left + 4 && custom.right >= base.right + 5, 'левый и правый отступ размерных цепей учитываются');
+  ok(JSON.stringify(DEFAULT_FORMAT.scaleList) === JSON.stringify([1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]), 'масштаб после 1:2 подбирается с шагом 1:5');
+  ok(detailScale(0.37, { scaleMode: 'auto' }) === 0.37, 'автомасштаб точно вписывается в контейнер');
+  ok(detailScale(0.37, { scaleMode: 'step5' }) === 0.2, 'режим «кратно 5» выбирает следующий меньший масштаб ряда');
+  ok(detailScale(0.8, { scaleMode: 'step5' }) === 0.5, 'в ряду масштабов сохраняется 1:2');
+  ok(detailScale(0.37, { scaleMode: 'custom', scaleDenominator: 2 }) === 0.37, 'ручной масштаб ограничен размером контейнера во избежание обрезки');
+  ok(textWidth('Таблица', 2.2, 'jetbrains') > textWidth('Таблица', 2.2, 'roboto'), 'ширины учитывают моноширинный шрифт JetBrains');
+}
+
+/* 0.1.1 flex-ячейки получают natural size и распределяют свободный остаток */
+{
+  const tree = cloneLayout(DEFAULT_LAYOUT_TEMPLATES.detail);
+  const boxes = layoutFlexTree(tree, { x: 10, y: 10, w: 280, h: 180 }, {
+    header: { w: 0, h: 10 }, footer: { w: 0, h: 15 }, view: { w: 1, h: 1 },
+    ops: { w: 70, h: 48 }, grooves: { w: 52, h: 22 }, edges: { w: 60, h: 18 }
+  });
+  ok(boxes.ops.x === boxes.grooves.x && boxes.ops.y + boxes.ops.h + 2 <= boxes.grooves.y + 0.01,
+    'ячейки операций и пазов образуют flex-стек, размеры таблиц не зависят от строк соседней таблицы');
+  ok(boxes.edges.y >= boxes.view.y + boxes.view.h + 1.9,
+    'натуральная высота таблицы кромок резервируется снизу и уменьшает высоту ячейки чертежа');
+  ok(boxes.view.x === boxes.edges.x && boxes.view.w === boxes.edges.w,
+    'чертёж и таблица кромок занимают одну колонку flex-сетки');
+  const weighted = layoutFlexTree({ id: 'root', direction: 'row', gap: 0, children: [
+    { id: 'a', content: 'view', flex: 1, priority: 1 },
+    { id: 'b', content: 'scene', flex: 1, priority: 3 }
+  ] }, { x: 0, y: 0, w: 120, h: 20 }, { view: { w: 0, h: 0 }, scene: { w: 0, h: 0 } });
+  ok(Math.abs(weighted.view.w - 30) < 0.01 && Math.abs(weighted.scene.w - 90) < 0.01,
+    'приоритет flex-ячейки распределяет свободное место пропорционально');
+  const moved = setLayoutContent({ id: 'root', children: [
+    { id: 'a', content: 'view' }, { id: 'b', content: null }
+  ] }, 'b', 'view');
+  ok(moved.children[0].content == null && moved.children[1].content === 'view',
+    'назначение контента ячейке атомарно освобождает прежнюю ячейку');
+  const inset = insetLayoutCell({ x: 0, y: 0, w: 100, h: 50, margin: { top: 2, right: 4, bottom: 6, left: 8 } });
+  ok(inset.x === 8 && inset.y === 2 && inset.w === 88 && inset.h === 42,
+    'отступы содержимого ячейки независимо уменьшают рабочую область');
+  const range = [{ t: 'line', x1: 0, y1: 0, x2: 10, y2: 10, w: 0.2 }, { t: 'text', x: 5, y: 5, s: 'x', size: 2 }];
+  fitSceneRange(range, 0, range.length, { x: 0, y: 0, w: 10, h: 10 },
+    { x: 10, y: 20, w: 20, h: 20, fit: 'contain', alignX: 'center', alignY: 'center', margin: 0 });
+  ok(range[0].x1 === 10 && range[0].x2 === 30 && range[1].x === 20 && range[1].size === 4,
+    'flex-ячейка масштабирует и центрирует контент вместе с геометрией и текстом');
+}
+
+/* 0.1.2 сохранённый fit=cover не растягивает контент за пределы ячейки */
+{
+  const scene = [{ t: 'rect', x: 10, y: 20, w: 40, h: 20 }];
+  fitSceneRange(scene, 0, scene.length, { x: 10, y: 20, w: 40, h: 20 }, { x: 0, y: 0, w: 40, h: 20, fit: 'intrinsic', alignX: 'center', alignY: 'center' });
+  const tree = normalizeLayoutTree({ id: 'r', direction: 'row', children: [{ id: 'c', content: 'view', fit: 'cover' }] }, DEFAULT_LAYOUT_TEMPLATES.detail);
+  ok(tree.children[0].fit === 'contain', 'сохранённый режим cover сводится к пропорциональному вписыванию');
+}
+
+/* 0.1.2 flex-шаблоны подключены ко всем типам листов */
+{
+  const flexFormat = mergeFormat(DEFAULT_FORMAT, { layout: { mode: 'flex' } });
+  const drawing = buildDrawing(model, flexFormat);
+  const expected = { overview: 'view', assembly: 'view', title: 'view', spec: 'spec', detail: 'view' };
+  const kinds = new Set(drawing.sheets.map(sheet => sheet.kind));
+  let allPlaced = true;
+  for (const [kind, content] of Object.entries(expected)) {
+    if (!kinds.has(kind)) continue;
+    const sheet = drawing.sheets.find(item => item.kind === kind);
+    allPlaced &&= !!sheet.boxes?.[content] && Object.keys(sheet.boxes).some(key => key.startsWith('cell:'));
+  }
+  ok(allPlaced, 'flex-шаблоны расставляют контент для деталей, общего вида, сборки, титульного листа и спецификации');
+  const assemblyFormat = mergeFormat(DEFAULT_FORMAT, { layout: { mode: 'flex' } });
+  const assemblyTree = cloneLayout(assemblyFormat.layout.templates.assembly);
+  const findContent = (node, content) => node.content === content ? node : (node.children || []).map(child => findContent(child, content)).find(Boolean);
+  findContent(assemblyTree, 'positions').margin = { left: 10, right: 0, top: 0, bottom: 0 };
+  assemblyFormat.layout.templates.assembly = assemblyTree;
+  const assemblySheet = buildDrawing(model, assemblyFormat).sheets.find(sheet => sheet.kind === 'assembly');
+  const tableCell = assemblySheet?.boxes?.['cell:assembly-positions'];
+  const tableText = (assemblySheet?.scene || []).filter(item => item.t === 'text' && item.y > tableCell?.y && item.x >= tableCell?.x);
+  ok(!!tableCell && tableText.length > 0 && Math.min(...tableText.map(item => item.x)) >= tableCell.x + 9.9,
+    'содержимое таблицы позиций следует за отступами своей flex-ячейки');
+  const detailSheet = drawing.sheets.find(sheet => sheet.kind === 'detail');
+  const headerTitle = detailSheet?.scene?.filter(item => item.t === 'text' && item.s?.startsWith('Чертёж детали Поз')) || [];
+  ok(headerTitle.length === 1, 'у листа детали одна строка названия без дублирующего заголовка');
+
+  // Таблица позиций вписывается по ФАКТИЧЕСКОЙ ширине колонок, а не по
+  // запрошенной: таблица не должна вылезать за ячейку и должна реально
+  // смещаться при смене alignX.
+  const assemblyWith = patch => {
+    const fmt = mergeFormat(DEFAULT_FORMAT, { layout: { mode: 'flex' } });
+    const applyNode = (node, id, update) => node?.id === id
+      ? { ...node, ...update }
+      : Array.isArray(node?.children) ? { ...node, children: node.children.map(child => applyNode(child, id, update)) } : node;
+    let tree = fmt.layout.templates.assembly;
+    for (const [id, update] of Object.entries(patch)) tree = applyNode(tree, id, update);
+    fmt.layout.templates.assembly = tree;
+    return buildDrawing(model, fmt).sheets.find(sheet => sheet.kind === 'assembly');
+  };
+  const tableBox = sheet => {
+    const cell = sheet.boxes['cell:assembly-positions'];
+    const texts = sheet.scene.filter(item => item.t === 'text' && item.y >= cell.y - 1 && item.x >= cell.x - 2);
+    const xs = texts.flatMap(item => {
+      const width = textWidth(item.s, item.size, fmtText.font);
+      const left = item.anchor === 'middle' ? item.x - width / 2 : item.anchor === 'end' ? item.x - width : item.x;
+      return [left, left + width];
+    });
+    const ys = texts.map(item => item.y);
+    return { cell, minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+  };
+  const fmtText = DEFAULT_FORMAT.text;
+  const centeredWide = assemblyWith({ 'assembly-positions': { flex: 1, priority: 2, alignX: 'center' } });
+  const centeredBox = tableBox(centeredWide);
+  ok(centeredBox.minX >= centeredBox.cell.x - 0.5 && centeredBox.maxX <= centeredBox.cell.x + centeredBox.cell.w + 0.5,
+    'таблица позиций не выходит за границы своей ячейки');
+  const endWide = assemblyWith({ 'assembly-positions': { flex: 1, priority: 2, alignX: 'end' } });
+  const startWide = assemblyWith({ 'assembly-positions': { flex: 1, priority: 2, alignX: 'start' } });
+  const endBox = tableBox(endWide), startBox = tableBox(startWide);
+  ok(endBox.minX > startBox.minX + 5 && Math.abs(centeredBox.minX - (startBox.minX + endBox.minX) / 2) < 1.5,
+    'alignX ячейки действительно смещает таблицу (начало / центр / конец)');
+  ok(centeredBox.cell.w < centeredBox.cell.w + 1 && centeredBox.maxX - centeredBox.minX <= centeredBox.cell.w + 0.5,
+    'ширина таблицы не превышает ячейку');
+
+  // Удаление ячейки редактором (removeLayoutNode) освобождает контент,
+  // и сцена больше не рисует его на прежнем месте.
+  const unassignedSpec = mergeFormat(DEFAULT_FORMAT, { layout: { mode: 'flex' } });
+  unassignedSpec.layout.templates.spec = removeLayoutNode(unassignedSpec.layout.templates.spec, 'spec');
+  const specSheet = buildDrawing(model, unassignedSpec).sheets.find(sheet => sheet.kind === 'spec');
+  ok(!specSheet?.scene?.some(item => item.t === 'text' && /^Спецификация на /.test(item.s || '')),
+    'удаление ячейки спецификации убирает саму таблицу со сцены');
+
+  const unassignedAssembly = mergeFormat(DEFAULT_FORMAT, { layout: { mode: 'flex' } });
+  unassignedAssembly.layout.templates.assembly = removeLayoutNode(unassignedAssembly.layout.templates.assembly, 'assembly-view');
+  unassignedAssembly.layout.templates.assembly = removeLayoutNode(unassignedAssembly.layout.templates.assembly, 'assembly-positions');
+  const assemblyWithoutCells = buildDrawing(model, unassignedAssembly).sheets.find(sheet => sheet.kind === 'assembly');
+  ok(!assemblyWithoutCells?.scene?.some(item => item.t === 'text' && ['Обозначение', 'Наименование', 'Размер'].includes(item.s)),
+    'удаление ячеек схемы сборки убирает таблицу позиций со сцены');
+  ok(!assemblyWithoutCells?.scene?.some(item => item.tag === 'wire' || item.tag === 'perspective'),
+    'удаление ячейки перспективного вида убирает каркас со сцены');
+
+  // Сохранённый повреждённый шаблон (контейнер без ячеек) не должен прятать
+  // контент всего листа: вместо него применяется шаблон по умолчанию.
+  const damaged = mergeFormat(DEFAULT_FORMAT, { layout: { mode: 'flex', templates: {} } });
+  damaged.layout.templates.spec = { id: 'spec-root', direction: 'column', children: [] };
+  const repaired = buildDrawing(model, damaged).sheets.find(sheet => sheet.kind === 'spec');
+  ok(!!repaired?.boxes?.['cell:spec'] && repaired.scene.some(item => item.t === 'text' && /^Спецификация на /.test(item.s || '')),
+    'повреждённый шаблон спецификации восстанавливается и удерживает таблицу в ячейке');
+
+  // Переназначение контента ячейкам действительно перемещает графику.
+  const swapped = mergeFormat(DEFAULT_FORMAT, { layout: { mode: 'flex' } });
+  const swapContent = (node, id, content) => node?.id === id
+    ? { ...node, content }
+    : Array.isArray(node?.children) ? { ...node, children: node.children.map(child => swapContent(child, id, content)) } : node;
+  let swappedTree = swapped.layout.templates.assembly;
+  swappedTree = swapContent(swappedTree, 'assembly-view', 'positions');
+  swappedTree = swapContent(swappedTree, 'assembly-positions', 'view');
+  swapped.layout.templates.assembly = swappedTree;
+  const swappedSheet = buildDrawing(model, swapped).sheets.find(sheet => sheet.kind === 'assembly');
+  const viewCell = swappedSheet?.boxes?.['cell:assembly-view'];
+  const tableHeader = swappedSheet?.scene?.find(item => item.t === 'text' && item.s === 'Поз');
+  ok(!!viewCell && !!tableHeader && tableHeader.x >= viewCell.x - 1 && tableHeader.x <= viewCell.x + viewCell.w + 1,
+    'назначение таблицы позиций другой ячейке переносит таблицу в неё');
+}
+
+/* 0.1.2 рост контейнера сохраняет заданную опорную сторону */
+{
+  const orig = { x: 10, y: 20, w: 100, h: 80 };
+  const left = resizeAnchoredBox(orig, { w: 140, h: 120 }, 'start', 'start');
+  const right = resizeAnchoredBox(orig, { w: 140, h: 120 }, 'end', 'end');
+  const center = resizeAnchoredBox(orig, { w: 140, h: 120 }, 'center', 'center');
+  ok(left.x === orig.x && left.y === orig.y, 'рост от левого/верхнего края оставляет опорный угол на месте');
+  ok(right.x + right.w === orig.x + orig.w && right.y + right.h === orig.y + orig.h, 'рост от правого/нижнего края сохраняет противоположный угол');
+  ok(center.x + center.w / 2 === orig.x + orig.w / 2 && center.y + center.h / 2 === orig.y + orig.h / 2, 'рост от центра удерживает центр контейнера');
+}
+
+/* 0.1.3 выравнивание вида детали внутри ячейки и общий контур двух сторон */
+{
+  const detailTree = alignY => {
+    const tree = cloneLayout(DEFAULT_LAYOUT_TEMPLATES.detail);
+    const visit = node => node.id === 'detail-view' ? { ...node, alignY } : { ...node, children: (node.children || []).map(visit) };
+    return visit(tree);
+  };
+  const contourBox = sh => {
+    const pts = [];
+    for (const it of sh.scene) {
+      if (it.tag !== 'contour') continue;
+      if (it.t === 'line') pts.push([it.x1, it.y1], [it.x2, it.y2]);
+      if (it.t === 'cubic') pts.push([it.p0.x, it.p0.y], [it.p.x, it.p.y]);
+      if (it.t === 'circle') pts.push([it.cx - it.r, it.cy - it.r], [it.cx + it.r, it.cy + it.r]);
+    }
+    return pts.length ? {
+      x0: Math.min(...pts.map(p => p[0])), x1: Math.max(...pts.map(p => p[0])),
+      y0: Math.min(...pts.map(p => p[1])), y1: Math.max(...pts.map(p => p[1]))
+    } : null;
+  };
+  const start = buildFlex({ layout: { templates: { detail: detailTree('start') } } });
+  const end = buildFlex({ layout: { templates: { detail: detailTree('end') } } });
+  const bs = contourBox(start), be = contourBox(end);
+  const cell = start.boxes['cell:detail-view'];
+  ok(!!bs && !!be && be.y0 > bs.y0 + 1, 'выравнивание ячейки действительно смещает контур вида');
+  ok(!!bs && bs.x0 >= cell.x - 0.01 && bs.x1 <= cell.x + cell.w + 0.01 &&
+    bs.y0 >= cell.y - 0.01 && bs.y1 <= cell.y + cell.h + 0.01,
+    'контур вида остаётся внутри своей flex-ячейки');
+
+  const thk = Math.abs(part.panel.thickness || 16);
+  const two = { ...part, panel: structuredClone(part.panel) };
+  two.panel.cuts = [];
+  two.panel.holes = [
+    { x: 20, y: 30, z: 0, dx: 0, dy: 0, dz: 1, d: 5, depth: 4 },
+    { x: 70, y: 50, z: thk, dx: 0, dy: 0, dz: -1, d: 8, depth: 5 }
+  ];
+  const sh = buildFlex({ detail: { twoSided: true, backView: true } }, two);
+  ok(sh.sides?.length === 2, 'двусторонняя деталь показывает обе стороны');
+  const caps = sh.scene.map((it, i) => it.t === 'text' && /сторона/.test(it.s) ? i : -1).filter(i => i >= 0);
+  const boxes = [];
+  let from = 0;
+  for (const cap of caps.slice(0, 2)) {
+    const range = sh.scene.slice(from, cap).filter(it => it.tag === 'contour');
+    const pts = [];
+    for (const it of range) {
+      if (it.t === 'line') pts.push([it.x1, it.y1], [it.x2, it.y2]);
+      if (it.t === 'cubic') pts.push([it.p0.x, it.p0.y], [it.p.x, it.p.y]);
+    }
+    boxes.push(pts.length ? {
+      x0: Math.min(...pts.map(p => p[0])), x1: Math.max(...pts.map(p => p[0])),
+      y0: Math.min(...pts.map(p => p[1])), y1: Math.max(...pts.map(p => p[1]))
+    } : null);
+    from = cap + 1;
+  }
+  ok(boxes.length === 2 && boxes.every(Boolean) && Math.abs(boxes[0].y0 - boxes[1].y0) < 0.6 && Math.abs(boxes[0].y1 - boxes[1].y1) < 0.6,
+    'контуры лицевой и обратной стороны выровнены между собой и не сдвигаются полями размеров');
+  ok(boxes.length === 2 && Math.abs((boxes[0].x1 - boxes[0].x0) - (boxes[1].x1 - boxes[1].x0)) < 0.6,
+    'контуры сторон имеют одинаковый габарит при общем масштабе');
+}
+
+/* 0.1.35 выравнивание спецификации и сохранённый шаблон реально применяются */
+{
+  const specWith = alignX => {
+    const tree = cloneLayout(DEFAULT_LAYOUT_TEMPLATES.spec);
+    const visit = node => node.content === 'spec' ? { ...node, alignX } : { ...node, children: (node.children || []).map(visit) };
+    return visit(tree);
+  };
+  const fmt = alignX => mergeFormat(DEFAULT_FORMAT, { layout: { templates: { spec: specWith(alignX) } } });
+  const tableLeft = alignX => {
+    const sheet = buildDrawing(model, fmt(alignX)).sheets.find(item => item.kind === 'spec');
+    const cell = sheet.boxes['cell:spec'];
+    const xs = sheet.scene.filter(it => it.t === 'text' && it.x >= cell.x - 0.5 && it.y >= cell.y - 0.5)
+      .map(it => it.x);
+    return xs.length ? Math.max(...xs) : null;
+  };
+  const start = tableLeft('start'), end = tableLeft('end');
+  ok(start != null && end != null && end > start + 1,
+    'alignX ячейки спецификации смещает таблицу, а сохранённый шаблон не подменяется дефолтным');
+}
+
+/* 0.1.4 шапка — отдельная ячейка, сетка контента не сдвигается вниз */
+{
+  const fmt = mergeFormat(DEFAULT_FORMAT, { header: { enabled: true } });
+  const drawing = buildDrawing(model, fmt);
+  for (const kind of ['overview', 'assembly', 'title', 'spec']) {
+    const sheet = drawing.sheets.find(item => item.kind === kind);
+    const header = sheet?.boxes?.header;
+    const content = sheet?.boxes?.content;
+    if (!sheet || !header || !content) continue;
+    ok(Math.abs(content.y - header.y) < 0.01,
+      `сетка листа «${kind}» начинается сверху, а не ниже шапки (шапка — в своей ячейке)`);
+  }
+}
+
+/* 0.2 содержимое таблицы пазов выравнивается по правому краю контейнера */
+{
+  const grooved = doc.parts.find(p => (p.panel.cuts || []).length);
+  if (grooved) {
+    const template = { id: 'detail-root', direction: 'row', gap: 0, children: [
+      { id: 'view', content: 'view', flex: 1 },
+      { id: 'groove-cell', content: 'grooves', basis: grooveTableWidth(grooved, DEFAULT_FORMAT) + 30, flex: 0, alignX: 'end', alignY: 'start' }
+    ] };
+    const sh = buildFlex({ layout: { templates: { detail: template } } }, grooved);
+    const title = sh.scene.find(it => it.t === 'text' && it.s === 'Пазы');
+    const cell = sh.boxes['cell:groove-cell'];
+    const contentW = sh.boxes.grooves?.contentW;
+    ok(!!title && !!cell && Number.isFinite(contentW) && Math.abs(title.x - (cell.x + cell.w - contentW)) < 0.2,
+      'содержимое таблицы пазов выровнено по правому краю её контейнера');
+  } else ok(false, 'образец содержит деталь с пазом для проверки выравнивания');
+}
+
+/* 0.2 таблица пазов сохраняет все данные и вписывается в ограниченную высоту */
+{
+  const grooved = doc.parts.find(p => (p.panel.cuts || []).length);
+  if (grooved) {
+    const full = [], constrained = [];
+    const h0 = drawGrooveTable(full, grooved, 0, 0, 62, DEFAULT_FORMAT);
+    const h1 = drawGrooveTable(constrained, grooved, 0, 0, 62, DEFAULT_FORMAT, { maxH: h0 / 2 });
+    ok(Math.abs(h1 - h0) < 0.01, 'высота таблицы пазов определяется её содержимым, а не принудительным масштабом');
+    const a = full.find(x => x.t === 'text' && x.s === 'Пазы');
+    const b = constrained.find(x => x.t === 'text' && x.s === 'Пазы');
+    ok(!!a && !!b && Math.abs(b.size - a.size) < 0.01, 'ограничение высоты не сжимает ширину и шрифт таблицы пазов');
+    const headers = full.filter(x => x.t === 'text' && ['Паз', 'W', 'D', 'Сторона', 'Отступ'].includes(x.s) && x.y < 10);
+    const headerY = headers.length ? Math.max(...headers.map(x => x.y)) : NaN;
+    const dataY = full.filter(x => x.t === 'text' && ['1', '2', '3'].includes(x.s) && x.y < 15).reduce((v, x) => Math.min(v, x.y), Infinity);
+    ok(full.some(x => x.t === 'line' && Math.abs(x.y1 - x.y2) < 0.01 && x.y1 > headerY && x.y1 < dataY), 'у шапки таблицы пазов есть нижняя разделительная линия');
+  } else ok(false, 'образец содержит деталь с пазом для проверки размера контейнера');
 }
 
 /* 1. авто-компоновка: контейнеры есть, элементы на своих местах */
@@ -40,48 +346,112 @@ function build(patch) {
   const sh = build({});
   ok(!!sh.boxes, 'лист возвращает контейнеры (boxes)');
   const b = sh.boxes;
-  ok(b.view && b.ops && b.title, 'есть контейнеры вида, таблицы операций и штампа');
+  ok(b.view && b.ops && b.title && b.drawing, 'есть контейнеры вида, таблиц, штампа и области чертежа');
+  ok(b.view.x >= b.drawing.x && b.view.y >= b.drawing.y
+    && b.view.x + b.view.w <= b.drawing.x + b.drawing.w + 0.01
+    && b.view.y + b.view.h <= b.drawing.y + b.drawing.h + 0.01,
+  'вид ограничен областью чертежа и не уезжает за лист');
   ok(b.ops.x > b.view.x + b.view.w - 1, 'таблица операций — справа от вида');
   ok(b.title.y > b.view.y, 'штамп — ниже вида');
 }
 
-/* 2. таблица кромок переносится в центр листа под деталь */
+/* 2. таблица деталей без отверстий не появляется */
 {
-  const box = { x: 90, y: 150, w: 70, h: 40, visible: true };
-  const sh = build({ layout: { edges: box } });
-  const e = sh.boxes.edges;
-  ok(Math.abs(e.x - box.x) < 0.01 && Math.abs(e.y - box.y) < 0.01,
-    `таблица кромок перенесена в центр (x=${e.x}, y=${e.y})`);
-  // содержимое таблицы реально нарисовано там
-  const near = sh.scene.some(it => it.t === 'text' && it.s === 'Кромки (облицовка)' &&
-    Math.abs(it.x - box.x) < 0.5 && Math.abs(it.y - (box.y + 2.2)) < 1.5);
-  ok(near, 'заголовок таблицы кромок нарисован в новом месте');
+  const noHoles = doc.parts.find(p => !(p.panel.holes || []).length);
+  const sh = build({}, noHoles);
+  ok(!!noHoles && !sh.boxes.ops, 'для детали без отверстий контейнер таблицы операций отсутствует');
+  ok(!sh.scene.some(it => it.t === 'text' && /Сверление|Операции/.test(it.s || '')), 'таблица отверстий не рисуется при пустом списке');
 }
 
-/* 3. содержимое вписывается в уменьшенный контейнер таблицы */
+/* 2. контейнер вида занимает колонку при отсутствии всех таблиц */
 {
-  const big = build({});
-  const h0 = big.boxes.ops.h;
-  const sh = build({ layout: { ops: { x: 200, y: 20, w: 40, h: 18, visible: true } } });
-  const o = sh.boxes.ops;
-  ok(o.h <= 18.5, `высота таблицы вписалась в контейнер (${o.h} ≤ 18.5)`);
-  ok(h0 > 18, `в авто-компоновке таблица была выше (${h0})`);
-  // элементы таблицы не выходят за контейнер по ширине
-  const texts = sh.scene.filter(it => it.t === 'text' && it.x >= o.x - 1 && it.x <= o.x + o.w + 1);
-  ok(texts.length > 0, 'таблица наполнена содержимым');
+  const bare = { ...part, panel: structuredClone(part.panel) };
+  bare.panel.holes = [];
+  bare.panel.cuts = [];
+  bare.panel.edges = [];
+  const sh = buildFlex({ detail: { edges: false } }, bare);
+  ok(sh.boxes.view.x <= sh.boxes.drawing.x + 0.01
+    && Math.abs(sh.boxes.view.x + sh.boxes.view.w - (sh.boxes.drawing.x + sh.boxes.drawing.w)) < 0.1,
+  'без отверстий, пазов и кромок вид занимает всё освобождённое место до границы области чертежа');
 }
 
-/* 4. увеличенный контейнер вида → больше масштаб детали */
+/* 2.2 скрытие таблицы позиций на титульном листе через её ячейку */
 {
-  const a = build({});
-  const sh = build({ layout: { view: { x: 15, y: 20, w: 180, h: 150, visible: true } } });
-  const kA = scaleOf(a), kB = scaleOf(sh);
-  ok(kB >= kA, `масштаб вида не уменьшился при увеличении контейнера (${kA} → ${kB})`);
+  const fmt = mergeFormat(DEFAULT_FORMAT, { title: { enabled: true, mode: 'single', positions: true, perspective: false } });
+  fmt.layout.templates.title.positionsVisible = false;
+  const titleSheet = buildDrawing(model, fmt).sheets.find(x => x.kind === 'title');
+  ok(!titleSheet?.scene.some(it => it.t === 'text' && it.s === 'Позиции деталей'),
+    'скрытие ячейки позиций убирает таблицу из листа');
 }
-function scaleOf(sh) {
-  const t = sh.scene.find(it => it.t === 'text' && /^М 1:/.test(it.s));
-  const m = t && t.s.match(/1:(\d+)/);
-  return m ? 1 / Number(m[1]) : 0;
+
+/* 2.3 состав полей шапки: заказ берётся из параметров изделия */
+{
+  const drawing = buildDrawing(model, mergeFormat(DEFAULT_FORMAT, { header: { enabled: true, fields: ['order', 'date', 'sheet'], dateOverride: '01.02.2025' } }));
+  const texts = drawing.sheets[0].scene.filter(it => it.t === 'text').map(it => it.s);
+  ok(texts.some(s => s.includes(`Заказ: ${doc.article.order}`)) && texts.some(s => s.includes('01.02.2025'))
+    && texts.some(s => s.includes(`Лист 1 из ${drawing.sheets.length}`)),
+  'шапка выводит заказ из изделия, выбранные поля и номер листа');
+}
+
+/* 2.4 таблица кромок получает натуральную высоту и не сжимает шрифт */
+{
+  const { edgeTableWidth } = await imp('src/draw/detail.js');
+  const edged = doc.parts.find(p => edgeTableWidth(p, DEFAULT_FORMAT) > 0);
+  if (edged) {
+    const naturalW = edgeTableWidth(edged, DEFAULT_FORMAT);
+    const template = { id: 'detail-root', direction: 'column', gap: 2, children: [
+      { id: 'view', content: 'view', flex: 1, alignX: 'center', alignY: 'center' },
+      { id: 'edges', content: 'edges', flex: 0, alignX: 'start', alignY: 'start', fit: 'intrinsic' }
+    ] };
+    const sh = buildFlex({ layout: { templates: { detail: template } } }, edged);
+    const cell = sh.boxes['cell:edges'];
+    const edges = sh.boxes.edges;
+    const tableTexts = sh.scene.filter(it => it.t === 'text' && it.x >= cell.x - 1 && it.x <= cell.x + cell.w + 1 &&
+      it.y >= cell.y - 1 && it.y <= cell.y + cell.h + 1);
+    ok(cell.h + 0.5 >= edges.contentH && edges.contentH > 0,
+      'ячейка кромок растёт по натуральной высоте таблицы, а не подстраивает таблицу');
+    ok(!!tableTexts.length && Math.min(...tableTexts.map(it => it.size)) >= DEFAULT_FORMAT.text.table - 0.01,
+      'шрифт таблицы кромок не уменьшается при плотной компоновке');
+    ok(Math.abs(edges.contentW - Math.min(naturalW, cell.w)) < 0.6,
+      'ширина таблицы кромок равна ширине её колонок, а не всей ячейке');
+    const tableRight = Math.max(...sh.scene.filter(it => it.t === 'line' && it.y1 >= cell.y - 1 && it.y1 <= cell.y + cell.h + 1).map(it => Math.max(it.x1, it.x2)));
+    ok(Math.abs(tableRight - (cell.x + edges.contentW)) < 0.8,
+      'правый край таблицы совпадает с её натуральной шириной');
+    const dataTexts = sh.scene.filter(it => it.t === 'text' && it.x >= cell.x - 1 && it.x <= cell.x + cell.w + 1 &&
+      it.y >= cell.y - 1 && it.y <= cell.y + cell.h + 1 && it.s);
+    ok(dataTexts.every(it => it.size >= DEFAULT_FORMAT.text.table - 0.01),
+      'все строки таблицы кромок умещаются без уменьшения кегля');
+  } else ok(false, 'в образце есть деталь с таблицей кромок');
+}
+
+/* 3. соосные отверстия с противоположных сторон размечаются один раз */
+{
+  const { viewContent } = await imp('src/draw/detail.js');
+  const coaxial = { ...part, panel: structuredClone(part.panel) };
+  const thk = Math.abs(coaxial.panel.thickness || 16);
+  coaxial.panel.holes = [
+    { x: 30, y: 40, z: thk, dx: 0, dy: 0, dz: 1, d: 5, depth: 4 },
+    { x: 30, y: 40, z: 0, dx: 0, dy: 0, dz: -1, d: 5, depth: 4 }
+  ];
+  const top = viewContent(coaxial, 'top', DEFAULT_FORMAT).dims.filter(d => d.kind === 'chain');
+  const bottom = viewContent(coaxial, 'bottom', DEFAULT_FORMAT).dims.filter(d => d.kind === 'chain');
+  ok(top.length > 0 && bottom.length === 0, 'размеры пары соосных лицевого и обратного отверстий остаются только на лицевом виде');
+}
+
+/* 4. радиусы и стороны вырезов получают размеры */
+{
+  const cutoutPart = { ...part, panel: structuredClone(part.panel) };
+  cutoutPart.panel.contour = structuredClone(cutoutPart.panel.contour);
+  cutoutPart.panel.holes = [];
+  cutoutPart.panel.contour.elems.push({ t: 'list', contour: { elems: [
+    { t: 'line', p1: { x: 10, y: 10 }, p2: { x: 35, y: 10 } },
+    { t: 'arc', c: { x: 35, y: 20 }, p1: { x: 35, y: 10 }, p2: { x: 45, y: 20 }, r: 10, dir: true },
+    { t: 'line', p1: { x: 45, y: 20 }, p2: { x: 10, y: 20 } },
+    { t: 'line', p1: { x: 10, y: 20 }, p2: { x: 10, y: 10 } }
+  ] } });
+  const sh = build({}, cutoutPart);
+  ok(sh.scene.some(it => it.t === 'text' && it.dim === 'cutout-radius' && /^R10$/.test(it.s)), 'скругление выреза получает радиусный размер R10');
+  ok(sh.scene.some(it => it.t === 'text' && it.dim === 'cutout'), 'прямые участки выреза получают размеры');
 }
 
 /* 5. знак ЛСК: СНАРУЖИ угла таблицы, равномерный отступ, центр — кружок */
@@ -110,9 +480,9 @@ function scaleOf(sh) {
     `луч X смотрит на таблицу (${tipX(horiz[0]).toFixed(1)} → центр ${cx.toFixed(1)})`);
   ok(Math.abs(tipY(vert[0]) - cy) < Math.abs(lsk.y - cy),
     `луч Y смотрит на таблицу (${tipY(vert[0]).toFixed(1)} → центр ${cy.toFixed(1)})`);
-  // длина луча по эталону БАЗИС — 22 мм
+  // ЛСК уменьшен втрое, как просил пользователь.
   const arm = Math.abs(tipX(horiz[0]) - lsk.x);
-  ok(Math.abs(arm - 22) < 0.01, `длина луча по умолчанию 22 мм (${arm.toFixed(2)} мм)`);
+  ok(Math.abs(arm - 7.3) < 0.01, `длина уменьшенного луча 7,3 мм (${arm.toFixed(2)} мм)`);
   ok(sh.scene.some(it => it.t === 'text' && it.s === 'ЛСК'), 'подписи включены при labels: true');
 }
 
@@ -127,9 +497,9 @@ function scaleOf(sh) {
     'подписи X/Y/ЛСК выключены по умолчанию (в БАЗИС их нет)');
   ok(!!dflt.boxes.lsk, 'знак ЛСК рисуется в дефолтной компоновке');
   const defaultDot = dflt.scene.find(it => it.t === 'circle' && Math.hypot(it.cx - dflt.boxes.lsk.x, it.cy - dflt.boxes.lsk.y) < 0.01);
-  ok(defaultDot && Math.abs(defaultDot.r - 1.2) < 0.01, 'диаметр круга ЛСК по умолчанию 2.4 мм');
+  ok(defaultDot && Math.abs(defaultDot.r - 0.4) < 0.01, 'диаметр компактного круга ЛСК по умолчанию 0.8 мм');
   const defaultOffset = DEFAULT_FORMAT.layout.lsk.offset;
-  ok(defaultOffset === 10 && DEFAULT_FORMAT.layout.lsk.arm === 22, 'отступ ЛСК 10 мм и лучи 22 мм по умолчанию');
+  ok(defaultOffset === 1.1 && DEFAULT_FORMAT.layout.lsk.arm === 7.3, 'оффсет уменьшен втрое, лучи компактные');
   // явная длина луча и радиус кружка
   const big = build({ layout: { lsk: { corner: 'bl', offset: 6, arm: 20, circle: 2 } } });
   const b = big.boxes.lsk;
@@ -145,16 +515,6 @@ function scaleOf(sh) {
         || (Math.abs(it.x1 - b.x) < 0.01 && Math.abs(it.x2 - b.x) < 0.01)))
     .map(it => Math.max(Math.hypot(it.x1 - b.x, it.y1 - b.y), Math.hypot(it.x2 - b.x, it.y2 - b.y))));
   ok(Math.abs(len - 20) < 0.01, `луч от центра на arm (${len.toFixed(2)} мм)`);
-}
-
-/* 5c. привязка к виду */
-{
-  const sh = build({ layout: { lsk: { anchor: 'view', corner: 'bl', offset: 8 } } });
-  const v = sh.boxes.view;
-  const lsk = sh.boxes.lsk;
-  ok(!!v && !!lsk, 'привязка к виду: контейнер вида и знак найдены');
-  ok(Math.abs(lsk.x - (v.x - 8)) < 0.01 && Math.abs(lsk.y - (v.y + v.h + 8)) < 0.01,
-    `знак у угла вида (${lsk.x}, ${lsk.y})`);
 }
 
 /* 6. режимы выносок кромок */
@@ -211,10 +571,69 @@ function scaleOf(sh) {
     && Math.abs(it.w - DEFAULT_FORMAT.line.table) < 1e-6), 'вертикальные правила чёрные и той же толщины, что рамка');
 }
 
-/* 9. скрытие таблицы */
+/* 9. скрытие таблицы не скрывает операции, толщина контура независима */
 {
+  const grooved = doc.parts.find(p => (p.panel.cuts || []).length);
+  if (grooved) {
+    const fmt = mergeFormat(DEFAULT_FORMAT, { detail: { grooves: false }, line: { contour: 0.8, operation: 0.11 } });
+    const sh = buildDetailSheets(doc, fmt, { parts: [grooved] })[0];
+    const outline = sh.scene.filter(it => it.tag === 'contour');
+    const grooves = sh.scene.filter(it => it.tag === 'groove');
+    ok(!sh.boxes.grooves, 'таблица пазов скрыта');
+    ok(grooves.length > 0, 'геометрия пазов остаётся на виде при скрытой таблице');
+    ok(outline.length > 0 && outline.every(it => Math.abs(it.w - 0.8) < 1e-6), 'толщина контура детали применяется независимо');
+    ok(grooves.every(it => Math.abs(it.w - 0.11 * 1.6) < 1e-6), 'толщина линий паза берётся из настройки операций');
+  }
   const sh = build({ detail: { holeTable: false } });
   ok(!sh.boxes.ops, 'таблица операций скрыта');
+}
+
+/* 10. таблица кромок: артикул/подрезка/припуск, единый кегль, без линии под хедером */
+{
+  const { drawEdgeTable, EDGE_COLS } = await imp('src/draw/detail.js');
+  const scene = [];
+  drawEdgeTable(scene, part, 'top', 10, 10, 120, DEFAULT_FORMAT, 1000);
+  const hdrs = scene.filter(it => it.t === 'text' && Object.values(EDGE_COLS).includes(it.s));
+  const names = hdrs.map(h => h.s);
+  ok(names.includes('Артикул') && names.includes('Подрезка') && names.includes('Припуск'),
+    `таблица кромок содержит артикул/подрезку/припуск (${names.join(',')})`);
+  const sizes = scene.filter(it => it.t === 'text').map(it => it.size);
+  ok(sizes.every(s => Math.abs(s - DEFAULT_FORMAT.text.table) < 1e-6),
+    `кегль таблицы кромок = text.table (${[...new Set(sizes)].join(',')})`);
+  // под шапкой таблицы кромок нижней линейки нет
+  const headY = 10 + DEFAULT_FORMAT.text.table * 1.4;
+  const headerRule = scene.find(it => it.t === 'line' && Math.abs(it.y1 - headY) < 1e-6
+    && Math.abs(it.y2 - headY) < 1e-6);
+  ok(!headerRule, 'под хедером таблицы кромок нет нижней линии');
+}
+
+/* 11. группировка спецификации по материалу */
+{
+  const { buildSpecSheet } = await imp('src/draw/spec.js');
+  const grouped = buildSpecSheet(doc, mergeFormat(DEFAULT_FORMAT, { spec: { groupBy: 'material' } }), {})[0];
+  const plain = buildSpecSheet(doc, mergeFormat(DEFAULT_FORMAT, { spec: { groupBy: 'none' } }), {})[0];
+  const mats = new Set(doc.parts.map(p => p.material).filter(Boolean));
+  // заголовок группы — жирный текст по левому краю (ячейки столбца не жирные)
+  const groupRows = grouped.scene.filter(it => it.t === 'text' && mats.has(it.s) && it.bold);
+  ok(groupRows.length > 0, `спецификация сгруппирована по материалу (${groupRows.length} заголовков)`);
+  const plainGroups = plain.scene.filter(it => it.t === 'text' && mats.has(it.s) && it.bold);
+  ok(plainGroups.length === 0, 'без группировки строк-заголовков материалов нет');
+}
+
+/* 12. перспективная и ортогональная проекции сохраняют равный масштаб осей и вписываются в лист */
+{
+  const { wireView } = await imp('src/draw/wire.js');
+  for (const [projection, area] of [
+    ['perspective', { x: 5, y: 5, w: 190, h: 260 }],
+    ['axonometric', { x: 5, y: 5, w: 260, h: 190 }]
+  ]) {
+    const view = wireView(model, area, { projection, azimuth: 26, elevation: 30, margin: 7 });
+    const points = view.segments.flatMap(s => [s.a, s.b]);
+    const finite = points.length > 0 && points.every(p => Number.isFinite(p.x) && Number.isFinite(p.y));
+    const inside = finite && points.every(p => p.x >= area.x - 0.01 && p.x <= area.x + area.w + 0.01
+      && p.y >= area.y - 0.01 && p.y <= area.y + area.h + 0.01);
+    ok(inside, `${projection}: каркас рассчитан и вписан в область листа`);
+  }
 }
 
 console.log(fails ? `\n✗ провалено проверок: ${fails}` : '\n✓ все проверки пройдены');

@@ -55,6 +55,11 @@ export async function buildPanelPart(uid, panel) {
   return call('buildPanel', { uid, panel });
 }
 
+// Тесселлировать панель после реального BREP-вычитания, не сохраняя OCCT solid в worker.
+export async function buildPanelMesh(panel) {
+  return call('buildPanelMesh', { panel });
+}
+
 export async function cutDebug(panel) {
   return call('cutDebug', { panel });
 }

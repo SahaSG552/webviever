@@ -5,10 +5,11 @@
 
 import { line, rect, text, textWidth, circle } from './scene.js';
 import { fmtNum, sheetSize, scaleLabel } from './format.js';
-import { drawView, drawHoleTable, drawGrooveTable, drawEdgeTable, drawLsk, holeTableWidth, edgeTableWidth, viewScale } from './detail.js';
+import { drawView, drawHoleTable, drawGrooveTable, drawEdgeTable, drawLsk, holeTableWidth, grooveTableWidth, edgeTableWidth, viewFit, viewScale } from './detail.js';
 import { holeFaceSide } from '../ops/holetable.js';
 import { cutSide } from '../sketch/ops.js';
 import { contourBBox } from '../ops/edit.js';
+import { DEFAULT_LAYOUT_TEMPLATES, fitSceneRange, insetLayoutCell, layoutFlexTree, layoutTreeFor, normalizeLayoutTree, pruneLayoutTree } from './layout.js';
 
 /** Габарит контура панели (в системе панели). */
 function partBox(panel) {
@@ -45,33 +46,41 @@ export function drawFrame(scene, format) {
  * @param {string} title описание чертежа («Общая схема сборки», «Схема сборки
  *        блока „…“», «Чертёж детали Поз 3 — Перегородка»)
  */
-export function drawHeader(scene, format, info, sheetNo, sheetCount, title) {
+export function drawHeader(scene, format, info, sheetNo, sheetCount, title, box = null) {
   if (!format.header.enabled) return 0;
   const f = frameRect(format);
-  const h = format.header.height;
-  const y = f.y + 1.5;
-  const labels = { order: 'Заказ' };
+  const h = box?.h ?? format.header.height;
+  const headerX = box?.x ?? f.x;
+  const y = box?.y != null ? box.y + 1.5 : f.y + 1.5;
+  const width = box?.w ?? f.w;
+  const labels = { order: 'Заказ', date: 'Дата печати', product: 'Изделие', article: 'Артикул', material: 'Материал' };
   const size = format.text.size;
-  let x = f.x + 3;
-  for (const key of format.header.fields) {
-    if (key === 'title') {
-      if (!title) continue;
-      const s = String(title);
-      // длинное название подгоняем по ширине (шапка не должна наезжать на «Лист N из M»)
-      let fs = size;
-      const maxW = f.w * 0.62;
-      while (fs > 1.6 && textWidth(s, fs) > maxW) fs -= 0.1;
-      scene.push(text(x, y + size, s, { size: fs, color: '#111' }));
-      x += textWidth(s, fs) + size * 1.6;
-      continue;
-    }
-    const val = info[key];
-    if (!val) continue;
-    const s = `${labels[key] || key}: ${val}`;
-    scene.push(text(x, y + size, s, { size, color: '#111' }));
-    x += textWidth(s, size) + size * 2;
+  const fields = (format.header.fields || []).map(key => {
+    if (key === 'title') return { key, value: title || '' };
+    if (key === 'sheet') return { key, value: `Лист ${sheetNo} из ${sheetCount}` };
+    if (key === 'total') return { key, value: `Всего листов: ${sheetCount}` };
+    const value = info[key];
+    return { key, value: value ? `${labels[key] || key}: ${value}` : '' };
+  }).filter(field => field.value);
+  const x0 = headerX + 3, right = headerX + width - 3;
+  const available = Math.max(1, right - x0);
+  const leftFields = fields.filter(field => field.key !== 'sheet' && field.key !== 'total');
+  const rightFields = fields.filter(field => field.key === 'sheet' || field.key === 'total');
+  const widthOf = field => textWidth(field.value, size, format.text.font);
+  const naturalTotal = [...leftFields, ...rightFields].reduce((sum, field) => sum + widthOf(field), 0)
+    + Math.max(0, fields.length - 1) * size * 1.2;
+  const fit = naturalTotal > available ? Math.max(0.55, available / naturalTotal) : 1;
+  let x = x0;
+  for (const field of leftFields) {
+    scene.push(text(x, y + size, field.value, { size: size * fit, color: '#111' }));
+    x += widthOf(field) * fit + size * 1.2 * fit;
   }
-  scene.push(line(f.x + 1.5, y + size * 1.6, f.x + f.w - 1.5, y + size * 1.6, { w: format.line.thin, s: '#111' }));
+  x = right;
+  for (const field of rightFields.slice().reverse()) {
+    scene.push(text(x, y + size, field.value, { size: size * fit, anchor: 'end', color: '#111' }));
+    x -= widthOf(field) * fit + size * 1.2 * fit;
+  }
+  scene.push(line(headerX + 1.5, y + size * 1.6, headerX + width - 1.5, y + size * 1.6, { w: format.line.thin, s: '#111' }));
   return h;
 }
 
@@ -112,16 +121,23 @@ export function drawTitleBlock(scene, format, info, placement = 'band', box = nu
     const x = box && box.x != null ? box.x : f.x + gap;
     const w = box && box.w != null ? box.w : f.w - gap * 2;
     scene.push(rect(x, y, w, h, { lw: format.line.frame, s: '#111' }));
+    // Отдельная ячейка логотипа: настройка раньше существовала только в
+    // формате, но отрисовка штампа её игнорировала.
+    const logoW = format.titleBlock.logo ? Math.min(Math.max(18, textWidth(format.titleBlock.logoText || 'БАЗИС', small * 1.5) + 5), w * 0.2) : 0;
+    if (logoW > 0) {
+      scene.push(line(x + logoW, y, x + logoW, y + h, { w: format.line.thin * 0.8, s: '#bbb' }));
+      scene.push(text(x + logoW / 2, y + h * 0.58, format.titleBlock.logoText || 'БАЗИС', { size: Math.min(small * 1.5, h * 0.32), anchor: 'middle', bold: true, color: '#333' }));
+    }
     // ячейки: ширина — по содержимому, материал — на остаток
     const matIdx = fields.indexOf('material');
     const others = fields.filter(k => k !== 'material');
-    const avail = w;
+    const avail = w - logoW;
     const matW = matIdx >= 0 ? Math.min(avail * 0.42, 96) : 0;
     const rest = avail - matW;
     const widths = others.map(k => Math.max(textWidth(labels[k] || k, small), textWidth(values[k] || '', small * 1.15)) + 2.2);
     const sumW = widths.reduce((a, b) => a + b, 0);
     const kk = sumW > rest ? rest / sumW : 1;
-    let cx = x;
+    let cx = x + logoW;
     others.forEach((key, i) => {
       const cw = widths[i] * kk;
       if (i) scene.push(line(cx, y, cx, y + h, { w: format.line.thin * 0.8, s: '#bbb' }));
@@ -221,7 +237,9 @@ function cellViewArea(part, side, area, format) {
  */
 export function detailView(scene, part, side, area, format, opts = {}) {
   const small = format.text.table;
-  const view = drawView(scene, part, side, area, format, opts.k ? { k: opts.k } : {});
+  const drawOpts = { alignX: opts.alignX, alignY: opts.alignY, sharedMargins: opts.sharedMargins, fit: opts.fit };
+  if (opts.k) drawOpts.k = opts.k;
+  const view = drawView(scene, part, side, area, format, drawOpts);
   if (format.detail.blankView) {
     const bArea = {
       x: area.x, y: area.y,
@@ -264,97 +282,185 @@ export function tableOpts(format, key, fit = false) {
  * Возвращает фактические контейнеры нарисованных элементов (мм листа) —
  * они нужны редактору компоновки и для привязки знака ЛСК.
  */
-export function detailTables(scene, part, sides, area, format, targets = {}) {
-  const list = Array.isArray(sides) ? sides : [sides];
-  const L = format.layout || {};
-  const out = {};
-  // знак ЛСК: центр кружка отстоит от выбранного угла НАРУЖУ равномерно по
-  // обеим осям на layout.lsk.offset; снаружи угла остаётся кружок (радиус) —
-  // это и есть резерв места под знак
-  const lsk = L.lsk || {};
-  const lskOff = lsk.offset != null ? lsk.offset : 13.3;
-  const lskR = lsk.circle != null ? lsk.circle : 1.2;
-  const LSK_SPACE = lskOff + lskR + 1.5;
-
-  let ty = area ? area.y : 0;
-  let remaining = area ? area.h : 0;
-  const colW = area ? area.w : 0;
-
-  // 1. таблица операций (ОДНА на весь лист — даже для двух сторон)
-  const tOps = targets.ops || null;
-  if (format.detail.holeTable && (area || tOps)) {
-    // резервируем место под знаки ЛСК и под таблицу кромок
-    const reserve = LSK_SPACE + (format.detail.edges ? 34 : 0) + (format.detail.grooves ? 20 : 0);
-    const maxH = tOps ? tOps.h : Math.max(24, remaining - reserve);
-    const ox = tOps ? tOps.x : area.x;
-    const oy = tOps ? tOps.y : ty;
-    const ow = tOps ? tOps.w : colW;
-    const h = drawHoleTable(scene, part, list, ox, oy, ow, format, maxH, tableOpts(format, 'ops', !!tOps));
-    out.ops = { x: ox, y: oy, w: holeTableWidth(part, list, format, ow, tableOpts(format, 'ops', !!tOps)), h };
-    if (!tOps) { ty = oy + h; remaining -= h; }
+function shiftSceneRange(scene, start, dx, dy) {
+  if (!dx && !dy) return;
+  for (let i = start; i < scene.length; i++) {
+    const item = scene[i];
+    for (const key of ['x', 'x1', 'x2', 'cx']) if (Number.isFinite(item[key])) item[key] += dx;
+    for (const key of ['y', 'y1', 'y2', 'cy']) if (Number.isFinite(item[key])) item[key] += dy;
+    for (const key of ['p0', 'c1', 'c2', 'p']) if (item[key]) item[key] = { x: item[key].x + dx, y: item[key].y + dy };
+    if (Array.isArray(item.pts)) item.pts = item.pts.map(p => ({ x: p.x + dx, y: p.y + dy }));
   }
+}
 
-  // 2. знаки ЛСК — СНАРУЖИ выбранного угла таблицы операций (или вида, если
-  //    layout.lsk.anchor = 'view'). Точка привязка = ЦЕНТР кружка знака; он
-  //    отстоит от угла наружу одинаково по X и Y (layout.lsk.offset).
-  //    Лучи осей смотрят на контейнер — знак показывает его базовый угол.
-  if (format.detail.holeTable && out.ops) {
-    const anchorBox = lsk.anchor === 'view' && targets.view ? targets.view : out.ops;
-    const corner = lsk.corner || 'bl';
+function alignOffset(free, mode) {
+  return mode === 'end' ? free : mode === 'center' ? free / 2 : 0;
+}
+
+/**
+ * Единое правило размещения любой таблицы в flex-ячейке:
+ *  * ширина — ровно столько, сколько нужно колонкам для текста (не растягиваем);
+ *  * высота — фактическая высота нарисованной таблицы;
+ *  * положение — по alignX/alignY ячейки;
+ *  * масштаб — только аварийно, если ячейка физически меньше таблицы.
+ * Возвращает фактические границы контента для редактора/ЛСК.
+ */
+function placeTableInCell(scene, cell, { draw, width, height = 0 }) {
+  const inner = insetLayoutCell(cell);
+  const contentW = Math.min(width, inner.w);
+  const tmp = [];
+  const drawnH = draw(tmp, contentW);
+  const naturalH = Math.max(height, drawnH);
+  let contentH = naturalH;
+  let contentW2 = contentW;
+  const overflow = naturalH > inner.h + 0.05;
+  if (overflow) {
+    fitSceneRange(tmp, 0, tmp.length, { x: 0, y: 0, w: contentW, h: naturalH }, { ...cell, fit: 'intrinsic' });
+    const k = Math.min(1, inner.h / Math.max(1e-6, naturalH), inner.w / Math.max(1e-6, contentW));
+    contentW2 = contentW * k;
+    contentH = naturalH * k;
+  }
+  const x = inner.x + alignOffset(Math.max(0, inner.w - contentW2), cell.alignX);
+  const y = inner.y + alignOffset(Math.max(0, inner.h - contentH), cell.alignY);
+  if (!overflow) shiftSceneRange(tmp, 0, x, y);
+  scene.push(...tmp);
+  return { contentX: x, contentY: y, contentW: contentW2, contentH };
+}
+
+function buildFlexDetailSheet(part, sides, format, frame, scene, options) {
+  const { headerH, bandH, gap, sideGap, layout } = options;
+  const inner = { x: frame.x + gap, y: frame.y + gap, w: frame.w - gap * 2, h: frame.h - gap * 2 };
+  const opsOn = format.detail.holeTable && (part.panel.holes || []).length > 0 && layout.ops?.visible !== false;
+  const groovesOn = format.detail.grooves && (part.panel.cuts || []).length > 0 && layout.grooves?.visible !== false;
+  const edgeW = format.detail.edges && layout.edges?.visible !== false ? edgeTableWidth(part, format, tableOpts(format, 'edges')) : 0;
+  const opsW = opsOn ? holeTableWidth(part, sides, format, Infinity, tableOpts(format, 'ops')) : 0;
+  const grooveW = groovesOn ? grooveTableWidth(part, format, tableOpts(format, 'grooves')) : 0;
+  const opsH = opsOn ? drawHoleTable([], part, sides, 0, 0, opsW, format, Infinity, tableOpts(format, 'ops')) : 0;
+  const groovesH = groovesOn ? drawGrooveTable([], part, 0, 0, grooveW, format, tableOpts(format, 'grooves')) : 0;
+  const edgesH = edgeW ? drawEdgeTable([], part, sides.length === 1 ? sides[0] : 'both', 0, 0, edgeW, format, Infinity, tableOpts(format, 'edges')) : 0;
+  const intrinsic = {
+    ops: { w: opsW, h: opsH },
+    grooves: { w: grooveW, h: groovesH },
+    edges: { w: edgeW, h: edgesH },
+    view: { w: 1, h: 1 }, scene: { w: 0, h: 0 },
+    header: { w: 0, h: headerH }, footer: { w: 0, h: bandH }
+  };
+  const tree = layoutTreeFor(format, 'detail');
+  const visibleTree = pruneLayoutTree(tree, intrinsic) || normalizeLayoutTree(DEFAULT_LAYOUT_TEMPLATES.detail, DEFAULT_LAYOUT_TEMPLATES.detail);
+  // Natural width can be clamped by the sheet; table wrapping then changes its
+  // intrinsic height. Re-measure at the allocated width until the stack of
+  // tables stops changing — иначе соседние таблицы перекрываются.
+  const measure = (key, width) => key === 'ops'
+    ? drawHoleTable([], part, sides, 0, 0, width, format, Infinity, tableOpts(format, key))
+    : key === 'grooves'
+      ? drawGrooveTable([], part, 0, 0, width, format, tableOpts(format, key))
+      : drawEdgeTable([], part, sides.length === 1 ? sides[0] : 'both', 0, 0, width, format, Infinity, tableOpts(format, key));
+  let cells = layoutFlexTree(visibleTree, inner, intrinsic);
+  for (let pass = 0; pass < 4; pass++) {
+    let changed = false;
+    for (const key of ['ops', 'grooves', 'edges']) {
+      const cell = cells[key];
+      if (!cell || !intrinsic[key].w) continue;
+      const width = key === 'edges' ? cell.w : Math.min(intrinsic[key].w, cell.w);
+      const h = measure(key, width);
+      if (Math.abs(h - intrinsic[key].h) > 0.01) { intrinsic[key].h = h; changed = true; }
+    }
+    cells = layoutFlexTree(visibleTree, inner, intrinsic);
+    if (!changed) break;
+  }
+  const boxes = { drawing: inner, header: cells.header || { x: frame.x, y: frame.y, w: frame.w, h: headerH }, footer: cells.footer || { x: frame.x, y: frame.y + frame.h - bandH - gap, w: frame.w, h: bandH } };
+  for (const [key, cell] of Object.entries(layoutFlexTree(tree, inner, intrinsic))) if (key.startsWith('cell:')) boxes[key] = cell;
+  for (const key of ['ops', 'grooves', 'edges']) {
+    const cell = cells[key];
+    if (!cell || !intrinsic[key].h) continue;
+    const draw = key === 'ops'
+      ? (target, width) => drawHoleTable(target, part, sides, 0, 0, width, format, Infinity, tableOpts(format, key))
+      : key === 'grooves'
+        ? (target, width) => drawGrooveTable(target, part, 0, 0, width, format, tableOpts(format, key))
+        : (target, width) => drawEdgeTable(target, part, sides.length === 1 ? sides[0] : 'both', 0, 0, width, format, Infinity, tableOpts(format, key));
+    boxes[key] = { ...cell, ...placeTableInCell(scene, cell, { draw, width: intrinsic[key].w, height: intrinsic[key].h }) };
+  }
+  const viewCell = cells.view;
+  if (viewCell) {
+    const viewArea = insetLayoutCell(viewCell);
+    boxes.view = viewArea;
+    // Captions are drawn just above each view area; keep them inside the cell
+    // instead of letting them overlap the sheet header/hole table above.
+    const capH = Math.min(format.text.table * 1.8, viewArea.h * 0.2);
+    const place = (cells) => cells.map(c => ({ ...c, area: { ...c.area, y: c.area.y + capH, h: Math.max(1, c.area.h - capH) } }));
+    let viewCells = [{ side: sides[0], area: viewArea }];
+    if (sides.length === 2) {
+      const halfW = (viewArea.w - sideGap) / 2;
+      const halfH = (viewArea.h - sideGap) / 2;
+      const sideBySide = place([
+        { side: 'top', area: { x: viewArea.x, y: viewArea.y, w: halfW, h: viewArea.h } },
+        { side: 'bottom', area: { x: viewArea.x + halfW + sideGap, y: viewArea.y, w: halfW, h: viewArea.h } }
+      ]);
+      const stacked = place([
+        { side: 'top', area: { x: viewArea.x, y: viewArea.y, w: viewArea.w, h: halfH } },
+        { side: 'bottom', area: { x: viewArea.x, y: viewArea.y + halfH + sideGap, w: viewArea.w, h: halfH } }
+      ]);
+      // Pick the arrangement that yields the larger readable scale. Stacking
+      // tall views in a short cell can leave less room than dimension margins,
+      // forcing an oversized minimum scale and pushing labels into the header.
+      const sharedScale = cells => Math.min(...cells.map(c => viewScale(part, c.side, c.area, format)));
+      viewCells = sharedScale(stacked) > sharedScale(sideBySide) ? stacked : sideBySide;
+    } else {
+      viewCells = place(viewCells);
+    }
+    // Обе стороны должны стоять на одном контуре: общие поля размеров
+    // (максимум по сторонам) дают одинаковое начало координат. Поля зависят
+    // от плана цепочек, план — от масштаба, поэтому уточняем их пару раз.
+    let sharedMargins = null;
+    if (sides.length === 2) {
+      const area = viewCells[0].area;
+      const union = list => ({
+        top: Math.max(...list.map(f => f.margins.top)), bottom: Math.max(...list.map(f => f.margins.bottom)),
+        left: Math.max(...list.map(f => f.margins.left)), right: Math.max(...list.map(f => f.margins.right))
+      });
+      sharedMargins = union(sides.map(face => viewFit(part, face, area, format)));
+      for (let i = 0; i < 3; i++) {
+        const next = union(sides.map(face => viewFit(part, face, area, format, sharedMargins)));
+        if (Math.abs(next.top - sharedMargins.top) < 0.01 && Math.abs(next.bottom - sharedMargins.bottom) < 0.01 &&
+            Math.abs(next.left - sharedMargins.left) < 0.01 && Math.abs(next.right - sharedMargins.right) < 0.01) break;
+        sharedMargins = next;
+      }
+    }
+    const fits = viewCells.map(c => viewFit(part, c.side, c.area, format, sharedMargins));
+    const k = Math.min(...fits.map(f => f.k));
+    viewCells.forEach((c, i) => detailView(scene, part, c.side, c.area, format, {
+      k, fit: fits[i], alignX: viewCell.alignX, alignY: viewCell.alignY, sharedMargins
+    }));
+  }
+  const lskMarks = [];
+  const lskCfg = layout.lsk || {};
+  const opsCell = boxes.ops;
+  const opsBox = opsCell && Number.isFinite(opsCell.contentX)
+    ? { x: opsCell.contentX, y: opsCell.contentY, w: opsCell.contentW, h: opsCell.contentH }
+    : opsCell;
+  if (format.detail.holeTable && opsBox) {
+    const offset = lskCfg.offset != null ? lskCfg.offset : 1.1;
+    const radius = lskCfg.circle != null ? lskCfg.circle : 0.4;
+    const corner = lskCfg.corner || 'bl';
     const left = corner === 'bl' || corner === 'tl';
     const bottom = corner === 'bl' || corner === 'br';
-    const ax = left ? anchorBox.x - lskOff : anchorBox.x + anchorBox.w + lskOff;
-    const ay = bottom ? anchorBox.y + anchorBox.h + lskOff : anchorBox.y - lskOff;
-    const o = { arm: lsk.arm, circle: lskR, labels: lsk.labels === true };
-    // лицевая сторона — база слева, обратная — справа (деталь отражена по Y)
-    const dirXTop = left ? 1 : -1;
-    const dirY = bottom ? -1 : 1;
-    // зеркальный угол — чтобы знаки не налезали друг на друга
-    const bx = left ? anchorBox.x + anchorBox.w + lskOff : anchorBox.x - lskOff;
-    const marks = [];
-    if (list.includes('top')) {
-      drawLsk(scene, 'top', ax, ay, format, { ...o, dirX: dirXTop, dirY });
-      marks.push({ x: ax, y: ay, face: 'top' });
-    }
-    if (list.includes('bottom')) {
-      drawLsk(scene, 'bottom', bx, ay, format, { ...o, dirX: -dirXTop, dirY });
-      marks.push({ x: bx, y: ay, face: 'bottom' });
-    }
-    // бокс — фактически НАРИСОВАННЫЙ знак (первый по стороне): у листа только
-    // с изнанкой он стоит в зеркальном углу, и сообщать незазеркаленный
-    // угол значило бы «бокс есть, знака там нет»
-    out.lsk = marks.length ? { x: marks[0].x, y: marks[0].y, face: marks[0].face } : null;
-    out.lskAll = marks;
-    if (!tOps) {
-      ty = Math.max(ty, anchorBox.y + anchorBox.h + (bottom ? LSK_SPACE : 0));
-      remaining = area.y + area.h - ty;
-    }
+    const ax = left ? opsBox.x - offset : opsBox.x + opsBox.w + offset;
+    const ay = bottom ? opsBox.y + opsBox.h + offset : opsBox.y - offset;
+    const bx = left ? opsBox.x + opsBox.w + offset : opsBox.x - offset;
+    const common = { arm: lskCfg.arm, circle: radius, textSize: lskCfg.textSize, labels: lskCfg.labels === true, dirY: bottom ? -1 : 1 };
+    if (sides.includes('top')) { drawLsk(scene, 'top', ax, ay, format, { ...common, dirX: left ? 1 : -1 }); lskMarks.push({ x: ax, y: ay, face: 'top' }); }
+    if (sides.includes('bottom')) { drawLsk(scene, 'bottom', bx, ay, format, { ...common, dirX: left ? -1 : 1 }); lskMarks.push({ x: bx, y: ay, face: 'bottom' }); }
   }
-
-  // 3. пазы
-  const tGro = targets.grooves || null;
-  if (format.detail.grooves && (tGro || area)) {
-    const gx = tGro ? tGro.x : area.x;
-    const gy = tGro ? tGro.y : ty;
-    const gw = tGro ? tGro.w : colW;
-    const h = drawGrooveTable(scene, part, gx, gy, gw, format, tableOpts(format, 'grooves', !!tGro));
-    out.grooves = { x: gx, y: gy, w: gw, h };
-    if (!tGro) { ty = gy + h + 2; remaining -= h + 2; }
-  }
-
-  // 4. кромки
-  const tEd = targets.edges || null;
-  if (format.detail.edges && (tEd || area)) {
-    const ex = tEd ? tEd.x : area.x;
-    const ey = tEd ? tEd.y : ty;
-    const ew = tEd ? tEd.w : colW;
-    // сторона для таблицы кромок: одна сторона — её имя, обе — 'both'
-    const edgeFace = list.length === 1 ? list[0] : 'both';
-    const h = drawEdgeTable(scene, part, edgeFace, ex, ey, ew, format, tEd ? tEd.h : remaining, tableOpts(format, 'edges', !!tEd));
-    out.edges = { x: ex, y: ey, w: ew, h };
-    if (!tEd) { ty = ey + h + 2; remaining -= 8; }
-  }
-  return out;
+  const titleBox = cells.footer ? insetLayoutCell({ ...cells.footer, h: bandH || cells.footer.h }) : boxes.footer;
+  boxes.footer = titleBox;
+  if (bandH > 0) drawTitleBlock(scene, format, {
+    pos: part.pos, partNo: part.desig || part.name,
+    size: `${fmtNum(part.size.w, format.locale)}×${fmtNum(part.size.h, format.locale)}`,
+    thickness: part.thickness, qty: part.qty, material: part.material
+  }, 'band', titleBox);
+  return { kind: 'detail', name: `Поз ${part.pos}`, title: `Чертёж детали Поз ${part.pos} — ${part.name || part.desig || ''}`.trim(),
+    width: sheetSize(format).w, height: sheetSize(format).h, scene, parts: [part], side: sides[0], sides,
+    boxes: { ...boxes, title: titleBox, lsk: lskMarks[0] || null, lskAll: lskMarks } };
 }
 
 /**
@@ -375,6 +481,7 @@ export function buildDetailSheets(doc, format, opts = {}) {
   const f = frameRect(format);
   const headerH = format.header.enabled ? format.header.height : 0;
   const gap = 1.5;
+  const sideGap = Math.max(0, Number(format.detail.sideGap ?? 1.5));
   const L = format.layout || {};
   const gutter = format.detail.gutter != null ? format.detail.gutter : 5;
   const titleVisible = format.titleBlock.enabled && (!L.title || L.title.visible !== false);
@@ -400,122 +507,8 @@ export function buildDetailSheets(doc, format, opts = {}) {
       : ['top'];
     const scene = [];
     drawFrame(scene, format);
-    const contentTop = f.y + headerH;
-    const contentBottom = f.y + f.h - gap - bandH;
-    const content = { x: f.x + gap, y: contentTop, w: f.w - gap * 2, h: contentBottom - contentTop };
-
-    // ОДНА колонка таблиц на весь лист (для двух сторон — общая)
-    const maxTableW = Math.min(content.w * 0.42, 62);
-    const opsOpt = tableOpts(format, 'ops');
-    const edgeOpt = tableOpts(format, 'edges');
-    const holeW = format.detail.holeTable ? holeTableWidth(part, sides, format, maxTableW, opsOpt) : 0;
-    const edgeW = format.detail.edges ? edgeTableWidth(part, format, edgeOpt) : 0;
-    const tableW = Math.min(maxTableW, Math.max(holeW, edgeW));
-    const tablesW = tableW ? tableW + gutter : 0;
-
-    // АВТО-компоновка + явные контейнеры поверх
-    const autoView = {
-      x: content.x + gutter, y: content.y + gutter,
-      w: content.w - gutter * 2 - tablesW, h: content.h - gutter * 2
-    };
-    const autoColumn = tableW ? {
-      x: content.x + content.w - gutter - tableW, y: content.y + gutter,
-      w: tableW, h: content.h - gutter * 2
-    } : null;
-
-    const vBox = boxOf('view');
-    const viewArea = {
-      x: vBox && vBox.x != null ? vBox.x : autoView.x,
-      y: vBox && vBox.y != null ? vBox.y : autoView.y,
-      w: vBox && vBox.w != null ? vBox.w : autoView.w,
-      h: vBox && vBox.h != null ? vBox.h : autoView.h
-    };
-
-    // контейнеры таблиц: явные — как заданы, иначе авто-стек в колонке
-    const targets = {
-      ops: boxOf('ops'),
-      grooves: boxOf('grooves'),
-      edges: boxOf('edges'),
-      view: viewArea            // знак ЛСК может быть привязан к углу вида
-    };
-    // колонка для авто-стека — если хотя бы одна таблица без явного контейнера
-    const needColumn = !targets.ops || !targets.grooves || !targets.edges;
-    const tableArea = (needColumn && autoColumn) ? autoColumn : null;
-
-    // ячейки двух сторон
-    let cells = [];
-    if (sides.length === 2) {
-      // Раскладка двух сторон — по пропорциям детали: для высокой детали
-      // (высокая в 1.5+ раза длиннее широкой) виды ставим РЯДОМ (иначе высота
-      // ячейки вдвое урезает масштаб), для широкой — друг под другом.
-      const pb = part.panel && part.panel.contour ? partBox(part.panel) : null;
-      const pw = pb ? pb.x1 - pb.x0 : 1;
-      const ph = pb ? pb.y1 - pb.y0 : 1;
-      const wide = ph > pw * 1.5;
-      if (wide) {
-        const halfW = (viewArea.w - gap) / 2;
-        cells = [
-          { side: 'top', area: { x: viewArea.x, y: viewArea.y, w: halfW, h: viewArea.h } },
-          { side: 'bottom', area: { x: viewArea.x + halfW + gap, y: viewArea.y, w: halfW, h: viewArea.h } }
-        ];
-      } else {
-        const halfH = (viewArea.h - gap) / 2;
-        cells = [
-          { side: 'top', area: { x: viewArea.x, y: viewArea.y, w: viewArea.w, h: halfH } },
-          { side: 'bottom', area: { x: viewArea.x, y: viewArea.y + halfH + gap, w: viewArea.w, h: halfH } }
-        ];
-      }
-    } else {
-      cells = [{ side: sides[0], area: viewArea }];
-    }
-
-    // ОДИН масштаб на все стороны (как в БАЗИС) — берём меньший из двух
-    const k = Math.min(...cells.map(c => viewScale(part, c.side, c.area, format)));
-    for (const c of cells) detailView(scene, part, c.side, c.area, format, { k });
-    const tboxes = tableArea
-      ? detailTables(scene, part, sides, tableArea, format, targets)
-      : detailTables(scene, part, sides, null, format, targets);
-
-    // штамп — в свой контейнер
-    const tBox = boxOf('title');
-    const titleBox = {
-      x: tBox && tBox.x != null ? tBox.x : f.x + gap,
-      y: tBox && tBox.y != null ? tBox.y : f.y + f.h - gap - bandH,
-      w: tBox && tBox.w != null ? tBox.w : f.w - gap * 2,
-      h: tBox && tBox.h != null ? tBox.h : bandH
-    };
-    if (titleVisible) {
-      drawTitleBlock(scene, format, {
-        pos: part.pos,
-        partNo: part.desig || part.name,
-        size: `${fmtNum(part.size.w, format.locale)}×${fmtNum(part.size.h, format.locale)}`,
-        thickness: part.thickness,
-        qty: part.qty,
-        material: part.material
-      }, 'band', titleBox);
-    }
-
-    sheets.push({
-      kind: 'detail',
-      name: `Поз ${part.pos}`,
-      title: `Чертёж детали Поз ${part.pos} — ${part.name || part.desig || ''}`.trim(),
-      width: sheetSize(format).w,
-      height: sheetSize(format).h,
-      scene,
-      parts: [part],
-      side: sides[0],
-      sides,
-      // контейнеры элементов листа (мм листа) — для редактора компоновки
-      boxes: {
-        view: viewArea,
-        ops: tboxes.ops || null,
-        grooves: tboxes.grooves || null,
-        edges: tboxes.edges || null,
-        title: titleBox,
-        lsk: tboxes.lsk || null,
-        lskAll: tboxes.lskAll || []
-      }
-    });
+    const flexSheet = buildFlexDetailSheet(part, sides, format, f, scene, { headerH, bandH, gap, sideGap, layout: L });
+    sheets.push(flexSheet);
   }
   return sheets;
 }

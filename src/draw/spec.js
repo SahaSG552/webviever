@@ -4,6 +4,7 @@
 import { line, rect, text, textWidth } from './scene.js';
 import { fmtNum, sheetSize } from './format.js';
 import { drawFrame, drawHeader, drawTitleBlock, frameRect } from './sheets.js';
+import { applyLayoutTemplate } from './layout.js';
 
 /**
  * Ширины колонок — ПО СОДЕРЖИМОМУ (как в таблице сверления): пустые колонки
@@ -15,12 +16,12 @@ function fitColumns(cols, rows, w, format) {
   let size = format.text.table;
   const pad = 1.6;
   const needAt = sz => cols.map((c, i) => {
-    let mx = textWidth(c.title, sz);
+    let mx = textWidth(c.title, sz, format.text.font);
     for (const r of rows) {
       if (!Array.isArray(r)) continue;
       const v = r[i];
       if (v == null) continue;
-      mx = Math.max(mx, textWidth(String(v), sz));
+      mx = Math.max(mx, textWidth(String(v), sz, format.text.font));
     }
     return mx + pad;
   });
@@ -44,6 +45,19 @@ function fitColumns(cols, rows, w, format) {
  * @param {Array} cols [{title, w (доля ширины), align}]
  * @param {Array} rows массив массивов строк
  */
+/**
+ * Фактический габарит таблицы: ширина по колонкам (drawTable не растягивает
+ * её на всю запрошенную w), высота — шапка + строки. Нужен для вписывания в
+ * flex-ячейку: иначе центрируется пустая рамка, а таблица стоит у её края.
+ */
+export function tableExtent(cols, rows, w, format) {
+  const fit = fitColumns(cols, rows, w, format);
+  return {
+    w: fit.widths.reduce((a, b) => a + b, 0),
+    h: fit.size * 1.6 * (rows.length + 1)
+  };
+}
+
 export function drawTable(scene, x, y, w, cols, rows, format, opts = {}) {
   const fit = fitColumns(cols, rows, w, format);
   const size = fit.size;
@@ -123,7 +137,11 @@ export function buildSpecSheet(doc, format, opts = {}) {
     hardware = doc.hardware.filter(h => h.node && fu.has(String(h.node.uid)));
   }
 
-  const panelRows = parts.map(p => [
+  // Группировка панелей по материалу: строка-заголовок материал�� идёт перед
+  // первой панелью этой группы (как группы отверстий в таблице операций).
+  const groupBy = format.spec.groupBy || 'none';
+  const panelRows = [];
+  const panelCells = p => [
     String(p.pos),
     p.desig || p.artPos || '',
     p.name || '',
@@ -132,7 +150,21 @@ export function buildSpecSheet(doc, format, opts = {}) {
     fmtNum(p.size.h, format.locale),
     fmtNum(p.thickness, format.locale),
     p.material || ''
-  ]);
+  ];
+  if (groupBy === 'material') {
+    const byMat = new Map();
+    for (const p of parts) {
+      const key = p.material || '—';
+      if (!byMat.has(key)) byMat.set(key, []);
+      byMat.get(key).push(p);
+    }
+    for (const [mat, list] of byMat) {
+      panelRows.push({ group: mat });
+      for (const p of list) panelRows.push(panelCells(p));
+    }
+  } else {
+    for (const p of parts) panelRows.push(panelCells(p));
+  }
   const profileRows = profiles.map((p, i) => [
     String(i + 1), p.desig || '', p.name || '',
     String(p.qty || 1),
@@ -211,18 +243,28 @@ export function buildSpecSheet(doc, format, opts = {}) {
   pages.forEach((page, pi) => {
     const scene = [];
     const f = drawFrame(scene, format);
+    const editableStart = scene.length;
     let y = f.y + headerH + 2;
+    const contentStart = scene.length;
+    const contentY = y;
 
+    let contentRight = f.x + 2;
     for (const part of page.parts) {
       scene.push(text(f.x + 2, y + titleSize,
         part.cont ? part.sec.title + ' (продолжение)' : part.sec.title, {
           size: titleSize, bold: true, color: '#111'
         }));
       y += titleSize * 1.6;
+      const extent = tableExtent(part.sec.cols, part.rows, f.w - 4, format);
+      contentRight = Math.max(contentRight, f.x + 2 + extent.w);
       y += drawTable(scene, f.x + 2, y, f.w - 4, part.sec.cols, part.rows, format) + 4;
     }
 
     // штамп на листе спецификации не нужен
+    const boxes = { content: { x: f.x + 2, y: f.y + 2, w: f.w - 4, h: Math.max(4, f.h - 4) } };
+    applyLayoutTemplate(scene, boxes, 'spec', format,
+      [{ content: 'spec', start: contentStart, end: scene.length,
+        source: { x: f.x + 2, y: contentY, w: Math.max(1, contentRight - (f.x + 2)), h: Math.max(1, y - contentY) } }], boxes.content);
     sheets.push({
       kind: 'spec',
       name: (block ? `Спецификация блока ${block.pos}` : 'Спецификация') + (pages.length > 1 ? ' ' + (pi + 1) : ''),
@@ -232,7 +274,10 @@ export function buildSpecSheet(doc, format, opts = {}) {
       width: s.w,
       height: s.h,
       scene,
-      block: block || null
+      block: block || null,
+      layoutKey: 'spec',
+      editableStart,
+      boxes
     });
   });
 

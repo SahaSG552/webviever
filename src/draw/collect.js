@@ -92,13 +92,17 @@ export function collectBlocks(model, doc, opts = {}) {
 
   let blocks;
   const depth = opts.depth != null ? opts.depth : 'auto';
+  // «Настоящий» блок — узел, объединяющий НЕСКОЛЬКО деталей. Узел с одной
+  // позицией — это просто деталь: отдельный перспективный (сборочный) чертёж
+  // для неё не делается (детали вне блока идут только листами чертежа).
+  const meaningful = list => list.filter(b => b.positions.length > 1);
   if (depth === 'auto') {
     const maxParts = opts.maxParts || 40;
-    blocks = blocksAt(1);
+    blocks = meaningful(blocksAt(1));
     for (let d = 2; d <= 3; d++) {
       const worst = Math.max(0, ...blocks.map(b => b.positions.length));
       if (worst <= maxParts) break;
-      const deeper = blocksAt(d);
+      const deeper = meaningful(blocksAt(d));
       if (!deeper.length) break;
       blocks = deeper;
     }

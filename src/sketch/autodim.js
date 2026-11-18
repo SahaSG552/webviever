@@ -207,7 +207,8 @@ export function autoDims(sk, opts = {}) {
   const box = profileBox(sk);
   if (!box) return { dims: [], groups: [], box: null };
 
-  const holes = visibleHoles(sk, o.face);
+  const skipped = new Set(o.skipHoleIdx || []);
+  const holes = visibleHoles(sk, o.face).filter(h => !skipped.has(h.idx));
   const groups = groupHoles(holes, o.tol);
   const dims = [];
   let id = 1;

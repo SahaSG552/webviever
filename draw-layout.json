@@ -1,0 +1,520 @@
+{
+  "paper": "A4",
+  "orientation": "landscape",
+  "margin": {
+    "l": 3,
+    "r": 3,
+    "t": 3,
+    "b": 3
+  },
+  "frame": true,
+  "title": {
+    "enabled": true,
+    "mode": "blocks",
+    "perspective": true,
+    "projection": "axonometric",
+    "azimuth": 26,
+    "elevation": 30,
+    "fov": 26,
+    "autoView": true,
+    "fitMode": "contain",
+    "stretch": 1,
+    "positions": true,
+    "callouts": "local",
+    "blocks": true,
+    "blockDepth": "auto",
+    "font": "roboto"
+  },
+  "spec": {
+    "enabled": true,
+    "blocks": true,
+    "panels": true,
+    "profiles": true,
+    "hardware": true,
+    "groupBy": "material"
+  },
+  "profiles": {
+    "enabled": true
+  },
+  "detail": {
+    "enabled": true,
+    "columns": 1,
+    "rows": 1,
+    "twoSided": true,
+    "blankView": false,
+    "backView": true,
+    "dims": true,
+    "holeTable": true,
+    "grooves": true,
+    "edges": true,
+    "grain": true,
+    "positions": true,
+    "gutter": 2,
+    "sideGap": 1.5,
+    "scaleMode": "auto",
+    "scaleDenominator": 5,
+    "dimPadTop": 0,
+    "dimPadBottom": 0,
+    "dimPadLeft": 0,
+    "dimPadRight": 0,
+    "dimTextGap": 0,
+    "dimFirstGap": 5,
+    "dimChainGap": 0
+  },
+  "titleBlock": {
+    "enabled": true,
+    "width": 120,
+    "height": 10,
+    "logo": true,
+    "logoText": "ООО \"КАБАНИЗМ\"",
+    "fields": [
+      "pos",
+      "partNo",
+      "size",
+      "thickness",
+      "qty",
+      "material"
+    ]
+  },
+  "layout": {
+    "mode": "flex",
+    "templates": {
+      "detail": {
+        "id": "detail-root",
+        "direction": "column",
+        "gap": 2,
+        "children": [
+          {
+            "id": "detail-header",
+            "content": "header",
+            "flex": 0,
+            "alignX": "start",
+            "alignY": "center"
+          },
+          {
+            "id": "detail-body",
+            "direction": "row",
+            "gap": 2,
+            "flex": 1,
+            "children": [
+              {
+                "id": "detail-left",
+                "direction": "column",
+                "gap": 2,
+                "flex": 1,
+                "children": [
+                  {
+                    "id": "detail-view",
+                    "content": "view",
+                    "flex": 1,
+                    "alignX": "center",
+                    "alignY": "center",
+                    "grow": "center"
+                  },
+                  {
+                    "id": "detail-edges",
+                    "content": "edges",
+                    "flex": 0,
+                    "alignX": "center",
+                    "alignY": "end",
+                    "grow": "end",
+                    "fit": "intrinsic"
+                  }
+                ]
+              },
+              {
+                "id": "detail-right",
+                "direction": "column",
+                "gap": 2,
+                "flex": 0,
+                "children": [
+                  {
+                    "id": "detail-ops",
+                    "content": "ops",
+                    "flex": 0,
+                    "alignX": "start",
+                    "alignY": "start",
+                    "grow": "end"
+                  },
+                  {
+                    "id": "detail-grooves",
+                    "content": "grooves",
+                    "flex": 0,
+                    "alignX": "start",
+                    "alignY": "start",
+                    "grow": "end"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "detail-footer",
+            "content": "footer",
+            "flex": 0,
+            "alignX": "start",
+            "alignY": "center"
+          }
+        ]
+      },
+      "overview": {
+        "id": "overview-root",
+        "direction": "column",
+        "gap": 2,
+        "children": [
+          {
+            "id": "overview-header",
+            "content": "header",
+            "flex": 0,
+            "alignX": "start",
+            "alignY": "center"
+          },
+          {
+            "id": "overview-body",
+            "direction": "row",
+            "gap": 2,
+            "flex": 1,
+            "children": [
+              {
+                "id": "overview-view",
+                "content": "view",
+                "flex": 1,
+                "priority": 3,
+                "fit": "contain",
+                "alignX": "center",
+                "alignY": "center"
+              },
+              {
+                "id": "overview-blocks",
+                "content": "blocks",
+                "flex": 0,
+                "fit": "intrinsic",
+                "alignX": "end",
+                "alignY": "start"
+              }
+            ]
+          }
+        ]
+      },
+      "assembly": {
+        "id": "assembly-root",
+        "direction": "column",
+        "gap": 2,
+        "children": [
+          {
+            "id": "assembly-header",
+            "content": "header",
+            "flex": 0,
+            "alignX": "start",
+            "alignY": "center"
+          },
+          {
+            "id": "assembly-body",
+            "direction": "row",
+            "gap": 2,
+            "flex": 1,
+            "children": [
+              {
+                "id": "assembly-view",
+                "content": "view",
+                "flex": 1,
+                "priority": 3,
+                "fit": "contain",
+                "alignX": "center",
+                "alignY": "center"
+              },
+              {
+                "id": "assembly-positions",
+                "content": "positions",
+                "flex": 1,
+                "priority": 2,
+                "fit": "intrinsic",
+                "alignX": "end",
+                "alignY": "start"
+              }
+            ]
+          }
+        ]
+      },
+      "title": {
+        "id": "title-root",
+        "direction": "column",
+        "gap": 2,
+        "children": [
+          {
+            "id": "title-header",
+            "content": "header",
+            "flex": 0,
+            "alignX": "start",
+            "alignY": "center"
+          },
+          {
+            "id": "title-body",
+            "direction": "row",
+            "gap": 2,
+            "flex": 1,
+            "children": [
+              {
+                "id": "title-view",
+                "content": "view",
+                "flex": 1,
+                "priority": 3,
+                "fit": "contain",
+                "alignX": "center",
+                "alignY": "center"
+              },
+              {
+                "id": "title-positions",
+                "content": "positions",
+                "flex": 1,
+                "priority": 2,
+                "fit": "intrinsic",
+                "alignX": "end",
+                "alignY": "start"
+              }
+            ]
+          }
+        ]
+      },
+      "spec": {
+        "id": "spec-root",
+        "direction": "column",
+        "gap": 2,
+        "children": [
+          {
+            "id": "spec-header",
+            "content": "header",
+            "flex": 0,
+            "alignX": "start",
+            "alignY": "center"
+          },
+          {
+            "id": "spec",
+            "content": "spec",
+            "flex": 1,
+            "priority": 1,
+            "fit": "intrinsic",
+            "alignX": "start",
+            "alignY": "start"
+          }
+        ]
+      }
+    },
+    "view": {
+      "x": 584.5,
+      "y": -1541,
+      "w": 245.46,
+      "h": 163.83,
+      "visible": true,
+      "alignX": "center",
+      "alignY": "center",
+      "growX": "center",
+      "growY": "center"
+    },
+    "ops": {
+      "x": 252.65,
+      "y": 13,
+      "w": 40,
+      "h": 109.2,
+      "visible": true,
+      "alignX": "start",
+      "alignY": "start",
+      "growX": "end",
+      "growY": "start"
+    },
+    "grooves": {
+      "x": 252.51,
+      "y": 123.2,
+      "w": 40,
+      "h": 53.78,
+      "visible": true,
+      "alignX": "end",
+      "alignY": "start",
+      "growX": "end",
+      "growY": "start"
+    },
+    "edges": {
+      "x": 16.5,
+      "y": 211.8,
+      "w": 86.88,
+      "h": 20.13,
+      "visible": true,
+      "alignX": "start",
+      "alignY": "start",
+      "growX": "end",
+      "growY": "start"
+    },
+    "title": {
+      "x": 4.5,
+      "y": 195.83,
+      "w": 288,
+      "h": 10,
+      "visible": true,
+      "alignX": "center",
+      "alignY": "center",
+      "growX": "start",
+      "growY": "end"
+    },
+    "drawing": {
+      "x": null,
+      "y": null,
+      "w": null,
+      "h": null,
+      "visible": true,
+      "alignX": "center",
+      "alignY": "center",
+      "growX": "center",
+      "growY": "center"
+    },
+    "positions": {
+      "x": null,
+      "y": null,
+      "w": null,
+      "h": null,
+      "visible": true,
+      "alignX": "start",
+      "alignY": "start",
+      "growX": "end",
+      "growY": "start"
+    },
+    "sheets": {
+      "overview": {
+        "x": 293,
+        "y": 206,
+        "w": 4,
+        "h": 4,
+        "growX": "start",
+        "growY": "center",
+        "alignX": "center",
+        "alignY": "center",
+        "visible": true
+      },
+      "title": {
+        "x": null,
+        "y": null,
+        "w": null,
+        "h": null,
+        "growX": "start",
+        "growY": "center",
+        "alignX": "start",
+        "alignY": "center"
+      },
+      "assembly": {
+        "x": null,
+        "y": null,
+        "w": null,
+        "h": null,
+        "growX": "center",
+        "growY": "center",
+        "alignX": "center",
+        "alignY": "center"
+      },
+      "spec": {
+        "x": null,
+        "y": null,
+        "w": null,
+        "h": null,
+        "growX": "center",
+        "growY": "center",
+        "alignX": "center",
+        "alignY": "center"
+      }
+    },
+    "lsk": {
+      "anchor": "ops",
+      "corner": "bl",
+      "offset": 1,
+      "circle": 0.4,
+      "arm": 7,
+      "textSize": 3.1,
+      "labels": true
+    },
+    "callout": {
+      "mode": "outside",
+      "distance": 0,
+      "radius": 1.2
+    },
+    "tables": {
+      "ops": {
+        "columns": [
+          "n",
+          "d",
+          "h",
+          "x",
+          "y",
+          "type"
+        ],
+        "sort": "index",
+        "ascending": true
+      },
+      "edges": {
+        "columns": [
+          "n",
+          "mat",
+          "art",
+          "t",
+          "w",
+          "len",
+          "clip",
+          "allow"
+        ],
+        "sort": "index",
+        "ascending": true
+      },
+      "spec": {
+        "groupBy": "material"
+      },
+      "grooves": {
+        "columns": [
+          "n",
+          "w",
+          "d",
+          "side",
+          "off"
+        ],
+        "sort": "index",
+        "ascending": true
+      }
+    },
+    "dockTables": true,
+    "dockGap": 1.5,
+    "dockSide": "right"
+  },
+  "header": {
+    "enabled": true,
+    "height": 8,
+    "fields": [
+      "order",
+      "title"
+    ],
+    "dateOverride": ""
+  },
+  "text": {
+    "font": "jetbrains",
+    "size": 3,
+    "dim": 2.4,
+    "table": 2.2,
+    "row": 2.9,
+    "title": 4.2
+  },
+  "line": {
+    "thin": 0.13,
+    "contour": 0.3,
+    "operation": 0.13,
+    "thick": 0.35,
+    "dim": 0.13,
+    "table": 0.18,
+    "frame": 0.5
+  },
+  "scale": "auto",
+  "scaleList": [
+    1,
+    0.5,
+    0.2,
+    0.1,
+    0.05,
+    0.02,
+    0.01
+  ],
+  "locale": "ru"
+}

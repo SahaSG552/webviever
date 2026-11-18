@@ -21,6 +21,10 @@ function saveFormat(f) {
 }
 
 const CSS = `
+@font-face{font-family:'JetBrains Mono';src:url('/fonts/JetBrainsMono-Regular.ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:'JetBrains Mono';src:url('/fonts/JetBrainsMono-Medium.ttf') format('truetype');font-weight:500;font-display:swap}
+@font-face{font-family:'Roboto Mono';src:url('/fonts/RobotoMono.ttf') format('truetype');font-weight:400 700;font-display:swap}
+@font-face{font-family:'GOST 2.304-81 Type A';src:url('/fonts/GOST2.304-81TypeA-Regular.ttf') format('truetype');font-weight:400 700;font-display:swap}
 .bv-draw{position:fixed;z-index:60;top:60px;right:24px;width:520px;max-height:calc(100vh - 90px);
   display:flex;flex-direction:column;background:var(--rcad-panel,#20242b);border:1px solid var(--rcad-border,#333c48);
   border-radius:8px;box-shadow:var(--rcad-shadow,0 6px 24px rgba(0,0,0,.5));font:12px var(--rcad-font-ui,system-ui);color:var(--rcad-ink,#e8eef6)}
@@ -66,7 +70,20 @@ async function loadFonts() {
     grab('fonts/Roboto_500Medium.ttf').catch(() => null)
   ]);
   if (!regular && !medium) throw new Error('шрифты Roboto не найдены (public/fonts)');
-  fontCache = { font: regular || medium, fontBold: medium || regular };
+  const loadPair = async (fontUrl, boldUrl = fontUrl) => {
+    const [font, fontBold] = await Promise.all([grab(fontUrl), grab(boldUrl)]);
+    return { font, fontBold };
+  };
+  const fonts = { roboto: { font: regular || medium, fontBold: medium || regular } };
+  const entries = await Promise.all([
+    ['jetbrains', 'fonts/JetBrainsMono-Regular.ttf', 'fonts/JetBrainsMono-Medium.ttf'],
+    ['gost', 'fonts/GOST2.304-81TypeA-Regular.ttf', 'fonts/GOST2.304-81TypeA-Regular.ttf'],
+    ['robotomono', 'fonts/RobotoMono.ttf', 'fonts/RobotoMono.ttf']
+  ].map(async ([name, normal, bold]) => {
+    try { return [name, await loadPair(normal, bold)]; } catch { return [name, fonts.roboto]; }
+  }));
+  for (const [name, pair] of entries) fonts[name] = pair;
+  fontCache = { ...fonts.roboto, fonts };
   return fontCache;
 }
 
@@ -95,6 +112,8 @@ export function openDrawings(opts) {
   const fmt = loadFormat();
   let doc = null;
   let cur = 0;
+  let buildSeq = 0;
+  const brepMeshes = new Map();
 
   wrap.innerHTML = `
     <h3>Выгрузка чертежей <button title="Закрыть">✕</button></h3>
@@ -180,13 +199,49 @@ export function openDrawings(opts) {
 
   function build() {
     if (!opts.model) { stat.textContent = 'Нет загруженной модели'; return; }
+    const seq = ++buildSeq;
     const t0 = performance.now();
     const preview = (fmt.title.enabled && fmt.title.perspective && opts.snapshot)
       ? opts.snapshot(1400, 1000) : null;
-    doc = buildDrawing(opts.model, fmt, { preview });
+    const selectedMesh = fmt.title.perspective && fmt.title.enabled ? brepMeshes : null;
+    doc = buildDrawing(opts.model, fmt, { preview, brepMeshes: selectedMesh });
     const ms = Math.round(performance.now() - t0);
     stat.textContent = `Листов: ${doc.sheets.length} · позиций: ${doc.doc.parts.length} · сборка ${ms} мс`;
     cur = 0;
+    show();
+    if (fmt.title.enabled && fmt.title.perspective && opts.model && opts.buildPanelMesh) {
+      stat.textContent = 'Строю точную BREP-перспективу…';
+      buildBrepPerspective(seq);
+    }
+  }
+
+  async function buildBrepPerspective(seq) {
+    const meshes = brepMeshes;
+    const errors = [];
+    const nodes = [];
+    const walk = n => { if (n && n.panel && n.panel.contour) nodes.push(n); for (const c of n?.children || []) walk(c); };
+    walk(opts.model.root);
+    const operationNodes = nodes.filter(n => (n.panel.holes || []).length || (n.panel.cuts || []).length);
+    for (let i = 0; i < operationNodes.length; i++) {
+      const node = operationNodes[i];
+      if (seq !== buildSeq) return;
+      if (meshes.has(String(node.uid))) continue;
+      stat.textContent = `Точная BREP-перспектива: ${i + 1}/${operationNodes.length} панелей с обработками…`;
+      try {
+        const panel = opts.panelForBuild ? opts.panelForBuild(node) : node.panel;
+        const result = await opts.buildPanelMesh(panel);
+        meshes.set(String(node.uid), { verts: result.verts, tris: result.tris });
+        if ((result.holeFails || []).length || (result.cutFails || []).length) {
+          errors.push(`${node.artPos || node.name || node.uid}: ${(result.holeFails || []).length} отв., ${(result.cutFails || []).length} паз.`);
+        }
+      } catch (e) { errors.push(`${node.artPos || node.name || node.uid}: ${e.message}`); }
+    }
+    if (seq !== buildSeq) return;
+    doc = buildDrawing(opts.model, fmt, { brepMeshes });
+    cur = Math.min(cur, doc.sheets.length - 1);
+    stat.textContent = `Точная BREP-перспектива: ${meshes.size}/${operationNodes.length} панелей с обработками` +
+      (errors.length ? ` · ошибок ${errors.length} (см. консоль)` : ' · вычитания отверстий и пазов включены');
+    if (errors.length) console.warn('[draw] BREP-перспектива: не все панели построены', errors);
     show();
   }
 
@@ -194,7 +249,7 @@ export function openDrawings(opts) {
     if (!doc || !doc.sheets.length) { prevBox.innerHTML = ''; pageLabel.textContent = ''; return; }
     cur = (cur + doc.sheets.length) % doc.sheets.length;
     const sh = doc.sheets[cur];
-    prevBox.innerHTML = renderSvg(sh);
+    prevBox.innerHTML = renderSvg(sh, { font: fmt.text.font });
     pageLabel.textContent = `Лист ${cur + 1} из ${doc.sheets.length} · ${sh.name}`;
   }
 
@@ -205,7 +260,7 @@ export function openDrawings(opts) {
     // настройки текущей панели подставляем в редактор компоновки
     readControls();
     try {
-      localStorage.setItem('bv.drawfmt.editor.v1', JSON.stringify(fmt));
+      localStorage.setItem('bv.drawfmt.editor.seed.v1', JSON.stringify(fmt));
       // имя модели — чтобы редактор открылся сразу с чертёжом, а не пустым
       const fname = (opts.model && opts.model.file) || '';
       if (fname) localStorage.setItem('bv.drawfmt.editor.model', fname);
@@ -214,14 +269,43 @@ export function openDrawings(opts) {
     let url;
     try { url = new URL('draw-editor.html', document.baseURI).href; }
     catch (e) { url = 'draw-editor.html'; }
-    const w = window.open(url, '_blank');
+    const w = window.open(url, 'bv-draw-layout-editor');
     if (w) {
-      try { w.opener = null; } catch (e) { /* пусто */ }
+      // Передаём уже разобранную открытую модель напрямую: локальный файл
+      // не обязан существовать ни в /samples, ни быть доступным через Vite /@fs.
+      const payload = { type: 'bv-draw-editor-model', model: opts.model, name: fname || opts.model?.article?.name || 'Открытая модель' };
+      let acknowledged = false;
+      const onReady = event => {
+        if (event.origin !== location.origin || event.source !== w || event.data?.type !== 'bv-draw-editor-ready') return;
+        acknowledged = true;
+        try { w.postMessage(payload, location.origin); } catch (e) { /* окно закрыто */ }
+      };
+      const onReceived = event => {
+        if (event.origin !== location.origin || event.source !== w || event.data?.type !== 'bv-draw-editor-model-received') return;
+        acknowledged = true;
+        window.removeEventListener('message', onReady);
+        window.removeEventListener('message', onReceived);
+      };
+      window.addEventListener('message', onReady);
+      window.addEventListener('message', onReceived);
+      // Handshake гарантирует передачу после установки слушателя в редакторе;
+      // повторяем до подтверждения для уже открытого именованного окна.
+      let attempts = 0;
+      const send = () => {
+        if (acknowledged || w.closed || attempts++ >= 30) {
+          window.removeEventListener('message', onReady);
+          window.removeEventListener('message', onReceived);
+          return;
+        }
+        try { w.postMessage(payload, location.origin); } catch (e) { /* повтор */ }
+        setTimeout(send, 250);
+      };
+      send();
     } else {
       // всплывающее окно заблокировано — даём ссылку прямо в панели
       stat.textContent = 'Редактор компоновки: ';
       const a = document.createElement('a');
-      a.href = url; a.target = '_blank'; a.rel = 'noopener';
+      a.href = url; a.target = '_blank';
       a.textContent = 'открыть редактор';
       stat.appendChild(a);
     }
@@ -231,12 +315,12 @@ export function openDrawings(opts) {
   wrap.querySelector('[data-a=svg]').onclick = () => {
     if (!doc) return;
     const sh = doc.sheets[cur];
-    download(renderSvg(sh), 'image/svg+xml', `${drawingFileName(doc.doc)}_${String(cur + 1).padStart(2, '0')}_${sh.kind}.svg`);
+    download(renderSvg(sh, { font: fmt.text.font }), 'image/svg+xml', `${drawingFileName(doc.doc)}_${String(cur + 1).padStart(2, '0')}_${sh.kind}.svg`);
   };
   wrap.querySelector('[data-a=svgall]').onclick = () => {
     if (!doc) return;
     doc.sheets.forEach((sh, i) => {
-      setTimeout(() => download(renderSvg(sh), 'image/svg+xml',
+      setTimeout(() => download(renderSvg(sh, { font: fmt.text.font }), 'image/svg+xml',
         `${drawingFileName(doc.doc)}_${String(i + 1).padStart(2, '0')}_${sh.kind}.svg`), i * 250);
     });
   };
@@ -245,8 +329,8 @@ export function openDrawings(opts) {
     stat.textContent = 'Готовим PDF…';
     try {
       const { renderPdf } = await import('./pdf.js');
-      const { font, fontBold } = await loadFonts();
-      const bytes = await renderPdf(doc.sheets, { font, fontBold, title: drawingFileName(doc.doc) });
+      const { font, fontBold, fonts } = await loadFonts();
+      const bytes = await renderPdf(doc.sheets, { font, fontBold, fonts, fontFamily: fmt.text.font, title: drawingFileName(doc.doc) });
       download(bytes, 'application/pdf', drawingFileName(doc.doc) + '.pdf');
       stat.textContent = `PDF сохранён: ${doc.sheets.length} лист(ов), ${Math.round(bytes.length / 1024)} КБ`;
     } catch (e) {

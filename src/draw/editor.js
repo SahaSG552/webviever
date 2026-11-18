@@ -11,15 +11,19 @@
 // переносится в конечный продукт.
 
 import {
-  buildDrawing, drawingFileName, renderSvg, DEFAULT_FORMAT, mergeFormat, PAPER,
+  buildDrawing, drawingFileName, renderSvg, DEFAULT_FORMAT, mergeFormat, PAPER, resizeAnchoredBox,
   collectDrawing, buildDetailSheets, OPS_COLS, EDGE_COLS, GROOVE_COLS
 } from './index.js';
+import { LAYOUT_CONTENTS, findLayoutNode, layoutTreeFor, updateLayoutNode, removeLayoutNode, splitLayoutNode, setLayoutContent } from './layout.js';
 import { parseBazisXml } from '../parse.js';
 import { isB3d } from '../b3d/readb3d.js';
 import { readB3dSmart } from '../b3d/readb3d-async.js';
 
-const LS = 'bv.drawfmt.editor.v1';
+const LS = 'bv.drawfmt.editor.workspace.v2';
+const LS_SEED = 'bv.drawfmt.editor.seed.v1';  // одноразовая стартовая копия из панели выгрузки
+const LS_LEGACY = 'bv.drawfmt.editor.v1';    // миграция старого состояния
 const LS_MODEL = 'bv.drawfmt.editor.model';   // имя модели, открытой во вьюере
+const LS_DEFAULTS = 'bv.drawfmt.editor.defaults.v1';
 
 const SAMPLES = [
   'MEBCOM1221.model.xml', 'MEBCOM1217.b3d', 'MEBCOM1221.b3d',
@@ -30,13 +34,23 @@ const SAMPLES = [
 const state = {
   model: null,
   modelName: '',
+  brepMeshes: new Map(),
   fmt: mergeFormat(DEFAULT_FORMAT, {}),
+  defaults: mergeFormat(DEFAULT_FORMAT, {}),
   doc: null,
   partIndex: 0,
   sheet: null,
+  sheets: [],
+  sheetIndex: 0,
   zoom: 3,               // px на мм
+  pan: { x: 0, y: 0 },
+  panning: null,
   showBoxes: true,
-  drag: null
+  selectedLayoutId: '',
+  hoveredLayoutId: '',
+  flexSettingsOpen: false,
+  draggingContent: null,
+  openCats: {}
 };
 
 /* ─────────────────────────── утилиты ─────────────────────────── */
@@ -58,6 +72,40 @@ function setPath(obj, path, val) {
     o = o[parts[i]];
   }
   o[parts[parts.length - 1]] = val;
+}
+
+function normalizeFormat(format) {
+  for (const key of ['dimPadTop', 'dimPadBottom', 'dimPadLeft', 'dimPadRight', 'dimTextGap', 'dimFirstGap', 'dimChainGap']) {
+    if (format.detail[key] == null) format.detail[key] = DEFAULT_FORMAT.detail[key];
+  }
+  // Repair damaged saved flex templates (containers without cells): otherwise
+  // their sheet content is hidden and the on-sheet editor has nothing to select.
+  format.layout.templates ||= {};
+  for (const kind of Object.keys(LAYOUT_CONTENTS)) {
+    const stored = format.layout.templates[kind];
+    const resolved = layoutTreeFor(format, kind);
+    if (resolved && stored !== resolved && !layoutTreeHasCells(stored)) format.layout.templates[kind] = resolved;
+  }
+  // A positions cell that hugs its table (flex 0) has no free space, so X/Y
+  // alignment inside it cannot visibly work. Give it a flex share on load.
+  const widenPositions = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (!Array.isArray(node.children)) {
+      if (node.content === 'positions' && !(Number(node.flex) > 0)) return { ...node, flex: 1, priority: Math.max(2, Number(node.priority ?? 1)) };
+      return node;
+    }
+    return { ...node, children: node.children.map(widenPositions) };
+  };
+  for (const kind of ['assembly', 'title']) {
+    if (format.layout.templates[kind]) format.layout.templates[kind] = widenPositions(format.layout.templates[kind]);
+  }
+  return format;
+}
+
+function layoutTreeHasCells(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (!Array.isArray(node.children)) return true;
+  return node.children.length > 0 && node.children.every(layoutTreeHasCells);
 }
 
 function clone(v) {
@@ -126,25 +174,32 @@ const CATS = [
       num('margin.r', 'Поле справа, мм', 0, 40, 1),
       num('margin.t', 'Поле сверху, мм', 0, 40, 1),
       num('margin.b', 'Поле снизу, мм', 0, 40, 1),
-      num('header.height', 'Высота шапки, мм', 0, 30, 0.5),
-      chk('header.enabled', 'Шапка листа')
-    ]
-  },
-  {
-    id: 'layout', title: 'Компоновка (контейнеры)', items: [
-      { t: 'boxes' },
-      { t: 'hint', text: 'Контейнеры двигаются и растягиваются мышью в предпросмотре. Пустые X/Y/W/H = «по авто».' }
+      num('header.height', 'Высота шапки, мм', 0, 30, 0.5)
     ]
   },
   {
     id: 'view', title: 'Вид детали', items: [
-      chk('detail.dims', 'Размерные цепочки'),
       chk('detail.grain', 'Направление текстуры'),
       chk('detail.blankView', 'Заготовка рядом'),
       chk('detail.backView', 'Обратная сторона'),
       chk('detail.twoSided', 'Обе стороны на листе'),
       num('detail.gutter', 'Отступ от края, мм', 0, 30, 1),
+      num('detail.sideGap', 'Зазор между сторонами, мм', 0, 40, 0.5),
+      sel('detail.scaleMode', 'Масштаб вида', () => [['auto', 'Авто (вписать в контейнер)'], ['step5', 'Кратно 5'], ['custom', 'Ввод знаменателя']]),
+      num('detail.scaleDenominator', 'Знаменатель масштаба (1:N)', 1, 1000, 1),
       chk('detail.positions', 'Номера позиций')
+    ]
+  },
+  {
+    id: 'dimensions', title: 'Размеры и размерные цепочки', items: [
+      chk('detail.dims', 'Размерные цепочки'),
+      num('detail.dimPadTop', 'Поле сверху от цепочек, мм', 0, 12, 0.1),
+      num('detail.dimPadBottom', 'Поле снизу от цепочек, мм', 0, 12, 0.1),
+      num('detail.dimPadLeft', 'Поле слева от цепочек, мм', 0, 12, 0.1),
+      num('detail.dimPadRight', 'Поле справа от цепочек, мм', 0, 12, 0.1),
+      num('detail.dimTextGap', 'Зазор текста до линии размера, мм', 0, 10, 0.1),
+      num('detail.dimFirstGap', 'От детали до первой цепи, мм', 0, 30, 0.1),
+      num('detail.dimChainGap', 'Минимальный шаг цепочек, мм', 0, 20, 0.1)
     ]
   },
   {
@@ -168,6 +223,13 @@ const CATS = [
     ]
   },
   {
+    id: 'spec', title: 'Спецификация', items: [
+      sel('spec.groupBy', 'Группировка панелей', () => [
+        ['none', 'без группировки'], ['material', 'по материалу']
+      ])
+    ]
+  },
+  {
     id: 'grooves', title: 'Таблица пазов', items: [
       chk('detail.grooves', 'Показывать таблицу'),
       cols('layout.tables.grooves.columns', 'Колонки', GROOVE_COLS)
@@ -179,9 +241,10 @@ const CATS = [
       sel('layout.lsk.corner', 'Угол', () => [
         ['bl', 'слева снизу'], ['br', 'справа снизу'], ['tl', 'слева сверху'], ['tr', 'справа сверху']
       ]),
-      num('layout.lsk.offset', 'Отступ центра от угла наружу, мм (40 px ≈ 13,3)', 0, 40, 0.5),
-      num('layout.lsk.arm', 'Длина луча оси, мм (0 — по кеглю)', 0, 30, 0.5),
-      num('layout.lsk.circle', 'Радиус кружка, мм', 0, 5, 0.1),
+      num('layout.lsk.offset', 'Отступ центра от угла наружу, мм', 0, 40, 0.1),
+      num('layout.lsk.arm', 'Длина луча оси, мм (0 — по кеглю)', 0, 30, 0.1),
+      num('layout.lsk.circle', 'Радиус кружка, мм', 0, 5, 0.05),
+      num('layout.lsk.textSize', 'Высота текста ЛСК, мм', 0.5, 8, 0.1),
       chk('layout.lsk.labels', 'Подписи X / Y / ЛСК (в БАЗИС нет)')
     ]
   },
@@ -212,15 +275,30 @@ const CATS = [
   },
   {
     id: 'text', title: 'Текст и линии', items: [
+      sel('text.font', 'Шрифт чертежа', () => [['roboto', 'Roboto'], ['jetbrains', 'JetBrains Mono'], ['gost', 'ГОСТ 2.304 тип А'], ['robotomono', 'Roboto Mono']]),
       num('text.size', 'Обычный текст, мм', 1, 8, 0.1),
       num('text.dim', 'Размеры, мм', 1, 8, 0.1),
       num('text.table', 'Таблицы, мм', 1, 8, 0.1),
       num('text.row', 'Высота строки, мм', 1, 12, 0.1),
       num('line.thin', 'Тонкая линия, мм', 0.05, 1, 0.01),
+      num('line.contour', 'Толщина контура детали, мм', 0.05, 1.5, 0.01),
+      num('line.operation', 'Толщина контуров пазов и отверстий, мм', 0.05, 1.5, 0.01),
       num('line.thick', 'Толстая линия, мм', 0.05, 1.5, 0.01),
       num('line.dim', 'Размерная линия, мм', 0.05, 1, 0.01),
       num('line.table', 'Линия таблиц, мм', 0.05, 1, 0.01),
       num('line.frame', 'Рамка листа, мм', 0.05, 2, 0.01)
+    ]
+  },
+  {
+    id: 'perspective', title: 'Перспективный вид', items: [
+      chk('title.perspective', 'Показывать каркасный вид'),
+      sel('title.projection', 'Проекция', () => [['perspective', 'Перспектива'], ['axonometric', 'Ортогональная аксонометрия']]),
+      sel('title.fitMode', 'Вписывание', () => [['contain', 'Сохранять пропорции'], ['cover', 'Заполнять область (обрезка)']]),
+      num('title.stretch', 'Коррекция ширины', 0.5, 2, 0.05),
+      chk('title.autoView', 'Автоподбор ракурса'),
+      num('title.azimuth', 'Азимут, градусы', -180, 180, 1),
+      num('title.elevation', 'Наклон камеры, градусы', 1, 89, 1),
+      num('title.fov', 'Угол перспективы (FOV)', 10, 90, 1)
     ]
   },
   {
@@ -242,22 +320,46 @@ const CATS = [
 function renderCats() {
   const host = document.getElementById('cats');
   host.innerHTML = '';
-  for (const cat of CATS) {
+  CATS.forEach(cat => {
     const det = document.createElement('details');
     det.className = 'cat';
-    const changed = countChanged(cat);
-    det.innerHTML = `<summary>${cat.title}<span class="badge ${changed ? 'changed' : ''}">${changed || ''}</span></summary><div class="body"></div>`;
+    det.open = !!state.openCats?.[cat.id];
+    det.dataset.cat = cat.id;
+    det.innerHTML = `<summary>${cat.title}<span class="badge"></span></summary><div class="body"></div>`;
+    det.addEventListener('toggle', () => {
+      state.openCats ||= {};
+      state.openCats[cat.id] = det.open;
+      try { localStorage.setItem(LS + '.openCats', JSON.stringify(state.openCats)); } catch (e) { /* storage unavailable */ }
+    });
     const body = det.querySelector('.body');
     for (const it of cat.items) {
       const el = renderItem(it);
       if (el) body.appendChild(el);
     }
     host.appendChild(det);
-  }
+  });
+  updateCatState();
+}
+
+/** Обновляет счётчики и подсветку без пересоздания контролов/гармошки. */
+function updateCatState() {
+  const host = document.getElementById('cats');
+  CATS.forEach(cat => {
+    const det = host.querySelector(`.cat[data-cat="${CSS.escape(cat.id)}"]`);
+    if (!det) return;
+    const n = countChanged(cat);
+    const badge = det.querySelector('.badge');
+    badge.textContent = n || '';
+    badge.classList.toggle('changed', !!n);
+  });
+  host.querySelectorAll('.row[data-path]').forEach(row => {
+    const path = row.dataset.path;
+    row.classList.toggle('is-changed', JSON.stringify(getPath(state.fmt, path)) !== JSON.stringify(getPath(state.defaults || DEFAULT_FORMAT, path)));
+  });
 }
 
 function countChanged(cat) {
-  const diff = flatDiff(state.fmt, DEFAULT_FORMAT);
+  const diff = flatDiff(state.fmt, state.defaults || DEFAULT_FORMAT);
   let n = 0;
   for (const it of cat.items) {
     if (!it.path) continue;
@@ -269,6 +371,19 @@ function countChanged(cat) {
 }
 
 function renderItem(it) {
+  const addReset = row => {
+    if (!it.path) return;
+    const reset = document.createElement('button');
+    reset.type = 'button'; reset.className = 'field-reset'; reset.textContent = '↺';
+    reset.title = 'Вернуть сохранённое значение по умолчанию';
+    reset.setAttribute('aria-label', 'Сбросить ' + it.label);
+    reset.onclick = () => {
+      setPath(state.fmt, it.path, clone(getPath(state.defaults || DEFAULT_FORMAT, it.path)));
+      changed(it.path);
+      renderCats();
+    };
+    row.appendChild(reset);
+  };
   if (it.t === 'hint') {
     const d = document.createElement('div');
     d.className = 'hint';
@@ -277,6 +392,7 @@ function renderItem(it) {
   }
   const row = document.createElement('div');
   row.className = 'row';
+  if (it.path) row.dataset.path = it.path;
   const lab = document.createElement('label');
   lab.textContent = it.label;
   row.appendChild(lab);
@@ -288,9 +404,10 @@ function renderItem(it) {
     cb.checked = it.invert ? cur === 'landscape' : !!cur;
     cb.onchange = () => {
       setPath(state.fmt, it.path, it.invert ? (cb.checked ? 'landscape' : 'portrait') : cb.checked);
-      changed();
+      changed(it.path);
     };
     lab.appendChild(cb);
+    addReset(row);
     return row;
   }
   if (it.t === 'num') {
@@ -300,20 +417,27 @@ function renderItem(it) {
     if (it.max != null) inp.max = it.max;
     inp.step = it.step != null ? it.step : 1;
     const cur = getPath(state.fmt, it.path);
-    inp.value = cur == null ? '' : cur;
+    const def = getPath(state.defaults || DEFAULT_FORMAT, it.path);
+    inp.value = cur == null ? (def == null ? '' : String(def)) : cur;
     inp.onchange = () => {
       setPath(state.fmt, it.path, inp.value === '' ? null : Number(inp.value));
-      changed();
+      changed(it.path);
     };
+    inp.onfocus = () => { state.previewPath = it.path; renderPreview(); };
+    inp.onblur = () => { state.previewPath = ''; renderPreview(); };
     row.appendChild(inp);
+    addReset(row);
     return row;
   }
   if (it.t === 'text') {
     const inp = document.createElement('input');
     inp.type = 'text';
     inp.value = getPath(state.fmt, it.path) || '';
-    inp.onchange = () => { setPath(state.fmt, it.path, inp.value); changed(); };
+    inp.onchange = () => { setPath(state.fmt, it.path, inp.value); changed(it.path); };
+    inp.onfocus = () => { state.previewPath = it.path; renderPreview(); };
+    inp.onblur = () => { state.previewPath = ''; renderPreview(); };
     row.appendChild(inp);
+    addReset(row);
     return row;
   }
   if (it.t === 'select') {
@@ -325,13 +449,20 @@ function renderItem(it) {
       if (String(cur) === String(v)) o.selected = true;
       sel.appendChild(o);
     }
+    sel.onfocus = () => { state.previewPath = it.path; renderPreview(); };
+    sel.onblur = () => { state.previewPath = ''; renderPreview(); };
     sel.onchange = () => {
       let v = sel.value;
       if (it.path === 'title.blockDepth' && v !== 'auto') v = Number(v);
+      if (it.path === 'header.fields') {
+        const fields = { 'order-title-date': ['order', 'title', 'date'], 'order-title': ['order', 'title'], 'order-title-sheet': ['order', 'title', 'sheet'], custom: state.fmt.header.fields || [] };
+        v = fields[v] || state.fmt.header.fields || [];
+      }
       setPath(state.fmt, it.path, v);
-      changed();
+      changed(it.path);
     };
     row.appendChild(sel);
+    addReset(row);
     return row;
   }
   if (it.t === 'list') {
@@ -352,7 +483,7 @@ function renderItem(it) {
         const list = (getPath(state.fmt, it.path) || []).filter(k => k !== key);
         if (cb.checked) list.push(key);
         setPath(state.fmt, it.path, list);
-        changed();
+        changed(it.path);
       };
       const title = (it.options.find(o => o[0] === key) || [key, key])[1];
       chip.appendChild(cb);
@@ -379,7 +510,7 @@ function renderItem(it) {
         const list = (getPath(state.fmt, it.path) || []).filter(k => k !== key);
         if (cb.checked) list.push(key);
         setPath(state.fmt, it.path, list);
-        changed();
+        changed(it.path);
       };
       chip.appendChild(cb);
       chip.appendChild(document.createTextNode(' ' + (it.map[key] || key)));
@@ -389,7 +520,7 @@ function renderItem(it) {
       up.onclick = () => {
         const list = (getPath(state.fmt, it.path) || []).slice();
         const i = list.indexOf(key);
-        if (i > 0) { list.splice(i - 1, 0, list.splice(i, 1)[0]); setPath(state.fmt, it.path, list); changed(); }
+        if (i > 0) { list.splice(i - 1, 0, list.splice(i, 1)[0]); setPath(state.fmt, it.path, list); changed(it.path); }
       };
       const dn = document.createElement('button');
       dn.textContent = '▶';
@@ -397,7 +528,7 @@ function renderItem(it) {
       dn.onclick = () => {
         const list = (getPath(state.fmt, it.path) || []).slice();
         const i = list.indexOf(key);
-        if (i >= 0 && i < list.length - 1) { list.splice(i + 1, 0, list.splice(i, 1)[0]); setPath(state.fmt, it.path, list); changed(); }
+        if (i >= 0 && i < list.length - 1) { list.splice(i + 1, 0, list.splice(i, 1)[0]); setPath(state.fmt, it.path, list); changed(it.path); }
       };
       chip.appendChild(up);
       chip.appendChild(dn);
@@ -406,67 +537,58 @@ function renderItem(it) {
     row.appendChild(wrap);
     return row;
   }
-  if (it.t === 'boxes') return renderBoxes();
+  if (it.t === 'sheetboxes') return renderSheetBoxes();
   return null;
 }
 
-/** Список контейнеров элементов листа: видимость + габариты. */
-const BOX_KEYS = [
-  ['view', 'Вид детали'],
-  ['ops', 'Таблица операций'],
-  ['grooves', 'Таблица пазов'],
-  ['edges', 'Таблица кромок'],
-  ['title', 'Штамп']
-];
-
-function renderBoxes() {
+/** Контейнер содержимого сборочных перспектив и спецификаций. */
+function renderSheetBoxes() {
   const wrap = document.createElement('div');
   wrap.className = 'body';
   wrap.style.padding = '0';
-  for (const [key, title] of BOX_KEYS) {
-    const b = getPath(state.fmt, 'layout.' + key) || {};
+  for (const [key, title] of [['overview', 'Общий вид'], ['title', 'Титульный лист'], ['assembly', 'Сборочный лист'], ['spec', 'Спецификация']]) {
     const row = document.createElement('div');
     row.className = 'row';
-    const lab = document.createElement('label');
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = b.visible !== false;
-    cb.onchange = () => {
-      const box = Object.assign({}, getPath(state.fmt, 'layout.' + key) || {});
-      box.visible = cb.checked;
-      setPath(state.fmt, 'layout.' + key, box);
-      changed();
-    };
-    lab.appendChild(cb);
-    lab.appendChild(document.createTextNode(' ' + title));
-    row.appendChild(lab);
-    for (const [f, lbl] of [['x', 'X'], ['y', 'Y'], ['w', 'Ш'], ['h', 'В']]) {
-      const inp = document.createElement('input');
-      inp.type = 'number';
-      inp.step = 0.5;
-      inp.placeholder = 'авто';
-      inp.title = lbl + ', мм';
-      inp.style.width = '58px';
-      inp.value = b[f] == null ? '' : b[f];
-      inp.onchange = () => {
-        const box = Object.assign({}, getPath(state.fmt, 'layout.' + key) || {});
-        box[f] = inp.value === '' ? null : Number(inp.value);
-        setPath(state.fmt, 'layout.' + key, box);
-        changed();
+    row.dataset.path = `layout.sheets.${key}`;
+    const label = document.createElement('label');
+    label.textContent = title;
+    row.appendChild(label);
+    const box = getPath(state.fmt, `layout.sheets.${key}`) || {};
+    for (const [field, caption] of [['x', 'X'], ['y', 'Y'], ['w', 'Ш'], ['h', 'В']]) {
+      const input = document.createElement('input');
+      input.type = 'number'; input.step = 0.5; input.placeholder = 'авто';
+      input.title = `${caption}, мм`; input.style.width = '58px';
+      input.value = box[field] == null ? '' : box[field];
+      input.onchange = () => {
+        const next = { ...(getPath(state.fmt, `layout.sheets.${key}`) || {}) };
+        next[field] = input.value === '' ? null : Number(input.value);
+        setPath(state.fmt, `layout.sheets.${key}`, next);
+        changed(`layout.sheets.${key}`);
       };
-      row.appendChild(inp);
+      row.appendChild(input);
     }
-    const rst = document.createElement('button');
-    rst.className = 'ghost';
-    rst.textContent = 'авто';
-    rst.title = 'Вернуть авто-компоновку этого элемента';
-    rst.onclick = () => {
-      const box = Object.assign({}, getPath(state.fmt, 'layout.' + key) || {});
-      box.x = null; box.y = null; box.w = null; box.h = null;
-      setPath(state.fmt, 'layout.' + key, box);
-      changed();
+    const addSelect = (field, caption, options) => {
+      const label = document.createElement('label');
+      label.textContent = caption + ' ';
+      const select = document.createElement('select');
+      select.title = caption;
+      for (const [value, text] of options) {
+        const option = document.createElement('option');
+        option.value = value; option.textContent = text;
+        select.appendChild(option);
+      }
+      select.value = box[field] || 'center';
+      select.onchange = () => {
+        const next = { ...(getPath(state.fmt, `layout.sheets.${key}`) || {}), [field]: select.value };
+        setPath(state.fmt, `layout.sheets.${key}`, next);
+        changed(`layout.sheets.${key}`);
+      };
+      label.appendChild(select); row.appendChild(label);
     };
-    row.appendChild(rst);
+    addSelect('growX', 'Рост X', [['start', 'от левого'], ['center', 'от центра'], ['end', 'от правого']]);
+    addSelect('growY', 'Рост Y', [['start', 'от верхнего'], ['center', 'от центра'], ['end', 'от нижнего']]);
+    addSelect('alignX', 'Контент X', [['start', 'слева'], ['center', 'по центру'], ['end', 'справа']]);
+    addSelect('alignY', 'Контент Y', [['start', 'сверху'], ['center', 'по центру'], ['end', 'снизу']]);
     wrap.appendChild(row);
   }
   return wrap;
@@ -479,59 +601,534 @@ function currentParts() {
 }
 
 function rebuild() {
-  if (!state.model) { state.sheet = null; renderPreview(); return; }
+  if (!state.model) { state.sheet = null; state.sheets = []; renderPreview(); return; }
   const t0 = performance.now();
-  state.doc = collectDrawing(state.model);
+  const preserveSheet = !!state.sheet;
+  const drawing = buildDrawing(state.model, state.fmt, { preview: state.snapshot || null, brepMeshes: state.brepMeshes, autoPerspective: false });
+  state.doc = drawing.doc;
+  state.sheets = drawing.sheets;
   const parts = currentParts();
   if (state.partIndex >= parts.length) state.partIndex = Math.max(0, parts.length - 1);
-  const part = parts[state.partIndex];
-  const fmt = mergeFormat(DEFAULT_FORMAT, state.fmt);
-  const sheets = part ? buildDetailSheets(state.doc, fmt, { parts: [part] }) : [];
-  state.sheet = sheets[0] || null;
-  state.buildMs = Math.round(performance.now() - t0);
   const idx = document.getElementById('detailIndex');
   idx.max = String(Math.max(1, parts.length));
   idx.value = String(state.partIndex + 1);
-  document.getElementById('page').textContent = parts.length
-    ? `Поз ${part ? part.pos : '—'} · ${part ? (part.name || '') : ''} · сборка ${state.buildMs} мс`
-    : 'нет деталей';
+  if (!preserveSheet) {
+    const detailSheet = state.sheets.findIndex(sh => sh.kind === 'detail' && String(sh.parts?.[0]?.pos) === String(parts[state.partIndex]?.pos));
+    if (detailSheet >= 0) state.sheetIndex = detailSheet;
+  }
+  state.sheetIndex = Math.min(state.sheetIndex, Math.max(0, state.sheets.length - 1));
+  state.buildMs = Math.round(performance.now() - t0);
+  state.sheet = state.sheets[state.sheetIndex] || null;
   renderPreview();
   renderDiff();
+  updateSheetNav();
+}
+
+function updateSheetNav() {
+  const sh = state.sheet;
+  const details = state.sheets.filter(s => s.kind === 'detail');
+  const idx = document.getElementById('detailIndex');
+  const detailNo = sh?.kind === 'detail' ? details.findIndex(s => s === sh) + 1 : 0;
+  idx.value = String(detailNo || state.partIndex + 1 || 1);
+  document.getElementById('page').textContent = state.sheets.length
+    ? `Лист ${state.sheetIndex + 1}/${state.sheets.length}${sh?.kind === 'detail' ? ` · Поз ${sh.parts?.[0]?.pos || '—'}` : ''} · сборка ${state.buildMs || 0} мс`
+    : 'нет листов';
+  document.getElementById('sheetKind').textContent = sh ? `(${sh.kind})` : '';
 }
 
 function renderPreview() {
   const paper = document.getElementById('paper');
   const sh = state.sheet;
+  // Re-rendering replaces the cell settings panel; keep the sidebar scroll and
+  // the focused control so changing alignment does not jump the menu to top.
+  const aside = document.querySelector('main > aside');
+  const scrollSelectors = ['main > aside', '#layoutCellSettings .flex-cell-settings', '#cats'];
+  const scrollState = scrollSelectors.map(selector => [selector, document.querySelector(selector)?.scrollTop || 0]);
+  const focusedSetting = document.activeElement?.dataset?.setting || document.activeElement?.dataset?.contentSetting || '';
+  const focusKind = document.activeElement?.dataset?.setting ? 'setting' : focusedSetting ? 'contentSetting' : '';
   if (!sh) { paper.innerHTML = '<div class="drop">Загрузите модель (.b3d или .model.xml)</div>'; return; }
-  const svg = renderSvg(sh);
+  const previewSheet = { ...sh, scene: (sh.scene || []).map(item => {
+    const copy = { ...item };
+    const dimActive = state.previewPath?.startsWith('detail.dim');
+    if (dimActive && (item.tag === 'dimension' || item.dim)) {
+      copy.s = '#e11d48'; copy.color = '#e11d48'; copy.w = Math.max(Number(item.w) || 0, 0.55); copy.lw = Math.max(Number(item.lw) || 0, 0.55);
+    } else if (state.previewPath === 'line.contour' && item.tag === 'contour') {
+      copy.s = '#0891b2'; copy.w = Math.max(Number(item.w) || 0, 0.75); copy.lw = Math.max(Number(item.lw) || 0, 0.75);
+    } else if (state.previewPath?.startsWith('title.') && item.tag === 'perspective') {
+      copy.s = '#e11d48'; copy.w = Math.max(Number(item.w) || 0, 0.55);
+    }
+    return copy;
+  }) };
+  const svg = renderSvg(previewSheet, { font: state.fmt.text.font });
   const overlay = state.showBoxes ? buildOverlay(sh) : '';
   paper.innerHTML = svg.replace('</svg>', overlay + '</svg>');
+  const fontNames = { jetbrains: 'JetBrains Mono', gost: 'GOST 2.304-81 Type A', robotomono: 'Roboto Mono' };
+  paper.querySelectorAll('text').forEach(text => { if (fontNames[state.fmt.text.font]) text.style.fontFamily = `${fontNames[state.fmt.text.font]}, monospace`; });
   paper.style.width = Math.round(sh.width * state.zoom) + 'px';
+  paper.style.height = Math.round(sh.height * state.zoom) + 'px';
+  paper.style.transform = `translate(${state.pan.x}px, ${state.pan.y}px)`;
   const el = paper.querySelector('svg');
   if (el) { el.style.width = '100%'; el.style.height = 'auto'; }
   bindOverlay(paper, sh);
+  renderFlexSheetEditor(paper, sh);
+  updateSheetNav();
+  const restore = () => {
+    if (focusedSetting) document.querySelector(`#layoutCellSettings [data-${focusKind}="${focusedSetting}"]`)?.focus({ preventScroll: true });
+    for (const [selector, top] of scrollState) {
+      const el = document.querySelector(selector);
+      if (el && top) el.scrollTop = top;
+    }
+  };
+  restore();
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore);
 }
 
 /** Рамки контейнеров поверх чертежа. */
 function buildOverlay(sh) {
   const boxes = sh.boxes || {};
+  const entries = [];
+  for (const [boxKey, box] of Object.entries(boxes)) {
+    if (!boxKey.startsWith('cell:') || !box) continue;
+    const node = findLayoutNode(state.fmt.layout?.templates?.[sh.kind], box.cellId);
+    entries.push({ key: box.cellId, title: node?.content || 'Ячейка', path: '', box });
+  }
   let s = '<g class="ov">';
-  for (const [key, title] of BOX_KEYS) {
-    const b = boxes[key];
+  for (const { key, title } of entries) {
+    const b = entries.find(entry => entry.key === key)?.box || boxes[key];
     if (!b) continue;
     const w = Math.max(0.5, b.w), h = Math.max(0.5, b.h);
-    s += `<rect class="box" data-key="${key}" x="${b.x}" y="${b.y}" width="${w}" height="${h}"/>`;
+    s += `<rect class="box${state.selectedLayoutId === key ? ' multi' : ''}" data-layout-id="${key}" x="${b.x}" y="${b.y}" width="${w}" height="${h}"/>`;
     s += `<text x="${b.x + 0.6}" y="${b.y + 3}">${title}</text>`;
-    // ручки изменения размера
-    const hs = 2.2;
-    for (const [hx, hy, cur] of [
-      [b.x, b.y, 'nw'], [b.x + w, b.y, 'ne'], [b.x, b.y + h, 'sw'], [b.x + w, b.y + h, 'se']
-    ]) {
-      s += `<rect class="handle" data-key="${key}" data-corner="${cur}" x="${hx - hs / 2}" y="${hy - hs / 2}" width="${hs}" height="${hs}"/>`;
+    s += `<text class="box-size" data-size="${key}" x="${b.x + w / 2}" y="${b.y + h / 2}" text-anchor="middle">${w.toFixed(1)} × ${h.toFixed(1)} мм</text>`;
+    {
+      s += `<text class="cell-content" x="${b.x + w / 2}" y="${b.y + h / 2}" text-anchor="middle">${String(b.content || title).replace(/[&<>\"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&apos;' }[ch]))}</text>`;
     }
   }
   s += '</g>';
   return s;
+}
+
+function renderFlexSheetEditor(paper, sheet) {
+  paper.querySelector('.flex-overlay')?.remove();
+  const settingsPanel = document.getElementById('layoutCellSettings');
+  const libraryPanel = document.getElementById('layoutLibrary');
+  const previousSettings = settingsPanel?.querySelector('.flex-more-settings');
+  if (previousSettings) state.flexSettingsOpen = previousSettings.open;
+  if (settingsPanel) { settingsPanel.innerHTML = ''; settingsPanel.hidden = true; }
+  if (libraryPanel) libraryPanel.innerHTML = '';
+  const kind = sheet?.kind;
+  const tree = kind ? layoutTreeFor(state.fmt, kind) : null;
+  if (!tree || !sheet.boxes || state.fmt.layout?.mode === 'legacy') return;
+  // In flex mode the legacy single-container panel is not the layout owner;
+  // keeping its stale selection would show controls that no longer do anything.
+  const overlay = document.createElement('div');
+  overlay.className = 'flex-overlay';
+  const contentItems = LAYOUT_CONTENTS[kind] || LAYOUT_CONTENTS.detail;
+  const labelOf = key => contentItems.find(([value]) => value === key)?.[1] || key || 'Пустая ячейка';
+  const cellNodes = [];
+  const visit = node => { if (Array.isArray(node.children)) node.children.forEach(visit); else cellNodes.push(node); };
+  visit(tree);
+  const byId = new Map(cellNodes.map(node => [node.id, node]));
+  const cellBoxes = cellNodes.map(node => ({ node, box: sheet.boxes[`cell:${node.id}`] })).filter(item => item.box);
+  if (!cellBoxes.length) return;
+  const visibleContent = new Set(Object.keys(sheet.boxes).filter(key => !key.startsWith('cell:') && key !== 'drawing' && key !== 'content'));
+  const used = new Set(cellNodes.map(node => node.content).filter(value => value && visibleContent.has(value)));
+  const library = document.createElement('div'); library.className = 'flex-library';
+  const libraryTitle = document.createElement('strong'); libraryTitle.textContent = 'Свободный контент'; library.appendChild(libraryTitle);
+  const addToLibrary = (content, sourceId = null) => {
+    if (sourceId) setCurrentTemplate(setLayoutContent(currentLayoutTree(), sourceId, null));
+    state.draggingContent = null;
+  };
+  for (const [value, label] of contentItems) {
+    if (used.has(value)) continue;
+    const chip = document.createElement('div'); chip.className = 'flex-library-item'; chip.textContent = label; chip.draggable = true;
+    chip.addEventListener('dragstart', ev => { state.draggingContent = { content: value, sourceId: null }; ev.dataTransfer?.setData('text/plain', value); });
+    library.appendChild(chip);
+  }
+  library.addEventListener('dragover', ev => { if (state.draggingContent?.sourceId) ev.preventDefault(); });
+  library.addEventListener('drop', ev => { ev.preventDefault(); const drag = state.draggingContent; if (drag?.sourceId) addToLibrary(drag.content, drag.sourceId); });
+  if (libraryPanel && library.children.length > 1) libraryPanel.appendChild(library);
+  else if (libraryPanel) libraryPanel.innerHTML = '<div class="hint">Все доступные элементы уже размещены в ячейках.</div>';
+  for (const { node, box } of cellBoxes) {
+    const cell = document.createElement('div');
+    cell.className = `flex-hit-cell${node.id === state.selectedLayoutId ? ' is-selected' : ''}${node.id === state.hoveredLayoutId ? ' is-hovered' : ''}${node.content ? ' has-content' : ' is-empty'}`;
+    cell.dataset.cellId = node.id;
+    cell.style.left = `${box.x / sheet.width * 100}%`; cell.style.top = `${box.y / sheet.height * 100}%`;
+    cell.style.width = `${box.w / sheet.width * 100}%`; cell.style.height = `${box.h / sheet.height * 100}%`;
+    const label = document.createElement('span'); label.className = 'flex-cell-label'; label.textContent = labelOf(node.content); cell.appendChild(label);
+    cell.addEventListener('pointerenter', () => { state.hoveredLayoutId = node.id; cell.classList.add('is-hovered'); });
+    cell.addEventListener('pointerleave', () => { if (state.hoveredLayoutId === node.id) state.hoveredLayoutId = ''; cell.classList.remove('is-hovered'); });
+    cell.addEventListener('click', ev => {
+      if (ev.target.closest('.flex-cell-menu')) return;
+      state.selectedLayoutId = node.id; state.flexSettingsOpen = true; renderPreview();
+    });
+    cell.draggable = !!node.content;
+    cell.addEventListener('dragstart', ev => { if (!node.content) { ev.preventDefault(); return; } state.draggingContent = { content: node.content, sourceId: node.id }; ev.dataTransfer?.setData('text/plain', node.content); });
+    cell.addEventListener('dragover', ev => { if (state.draggingContent) { ev.preventDefault(); cell.classList.add('drag-target'); } });
+    cell.addEventListener('dragleave', () => cell.classList.remove('drag-target'));
+    cell.addEventListener('drop', ev => {
+      ev.preventDefault(); ev.stopPropagation(); cell.classList.remove('drag-target');
+      const drag = state.draggingContent; state.draggingContent = null;
+      if (!drag || drag.sourceId === node.id) return;
+      const current = currentLayoutTree();
+      const nextContent = findLayoutNode(current, node.id)?.content || null;
+      let next = drag.sourceId ? setLayoutContent(current, drag.sourceId, nextContent) : current;
+      next = setLayoutContent(next, node.id, drag.content);
+      setCurrentTemplate(next);
+    });
+    overlay.appendChild(cell);
+  }
+  const subtreeBox = node => {
+    if (!Array.isArray(node.children)) return sheet.boxes[`cell:${node.id}`] || null;
+    const children = node.children.map(subtreeBox).filter(Boolean);
+    if (!children.length) return null;
+    const x = Math.min(...children.map(b => b.x)), y = Math.min(...children.map(b => b.y));
+    const right = Math.max(...children.map(b => b.x + b.w)), bottom = Math.max(...children.map(b => b.y + b.h));
+    return { x, y, w: right - x, h: bottom - y };
+  };
+  const addDividers = parent => {
+    if (!Array.isArray(parent.children)) return;
+    const parentBox = subtreeBox(parent);
+    if (!parentBox) return;
+    const horizontal = parent.direction !== 'column';
+    parent.children.slice(0, -1).forEach((child, i) => {
+      const a = subtreeBox(child), b = subtreeBox(parent.children[i + 1]);
+      if (!a || !b) return;
+      const divider = document.createElement('div'); divider.className = `flex-divider ${horizontal ? 'is-vertical' : 'is-horizontal'}`;
+      if (horizontal) {
+        const x = (a.x + a.w + b.x) / 2;
+        divider.style.left = `${x / sheet.width * 100}%`; divider.style.top = `${parentBox.y / sheet.height * 100}%`;
+        divider.style.height = `${parentBox.h / sheet.height * 100}%`;
+      } else {
+        const y = (a.y + a.h + b.y) / 2;
+        divider.style.top = `${y / sheet.height * 100}%`; divider.style.left = `${parentBox.x / sheet.width * 100}%`;
+        divider.style.width = `${parentBox.w / sheet.width * 100}%`;
+      }
+      divider.title = `Перетащите, чтобы изменить размер ячеек; ${horizontal ? 'вертикальный' : 'горизонтальный'} разделитель`;
+      divider.addEventListener('pointerdown', ev => beginFlexResize(ev, parent, i, horizontal, divider, sheet));
+      overlay.appendChild(divider);
+    });
+    parent.children.forEach(addDividers);
+  };
+  addDividers(tree);
+  const selected = byId.get(state.selectedLayoutId);
+  if (selected) {
+    const box = sheet.boxes[`cell:${selected.id}`];
+    if (box) {
+      const menu = document.createElement('div'); menu.className = 'flex-cell-menu';
+      menu.style.left = `${Math.max(1, Math.min(78, box.x / sheet.width * 100))}%`;
+      const menuY = Math.max(1, Math.min(78, box.y / sheet.height * 100));
+      menu.style.top = `${menuY}%`;
+      if (menuY > 58) menu.style.transform = 'translateY(-100%)';
+      menu.addEventListener('pointerdown', ev => ev.stopPropagation());
+      menu.addEventListener('click', ev => ev.stopPropagation());
+      const title = document.createElement('strong'); title.textContent = labelOf(selected.content); menu.appendChild(title);
+      const actions = document.createElement('div'); actions.className = 'flex-menu-actions';
+      const button = (text, titleText, action) => { const el = document.createElement('button'); el.type = 'button'; el.textContent = text; el.title = titleText; el.onclick = action; actions.appendChild(el); return el; };
+      button('│ Вертикально', 'Разделить вертикально: левая и правая ячейки', () => splitSelectedCell('row'));
+      button('─ Горизонтально', 'Разделить горизонтально: верхняя и нижняя ячейки', () => splitSelectedCell('column'));
+      button('× Ячейку', 'Удалить ячейку', () => { const parent = findLayoutParent(currentLayoutTree(), selected.id); if (parent) { setCurrentTemplate(removeLayoutNode(currentLayoutTree(), selected.id)); state.selectedLayoutId = ''; } });
+      menu.appendChild(actions);
+      const content = document.createElement('select'); content.className = 'flex-content-select'; content.setAttribute('aria-label', 'Контент ячейки');
+      const empty = document.createElement('option'); empty.value = ''; empty.textContent = 'Без контента'; content.appendChild(empty);
+      for (const [value, label] of contentItems) { const option = document.createElement('option'); option.value = value; option.textContent = label; content.appendChild(option); }
+      content.value = selected.content || '';
+      content.onchange = () => setCurrentTemplate(setLayoutContent(currentLayoutTree(), selected.id, content.value || null));
+      menu.appendChild(content);
+      if (selected.content) button('↩ Убрать контент', 'Вернуть контент в библиотеку', () => setCurrentTemplate(setLayoutContent(currentLayoutTree(), selected.id, null)));
+      const settings = document.createElement('details'); settings.className = 'flex-more-settings';
+      settings.open = state.flexSettingsOpen;
+      const summary = document.createElement('summary'); summary.textContent = 'Параметры контента';
+      summary.addEventListener('click', () => setTimeout(() => { state.flexSettingsOpen = settings.open; }, 0));
+      settings.appendChild(summary);
+      const settingsHost = document.createElement('div'); settingsHost.className = 'flex-cell-settings'; settings.appendChild(settingsHost);
+      menu.appendChild(settings);
+      if (settingsPanel) { settingsPanel.hidden = false; settingsPanel.appendChild(menu); }
+      renderLayoutCellSettings(settingsHost);
+    }
+  }
+  paper.appendChild(overlay);
+}
+
+function findLayoutParent(tree, id, parent = null) {
+  if (!tree || typeof tree !== 'object') return null;
+  if (tree.id === id) return parent;
+  for (const child of tree.children || []) { const found = findLayoutParent(child, id, tree); if (found) return found; }
+  return null;
+}
+
+function splitSelectedCell(direction) {
+  const tree = currentLayoutTree(), selected = findLayoutNode(tree, state.selectedLayoutId);
+  if (!selected || Array.isArray(selected.children)) return;
+  const nextId = `${state.sheet.kind}-cell-${Date.now().toString(36)}`;
+  setCurrentTemplate(splitLayoutNode(tree, selected.id, direction, nextId));
+  state.selectedLayoutId = nextId;
+}
+
+function beginFlexResize(ev, parent, index, horizontal, handle, sheet) {
+  ev.preventDefault(); ev.stopPropagation();
+  const first = parent.children[index], second = parent.children[index + 1];
+  const firstBox = subtreeFlexBounds(first, sheet.boxes), secondBox = subtreeFlexBounds(second, sheet.boxes);
+  if (!firstBox || !secondBox) return;
+  const initial = horizontal ? firstBox.w : firstBox.h;
+  const total = initial + (horizontal ? secondBox.w : secondBox.h);
+  const start = horizontal ? ev.clientX : ev.clientY;
+  handle.dataset.base = horizontal ? handle.style.left : handle.style.top;
+  const rect = document.querySelector('#paper svg').getBoundingClientRect();
+  const pixelsPerUnit = (horizontal ? rect.width / sheet.width : rect.height / sheet.height);
+  const onMove = moveEvent => {
+    const delta = (horizontal ? moveEvent.clientX : moveEvent.clientY) - start;
+    const next = Math.max(total * 0.08, Math.min(total * 0.92, initial + delta / pixelsPerUnit));
+    const shift = (next - initial) * pixelsPerUnit;
+    if (horizontal) handle.style.left = `calc(${handle.dataset.base} + ${shift}px)`;
+    else handle.style.top = `calc(${handle.dataset.base} + ${shift}px)`;
+    handle.classList.add('is-dragging');
+    handle.dataset.ratio = String(next / total);
+  };
+  const onUp = () => {
+    window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
+    const ratio = Number(handle.dataset.ratio);
+    handle.classList.remove('is-dragging'); handle.style.removeProperty('left'); handle.style.removeProperty('top'); delete handle.dataset.ratio; delete handle.dataset.base;
+    if (!Number.isFinite(ratio)) return;
+    const current = currentLayoutTree();
+    let nextTree = current;
+    for (const child of parent.children) {
+      const box = subtreeFlexBounds(child, sheet.boxes);
+      const extent = box ? (horizontal ? box.w : box.h) : 0;
+      const priority = Math.max(0.01, Number(child.priority ?? 1));
+      nextTree = updateLayoutNode(nextTree, child.id, { flex: Math.max(0.01, extent / priority), basis: 0 });
+    }
+    const firstExtent = total * ratio;
+    const secondExtent = total - firstExtent;
+    nextTree = updateLayoutNode(nextTree, first.id, { flex: Math.max(0.01, firstExtent / Math.max(0.01, Number(first.priority ?? 1))), basis: 0 });
+    nextTree = updateLayoutNode(nextTree, second.id, { flex: Math.max(0.01, secondExtent / Math.max(0.01, Number(second.priority ?? 1))), basis: 0 });
+    setCurrentTemplate(nextTree);
+  };
+  window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp, { once: true });
+}
+
+function subtreeFlexBounds(node, boxes) {
+  if (!Array.isArray(node.children)) return boxes[`cell:${node.id}`] || null;
+  const children = node.children.map(child => subtreeFlexBounds(child, boxes)).filter(Boolean);
+  if (!children.length) return null;
+  const x = Math.min(...children.map(b => b.x)), y = Math.min(...children.map(b => b.y));
+  const right = Math.max(...children.map(b => b.x + b.w)), bottom = Math.max(...children.map(b => b.y + b.h));
+  return { x, y, w: right - x, h: bottom - y };
+}
+
+function currentLayoutTree() { return state.fmt.layout?.templates?.[state.sheet?.kind]; }
+function setCurrentTemplate(tree) {
+  if (!state.sheet) return;
+  setPath(state.fmt, `layout.templates.${state.sheet.kind}`, tree);
+  changed(`layout.templates.${state.sheet.kind}`);
+}
+function updateNode(id, update) {
+  const tree = currentLayoutTree();
+  if (tree) setCurrentTemplate(updateLayoutNode(tree, id, update));
+}
+function updateSelectedLayoutNode(update) {
+  if (!state.selectedLayoutId) return;
+  const node = findLayoutNode(currentLayoutTree(), state.selectedLayoutId);
+  const next = { ...update };
+  // A cell that hugs its content has no free space, so alignment has nothing
+  // to move. Give it a flex share the first time alignment/growth is changed.
+  if (Object.keys(update).some(key => ['alignX', 'alignY', 'grow'].includes(key)) && node && !(Number(node.flex) > 0)) {
+    next.flex = 1;
+  }
+  updateNode(state.selectedLayoutId, next);
+}
+
+function renderLayoutCellSettings(host) {
+  const tree = currentLayoutTree();
+  const node = tree && findLayoutNode(tree, state.selectedLayoutId);
+  if (!node || Array.isArray(node.children)) { host.hidden = true; host.innerHTML = ''; return; }
+  host.hidden = false; host.innerHTML = '';
+  const heading = document.createElement('strong'); heading.textContent = `Свойства контента · ${node.content || 'пустая ячейка'}`; host.appendChild(heading);
+  const field = (label, control) => { const row = document.createElement('label'); row.className = 'layout-setting'; row.append(document.createTextNode(label), control); host.appendChild(row); };
+  const number = (label, key, min = 0, step = 1) => {
+    const input = document.createElement('input'); input.type = 'number'; input.min = String(min); input.step = String(step); input.value = String(node[key] ?? (key === 'priority' ? 1 : 0));
+    input.dataset.setting = key; input.onchange = () => { const value = Math.max(min, Number(input.value) || 0); updateSelectedLayoutNode({ [key]: value }); input.value = String(value); }; field(label, input);
+  };
+  const select = (label, key, choices) => {
+    const control = document.createElement('select'); control.dataset.setting = key;
+    for (const [value, text] of choices) { const option = document.createElement('option'); option.value = value; option.textContent = text; control.appendChild(option); }
+    control.value = node[key] || choices[0][0]; control.onchange = () => updateSelectedLayoutNode({ [key]: control.value }); field(label, control);
+  };
+  number('Доля flex', 'flex', 0, 0.1);
+  const hug = document.createElement('button');
+  hug.type = 'button';
+  hug.textContent = 'По размеру контента';
+  hug.title = 'flex=0: ячейка занимает натуральную высоту таблицы, а чертёж/вид поджимается. Шрифт таблицы не уменьшается.';
+  hug.onclick = () => updateSelectedLayoutNode({ flex: 0, basis: 0, fit: 'intrinsic' });
+  field('Размер ячейки', hug);
+  number('Приоритет', 'priority', 0, 0.1);
+  const margin = node.margin && typeof node.margin === 'object' ? node.margin : {};
+  const margins = document.createElement('fieldset'); margins.className = 'layout-margins';
+  const legend = document.createElement('legend'); legend.textContent = 'Отступы контента, мм'; margins.appendChild(legend);
+  for (const [key, label] of [['top', 'Сверху'], ['right', 'Справа'], ['bottom', 'Снизу'], ['left', 'Слева']]) {
+    const input = document.createElement('input'); input.type = 'number'; input.min = '0'; input.step = '0.5'; input.value = String(margin[key] ?? (Number(node.margin) || 0));
+    input.setAttribute('aria-label', label); input.dataset.margin = key;
+    input.onchange = () => updateSelectedLayoutNode({ margin: { ...(node.margin && typeof node.margin === 'object' ? node.margin : {}), [key]: Math.max(0, Number(input.value) || 0) } });
+    const labelEl = document.createElement('label'); labelEl.append(document.createTextNode(label), input); margins.appendChild(labelEl);
+  }
+  host.appendChild(margins);
+  select('Вписывание', 'fit', [['contain', 'Вписать целиком (пропорции)'], ['intrinsic', 'Натуральный размер']]);
+  select('Выравнивание X', 'alignX', [['start', 'Начало'], ['center', 'Центр'], ['end', 'Конец']]);
+  select('Выравнивание Y', 'alignY', [['start', 'Начало'], ['center', 'Центр'], ['end', 'Конец']]);
+  select('Рост контента', 'grow', [['start', 'От начала'], ['center', 'Из центра'], ['end', 'От конца']]);
+  renderSpecificContentSettings(host, node);
+}
+
+function renderSpecificContentSettings(host, node) {
+  const content = node.content;
+  const section = title => {
+    const fieldset = document.createElement('fieldset'); fieldset.className = 'specific-content-settings';
+    const legend = document.createElement('legend'); legend.textContent = title; fieldset.appendChild(legend); host.appendChild(fieldset);
+    return fieldset;
+  };
+  const add = (parent, path, label, type = 'checkbox', options = []) => {
+    const row = document.createElement('label'); row.className = 'layout-setting specific-content-setting';
+    const caption = document.createElement('span'); caption.textContent = label; row.appendChild(caption);
+    let input;
+    if (type === 'select') {
+      input = document.createElement('select');
+      for (const [value, text] of options) { const option = document.createElement('option'); option.value = value; option.textContent = text; input.appendChild(option); }
+      input.value = getPath(state.fmt, path) ?? options[0]?.[0] ?? '';
+      input.onchange = () => { setPath(state.fmt, path, input.value); changed(path); };
+    } else if (type === 'number') {
+      input = document.createElement('input'); input.type = 'number'; input.min = '0'; input.step = '0.5'; input.value = String(getPath(state.fmt, path) ?? 0);
+      input.onchange = () => { setPath(state.fmt, path, Math.max(0, Number(input.value) || 0)); changed(path); };
+    } else if (type === 'text') {
+      input = document.createElement('input'); input.type = 'text'; input.value = getPath(state.fmt, path) || '';
+      input.onchange = () => { setPath(state.fmt, path, input.value); changed(path); };
+    } else {
+      input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!getPath(state.fmt, path);
+      input.onchange = () => { setPath(state.fmt, path, input.checked); changed(path); };
+    }
+    input.dataset.contentSetting = path; row.appendChild(input); parent.appendChild(row);
+  };
+  const addHeaderField = (parent, key, label) => {
+    const row = document.createElement('label'); row.className = 'layout-setting specific-content-setting';
+    const caption = document.createElement('span'); caption.textContent = label; row.appendChild(caption);
+    const input = document.createElement('input'); input.type = 'checkbox'; input.checked = (state.fmt.header.fields || []).includes(key);
+    input.dataset.contentSetting = `header.fields.${key}`;
+    input.onchange = () => {
+      const fields = (state.fmt.header.fields || []).filter(field => field !== key);
+      const order = ['order', 'title', 'date', 'sheet', 'total'];
+      if (input.checked) fields.push(key);
+      fields.sort((a, b) => (order.includes(a) ? order.indexOf(a) : order.length) - (order.includes(b) ? order.indexOf(b) : order.length));
+      state.fmt.header.fields = fields; changed('header.fields');
+    };
+    row.appendChild(input); parent.appendChild(row);
+  };
+  if (content === 'header') {
+    const group = section('Наполнение шапки');
+    add(group, 'header.dateOverride', 'Дата печати', 'text');
+    add(group, 'header.height', 'Высота шапки, мм', 'number');
+    for (const [key, label] of [['order', 'Заказ'], ['title', 'Название чертежа'], ['date', 'Дата'], ['product', 'Изделие'], ['article', 'Артикул'], ['material', 'Материал'], ['sheet', 'Номер листа'], ['total', 'Всего листов']]) addHeaderField(group, key, label);
+    add(group, 'header.enabled', 'Показывать шапку');
+  }
+  if (content === 'positions' && state.sheet?.kind === 'title') {
+    const group = section('Таблица позиций');
+    add(group, 'title.positions', 'Показывать таблицу позиций');
+  }
+  if (content === 'positions' && state.sheet?.kind === 'assembly') {
+    const group = section('Таблица позиций');
+    add(group, 'layout.templates.assembly.positionsVisible', 'Показывать таблицу позиций');
+  }
+  // Вид/перспектива настраиваются в категории «Перспективный вид»: здесь
+  // дублировать их не нужно, иначе параметры ячейки выглядят как хозяева
+  // глобальных настроек.
+  if (content === 'spec') {
+    const group = section('Содержимое спецификации');
+    add(group, 'spec.panels', 'Панели'); add(group, 'spec.profiles', 'Профили'); add(group, 'spec.hardware', 'Фурнитура');
+    add(group, 'spec.groupBy', 'Группировка', 'select', [['none', 'Без группировки'], ['material', 'По материалу']]);
+  }
+  if (content === 'ops' || content === 'grooves' || content === 'edges') {
+    const group = section('Содержимое таблицы');
+    const path = content === 'ops' ? 'detail.holeTable' : content === 'grooves' ? 'detail.grooves' : 'detail.edges';
+    add(group, path, 'Показывать таблицу');
+  }
+  if (content === 'footer') {
+    const group = section('Штамп');
+    add(group, 'titleBlock.enabled', 'Показывать штамп'); add(group, 'titleBlock.logo', 'Показывать логотип');
+    add(group, 'titleBlock.logoText', 'Текст логотипа', 'text');
+  }
+}
+
+function resizeWithFlex(sh, key, original, requested, growX, growY) {
+  const frame = state.fmt.margin || {};
+  const bounds = { left: Number(frame.l) || 0, top: Number(frame.t) || 0,
+    right: sh.width - (Number(frame.r) || 0), bottom: sh.height - (Number(frame.b) || 0) };
+  const all = Object.fromEntries(Object.entries(sh.boxes || {}).filter(([id, b]) => id !== key && id !== 'content' && id !== 'drawing' && b).map(([id, b]) => [id, { x: b.x, y: b.y, w: b.w, h: b.h }]));
+  const direction = (axis, mode) => {
+    if (mode === 'start') return 1;
+    if (mode === 'end') return -1;
+    const start = axis === 'x' ? original.x : original.y;
+    const end = start + (axis === 'x' ? original.w : original.h);
+    const nextStart = axis === 'x' ? resizeAnchoredBox(original, requested, growX, growY).x : resizeAnchoredBox(original, requested, growX, growY).y;
+    const nextEnd = nextStart + (axis === 'x' ? requested.w : requested.h);
+    return nextEnd - end >= start - nextStart ? 1 : -1;
+  };
+  const moveAxis = (box, axis, amount) => {
+    const moved = { ...box, [axis]: box[axis] + amount };
+    const lo = axis === 'x' ? bounds.left : bounds.top;
+    const hi = axis === 'x' ? bounds.right : bounds.bottom;
+    if (moved[axis] < lo - 1e-6 || moved[axis] + moved[axis === 'x' ? 'w' : 'h'] > hi + 1e-6) return null;
+    return moved;
+  };
+  const fit = (axis, mode, span) => {
+    const dir = direction(axis, mode);
+    const start = axis === 'x' ? original.x : original.y;
+    const oldSpan = axis === 'x' ? original.w : original.h;
+    const anchorEnd = mode === 'end' ? true : mode === 'start' ? false : false;
+    let box = { ...original, [axis]: anchorEnd ? start + oldSpan - span : mode === 'center' ? start + (oldSpan - span) / 2 : start,
+      [axis === 'x' ? 'w' : 'h']: span };
+    const initial = { ...all };
+    const pushed = {};
+    const move = (id, amount, seen = new Set()) => {
+      if (seen.has(id)) return false;
+      seen.add(id);
+      const curr = pushed[id] || initial[id];
+      const next = moveAxis(curr, axis, amount);
+      if (!next) return false;
+      const sizeKey = axis === 'x' ? 'w' : 'h', otherAxis = axis === 'x' ? 'y' : 'x';
+      for (const otherId of Object.keys(initial)) {
+        if (otherId === id) continue;
+        const other = pushed[otherId] || initial[otherId];
+        const overlaps = next[axis] < other[axis] + other[sizeKey] && next[axis] + next[sizeKey] > other[axis] &&
+          next[otherAxis] < other[otherAxis] + other[otherAxis === 'x' ? 'w' : 'h'] && next[otherAxis] + next[otherAxis === 'x' ? 'w' : 'h'] > other[otherAxis];
+        if (overlaps && !move(otherId, amount, seen)) return false;
+      }
+      pushed[id] = next;
+      return true;
+    };
+    const lo = axis === 'x' ? bounds.left : bounds.top;
+    const hi = axis === 'x' ? bounds.right : bounds.bottom;
+    if (box[axis] < lo || box[axis] + span > hi) return null;
+    for (const [id, other] of Object.entries(initial)) {
+      const sizeKey = axis === 'x' ? 'w' : 'h', otherAxis = axis === 'x' ? 'y' : 'x';
+      const overlapCross = box[otherAxis] < other[otherAxis] + other[otherAxis === 'x' ? 'w' : 'h'] && box[otherAxis] + box[otherAxis === 'x' ? 'w' : 'h'] > other[otherAxis];
+      const overlaps = overlapCross && box[axis] < other[axis] + other[sizeKey] && box[axis] + span > other[axis];
+      if (!overlaps) continue;
+      const amount = dir > 0 ? box[axis] + span - other[axis] : box[axis] - (other[axis] + other[sizeKey]);
+      if (!move(id, amount)) return null;
+    }
+    return { box, pushed };
+  };
+  let result = fit('x', growX, requested.w);
+  if (!result) {
+    let lo = original.w, hi = requested.w;
+    for (let i = 0; i < 18; i++) { const mid = (lo + hi) / 2; if (fit('x', growX, mid)) lo = mid; else hi = mid; }
+    result = fit('x', growX, lo) || { box: { ...original }, pushed: {} };
+  }
+  let yResult = fit('y', growY, requested.h);
+  if (!yResult) {
+    let lo = original.h, hi = requested.h;
+    for (let i = 0; i < 18; i++) { const mid = (lo + hi) / 2; if (fit('y', growY, mid)) lo = mid; else hi = mid; }
+    yResult = fit('y', growY, lo) || { box: result.box, pushed: {} };
+  }
+  return { box: { ...result.box, y: yResult.box.y, h: yResult.box.h }, pushed: { ...result.pushed, ...yResult.pushed } };
 }
 
 /** Перетаскивание и растягивание контейнеров. */
@@ -545,114 +1142,124 @@ function bindOverlay(paper, sh) {
       y: (ev.clientY - r.top) / r.height * sh.height
     };
   };
-  svg.querySelectorAll('.ov .box, .ov .handle').forEach(node => {
+  svg.querySelectorAll('.ov .box[data-layout-id]').forEach(node => {
+    const cellId = node.dataset.layoutId;
+    const cell = findLayoutNode(currentLayoutTree(), cellId);
     node.addEventListener('mousedown', ev => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const key = node.dataset.key;
-      const corner = node.dataset.corner || null;
-      const b = (sh.boxes || {})[key];
-      if (!b) return;
-      const p = toMM(ev);
-      state.drag = {
-        key, corner, start: p,
-        orig: { x: b.x, y: b.y, w: b.w, h: b.h }
-      };
-      node.classList.add('sel');
+      ev.preventDefault(); ev.stopPropagation();
+      state.selectedLayoutId = cellId;
+      renderPreview();
+    });
+    node.addEventListener('dragover', ev => { ev.preventDefault(); node.classList.add('drag-over'); });
+    node.addEventListener('dragleave', () => node.classList.remove('drag-over'));
+    node.addEventListener('drop', ev => {
+      ev.preventDefault(); ev.stopPropagation(); node.classList.remove('drag-over');
+      const drag = state.draggingContent; state.draggingContent = null;
+      if (!drag || drag.sourceId === cellId) return;
+      const current = currentLayoutTree();
+      const targetContent = findLayoutNode(current, cellId)?.content || null;
+      let next = drag.sourceId ? setLayoutContent(current, drag.sourceId, targetContent) : current;
+      next = setLayoutContent(next, cellId, drag.content);
+      setCurrentTemplate(next);
+    });
+    if (cell?.content) node.setAttribute('draggable', 'true');
+    node.addEventListener('dragstart', ev => {
+      if (!cell?.content) { ev.preventDefault(); return; }
+      state.draggingContent = { content: cell.content, sourceId: cellId };
+      ev.dataTransfer?.setData('text/plain', cell.content);
     });
   });
 }
 
-// слушатели мыши — один раз на страницу (перерисовка их не плодит)
-function bindDrag() {
-  const onMove = ev => {
-    const d = state.drag;
-    if (!d) return;
-    const paper = document.getElementById('paper');
-    const svg = paper.querySelector('svg');
-    const sh = state.sheet;
-    if (!svg || !sh) return;
-    const r = svg.getBoundingClientRect();
-    const p = {
-      x: (ev.clientX - r.left) / r.width * sh.width,
-      y: (ev.clientY - r.top) / r.height * sh.height
-    };
-    const dx = p.x - d.start.x, dy = p.y - d.start.y;
-    let { x, y, w, h } = d.orig;
-    if (d.corner) {
-      if (d.corner.includes('w')) { x += dx; w -= dx; }
-      if (d.corner.includes('e')) { w += dx; }
-      if (d.corner.includes('n')) { y += dy; h -= dy; }
-      if (d.corner.includes('s')) { h += dy; }
-      if (w < 4) w = 4;
-      if (h < 4) h = 4;
-    } else {
-      x += dx; y += dy;
-    }
-    state.drag.next = { x, y, w, h };
-    // живое перемещение рамки (сама перерисовка — по отпусканию)
-    const rect = svg.querySelector(`.ov .box[data-key="${d.key}"]`);
-    if (rect) {
-      rect.setAttribute('x', x);
-      rect.setAttribute('y', y);
-      rect.setAttribute('width', w);
-      rect.setAttribute('height', h);
-    }
-  };
-  const onUp = () => {
-    const d = state.drag;
-    state.drag = null;
-    if (!d || !d.next) return;
-    const box = Object.assign({}, getPath(state.fmt, 'layout.' + d.key) || {});
-    box.x = +d.next.x.toFixed(2);
-    box.y = +d.next.y.toFixed(2);
-    box.w = +d.next.w.toFixed(2);
-    box.h = +d.next.h.toFixed(2);
-    box.visible = true;
-    setPath(state.fmt, 'layout.' + d.key, box);
-    changed();
-  };
-  window.addEventListener('mousemove', onMove);
-  window.addEventListener('mouseup', onUp);
-}
-
 /* ────────────────────────────── отличия ────────────────────────────── */
+
+function changeSheet(delta) {
+  if (!state.sheets.length) return;
+  state.sheetIndex = (state.sheetIndex + delta + state.sheets.length) % state.sheets.length;
+  state.sheet = state.sheets[state.sheetIndex];
+  renderPreview();
+}
 
 function renderDiff() {
   const host = document.getElementById('diff');
-  const diff = flatDiff(state.fmt, DEFAULT_FORMAT);
-  const keys = Object.keys(diff);
-  if (!keys.length) {
-    host.innerHTML = '<h3>Отличия от дефолта</h3><div class="empty">Настройки совпадают с дефолтными.</div>';
-    return;
-  }
-  const rows = keys.map(k => {
-    const d = diff[k];
-    return `<tr><td class="path">${k}</td><td>${fmtVal(d.from)}</td><td class="val">→ ${fmtVal(d.to)}</td></tr>`;
-  }).join('');
-  host.innerHTML = `<h3>Отличия от дефолта (${keys.length})</h3><table>${rows}</table>`;
+  if (host) host.replaceChildren();
 }
 
 /* ──────────────────────────── действия страницы ──────────────────────────── */
 
 let rebuildTimer = null;
-function changed() {
+function changed(path = '') {
+  state.changedPath = path;
   saveLocal();
-  renderCats();
+  updateCatState();
   clearTimeout(rebuildTimer);
   rebuildTimer = setTimeout(rebuild, 60);
 }
 
-function saveLocal() {
+let fileSaveTimer = null;
+async function saveLayoutFile() {
   try {
-    localStorage.setItem(LS, JSON.stringify(state.fmt));
-  } catch (e) { /* пусто */ }
+    const response = await fetch('/api/draw-layout', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(state.fmt)
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return true;
+  } catch (error) {
+    console.warn('[draw-editor] Не удалось сохранить настройки в файл', error);
+    return false;
+  }
+}
+
+function scheduleFileSave() {
+  clearTimeout(fileSaveTimer);
+  fileSaveTimer = setTimeout(saveLayoutFile, 250);
+}
+
+function saveLocal() {
+  const json = JSON.stringify(state.fmt);
+  try {
+    localStorage.setItem(LS, json);
+    // Панель выгрузки и вьювер читают общий формат.
+    localStorage.setItem('bv.drawfmt.v1', json);
+    localStorage.setItem(LS + '.openCats', JSON.stringify(state.openCats));
+  } catch (e) { /* localStorage unavailable */ }
+  scheduleFileSave();
+}
+
+async function loadLayoutFile() {
+  try {
+    const response = await fetch('/api/draw-layout', { cache: 'no-store' });
+    if (!response.ok) return false;
+    const saved = await response.json();
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return false;
+    state.fmt = normalizeFormat(mergeFormat(DEFAULT_FORMAT, saved));
+    try {
+      const json = JSON.stringify(state.fmt);
+      localStorage.setItem(LS, json);
+      localStorage.setItem('bv.drawfmt.v1', json);
+    } catch (e) { /* localStorage unavailable */ }
+    return true;
+  } catch (e) { return false; }
 }
 
 function loadLocal() {
   try {
-    const s = JSON.parse(localStorage.getItem(LS));
-    if (s && typeof s === 'object') state.fmt = mergeFormat(DEFAULT_FORMAT, s);
+    state.openCats = JSON.parse(localStorage.getItem(LS + '.openCats')) || {};
+    state.defaults = mergeFormat(DEFAULT_FORMAT, JSON.parse(localStorage.getItem(LS_DEFAULTS)) || {});
+    const s = JSON.parse(localStorage.getItem(LS)) || JSON.parse(localStorage.getItem('bv.drawfmt.v1'));
+    const seed = JSON.parse(localStorage.getItem(LS_SEED));
+    const legacy = JSON.parse(localStorage.getItem(LS_LEGACY));
+    if (s && typeof s === 'object') state.fmt = normalizeFormat(mergeFormat(DEFAULT_FORMAT, s));
+    else if (legacy && typeof legacy === 'object') state.fmt = normalizeFormat(mergeFormat(DEFAULT_FORMAT, legacy));
+    else state.fmt = mergeFormat(DEFAULT_FORMAT, {});
+    // При каждом открытии из панели выгрузки её текущие настройки становятся
+    // актуальными для этого окна, даже если у редактора уже есть workspace.
+    if (seed && typeof seed === 'object') state.fmt = mergeFormat(state.fmt, seed);
+    localStorage.setItem(LS, JSON.stringify(state.fmt));
+    localStorage.setItem('bv.drawfmt.v1', JSON.stringify(state.fmt));
+    localStorage.removeItem(LS_SEED);
+    localStorage.removeItem(LS_LEGACY);
   } catch (e) { /* пусто */ }
 }
 
@@ -678,7 +1285,9 @@ async function loadModelFromBytes(buf, name) {
     state.model = parseBazisXml(text);
   }
   state.modelName = name;
+  state.brepMeshes.clear();
   state.partIndex = 0;
+  state.snapshot = null;
   rebuild();
 }
 
@@ -687,6 +1296,7 @@ async function loadSample(name) {
     const r = await fetch('/samples/' + encodeURIComponent(name));
     if (!r.ok) throw new Error('HTTP ' + r.status);
     await loadModelFromBytes(await r.arrayBuffer(), name);
+    void buildEditorBrep();
   } catch (e) {
     alert('Не удалось загрузить образец: ' + e.message);
   }
@@ -745,8 +1355,12 @@ async function autoLoadFromViewer() {
   }
   sel.value = label;
   const buf = await fetchModelBytes(name);
+  // Прямое сообщение из уже открытого вьюера имеет приоритет над загрузкой
+  // по имени: файл может быть недоступен или это другой экземпляр документа.
+  if (state.model) return;
   if (buf) {
     await loadModelFromBytes(buf, label);
+    void buildEditorBrep();
     return;
   }
   const paper = document.getElementById('paper');
@@ -769,25 +1383,58 @@ function bindUi() {
     const f = e.target.files[0];
     if (!f) return;
     await loadModelFromBytes(await f.arrayBuffer(), f.name);
+    void buildEditorBrep();
   };
   document.getElementById('detailIndex').onchange = e => {
     state.partIndex = Math.max(0, Number(e.target.value) - 1);
-    rebuild();
+    const part = currentParts()[state.partIndex];
+    if (part) {
+      const target = state.sheets.findIndex(sh => sh.kind === 'detail' && String(sh.parts?.[0]?.pos) === String(part.pos));
+      if (target >= 0) { state.sheetIndex = target; state.sheet = state.sheets[target]; renderPreview(); }
+    }
   };
+  document.getElementById('prev').onclick = () => changeSheet(-1);
+  document.getElementById('next').onclick = () => changeSheet(1);
   document.getElementById('zoom').onchange = e => {
     state.zoom = Math.max(1, Math.min(12, Number(e.target.value) || 3));
     renderPreview();
   };
+  const preview = document.querySelector('section.preview');
+  preview.addEventListener('wheel', ev => {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    const next = Math.max(1, Math.min(12, state.zoom * (ev.deltaY < 0 ? 1.1 : 1 / 1.1)));
+    state.zoom = Math.round(next * 10) / 10;
+    document.getElementById('zoom').value = String(state.zoom);
+    renderPreview();
+  }, { passive: false });
+  const paper = document.getElementById('paper');
+  paper.addEventListener('mousedown', ev => {
+    if (ev.button !== 1) return;
+    ev.preventDefault();
+    state.panning = { x: ev.clientX, y: ev.clientY, pan: { ...state.pan } };
+    paper.classList.add('panning');
+  });
+  window.addEventListener('mousemove', ev => {
+    if (!state.panning) return;
+    state.pan = { x: state.panning.pan.x + ev.clientX - state.panning.x, y: state.panning.pan.y + ev.clientY - state.panning.y };
+    paper.style.transform = `translate(${state.pan.x}px, ${state.pan.y}px)`;
+  });
+  window.addEventListener('mouseup', () => { state.panning = null; paper.classList.remove('panning'); });
   document.getElementById('showBoxes').onchange = e => {
     state.showBoxes = e.target.checked;
     renderPreview();
   };
-  document.getElementById('showDiff').onchange = e => {
-    document.getElementById('diff').style.display = e.target.checked ? '' : 'none';
-  };
   document.getElementById('reset').onclick = () => {
-    state.fmt = mergeFormat(DEFAULT_FORMAT, {});
+    state.fmt = clone(state.defaults || DEFAULT_FORMAT);
     changed();
+    renderCats();
+  };
+  document.getElementById('saveDefaults').onclick = () => {
+    state.defaults = clone(state.fmt);
+    try { localStorage.setItem(LS_DEFAULTS, JSON.stringify(state.defaults)); } catch (e) { /* storage unavailable */ }
+    renderCats(); updateCatState();
+    alert('Текущие параметры сохранены как значения по умолчанию.');
   };
   document.getElementById('save').onclick = () => {
     saveLocal();
@@ -821,15 +1468,22 @@ function bindUi() {
     btn.disabled = true;
     btn.textContent = 'Собираем PDF…';
     try {
-      const doc = buildDrawing(state.model, state.fmt, {});
+      const doc = buildDrawing(state.model, state.fmt, { brepMeshes: state.brepMeshes, autoPerspective: false });
       const { renderPdf } = await import('./pdf.js');
       const grab = async url => {
         const r = await fetch(url);
         return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
       };
-      const font = await grab('/fonts/Roboto_400Regular.ttf');
-      const fontBold = await grab('/fonts/Roboto_500Medium.ttf');
-      const bytes = await renderPdf(doc.sheets, { font, fontBold, title: drawingFileName(doc.doc) });
+      const fontMap = {
+        roboto: ['/fonts/Roboto_400Regular.ttf', '/fonts/Roboto_500Medium.ttf'],
+        jetbrains: ['/fonts/JetBrainsMono-Regular.ttf', '/fonts/JetBrainsMono-Medium.ttf'],
+        gost: ['/fonts/GOST2.304-81TypeA-Regular.ttf', '/fonts/GOST2.304-81TypeA-Regular.ttf'],
+        robotomono: ['/fonts/RobotoMono.ttf', '/fonts/RobotoMono.ttf']
+      };
+      const [fontPath, boldPath] = fontMap[state.fmt.text.font] || fontMap.roboto;
+      const font = await grab(fontPath), fontBold = await grab(boldPath);
+      if (!font || !fontBold) throw new Error('Не удалось загрузить выбранный шрифт');
+      const bytes = await renderPdf(doc.sheets, { font, fontBold, fontFamily: state.fmt.text.font, title: drawingFileName(doc.doc) });
       download(bytes, 'application/pdf', drawingFileName(doc.doc) + '.pdf');
     } catch (err) {
       alert('PDF не собран: ' + err.message);
@@ -843,9 +1497,43 @@ function bindUi() {
 /* ─────────────────────────────── старт ─────────────────────────────── */
 
 loadLocal();
+void loadLayoutFile().then(loaded => { if (loaded) { renderCats(); renderPreview(); renderDiff(); } });
 bindUi();
-bindDrag();
 renderCats();
 renderPreview();
 renderDiff();
-autoLoadFromViewer();   // модель из вьюера — сразу в редакторе
+async function buildEditorBrep() {
+  if (!state.model || state.brepBuilding) return;
+  state.brepBuilding = true;
+  try {
+    const { buildPanelMesh } = await import('../brep.js');
+    const { panelForBuild } = await import('../ops/features.js');
+    const nodes = [];
+    const walk = node => { if (node?.panel?.contour && ((node.panel.holes || []).length || (node.panel.cuts || []).length)) nodes.push(node); for (const child of node?.children || []) walk(child); };
+    walk(state.model.root);
+    for (const [i, node] of nodes.entries()) {
+      if (state.brepMeshes.has(String(node.uid))) continue;
+      try {
+        const mesh = await buildPanelMesh(panelForBuild(node) || node.panel);
+        if (mesh?.verts?.length && mesh?.tris?.length) state.brepMeshes.set(String(node.uid), { verts: mesh.verts, tris: mesh.tris });
+      } catch (error) { console.warn('[draw-editor] BREP panel failed', node.uid, error); }
+      if (i % 2 === 1) { rebuild(); await new Promise(resolve => setTimeout(resolve, 0)); }
+    }
+    rebuild();
+  } finally { state.brepBuilding = false; }
+}
+
+window.addEventListener('message', event => {
+  if (event.origin !== location.origin || event.data?.type !== 'bv-draw-editor-model' || !event.data.model?.root) return;
+  state.model = event.data.model;
+  state.modelName = event.data.name || 'Открытая модель';
+  state.partIndex = 0; state.sheetIndex = 0; state.sheet = null;
+  state.brepMeshes.clear();
+  window.opener?.postMessage({ type: 'bv-draw-editor-model-received' }, location.origin);
+  rebuild();
+  void buildEditorBrep();
+});
+if (window.opener && window.opener.location.origin === location.origin) {
+  try { window.opener.postMessage({ type: 'bv-draw-editor-ready' }, location.origin); } catch (e) { /* opener может закрыться */ }
+}
+autoLoadFromViewer();   // fallback по имени, если редактор открыт напрямую

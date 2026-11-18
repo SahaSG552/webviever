@@ -42,9 +42,11 @@ import { createFavoritesPanel } from './scripts/favorites-panel.js';
 import { createEdgePickController } from './edgepick.js';
 import { cutMetrics, holeMetrics, resizeCut, editHole, groupCuts, groupHoles, flipHoleSide, addHole, addCut, contourBBox, holeCylinder } from './ops/edit.js';
 import { profBBox, loftStations, profPolygon } from './opgeom.js';
+import { grooveGeom, grooveOutline } from './draw/groove.js';
 import { openSketchMode } from './sketch/ui.js';
 import { faceOfNormal } from './sketch/frames.js';
 import { openDrawings } from './draw/ui.js';
+import { buildPanelMesh } from './brep.js';
 // Дерево модели и BREP-конструкции — по одному входу (фасады П4).
 import {
   renderTree, treeHighlight, refreshRow, expandedUids, getSelected, isHidden,
@@ -1126,7 +1128,13 @@ async function buildAllBrep(auto) {
   for (const m of meshes) {
     while (userInteracting && myLoad === loadSeq) await new Promise(r => setTimeout(r, 300)); // не строим пока крутят сцену
     if (myLoad !== loadSeq) return; // загрузили новую модель — стоп
-    try { await brepMesh(m, m.userData.node); done++; }
+    const errorsBefore = brepErrors.length;
+    try {
+      await brepMesh(m, m.userData.node);
+      done++;
+      // Сюда входят и ошибки отдельных операций, которые не валят сборку всей панели.
+      failed += brepErrors.length - errorsBefore;
+    }
     catch (e) {
       failed++;
       const n = m.userData.node;
@@ -1517,7 +1525,7 @@ function sceneSnapshot() {
 // Панель выгрузки чертежей (листы, спецификация, PDF/SVG)
 function openDrawingPanel() {
   if (!currentModel || !currentModel.root) { setStats('Сначала откройте модель'); return null; }
-  return openDrawings({ model: currentModel, snapshot: sceneSnapshot });
+  return openDrawings({ model: currentModel, snapshot: sceneSnapshot, buildPanelMesh, panelForBuild });
 }
 
 // Панель правки модели (тулбар «Редактирование»): материалы, кромки,
@@ -3464,9 +3472,29 @@ function buildOpObj(n, kind, idx, mesh) {
     const faceZ = String(c.front) === '1' ? t : 0;
     const zoff = isMill ? faceZ - cbb.y1 : 0;                     // верх профиля — на грани
     through = !isMill && cbb && cbb.y0 <= 0.5 && cbb.y1 >= t - 0.5;
-    geo = sweepPrism(profPolygon(prof), stations, zoff);
+    const g = grooveGeom(c, t);
+    const loops = !isMill && !g.closed && g.face !== 'none' ? grooveOutline(g) : [];
+    const loop = loops[0];
+    if (loop && loop.length >= 3) {
+      // Обычный открытый паз подсвечиваем тем же митерным следом, который
+      // строит чертёж. Экструзия по Z сохраняет фактическую глубину сечения.
+      const shape = new THREE.Shape();
+      shape.moveTo(loop[0].x, loop[0].y);
+      for (let i = 1; i < loop.length; i++) shape.lineTo(loop[i].x, loop[i].y);
+      shape.closePath();
+      const y0 = Math.max(0, Math.min(t, cbb.y0));
+      const y1 = Math.max(0, Math.min(t, cbb.y1));
+      const depth = Math.max(0, y1 - y0);
+      if (depth > 0) {
+        geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+        geo.translate(0, 0, y0);
+        through = depth >= t - 0.5;
+        p0 = new THREE.Vector3(loop[0].x, loop[0].y, y0);
+      }
+    }
+    if (!geo) geo = sweepPrism(profPolygon(prof), stations, zoff);
     if (!geo) return null;
-    p0 = new THREE.Vector3(stations[0].p.x, stations[0].p.y, zoff);
+    if (!p0) p0 = new THREE.Vector3(stations[0].p.x, stations[0].p.y, zoff);
   }
   const fill = new THREE.Mesh(geo, fillMat);
   fill.position.copy(center);

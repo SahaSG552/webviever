@@ -3,9 +3,10 @@
 
 import { line, rect, text, circle, image } from './scene.js';
 import { fmtNum, sheetSize } from './format.js';
-import { drawFrame, drawHeader, drawTitleBlock, frameRect } from './sheets.js';
-import { drawTable } from './spec.js';
-import { wireView, layoutCallouts, layoutCalloutsLocal, drawWireSegments } from './wire.js';
+import { drawFrame, drawHeader, frameRect } from './sheets.js';
+import { drawTable, tableExtent } from './spec.js';
+import { applyLayoutTemplate, layoutFlexTree, layoutTreeFor, pruneLayoutTree, normalizeLayoutTree, DEFAULT_LAYOUT_TEMPLATES } from './layout.js';
+import { wireView, layoutCallouts, layoutCalloutsLocal, drawWireSegments, drawWireOps, drawWireDims } from './wire.js';
 
 /**
  * Титульный лист (может вернуться несколько листов, если позиций много).
@@ -21,12 +22,15 @@ export function buildTitleSheet(doc, format, opts = {}) {
   const tbH = 0; // титульный/сборочный лист без штампа
   const titleSize = format.text.title;
 
-  // сколько строк позиций влезает (заголовок листа + заголовок таблицы + штамп снизу)
-  const usePositions = !!format.title.positions;
+  // Контейнер таблицы позиций редактируется независимо от контейнера перспективы.
+  const positionsCfg = format.layout?.positions || {};
+  const usePositions = !!format.title.positions && positionsCfg.visible !== false && format.layout?.templates?.title?.positionsVisible !== false;
+  const positionsEnabled = !!format.title.positions;
   const rowH = format.text.table * 1.6;
-  const yTable = f0.y + headerH + 2 + titleSize * 1.5;   // где начинается блок позиций
-  const availH = (f0.y + f0.h - tbH - 4) - yTable - titleSize * 1.3 - rowH;
-  const maxRows = Math.max(5, Math.floor(availH / rowH));
+  const defaultTableY = f0.y + headerH + 2 + titleSize * 2.8;
+  const tableY = defaultTableY;
+  const tableH = Math.max(rowH * 2, Number(positionsCfg.h) || (f0.y + f0.h - 4 - tableY));
+  const maxRows = Math.max(1, Math.floor((tableH - titleSize * 0.5) / rowH) - 1);
 
   // без таблицы позиций титульный лист — один (номера ищутся в спецификации)
   const chunks = [];
@@ -38,21 +42,28 @@ export function buildTitleSheet(doc, format, opts = {}) {
   chunks.forEach((chunk, ci) => {
     const scene = [];
     const f = drawFrame(scene, format);
+    const editableStart = scene.length;
     let y = f.y + headerH + 2;
     scene.push(text(f.x + 2, y + titleSize, ci === 0 ? 'Сборочный чертёж' : 'Сборочный чертёж (продолжение)', {
       size: titleSize, bold: true, color: '#111'
     }));
     y += titleSize * 1.5;
 
-    const tableW = usePositions ? Math.min(f.w * 0.42, 120) : 0;
+    const tableW = usePositions ? Math.max(20, Math.min(Number(positionsCfg.w) || Math.min(f.w * 0.42, 120), f.w - 8)) : 0;
+    const tableX = positionsCfg.x != null ? Number(positionsCfg.x) : f.x + f.w - tableW - 2;
     const viewArea = { x: f.x + 2, y, w: f.w - 4 - tableW - 4, h: f.h - headerH - (y - f.y) - tbH - 4 };
+    const viewStart = scene.length;
     if (ci === 0 && format.title.perspective) {
       const wire = opts.model ? wireView(opts.model, viewArea, {
-        azimuth: opts.azimuth, elevation: opts.elevation, margin: 7
+        azimuth: opts.azimuth ?? format.title.azimuth, elevation: opts.elevation ?? format.title.elevation,
+        projection: format.title.projection, fov: format.title.fov, autoView: format.title.autoView,
+        fitMode: format.title.fitMode, stretch: format.title.stretch, margin: 7, brepMeshes: opts.brepMeshes
       }) : null;
       if (wire && wire.segments.length) {
         // каркас: видимые рёбра — чёрные, скрытые — светло-серые сплошные
         drawWireSegments(scene, wire.segments, format);
+        drawWireOps(scene, wire.opPolys, format);
+        drawWireDims(scene, wire.dimPolys, format);
         // выноски с номерами позиций: номер — у силуэта детали, короткая
         // выноска; раскладка проверяет, что выноски не пересекаются
         const byUid = new Map(doc.parts.map(p => [String(p.node.uid), p]));
@@ -91,12 +102,17 @@ export function buildTitleSheet(doc, format, opts = {}) {
       }
     }
 
-    let ty = y;
-    if (format.title.positions) {
-      scene.push(text(f.x + f.w - tableW - 2, ty + titleSize * 0.8, 'Позиции деталей', {
+    const viewEnd = scene.length;
+    let positionsBox = null;
+    let positionsRange = null;
+    if (usePositions) {
+      const xTable = tableX;
+      const yTableTop = tableY;
+      const wTable = positionsCfg.w != null ? Number(positionsCfg.w) : tableW;
+      const tableStart = scene.length;
+      scene.push(text(xTable, yTableTop - titleSize * 0.5, 'Позиции деталей', {
         size: titleSize * 0.8, bold: true, color: '#111'
       }));
-      ty += titleSize * 1.3;
       const cols = [
         { title: 'Поз', w: 12 },
         { title: 'Обозначение', w: 44, align: 'start' },
@@ -109,7 +125,26 @@ export function buildTitleSheet(doc, format, opts = {}) {
         String(p.qty),
         `${fmtNum(p.size.w, format.locale)}×${fmtNum(p.size.h, format.locale)}`
       ]);
-      drawTable(scene, f.x + f.w - tableW - 2, ty, tableW, cols, rows, format);
+      const extent = tableExtent(cols, rows, wTable, format);
+      const naturalH = drawTable(scene, xTable, yTableTop, wTable, cols, rows, format);
+      positionsBox = positionsCfg.visible === false ? null : { x: xTable, y: yTableTop - titleSize * 0.5, w: wTable, h: positionsCfg.h != null ? Number(positionsCfg.h) : naturalH + titleSize * 0.5 };
+      positionsRange = { content: 'positions', start: tableStart, end: scene.length,
+        source: { x: xTable, y: yTableTop - titleSize * 0.5, w: extent.w, h: naturalH + titleSize * 0.5 } };
+    }
+
+    const boxes = { content: { x: f.x + 2, y: f.y + 2, w: f.w - 4, h: Math.max(4, f.h - 4) } };
+    const ranges = [{ content: 'view', start: viewStart, end: viewEnd, source: viewArea }];
+    if (positionsRange) ranges.push(positionsRange);
+    applyLayoutTemplate(scene, boxes, 'title', format, ranges, boxes.content);
+    if (!positionsRange) {
+      const tree = layoutTreeFor(format, 'title');
+      const clearContent = node => {
+        if (!Array.isArray(node.children)) return node.content === 'positions' ? { ...node, content: null } : node;
+        return { ...node, children: node.children.map(clearContent) };
+      };
+      const visible = pruneLayoutTree(normalizeLayoutTree(clearContent(tree), DEFAULT_LAYOUT_TEMPLATES.title), { view: { w: 1, h: 1 } });
+      const cells = visible ? layoutFlexTree(visible, boxes.content, { view: { w: 1, h: 1 } }) : {};
+      for (const [key, cell] of Object.entries(cells)) if (key.startsWith('cell:')) boxes[key] = cell;
     }
 
     sheets.push({
@@ -117,7 +152,10 @@ export function buildTitleSheet(doc, format, opts = {}) {
       name: 'Сборочный чертёж',
       width: s.w,
       height: s.h,
-      scene
+      scene,
+      layoutKey: 'title',
+      editableStart,
+      boxes
     });
   });
 

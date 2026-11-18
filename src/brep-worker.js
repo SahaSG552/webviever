@@ -162,7 +162,22 @@ function raiseTop(prof, up, ymax) {
   return out;
 }
 
-function cutSolid(cut, t, nudge, extend) {
+// Расширить границу сечения, лежащую точно на наружной пласти панели.
+// Без небольшого выхода инструмента за грань OCCT может посчитать совпадающие
+// поверхности касанием, а не объёмным пересечением (особенно на пазах с поворотом).
+function extendPanelFaceEdges(prof, thickness, epsilon = 0.05) {
+  const ys = prof.flatMap(e => e.t === 'line' ? [e.p1.y, e.p2.y] : []);
+  if (!ys.length) return prof;
+  const y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const move = p => {
+    if (Math.abs(p.y - y0) < 1e-6 && Math.abs(y0) < 0.5) return { x: p.x, y: p.y - epsilon };
+    if (Math.abs(p.y - y1) < 1e-6 && Math.abs(y1 - thickness) < 0.5) return { x: p.x, y: p.y + epsilon };
+    return p;
+  };
+  return prof.map(e => e.t === 'line' ? { ...e, p1: move(e.p1), p2: move(e.p2) } : e);
+}
+
+function cutSolid(cut, t, nudge, extend, contourElems) {
   const traj = cut.traj && cut.traj.elems;
   const prof = cut.prof && cut.prof.elems;
   if (!prof || !prof.length) return null;
@@ -217,7 +232,7 @@ function cutSolid(cut, t, nudge, extend) {
   }
   // призмовые пазы по эталону DXF_to_CNC: сечение (X_s=поперёк от линии траектории, Y_s=толщина: 0→LowZ, thk→HighZ).
   // Сторона и глубина — чистая геометрия сечения, флаг FrontSide игнорируется (он врёт, probe8).
-  const w = wireFromElems(prof);
+  const w = wireFromElems(extendPanelFaceEdges(prof, t));
   if (!w) return null;
   const face = S.makeFace(w);
   let solid = null;
@@ -283,20 +298,26 @@ const CUT_TRIES = [
   { nudge: -0.2, extend: 1 },
   { nudge: -0.5, extend: 2 },
   { nudge: 0.05, extend: 1 },
+  { nudge: 0, extend: 0.05 },
+  { nudge: 0, extend: 0.2 },
 ];
-function applyCut(part, cut, t) {
+function applyCut(part, cut, t, contourElems) {
   let last = null;
   for (const tr of CUT_TRIES) {
     try {
-      const res = cutSolid(cut, t, tr.nudge, tr.extend);
+      const res = cutSolid(cut, t, tr.nudge, tr.extend, contourElems);
       if (!res) return { ok: true, part };
       const list = Array.isArray(res) ? res : [res];
       if (list.length > 1) {
         // стыкующиеся инструменты одного паза: сначала fuse в один, потом один cut
-        try { return { ok: true, part: part.cut(list[0].fuse(list.slice(1))) }; }
-        catch (e) { return { ok: true, part: part.cut(...list) }; }
+        try {
+          const tool = list[0].fuse(list.slice(1));
+          const next = part.cut(tool);
+          for (const item of list) { try { item.dispose && item.dispose(); } catch (e) {} }
+          return { ok: true, part: next, tools: [tool] };
+        } catch (e) { return { ok: true, part: part.cut(...list), tools: list }; }
       }
-      return { ok: true, part: part.cut(list[0]) };
+      return { ok: true, part: part.cut(list[0]), tools: [list[0]] };
     } catch (e) {
       last = e;
       const msg = String((e && e.message) || e);
@@ -390,25 +411,53 @@ function buildPanel(panel) {
     part = S.extrude(S.makeFace(outer, ...holeWires), t);
   } catch (e) { throw new Error('extrude: ' + e.message); }
   const prism = part;   // плита до вырезов — ограничивает инструмент контуром панели
-
-  for (const h of (panel.holes || [])) {
-    try {
-      const c = holeCylinder(h, t);
-      if (!c.r) continue;
-      part = cutHole(part, prism, c, panel.contour?.elems || []);
-    } catch (e) {
-      // ponytail: ошибку не глотаем — иначе отверстие молча пропадает
-      holeFails.push({ x: h.x, y: h.y, d: h.d, err: String(e && e.message || e) });
-      console.error('brep: отверстие не вырезано', h, e);
-    }
-  }
+  const cutTools = [];
 
   for (const cut of (panel.cuts || [])) {
-    const res = applyCut(part, cut, t);
-    if (res.ok) { part = res.part; continue; }
+    const res = applyCut(part, cut, t, c.elems);
+    if (res.ok) { part = res.part; cutTools.push(...(res.tools || [])); continue; }
     cutFails.push({ name: cut.name || cut.sign || '?', err: res.err });
     console.error('brep: паз не вырезан', cut.name || cut.sign, res.err);
   }
+
+  for (const h of (panel.holes || [])) {
+    let tool = null;
+    try {
+      const c = holeCylinder(h, t);
+      if (!c.r) continue;
+      tool = drillCylinder(c);
+      // Паз уже удалил эту часть панели. Удаляем её из цилиндра, чтобы
+      // отверстие не пересекалось с границами ранее вырезанного паза.
+      let trimFailed = false;
+      try {
+        for (const cutTool of cutTools) {
+          if (!tool || tool.volume < 1e-5) break;
+          const residual = tool.cut(cutTool);
+          try { tool.dispose && tool.dispose(); } catch (e) {}
+          tool = residual;
+        }
+      } catch (e) {
+        trimFailed = true;
+        try { tool?.dispose && tool.dispose(); } catch (e) {}
+        tool = null;
+      }
+      if (trimFailed) {
+        part = cutHole(part, prism, c, panel.contour?.elems || []);
+        continue;
+      }
+      if (!tool || tool.volume < 1e-5) continue;
+      try { part = part.cut(tool); }
+      catch (e) { part = cutHole(part, prism, c, panel.contour?.elems || []); }
+    } catch (e) {
+      // Ошибку не глотаем — иначе отверстие молча пропадает.
+      holeFails.push({ x: h.x, y: h.y, d: h.d, err: String(e && e.message || e) });
+      console.error('brep: отверстие не вырезано', h, e);
+    } finally {
+      try { tool?.dispose && tool.dispose(); } catch (e) {}
+    }
+  }
+
+  for (const tool of cutTools) { try { tool.dispose && tool.dispose(); } catch (e) {} }
   return { part, cutFails, holeFails };
 }
 
@@ -517,7 +566,7 @@ self.onmessage = async ev => {
         const tb = rawBBox((cut.traj && cut.traj.elems) || []);
         if (tb) info.trajBBox = [tb.x0, tb.y0, tb.x1, tb.y1].map(v => +v.toFixed(2));
         try {
-          const res = cutSolid(cut, t);
+          const res = cutSolid(cut, t, 0, 0, payload.panel.contour?.elems || []);
           const list = res ? (Array.isArray(res) ? res : [res]) : [];
           if (!list.length) info.solid = 'null';
           else {
@@ -541,15 +590,17 @@ self.onmessage = async ev => {
       self.postMessage({ id, ok: true, result: { cuts: out, thick: t } });
     } else if (op === 'ping') {
       self.postMessage({ id, ok: true, result: { pong: true } });
-    } else     if (op === 'buildPanel') {
+    } else if (op === 'buildPanel' || op === 'buildPanelMesh') {
       const { part, cutFails, holeFails } = buildPanel(payload.panel);
-      parts.set(payload.uid, part);
+      if (op === 'buildPanel') parts.set(payload.uid, part);
       const m = part.mesh(0.1);
       const verts = new Float64Array(m.vertices);
       const tris = new Uint32Array(m.triangles);
       let valid = null;
       try { valid = part.isValid(); } catch (e) {}
-      self.postMessage({ id, ok: true, result: { verts, tris, volume: part.volume, valid, cutFails, holeFails } }, [verts.buffer, tris.buffer]);
+      const result = { verts, tris, volume: part.volume, valid, cutFails, holeFails };
+      if (op === 'buildPanelMesh') { try { part.dispose && part.dispose(); } catch (e) {} }
+      self.postMessage({ id, ok: true, result }, [verts.buffer, tris.buffer]);
     } else if (op === 'exportStep') {
       const worldParts = [];
       for (const it of payload.items) {

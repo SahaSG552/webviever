@@ -24,6 +24,7 @@ const { renderPdf } = await import('../src/draw/pdf.js');
 const { buildHoleTable } = await import('../src/ops/holetable.js');
 const { collectDrawing } = await import('../src/draw/collect.js');
 const { partSides } = await import('../src/draw/sheets.js');
+const { collectWorld, wireView } = await import('../src/draw/wire.js');
 
 let failed = 0;
 const ok = (cond, msg, extra) => {
@@ -45,6 +46,38 @@ if (/\.b3d$/i.test(sample)) {
 
 console.log('· образец: ' + sample);
 
+/* --- перспективный BREP-каркас --- */
+const brepNode = {
+  uid: 'brep-hole-slot', type: 'panel', pos: { x: 0, y: 0, z: 0 },
+  panel: { thickness: 10, contour: { elems: [
+    { t: 'line', p1: { x: 0, y: 0 }, p2: { x: 100, y: 0 } },
+    { t: 'line', p1: { x: 100, y: 0 }, p2: { x: 100, y: 60 } },
+    { t: 'line', p1: { x: 100, y: 60 }, p2: { x: 0, y: 60 } },
+    { t: 'line', p1: { x: 0, y: 60 }, p2: { x: 0, y: 0 } }
+  ] }, holes: [{ x: 40, y: 30, d: 12 }], cuts: [] }, children: []
+};
+const plainWire = wireView({ root: brepNode }, { x: 0, y: 0, w: 100, h: 70 }, { cell: 2 });
+// Плоская сетка панели с настоящим внутренним контуром отверстия (бублик).
+const meshVerts = new Float64Array([
+  0,0,0, 100,0,0, 100,60,0, 0,60,0,
+  40,20,0, 60,20,0, 60,40,0, 40,40,0
+]);
+const meshTris = new Uint32Array([
+  0,1,5, 0,5,4, 1,2,6, 1,6,5,
+  2,3,7, 2,7,6, 3,0,4, 3,4,7
+]);
+const brepWire = wireView({ root: brepNode }, { x: 0, y: 0, w: 100, h: 70 }, {
+  cell: 2, brepMeshes: new Map([[brepNode.uid, { verts: meshVerts, tris: meshTris }]])
+});
+ok(plainWire.opPolys.some(o => o.kind === 'hole'), 'в контурной перспективе операция отверстия отображается отдельно');
+const brepWorld = collectWorld({ root: brepNode }, null, new Map([[brepNode.uid, { verts: meshVerts, tris: meshTris }]]));
+ok(brepWorld.ops.length === 0, 'при BREP-сетке круговые условные обозначения операций отключаются');
+ok(brepWorld.edges.length >= 4, 'BREP-сетка передаёт рёбра после вычитания, а не условный круг отверстия');
+const brepOnlyWorld = collectWorld({ root: brepNode }, null, new Map([[brepNode.uid, { verts: meshVerts, tris: meshTris }]]));
+const hasHoleBoundary = brepOnlyWorld.edges.some(e => Math.abs(e.a.x - 40) < 1e-8 && Math.abs(e.b.x - 40) < 1e-8);
+ok(hasHoleBoundary, 'в BREP-перспективу попадает кромка внутреннего контура отверстия');
+ok(brepWire.segments.length > 0, 'BREP-сетка проецируется в перспективный вид');
+
 /* --- сбор данных --- */
 const doc0 = collectDrawing(model);
 ok(doc0.parts.length > 0, 'позиции деталей собраны: ' + doc0.parts.length);
@@ -59,6 +92,8 @@ ok(sumQty === totalPanels, 'сумма количеств = числу пане�
 
 /* --- комплект --- */
 const fmt = mergeFormat(DEFAULT_FORMAT, {});
+// This suite covers the established coordinate-layout invariants; flex has
+// dedicated structural/intrinsic-size coverage in draw-layout.test.mjs.
 const doc = buildDrawing(model, fmt, {});
 ok(doc.sheets.length > 0, 'листы собраны: ' + doc.sheets.length);
 const kinds = new Set(doc.sheets.map(s => s.kind));
@@ -239,7 +274,9 @@ ok(outside === 0, 'все элементы внутри листа', outside + '
     if (!b || !b.lsk || !b.ops) continue;
     checked++;
     const tag = 'лист ' + (sh.name || '?');
-    const o = b.ops;
+    const o = b.ops && Number.isFinite(b.ops.contentX)
+      ? { x: b.ops.contentX, y: b.ops.contentY, w: b.ops.contentW, h: b.ops.contentH }
+      : b.ops;
     // каждый реально нарисованный знак: снаружи угла таблицы, равномерный
     // отступ по обеим осям; у обратной стороны база зеркальна по X
     const marks = b.lskAll && b.lskAll.length ? b.lskAll : [b.lsk];
@@ -263,7 +300,12 @@ ok(outside === 0, 'все элементы внутри листа', outside + '
       for (const l of rays) {
         const d1 = Math.hypot(l.x1 - p.x, l.y1 - p.y), d2 = Math.hypot(l.x2 - p.x, l.y2 - p.y);
         const tip = d1 > d2 ? { x: l.x1, y: l.y1 } : { x: l.x2, y: l.y2 };
-        if (Math.hypot(tip.x - cx, tip.y - cy) >= Math.hypot(p.x - cx, p.y - cy))
+        // Луч должен идти В СТОРОНУ таблицы: сравниваем направление
+        // (проекция «центр знака → конец луча» на «центр знака → центр
+        // таблицы»), а не расстояние до центра: при коротком луче конец может
+        // остаться за пределами маленькой таблицы.
+        const proj = (tip.x - p.x) * (cx - p.x) + (tip.y - p.y) * (cy - p.y);
+        if (proj <= 0)
           bad.push(`${tag} (${p.face || '?'}): луч смотрит ОТ таблицы`);
       }
       // знак не должен вылезать за рамку листа (общий инвариант выше — тут точно)
@@ -313,6 +355,36 @@ ok(outside === 0, 'все элементы внутри листа', outside + '
   ok(cross === 0, 'выноски не пересекаются', cross + ' пересечений');
 }
 
+/* --- перспектива: операции (отверстия/пазы) и размеры 3D --- */
+{
+  const { wireView } = await import('../src/draw/wire.js');
+  const area = { x: 12, y: 26, w: 180, h: 150 };
+  const wire = wireView(model, area, { margin: 7 });
+  const holes = (wire.opPolys || []).filter(o => o.kind === 'hole').length;
+  const grooves = (wire.opPolys || []).filter(o => o.kind === 'groove').length;
+  ok(holes > 0, 'на перспективе видны отверстия: ' + holes);
+  ok(grooves > 0, 'на перспективе видны пазы: ' + grooves);
+  const dims = (wire.dimPolys || []).length;
+  ok(dims > 0, 'на перспективе видны размеры 3D: ' + dims);
+  // размеры 3D должны попасть на лист перспективы как подписи значений
+  const ov = doc.sheets.find(s => s.kind === 'overview' || s.kind === 'assembly');
+  if (ov) {
+    const dimTexts = ov.scene.filter(it => it.t === 'text' && /^[\d.,]+$/.test(String(it.s)));
+    ok(dimTexts.length > 0, 'на листе перспективы есть подписи размеров 3D: ' + dimTexts.length);
+  }
+}
+
+/* --- блоки: перспектива только для узлов с несколькими деталями --- */
+{
+  const { collectBlocks } = await import('../src/draw/collect.js');
+  const blocks = collectBlocks(model, doc0, { depth: fmt.title.blockDepth });
+  const multi = blocks.filter(b => b.positions.length > 1).length;
+  ok(multi === blocks.length, `все блоки — настоящие сборки (>1 детали): ${multi}/${blocks.length}`);
+  const assemblies = doc.sheets.filter(s => s.kind === 'assembly');
+  ok(assemblies.length === blocks.length,
+    `сборочных листов = числу блоков (${assemblies.length}/${blocks.length})`);
+}
+
 /* --- таблица сверления соответствует модели --- */
 let holeMismatch = 0, holeChecked = 0;
 for (const p of doc0.parts) {
@@ -333,6 +405,12 @@ ok(holeMismatch === 0, 'строки таблицы сверления = отв�
     const w = textWidth(it.s, it.size);
     const h = it.size * 1.05;
     const asc = it.size * 0.8, desc = it.size * 0.25;
+    // повёрнутые размерные подписи занимают вертикальную полосу, а не
+    // горизонтальную: иначе проверка даёт ложные наложения.
+    if (it.rot) {
+      const x0 = it.rot > 0 ? it.x - desc : it.x - asc;
+      return { x0, x1: x0 + h, y0: it.y - w / 2, y1: it.y + w / 2 };
+    }
     if (!it.rot) {
       const x0 = it.anchor === 'middle' ? it.x - w / 2 : (it.anchor === 'end' ? it.x - w : it.x);
       return { x0, x1: x0 + w, y0: it.y - asc, y1: it.y + desc };

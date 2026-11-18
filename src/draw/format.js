@@ -4,6 +4,8 @@
 // и толщины линий. Пользовательский патч сливается с умолчаниями mergeFormat().
 
 /** Форматы бумаги (мм, портрет). */
+import { cloneLayout, DEFAULT_LAYOUT_TEMPLATES } from './layout.js';
+
 export const PAPER = {
   A5: { w: 148, h: 210 },
   A4: { w: 210, h: 297 },
@@ -13,8 +15,8 @@ export const PAPER = {
   Letter: { w: 215.9, h: 279.4 }
 };
 
-/** Стандартные масштабы (коэффициент уменьшения): 1:1, 1:2, 1:2.5, 1:5, 1:10, 1:20. */
-export const SCALES = [1, 0.5, 0.4, 0.25, 0.2, 0.1, 0.05];
+/** Масштабы с шагом 1:5 после 1:2: 1:1, 1:2, 1:5, 1:10, 1:20, 1:50, 1:100. */
+export const SCALES = [1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01];
 
 /** Умолчания формата — «как в БАЗИС»: альбомный A4, рамка, штамп справа внизу. */
 export const DEFAULT_FORMAT = {
@@ -26,7 +28,14 @@ export const DEFAULT_FORMAT = {
   title: {
     enabled: true,          // титульный лист
     mode: 'blocks',         // 'blocks' — общий вид + сборки блоков, 'single' — один титул
-    perspective: true,      // вставлять снимок 3D-сцены
+    perspective: true,      // вставлять каркасный 3D-вид
+    projection: 'perspective', // 'perspective' | 'axonometric'
+    azimuth: 26,
+    elevation: 30,
+    fov: 26,
+    autoView: false,
+    fitMode: 'contain',
+    stretch: 1,
     positions: false,       // таблица позиций деталей на титуле (номера — в спецификации)
     callouts: 'local',      // 'local' — номер у детали (как в БАЗИС), 'ring' — по кольцу
     blocks: true,           // схемы сборок блоков (между общим видом и чертежами деталей)
@@ -38,7 +47,8 @@ export const DEFAULT_FORMAT = {
     blocks: true,           // спецификация к каждому блоку (после схемы сборки)
     panels: true,           // таблица панелей
     profiles: true,         // таблица профилей (экструзий)
-    hardware: true          // таблица фурнитуры
+    hardware: true,         // таблица фурнитуры
+    groupBy: 'material'     // группировка панелей: 'none' | 'material'
   },
 
   // чертежи профилей (проекция + сечение) — в конце комплекта
@@ -59,7 +69,17 @@ export const DEFAULT_FORMAT = {
     edges: true,            // кромки: выделение граней + примечание
     grain: true,            // стрелки направления текстуры
     positions: true,        // номера позиций (Поз) в заголовке детали
-    gutter: 5               // отступ вида от таблицы и штампа, мм
+    gutter: 5,              // отступ вида от таблицы и штампа, мм
+    sideGap: 1.5,           // расстояние между лицевым и обратным видами, мм
+    scaleMode: 'auto',      // 'auto' — максимально вписать, 'step5' — масштаб кратный 1:5, 'custom' — ввод
+    scaleDenominator: 5,    // знаменатель ручного масштаба: 5 означает 1:5
+    dimPadTop: 0,
+    dimPadBottom: 0,
+    dimPadLeft: 0,
+    dimPadRight: 0,
+    dimTextGap: 1.6,
+    dimFirstGap: 10.4,
+    dimChainGap: 0
   },
 
   titleBlock: {
@@ -83,12 +103,24 @@ export const DEFAULT_FORMAT = {
   // Контейнеры задаёт визуальный редактор (draw-editor.html).
   // ─────────────────────────────────────────────────────────────
   layout: {
+    mode: 'flex',             // сереализуемое flex-дерево ячеек для каждого типа листа
+    templates: cloneLayout(DEFAULT_LAYOUT_TEMPLATES),
     // контейнеры: x, y — левый верхний угол (мм листа), w, h — размер
-    view:    { x: null, y: null, w: null, h: null, visible: true },
-    ops:     { x: null, y: null, w: null, h: null, visible: true },
-    grooves: { x: null, y: null, w: null, h: null, visible: true },
-    edges:   { x: null, y: null, w: null, h: null, visible: true },
-    title:   { x: null, y: null, w: null, h: null, visible: true },
+    view:    { x: null, y: null, w: null, h: null, visible: true, alignX: 'center', alignY: 'center', growX: 'center', growY: 'center' },
+    ops:     { x: null, y: null, w: null, h: null, visible: true, alignX: 'end', alignY: 'start', growX: 'end', growY: 'start' },
+    grooves: { x: null, y: null, w: null, h: null, visible: true, alignX: 'end', alignY: 'start', growX: 'end', growY: 'start' },
+    edges:   { x: null, y: null, w: null, h: null, visible: true, alignX: 'end', alignY: 'start', growX: 'end', growY: 'start' },
+    title:   { x: null, y: null, w: null, h: null, visible: true, alignX: 'start', alignY: 'center', growX: 'center', growY: 'start' },
+    drawing: { x: null, y: null, w: null, h: null, visible: true, alignX: 'center', alignY: 'center', growX: 'center', growY: 'center' },
+    positions: { x: null, y: null, w: null, h: null, visible: true, alignX: 'start', alignY: 'start', growX: 'end', growY: 'start' },
+    // Единый перемещаемый контейнер содержимого нетиповых листов
+    // (перспективы, сборочные листы и спецификации).
+    sheets: {
+      overview: { x: null, y: null, w: null, h: null, growX: 'center', growY: 'center', alignX: 'center', alignY: 'center' },
+      title: { x: null, y: null, w: null, h: null, growX: 'center', growY: 'center', alignX: 'center', alignY: 'center' },
+      assembly: { x: null, y: null, w: null, h: null, growX: 'center', growY: 'center', alignX: 'center', alignY: 'center' },
+      spec: { x: null, y: null, w: null, h: null, growX: 'center', growY: 'center', alignX: 'center', alignY: 'center' }
+    },
 
     // Знак ЛСК (локальная система координат) — СНАРУЖИ выбранного угла
     // таблицы операций:
@@ -102,9 +134,10 @@ export const DEFAULT_FORMAT = {
     lsk: {
       anchor: 'ops',
       corner: 'bl',
-      offset: 10,             // 30 px при 3 px/мм — требование редактора
-      circle: 1.2,             // радиус 1.2 мм (диаметр 2.4 мм)
-      arm: 22,                 // лучи ЛСК по эталону БАЗИС
+      offset: 1.1,            // 30 px / 3 — уменьшено втрое, мм листа
+      circle: 0.4,            // диаметр 0.8 мм, компактный знак
+      arm: 7.3,               // лучи по эталону, уменьшенные втрое
+      textSize: 2.2,          // высота подписей ЛСК
       labels: false
     },
 
@@ -128,9 +161,12 @@ export const DEFAULT_FORMAT = {
         ascending: true
       },
       edges: {
-        columns: ['n', 'mat', 't', 'w', 'len'],
+        columns: ['n', 'mat', 'art', 't', 'w', 'len', 'clip', 'allow'],
         sort: 'index',
         ascending: true
+      },
+      spec: {
+        groupBy: 'material'   // 'none' | 'material'
       },
       grooves: {
         columns: ['n', 'w', 'd', 'side', 'off'],
@@ -143,11 +179,13 @@ export const DEFAULT_FORMAT = {
   header: {
     enabled: true,
     height: 8,
-    // в шапке — только заказ и описание изображаемого на чертеже
-    fields: ['order', 'title']
+    // Поля шапки: order, title, date, article, product, material, sheet, total.
+    fields: ['order', 'title', 'date'],
+    dateOverride: ''
   },
 
   text: {
+    font: 'roboto',
     size: 3.0,              // обычный текст (мм)
     dim: 2.4,               // размеры
     table: 2.2,             // таблицы
@@ -156,7 +194,9 @@ export const DEFAULT_FORMAT = {
   },
 
   line: {
-    thin: 0.13,             // тонкая (контур детали)
+    thin: 0.13,             // тонкая вспомогательная линия
+    contour: 0.13,          // контур детали
+    operation: 0.13,        // контуры пазов и отверстий
     thick: 0.35,            // толстая (облицовка, граница)
     dim: 0.13,              // размерные линии
     table: 0.18,            // линии таблиц
@@ -230,6 +270,23 @@ export function fitScale(kFit, list = SCALES) {
     if (s <= kFit + 1e-9) return s;
   }
   return kFit;
+}
+
+/** Масштаб вида детали по режиму: точное вписывание, ряд 1:5 или ручной. */
+export function detailScale(kFit, detail = {}) {
+  const fit = Math.min(1, Number.isFinite(kFit) && kFit > 0 ? kFit : 0.01);
+  const mode = detail.scaleMode || 'auto';
+  if (mode === 'custom') {
+    const denominator = Number(detail.scaleDenominator);
+    return denominator > 0 ? Math.min(fit, 1 / denominator) : fit;
+  }
+  if (mode === 'step5') {
+    if (fit >= 1) return 1;
+    if (fit >= 0.5) return 0.5;
+    const denominator = Math.max(5, Math.ceil((1 / fit - 1e-9) / 5) * 5);
+    return 1 / denominator;
+  }
+  return fit;
 }
 
 /** Подпись масштаба: 1 → «1:1», 0.5 → «1:2». */

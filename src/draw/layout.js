@@ -1,0 +1,318 @@
+// layout.js — Flex-дерево ячеек листа и вычисление их прямоугольников.
+// Узел-контейнер: { id, direction: 'row'|'column', gap, children }.
+// Лист-ячейка: { id, content, flex, priority, fit, alignX, alignY, grow }.
+
+export const LAYOUT_CONTENTS = {
+  detail: [
+    ['header', 'Шапка листа'], ['view', 'Чертёж детали'], ['edges', 'Таблица кромок'],
+    ['ops', 'Таблица отверстий'], ['grooves', 'Таблица пазов'], ['footer', 'Штамп детали'],
+    ['scene', 'Свободная область']
+  ],
+  overview: [['header', 'Шапка листа'], ['view', 'Общий вид'], ['blocks', 'Таблица блоков'], ['footer', 'Штамп'], ['scene', 'Свободная область']],
+  assembly: [['header', 'Шапка листа'], ['view', 'Перспективный вид блока'], ['positions', 'Таблица позиций'], ['footer', 'Штамп'], ['scene', 'Свободная область']],
+  title: [['header', 'Шапка листа'], ['view', 'Перспективный вид изделия'], ['positions', 'Таблица позиций'], ['footer', 'Штамп'], ['scene', 'Свободная область']],
+  spec: [['header', 'Шапка листа'], ['spec', 'Спецификация'], ['footer', 'Штамп'], ['scene', 'Свободная область']]
+};
+
+export const DEFAULT_LAYOUT_TEMPLATES = {
+  detail: {
+    id: 'detail-root', direction: 'column', gap: 2, children: [
+      { id: 'detail-header', content: 'header', flex: 0, alignX: 'start', alignY: 'center' },
+      { id: 'detail-body', direction: 'row', gap: 2, flex: 1, children: [
+        { id: 'detail-left', direction: 'column', gap: 2, flex: 1, children: [
+          { id: 'detail-view', content: 'view', flex: 1, alignX: 'center', alignY: 'center', grow: 'center' },
+          { id: 'detail-edges', content: 'edges', flex: 0, alignX: 'start', alignY: 'end', grow: 'start' }
+        ] },
+        { id: 'detail-right', direction: 'column', gap: 2, flex: 0, children: [
+          { id: 'detail-ops', content: 'ops', flex: 0, alignX: 'start', alignY: 'start', grow: 'end' },
+          { id: 'detail-grooves', content: 'grooves', flex: 0, alignX: 'start', alignY: 'start', grow: 'end' }
+        ] }
+      ] },
+      { id: 'detail-footer', content: 'footer', flex: 0, alignX: 'start', alignY: 'center' }
+    ]
+  },
+  overview: { id: 'overview-root', direction: 'column', gap: 2, children: [
+    { id: 'overview-header', content: 'header', flex: 0, alignX: 'start', alignY: 'center' },
+    { id: 'overview-body', direction: 'row', gap: 2, flex: 1, children: [
+      { id: 'overview-view', content: 'view', flex: 1, priority: 3, fit: 'contain', alignX: 'center', alignY: 'center' },
+      { id: 'overview-blocks', content: 'blocks', flex: 0, fit: 'intrinsic', alignX: 'end', alignY: 'start' }
+    ] }
+  ] },
+  assembly: { id: 'assembly-root', direction: 'column', gap: 2, children: [
+    { id: 'assembly-header', content: 'header', flex: 0, alignX: 'start', alignY: 'center' },
+    { id: 'assembly-body', direction: 'row', gap: 2, flex: 1, children: [
+      { id: 'assembly-view', content: 'view', flex: 1, priority: 3, fit: 'contain', alignX: 'center', alignY: 'center' },
+      // Positions get a flex share (not a content-hugging cell) so their
+      // alignment inside the cell is actually visible and adjustable.
+      { id: 'assembly-positions', content: 'positions', flex: 1, priority: 2, fit: 'intrinsic', alignX: 'end', alignY: 'start' }
+    ] }
+  ] },
+  title: { id: 'title-root', direction: 'column', gap: 2, children: [
+    { id: 'title-header', content: 'header', flex: 0, alignX: 'start', alignY: 'center' },
+    { id: 'title-body', direction: 'row', gap: 2, flex: 1, children: [
+      { id: 'title-view', content: 'view', flex: 1, priority: 3, fit: 'contain', alignX: 'center', alignY: 'center' },
+      { id: 'title-positions', content: 'positions', flex: 1, priority: 2, fit: 'intrinsic', alignX: 'end', alignY: 'start' }
+    ] }
+  ] },
+  spec: { id: 'spec-root', direction: 'column', gap: 2, children: [
+    { id: 'spec-header', content: 'header', flex: 0, alignX: 'start', alignY: 'center' },
+    { id: 'spec', content: 'spec', flex: 1, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' }
+  ] }
+};
+
+const layoutHasLeaves = node => {
+  if (!node) return false;
+  // A leaf may carry an empty children array (serialized form) — that is still
+  // a cell, not a damaged container.
+  if (Array.isArray(node.children) && node.children.length) return node.children.every(layoutHasLeaves);
+  // Пустой контейнер (есть direction, нет ячеек) — повреждённый шаблон;
+  // лист-ячейка может иметь пустой children и остаётся валидной.
+  return !node.direction;
+};
+
+/**
+ * Saved template for a sheet kind. A damaged saved tree (container with no
+ * cells) is replaced by the default template, otherwise it would silently
+ * hide all sheet content and offer no editable cells.
+ */
+export function layoutTreeFor(format, kind) {
+  const fallback = DEFAULT_LAYOUT_TEMPLATES[kind];
+  const stored = format?.layout?.templates?.[kind];
+  if (!fallback) return stored ? normalizeLayoutTree(stored, { id: `${kind}-root`, content: null }) : null;
+  return normalizeLayoutTree(layoutHasLeaves(stored) ? stored : fallback, fallback);
+}
+
+export function cloneLayout(value) {
+  if (Array.isArray(value)) return value.map(cloneLayout);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cloneLayout(v)]));
+  return value;
+}
+
+export function pruneLayoutTree(tree, intrinsic) {
+  if (!Array.isArray(tree?.children)) {
+    const content = tree?.content;
+    if (content == null || ['header', 'footer', 'view', 'scene'].includes(content)) return tree;
+    const size = intrinsic[content];
+    return size && (size.w > 0 || size.h > 0) ? tree : null;
+  }
+  const children = tree.children.map(child => pruneLayoutTree(child, intrinsic)).filter(Boolean);
+  if (!children.length && tree.children.length) return null;
+  return { ...tree, children };
+}
+
+export function normalizeLayoutTree(tree, fallback) {
+  if (!tree || typeof tree !== 'object') return cloneLayout(fallback);
+  if (Array.isArray(tree.children)) {
+    const children = tree.children.map((child, i) => normalizeLayoutTree(child, { id: `${tree.id || 'cell'}-${i}`, content: 'scene' }));
+    return { ...tree, direction: tree.direction === 'column' ? 'column' : 'row', gap: Math.max(0, Number(tree.gap) || 0), children };
+  }
+  // 'cover' (non-uniform stretch) distorted drawings and let text escape its
+  // cell; treat any saved value as proportional fitting.
+  const fit = tree.fit === 'intrinsic' ? 'intrinsic' : 'contain';
+  return { ...tree, content: tree.content == null || tree.content === '' ? null : String(tree.content), flex: Math.max(0, Number(tree.flex) || 0), priority: Math.max(0, Number(tree.priority ?? 1) || 0), fit };
+}
+
+/**
+ * Раскладывает дерево ячеек внутри area. intrinsic[content] = {w,h};
+ * ячейки с flex получают свободное место, остальные — натуральный размер.
+ */
+export function layoutFlexTree(tree, area, intrinsic = {}) {
+  const boxes = {};
+  const natural = node => {
+    if (!Array.isArray(node.children)) return intrinsic[node.content] || { w: 0, h: 0 };
+    const children = node.children.map(natural);
+    const gap = Math.max(0, Number(node.gap) || 0);
+    if (node.direction === 'column') return {
+      w: Math.max(0, ...children.map(v => v.w)),
+      h: children.reduce((s, v, i) => s + ((Number(node.children[i].flex) || 0) > 0 ? 0 : v.h), 0) + gap * Math.max(0, children.length - 1)
+    };
+    return {
+      w: children.reduce((s, v, i) => s + ((Number(node.children[i].flex) || 0) > 0 ? 0 : v.w), 0) + gap * Math.max(0, children.length - 1),
+      h: Math.max(0, ...children.map(v => v.h))
+    };
+  };
+  const place = (node, box) => {
+    if (!Array.isArray(node.children) || !node.children.length) {
+      const margin = normalizeCellMargin(node.margin);
+      const cell = { ...box, cellId: node.id, content: node.content ?? null, alignX: node.alignX || 'start', alignY: node.alignY || 'start', grow: node.grow || 'center', fit: node.fit || 'contain', margin, flex: Math.max(0, Number(node.flex) || 0), priority: Math.max(0, Number(node.priority ?? 1)) };
+      if (node.content) boxes[node.content] = cell;
+      boxes[`cell:${node.id}`] = cell;
+      return;
+    }
+    const horizontal = node.direction !== 'column';
+    const axis = horizontal ? 'w' : 'h';
+    const cross = horizontal ? 'h' : 'w';
+    const gap = Math.max(0, Number(node.gap) || 0);
+    const available = Math.max(0, box[axis] - gap * Math.max(0, node.children.length - 1));
+    const fixed = node.children.map(child => {
+      const size = natural(child)[axis] || 0;
+      return Math.max(0, Number(child.basis) || size);
+    });
+    const flexTotal = node.children.reduce((sum, child) => sum + Math.max(0, Number(child.flex) || 0) * Math.max(0, Number(child.priority ?? 1)), 0);
+    const fixedTotal = node.children.reduce((sum, child, i) => sum + ((Number(child.flex) || 0) > 0 ? 0 : fixed[i]), 0);
+    const free = Math.max(0, available - fixedTotal);
+    // Если в контейнере есть flex-ячейка, дефицит места забирает она, а
+    // фиксированные ячейки сохраняют натуральный размер (шрифт таблиц не
+    // сжимается). Уменьшать фиксированные имеет смысл только в чисто
+    // фиксированном контейнере.
+    const overflowScale = flexTotal === 0 && fixedTotal > available && fixedTotal > 0 ? available / fixedTotal : 1;
+    let cursor = box[horizontal ? 'x' : 'y'];
+    node.children.forEach((child, i) => {
+      const isFlex = (Number(child.flex) || 0) > 0;
+      const weight = Math.max(0, Number(child.flex) || 0) * Math.max(0, Number(child.priority ?? 1));
+      const size = isFlex ? (flexTotal ? free * weight / flexTotal : 0) : fixed[i] * overflowScale;
+      const childBox = horizontal
+        ? { x: cursor, y: box.y, w: size, h: box.h }
+        : { x: box.x, y: cursor, w: box.w, h: size };
+      place(child, childBox);
+      cursor += size + gap;
+    });
+  };
+  place(tree, area);
+  return boxes;
+}
+
+export function normalizeCellMargin(value) {
+  if (Number.isFinite(Number(value))) {
+    const n = Math.max(0, Number(value));
+    return { top: n, right: n, bottom: n, left: n };
+  }
+  const margin = value && typeof value === 'object' ? value : {};
+  return Object.fromEntries(['top', 'right', 'bottom', 'left'].map(side => [side, Math.max(0, Number(margin[side]) || 0)]));
+}
+
+export function insetLayoutCell(cell) {
+  if (!cell) return null;
+  const m = normalizeCellMargin(cell.margin);
+  return { ...cell, x: cell.x + m.left, y: cell.y + m.top,
+    w: Math.max(0, cell.w - m.left - m.right), h: Math.max(0, cell.h - m.top - m.bottom) };
+}
+
+/** Fit and align an existing scene range into a flex cell without changing draw order. */
+export function fitSceneRange(scene, start, end, source, rawCell) {
+  const cell = insetLayoutCell(rawCell);
+  if (!cell || !source || source.w <= 0 || source.h <= 0 || cell.w <= 0 || cell.h <= 0) return;
+  const sx = cell.w / Math.max(1e-6, source.w), sy = cell.h / Math.max(1e-6, source.h);
+  const scale = rawCell.fit === 'intrinsic' ? Math.min(1, sx, sy) : Math.min(sx, sy);
+  const fx = scale, fy = scale;
+  const w = source.w * fx, h = source.h * fy;
+  const dx = cell.x + (rawCell.alignX === 'end' ? cell.w - w : rawCell.alignX === 'center' ? (cell.w - w) / 2 : 0) - source.x * fx;
+  const dy = cell.y + (rawCell.alignY === 'end' ? cell.h - h : rawCell.alignY === 'center' ? (cell.h - h) / 2 : 0) - source.y * fy;
+  const fs = Math.sqrt(Math.abs(fx * fy));
+  for (let i = start; i < end; i++) {
+    const item = scene[i];
+    if (Number.isFinite(item.x)) item.x = item.x * fx + dx;
+    if (Number.isFinite(item.x1)) item.x1 = item.x1 * fx + dx;
+    if (Number.isFinite(item.x2)) item.x2 = item.x2 * fx + dx;
+    if (Number.isFinite(item.cx)) item.cx = item.cx * fx + dx;
+    if (Number.isFinite(item.y)) item.y = item.y * fy + dy;
+    if (Number.isFinite(item.y1)) item.y1 = item.y1 * fy + dy;
+    if (Number.isFinite(item.y2)) item.y2 = item.y2 * fy + dy;
+    if (Number.isFinite(item.cy)) item.cy = item.cy * fy + dy;
+    if (Number.isFinite(item.w)) item.w *= fx;
+    if (Number.isFinite(item.h)) item.h *= fy;
+    if (Number.isFinite(item.r)) item.r *= fs;
+    if (Number.isFinite(item.size)) item.size *= fs;
+    if (Number.isFinite(item.lw)) item.lw *= fs;
+    if (Number.isFinite(item.strokeWidth)) item.strokeWidth *= fs;
+    if (Array.isArray(item.pts)) item.pts = item.pts.map(p => ({ ...p, x: p.x * fx + dx, y: p.y * fy + dy }));
+    for (const key of ['p0', 'c1', 'c2', 'p']) {
+      if (item[key]) item[key] = { ...item[key], x: item[key].x * fx + dx, y: item[key].y * fy + dy };
+    }
+  }
+}
+
+export function applyLayoutTemplate(scene, boxes, kind, format, ranges, area) {
+  const fallback = DEFAULT_LAYOUT_TEMPLATES[kind];
+  if (!fallback) return boxes;
+  const tree = layoutTreeFor(format, kind);
+  const intrinsic = Object.fromEntries(ranges.filter(range => range.visible !== false).map(range => [range.content, range.source]));
+  intrinsic.header = { w: 0, h: format.header?.enabled ? Math.max(0, Number(format.header.height) || 0) : 0 };
+  intrinsic.footer = { w: 0, h: format.titleBlock?.enabled ? Math.max(0, Number(format.titleBlock.height) || 0) : 0 };
+  const visibleTree = pruneLayoutTree(tree, intrinsic) || normalizeLayoutTree(fallback, fallback);
+  const cells = layoutFlexTree(visibleTree, area, intrinsic);
+  const hidden = ranges.filter(range => range.visible === false || !cells[range.content]);
+  // Content with no assigned flex cell must not remain at its old coordinates
+  // underneath the editor overlay. Drop it from the scene so it is genuinely
+  // unassigned and can be moved from the content library into another cell.
+  for (const range of [...hidden].sort((a, b) => b.start - a.start)) {
+    scene.splice(range.start, range.end - range.start);
+  }
+  for (const range of ranges) {
+    const cell = cells[range.content];
+    if (!cell || range.visible === false) continue;
+    const removedBefore = hidden.reduce((sum, item) => sum + (item.end <= range.start ? item.end - item.start : 0), 0);
+    fitSceneRange(scene, range.start - removedBefore, range.end - removedBefore, range.source, cell);
+    boxes[range.content] = cell;
+  }
+  const collect = node => {
+    if (Array.isArray(node.children)) node.children.forEach(collect);
+    else if (cells[`cell:${node.id}`]) {
+      boxes[`cell:${node.id}`] = cells[`cell:${node.id}`];
+      if (node.content && cells[node.content]) boxes[node.content] = cells[node.content];
+    }
+  };
+  collect(visibleTree);
+  return boxes;
+}
+
+export function findLayoutNode(tree, id) {
+  if (!tree || typeof tree !== 'object') return null;
+  if (tree.id === id) return tree;
+  for (const child of tree.children || []) {
+    const found = findLayoutNode(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function setLayoutContent(tree, id, content) {
+  const clear = node => {
+    if (!Array.isArray(node.children)) return node.content === content ? { ...node, content: null } : node;
+    return { ...node, children: node.children.map(clear) };
+  };
+  const place = node => {
+    if (node.id === id && !Array.isArray(node.children)) return { ...node, content: content || null };
+    if (!Array.isArray(node.children)) return node;
+    return { ...node, children: node.children.map(place) };
+  };
+  return place(clear(tree));
+}
+
+export function updateLayoutNode(tree, id, update) {
+  if (!tree || typeof tree !== 'object') return tree;
+  if (tree.id === id) return { ...tree, ...update };
+  if (!Array.isArray(tree.children)) return tree;
+  return { ...tree, children: tree.children.map(child => updateLayoutNode(child, id, update)) };
+}
+
+export function splitLayoutNode(tree, id, direction, newId) {
+  if (!tree || typeof tree !== 'object') return tree;
+  if (tree.id === id && !Array.isArray(tree.children)) {
+    const parent = { id, direction: direction === 'column' ? 'column' : 'row', gap: 2, flex: Math.max(0.01, Number(tree.flex) || 1), priority: Number(tree.priority ?? 1), basis: 0 };
+    const original = { ...tree, id: `${id}-a`, flex: 1, basis: 0 };
+    const sibling = { id: newId, content: null, flex: 1, basis: 0, priority: 1, fit: 'contain', alignX: 'center', alignY: 'center', grow: 'center' };
+    return { ...parent, children: [original, sibling] };
+  }
+  if (!Array.isArray(tree.children)) return tree;
+  return { ...tree, children: tree.children.map(child => splitLayoutNode(child, id, direction, newId)) };
+}
+
+export function removeLayoutNode(tree, id) {
+  if (!tree || !Array.isArray(tree.children)) return tree;
+  const children = tree.children.filter(child => child.id !== id).map(child => removeLayoutNode(child, id));
+  // Removing the last cell leaves an intentionally empty leaf (content null),
+  // not a damaged container: content stays unassigned instead of reappearing.
+  if (!children.length) return { id: tree.id, content: null, flex: Math.max(0.01, Number(tree.flex) || 1), priority: Number(tree.priority ?? 1), basis: 0, fit: 'contain', alignX: 'start', alignY: 'start' };
+  return { ...tree, children };
+}
+
+export function appendLayoutNode(tree, parentId, child) {
+  if (!tree || typeof tree !== 'object') return tree;
+  if (tree.id === parentId) {
+    const parent = Array.isArray(tree.children) ? tree : { ...tree, direction: 'row', gap: 2, children: [] };
+    return { ...parent, children: [...parent.children, cloneLayout(child)] };
+  }
+  if (!Array.isArray(tree.children)) return tree;
+  return { ...tree, children: tree.children.map(node => appendLayoutNode(node, parentId, child)) };
+}

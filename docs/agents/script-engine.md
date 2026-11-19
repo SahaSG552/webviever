@@ -42,7 +42,7 @@ ledger: `.superpowers/sdd/2026-11-04-script-engine/progress.md`
 | `src/scripts/api/geometry3d.js` | векторная математика Базиса (`VectorMake/Add/Sub/Mul/Dot/Cross/Length/Normalize/Invert/Equal/IsEmpty`, `ValueEqual`, `VectorsAreColinear`) |
 | `src/scripts/script-settings.js` | настройки панелей скриптов в localStorage: папка скриптов, избранное, параметры доступа |
 | `src/scripts/script-tree.js` | дерево файлов подключённой папки скриптов (папки/файлы, вложенность) |
-| `src/scripts/script-browser.js` | таблица дерева с колонками действий (★/⚙/▶) |
+| `src/scripts/script-browser.js` | виртуализированный список дерева с колонками действий (★/⚙/▶) |
 | `src/scripts/favorites-panel.js` | панель быстрого запуска (избранные скрипты) |
 | `src/scripts/access-editor.js` | редактор параметров скрипта (доступ к папкам/файлам) |
 | `src/scripts/directory-store.js` | IndexedDB-хранилище выбранных пользователем `DirectoryHandle` (восстановление доступа) |
@@ -559,6 +559,13 @@ d.ts (`bazis-api.d.ts:7074-7260`, `11596`) описывает `TFurnBlock` и `N
   параметры доступа и список подключённых папок — в `localStorage`
   (`src/scripts/script-settings.js`, ключ `bv.scripts.settings`), а
   `DirectoryHandle` — в IndexedDB (`src/scripts/directory-store.js`).
+* **Виртуализация списка.** У подключённой папки бывает 14 000+ записей:
+  в DOM держим только видимые строки + запас (≈30–40 `<div>`), остальное —
+  `vcanvas` высотой `rows × 23px`. Прокрутка перерисовывает окно через
+  `requestAnimationFrame`, поиск — с debounce 120 мс. `buildTree` строит
+  дочерние узлы через `Map`, а не `.find` (иначе 14k файлов в одной папке
+  дают O(n²) и заметную паузу). `isStarred/hasParams/isRunning` вызываются
+  только для видимых строк.
 * **В дереве — ТОЛЬКО скрипты** (`src/scripts/script-tree.js`): файлы `.js/.mjs`,
   папки без скриптов убираются. Подключённая папка бывает большой, а дерево —
   для запуска, а не для обзора всех файлов. Конфиги и данные при этом остаются

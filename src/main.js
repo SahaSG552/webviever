@@ -1,5 +1,4 @@
 // main.js — сцена, загрузка, выбор
-import '@ui-sdk/web/tree';
 import '@ui-sdk/web/dialog';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';

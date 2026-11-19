@@ -31,18 +31,29 @@ function byName(a, b) {
  */
 export function buildTree(files) {
   const root = { name: '', path: '', kind: 'dir', children: [] };
+  // Индекс детей по имени: без него buildTree на 14k файлов делает O(n²)
+  // поисков `.find` в одной папке и блокирует загрузку панели.
+  const index = new Map(); // node → Map(name → child)
+  const childrenOf = (node) => {
+    let map = index.get(node);
+    if (!map) { map = new Map(); index.set(node, map); }
+    return map;
+  };
   for (const f of files || []) {
     const rel = String((f && (f.rel || f.path)) || '').replace(/\\/g, '/').replace(/^\/+/, '');
     if (!rel) continue;
     const parts = rel.split(SEP).filter(Boolean);
     let cur = root;
-    parts.forEach((part, i) => {
+    let childPath = '';
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
       const last = i === parts.length - 1;
       // не-скрипты в дерево не попадают: папка скриптов бывает большой,
       // а дерево — для запуска, а не для обзора всех файлов
-      if (last && !isScriptFile(part)) return;
-      const childPath = parts.slice(0, i + 1).join(SEP);
-      let child = cur.children.find((c) => c.name === part);
+      if (last && !isScriptFile(part)) break;
+      childPath = childPath ? childPath + SEP + part : part;
+      const siblings = childrenOf(cur);
+      let child = siblings.get(part);
       if (!child) {
         child = {
           name: part,
@@ -50,10 +61,11 @@ export function buildTree(files) {
           kind: last ? 'file' : 'dir',
           children: [],
         };
+        siblings.set(part, child);
         cur.children.push(child);
       }
       cur = child;
-    });
+    }
   }
   sortTree(root);
   return root.children;

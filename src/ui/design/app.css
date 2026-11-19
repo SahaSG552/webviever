@@ -1075,7 +1075,6 @@ body.sk2d #top { display: none !important; }
 :root[data-density="compact"] #tree .ttoggle { height: 16px; }
 :root[data-density="compact"] #info .ptable td { padding: 1px 6px 1px 0; }
 :root[data-density="compact"] #info .ptable tr.psec td { padding-top: var(--bv-sp-3); padding-bottom: 1px; }
-:root[data-density="compact"] .bv-scr-uitree ui-tree-item-label { min-height: 18px; padding-top: 0; padding-bottom: 0; }
 :root[data-density="compact"] .bv-scr-tree td { padding-top: 0; padding-bottom: 0; }
 :root[data-density="compact"] .rcad-panel { padding: var(--bv-sp-2); }
 

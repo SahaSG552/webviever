@@ -130,3 +130,10 @@ test('дерево: папка сворачивается, поиск узла �
   assert.equal(findNode(nodes, 'нет/такого'), null);
   assert.deepEqual(parentPaths('lib/deep/inner.js'), ['lib', 'lib/deep']);
 });
+test('дерево: 14k файлов в одной папке — без дублей и O(n²)', () => {
+  const files = Array.from({ length: 14238 }, (_, i) => ({ rel: `flat/script_${i}.js` }));
+  const nodes = buildTree(files);
+  assert.equal(nodes.length, 1);
+  assert.equal(nodes[0].children.length, 14238);
+  assert.equal(flattenTree(nodes).filter((r) => r.kind === 'file').length, 14238);
+});

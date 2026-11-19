@@ -33,26 +33,30 @@ const CSS = `
 .bv-scr-tree .bv-scr-file{color:var(--bv-ink, #dfe3e8)}
 .bv-scr-tree .bv-scr-toggle{width:14px;display:inline-block}
 .bv-scr-thead{display:flex;gap:4px;align-items:center;padding:3px 6px;flex:none}
-/* ui-tree: те же колонки «Файл / ★ / ⚙ / ▶», что и в таблице-фолбэке. */
+/* Виртуализированное дерево: в DOM только видимые строки. */
+.bv-scr-browser{display:flex;flex-direction:column;height:100%;min-height:0}
+.bv-scr-vlist{position:relative;flex:1 1 auto;min-height:0;overflow:auto;outline:none;contain:strict;font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8)}
+.bv-scr-vcanvas{position:relative;width:100%;min-height:100%}
+.bv-scr-vrow{position:absolute;left:0;right:0;height:var(--bv-scr-row-h,23px);display:grid;grid-template-columns:minmax(0,1fr) 34px 34px 34px;align-items:center;gap:2px;padding:0 6px;box-sizing:border-box;border-bottom:1px solid var(--bv-line, #1e2229);cursor:default;white-space:nowrap}
+.bv-scr-vrow:hover{background:var(--bv-bg-hover, #1b222c)}
+.bv-scr-vrow:focus-within{background:var(--bv-bg-hover, #1b222c)}
+.bv-scr-vname{display:flex;align-items:center;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.bv-scr-vname>span:last-child{overflow:hidden;text-overflow:ellipsis}
+.bv-scr-vrow .bv-scr-toggle{display:inline-flex;align-items:center;justify-content:center;width:14px;flex:none;color:var(--bv-ink-3, #6b7381)}
+.bv-scr-vrow .bv-scr-toggle button{width:14px;height:18px;padding:0;border:none;background:none;color:inherit;cursor:pointer}
+.bv-scr-vrow .bv-scr-toggle button:hover{color:var(--bv-accent-quiet, #8fd8ff)}
+.bv-scr-vrow .bv-scr-toggle .bv-icon{width:12px;height:12px}
+.bv-scr-vrow .bv-scr-kind{display:inline-flex;color:var(--bv-ink-3, #6b7381);margin-right:5px}
+.bv-scr-vrow .bv-scr-kind .bv-icon{width:15px;height:15px}
+.bv-scr-vrow .bv-scr-actcell{display:flex;justify-content:center}
+.bv-scr-vrow button{display:inline-flex;align-items:center;justify-content:center;background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;padding:2px 4px;border-radius:var(--bv-r-xs, 4px)}
+.bv-scr-vrow button:hover{color:var(--bv-accent-quiet, #8fd8ff);background:var(--bv-bg-hover, #1b222c)}
+.bv-scr-vrow button:focus-visible{outline:2px solid var(--bv-accent);outline-offset:1px}
+.bv-scr-vrow button .bv-icon{width:15px;height:15px}
 .bv-scr-cols{display:grid;grid-template-columns:minmax(0,1fr) 34px 34px 34px;align-items:center;gap:2px;padding:3px 6px;border-bottom:1px solid var(--bv-line, #2a2e36);font:600 12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink-2, #8b93a1)}
 .bv-scr-cols>span{text-align:center;display:flex;justify-content:center}
 .bv-scr-cols>span:first-child{justify-content:flex-start;text-align:left}
 .bv-scr-cols .bv-icon{width:15px;height:15px}
-.bv-scr-uitree{font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8);outline:none}
-.bv-scr-uitree ui-tree-item,.bv-scr-uitree ui-tree-group{display:block}
-.bv-scr-uitree ui-tree-item-label{display:grid;grid-template-columns:minmax(0,1fr) 34px 34px 34px;align-items:center;gap:2px;min-height:22px;padding:1px 6px;border-bottom:1px solid var(--bv-line, #1e2229);cursor:default}
-.bv-scr-uitree ui-tree-item-label:hover{background:var(--bv-bg-hover, #1b222c)}
-.bv-scr-uitree ui-tree-item-label:focus-visible{outline:2px solid var(--bv-accent);outline-offset:-2px}
-.bv-scr-uitree .bv-scr-name{display:flex;align-items:center;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bv-scr-uitree .bv-scr-name>span:last-child{overflow:hidden;text-overflow:ellipsis}
-.bv-scr-uitree ui-tree-item-indicator{display:inline-flex;align-items:center;justify-content:center;width:14px;flex:none;color:var(--bv-ink-3, #6b7381)}
-.bv-scr-uitree ui-tree-item-indicator .bv-icon{width:13px;height:13px;transition:transform var(--bv-dur-1, .12s) var(--bv-ease, ease)}
-.bv-scr-uitree ui-tree-item-indicator[data-expanded] .bv-icon{transform:rotate(90deg)}
-.bv-scr-uitree button{display:inline-flex;align-items:center;justify-content:center;background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;padding:2px 4px;border-radius:var(--bv-r-xs, 4px)}
-.bv-scr-uitree button:hover{color:var(--bv-accent-quiet, #8fd8ff);background:var(--bv-bg-hover, #1b222c)}
-.bv-scr-uitree button:focus-visible{outline:2px solid var(--bv-accent);outline-offset:1px}
-.bv-scr-uitree button .bv-icon{width:15px;height:15px}
-.bv-scr-uitree .bv-scr-actcell{display:flex;justify-content:center}
 `;
 
 /**
@@ -120,24 +124,34 @@ export function createScriptBrowser(opts = {}) {
   const collapseBtn = el('button', null, '−');
   collapseBtn.title = 'Свернуть всё';
   tools.append(search, expandBtn, collapseBtn);
-  search.oninput = () => render();
+  search.oninput = () => {
+    if (!useVirtual) { render(); return; }
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(render, 120);
+  };
   expandBtn.onclick = () => { collapsed.clear(); render(); };
   collapseBtn.onclick = () => {
     for (const n of flattenTree(tree, collapsed)) if (n.kind === 'dir') collapsed.add(n.path);
     render();
   };
 
-  // ── вид дерева: ui-tree в браузере, таблица — фолбэк для node/linkedom ──
-  // @ui-sdk/web/tree регистрируется в main.js (браузерный вход). В тестах
-  // customElements нет, поэтому остаётся прежняя таблица с теми же
-  // data-path/кнопками — её и проверяют.
-  function uiTreeAvailable() {
+  // ── вид дерева ─────────────────────────────────────────────────────────
+  // В настоящем браузере — виртуализированный список: в DOM живут только
+  // видимые строки. 14k+ записей не должны превращаться в 14k <tr>/<ui-tree-item>.
+  // В node/linkedom (тесты) остаётся таблица-фолбэк: она рендерит всё, но там
+  // списки маленькие.
+  function virtualAvailable() {
     try {
       const win = doc.defaultView;
-      return !!(win && win.customElements && win.customElements.get('ui-tree'));
+      return !!(win && win.requestAnimationFrame && win.getComputedStyle);
     } catch { return false; }
   }
-  const useUiTree = uiTreeAvailable();
+  const useVirtual = virtualAvailable();
+  const ROW_H = 23;
+  const OVERSCAN = 8;
+  let rows = [];
+  let scrollRaf = 0;
+  let searchTimer = 0;
 
   const cols = el('div', 'bv-scr-cols');
   cols.setAttribute('aria-hidden', 'true');
@@ -150,25 +164,12 @@ export function createScriptBrowser(opts = {}) {
     cols.appendChild(cell);
   }
 
-  const uiTree = el('ui-tree', 'bv-scr-uitree');
-  uiTree.setAttribute('aria-label', 'Скрипты');
-  uiTree.setAttribute('mode', 'none');
-  uiTree.setAttribute('expand-on-press', 'true');
-  let settingExpanded = false;
-
-  /** Все папки дерева — для controlled expanded. */
-  function allDirPaths(nodes) {
-    const out = [];
-    const walk = (list) => {
-      for (const n of list || []) {
-        if (n.kind !== 'dir') continue;
-        out.push(n.path);
-        walk(n.children);
-      }
-    };
-    walk(nodes);
-    return out;
-  }
+  const vlist = el('div', 'bv-scr-vlist');
+  vlist.setAttribute('role', 'tree');
+  vlist.setAttribute('aria-label', 'Скрипты');
+  vlist.tabIndex = 0;
+  const vcanvas = el('div', 'bv-scr-vcanvas');
+  vlist.appendChild(vcanvas);
 
   const stop = (fn) => (e) => { if (e && e.stopPropagation) e.stopPropagation(); if (fn) fn(); };
   function actionCell(action, iconName, title, handler, pressed, extraClass) {
@@ -187,86 +188,108 @@ export function createScriptBrowser(opts = {}) {
     return cell;
   }
 
-  function buildUiNodes(nodes, depth) {
-    const out = [];
-    for (const n of nodes || []) {
-      const item = el('ui-tree-item');
-      item.setAttribute('value', n.path);
-      item.dataset.path = n.path;
-      item.dataset.kind = n.kind;
-      const label = el('ui-tree-item-label');
-      const name = el('span', 'bv-scr-name');
-      name.style.paddingLeft = `${depth * 12}px`;
-      if (n.kind === 'dir') {
-        const ind = el('ui-tree-item-indicator');
-        ind.innerHTML = icon('chevronRight');
-        name.appendChild(ind);
-      }
-      const kindIcon = el('span', 'bv-scr-kind');
-      kindIcon.innerHTML = icon(n.kind === 'dir' ? 'folder' : 'scriptFile');
-      const text = el('span', n.kind === 'dir' ? 'bv-scr-dir' : 'bv-scr-file', n.name);
-      name.append(kindIcon, text);
-      label.appendChild(name);
-
-      if (n.kind === 'file') {
-        const starred = typeof opts.isStarred === 'function' ? opts.isStarred(n.path) : false;
-        const hasParams = typeof opts.hasParams === 'function' ? opts.hasParams(n.path) : false;
-        const running = typeof opts.isRunning === 'function' ? opts.isRunning(n.path) : false;
-        const runTitle = running ? 'Остановить ' + n.name : 'Запустить ' + n.name;
-        label.append(
-          actionCell('star', starred ? 'bookmarkOn' : 'bookmark',
-            starred ? 'Убрать из быстрого запуска' : 'Добавить в быстрый запуск',
-            () => { if (typeof opts.onStar === 'function') opts.onStar(n.path); }, starred,
-            starred ? 'is-starred' : ''),
-          actionCell('params', 'sliders',
-            hasParams ? 'Параметры сохранены — открыть' : 'Параметры (доступ к папкам и файлам)',
-            () => { if (typeof opts.onParams === 'function') opts.onParams(n.path); }, null,
-            hasParams ? 'has-params' : ''),
-          actionCell('run', running ? 'stop' : 'run', runTitle,
-            () => {
-              if (running) { if (typeof opts.onStop === 'function') opts.onStop(n.path); }
-              else if (typeof opts.onRun === 'function') opts.onRun(n.path);
-            }, null, running ? 'is-running' : 'run-idle')
-        );
-      } else {
-        label.append(el('span'), el('span'), el('span'));
-      }
-      item.appendChild(label);
-      if (n.kind === 'dir' && n.children && n.children.length) {
-        const group = el('ui-tree-group');
-        group.append(...buildUiNodes(n.children, depth + 1));
-        item.appendChild(group);
-      }
-      out.push(item);
-    }
-    return out;
+  function toggleDir(path) {
+    if (collapsed.has(path)) collapsed.delete(path);
+    else collapsed.add(path);
+    render();
+    if (typeof opts.onToggle === 'function') opts.onToggle(path);
   }
 
-  function onExpandedChange(e) {
-    if (settingExpanded) return;
-    if (e && e.detail && e.detail.reason === 'imperative') return;
-    const next = new Set((e && e.detail && e.detail.value) || []);
-    const changed = [];
-    for (const p of allDirPaths(tree)) {
-      const isCollapsed = collapsed.has(p);
-      if (next.has(p) && isCollapsed) { collapsed.delete(p); changed.push(p); }
-      else if (!next.has(p) && !isCollapsed) { collapsed.add(p); changed.push(p); }
-    }
-    if (changed.length && typeof opts.onToggle === 'function') opts.onToggle(changed[0]);
-  }
-  if (useUiTree) uiTree.addEventListener('expandedchange', onExpandedChange);
+  function buildVirtualRow(row, index) {
+    const tr = el('div', 'bv-scr-vrow');
+    tr.dataset.path = row.path;
+    tr.dataset.kind = row.kind;
+    tr.dataset.index = String(index);
+    tr.style.top = `${index * ROW_H}px`;
+    tr.setAttribute('role', 'treeitem');
+    tr.setAttribute('aria-level', String(row.depth + 1));
+    tr.setAttribute('aria-posinset', String(index + 1));
+    tr.setAttribute('aria-setsize', String(rows.length));
+    if (row.kind === 'dir') tr.setAttribute('aria-expanded', String(!collapsed.has(row.path)));
 
-  function renderUiTree(showTree, q) {
-    uiTree.textContent = '';
-    uiTree.append(...buildUiNodes(showTree, 0));
-    settingExpanded = true;
+    const name = el('div', 'bv-scr-vname');
+    name.style.paddingLeft = `${row.depth * 12}px`;
+    if (row.kind === 'dir') {
+      const toggle = el('span', 'bv-scr-toggle');
+      const btn = el('button', null, '');
+      btn.innerHTML = icon(collapsed.has(row.path) ? 'chevronRight' : 'chevronDown');
+      btn.title = collapsed.has(row.path) ? 'Развернуть' : 'Свернуть';
+      btn.setAttribute('aria-label', btn.title);
+      btn.onclick = (e) => { e.stopPropagation(); toggleDir(row.path); };
+      toggle.appendChild(btn);
+      name.appendChild(toggle);
+    } else {
+      name.appendChild(el('span', 'bv-scr-toggle'));
+    }
+    const kindIcon = el('span', 'bv-scr-kind');
+    kindIcon.innerHTML = icon(row.kind === 'dir' ? 'folder' : 'scriptFile');
+    const label = el('span', row.kind === 'dir' ? 'bv-scr-dir' : 'bv-scr-file', row.name);
+    name.append(kindIcon, label);
+    if (row.kind === 'dir') name.addEventListener('click', (e) => {
+      if (!e.target.closest('button')) toggleDir(row.path);
+    });
+    tr.appendChild(name);
+
+    if (row.kind === 'file') {
+      const starred = typeof opts.isStarred === 'function' ? opts.isStarred(row.path) : false;
+      const hasParams = typeof opts.hasParams === 'function' ? opts.hasParams(row.path) : false;
+      const running = typeof opts.isRunning === 'function' ? opts.isRunning(row.path) : false;
+      tr.append(
+        actionCell('star', starred ? 'bookmarkOn' : 'bookmark',
+          starred ? 'Убрать из быстрого запуска' : 'Добавить в быстрый запуск',
+          () => { if (typeof opts.onStar === 'function') opts.onStar(row.path); }, starred,
+          starred ? 'is-starred' : ''),
+        actionCell('params', 'sliders',
+          hasParams ? 'Параметры сохранены — открыть' : 'Параметры (доступ к папкам и файлам)',
+          () => { if (typeof opts.onParams === 'function') opts.onParams(row.path); }, null,
+          hasParams ? 'has-params' : ''),
+        actionCell('run', running ? 'stop' : 'run',
+          running ? 'Остановить ' + row.name : 'Запустить ' + row.name,
+          () => {
+            if (running) { if (typeof opts.onStop === 'function') opts.onStop(row.path); }
+            else if (typeof opts.onRun === 'function') opts.onRun(row.path);
+          }, null, running ? 'is-running' : 'run-idle')
+      );
+    } else {
+      tr.append(el('span'), el('span'), el('span'));
+    }
+    return tr;
+  }
+
+  function renderVirtualWindow() {
+    if (!vlist || !rows.length) { vcanvas.textContent = ''; return; }
+    const viewport = vlist.clientHeight || 400;
+    const start = Math.max(0, Math.floor(vlist.scrollTop / ROW_H) - OVERSCAN);
+    const end = Math.min(rows.length, Math.ceil((vlist.scrollTop + viewport) / ROW_H) + OVERSCAN);
+    const frag = doc.createDocumentFragment();
+    for (let i = start; i < end; i++) frag.appendChild(buildVirtualRow(rows[i], i));
+    vcanvas.textContent = '';
+    vcanvas.appendChild(frag);
+  }
+
+  function scheduleWindowRender() {
+    if (scrollRaf) return;
+    const raf = doc.defaultView.requestAnimationFrame;
+    scrollRaf = raf(() => { scrollRaf = 0; renderVirtualWindow(); });
+  }
+  if (useVirtual) {
+    vlist.addEventListener('scroll', scheduleWindowRender, { passive: true });
     try {
-      uiTree.expanded = q ? allDirPaths(showTree) : allDirPaths(tree).filter((p) => !collapsed.has(p));
-    } finally { settingExpanded = false; }
+      const RO = doc.defaultView.ResizeObserver;
+      if (RO) new RO(scheduleWindowRender).observe(vlist);
+    } catch (e) {}
   }
 
-  const root = el('div');
-  if (useUiTree) root.append(tools, cols, uiTree);
+  function renderVirtual(q) {
+    const showTree = q ? filteredTree(q) : tree;
+    rows = flattenTree(showTree, q ? new Set() : collapsed);
+    vcanvas.style.height = (rows.length * ROW_H) + 'px';
+    if (q) vlist.scrollTop = 0;
+    renderVirtualWindow();
+  }
+
+  const root = el('div', 'bv-scr-browser');
+  if (useVirtual) root.append(tools, cols, vlist);
   else root.append(tools, table);
 
   /** Перерисовать дерево по новому списку файлов. */
@@ -293,15 +316,13 @@ export function createScriptBrowser(opts = {}) {
 
   function render() {
     const q = (search.value || '').trim().toLowerCase();
+    if (useVirtual) { renderVirtual(q); return; }
+
     const showTree = q ? filteredTree(q) : tree;
-    if (useUiTree) {
-      renderUiTree(showTree, q);
-      return;
-    }
     tbody.textContent = '';
     const useCollapsed = q ? collapsed : collapsed; // поиск раскрывает всё
-    const rows = flattenTree(showTree, q ? new Set() : useCollapsed);
-    for (const row of rows) {
+    const flat = flattenTree(showTree, q ? new Set() : useCollapsed);
+    for (const row of flat) {
       const tr = el('tr');
       tr.setAttribute('data-path', row.path);
       tr.setAttribute('data-kind', row.kind);

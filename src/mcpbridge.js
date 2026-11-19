@@ -50,6 +50,7 @@ export async function dispatch(op, args, api) {
     case 'run_script': return api.runScript(args);
     case 'run_script_file': return api.runScriptFile(args);
     case 'script_logs': return api.scriptLogs();
+    case 'script_source': return api.scriptSource(args);
     case 'preload_files': return api.preloadFiles(args);
     case 'gui_list': return api.guiList();
     case 'gui_click': return api.guiClick(args);

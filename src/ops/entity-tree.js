@@ -21,14 +21,12 @@ import {
  * по диаметру и глубине, как в списке операций Базиса.
  */
 export function holeName(h, i) {
-  // Имя фурнитуры (записывает движок сверления: adapter/adopt-drill) —
-  // осмысленное, как в Базисе («35x13»); uid крепежа — фолбэк.
-  if (h && h.name) return h.name;
-  if (h && h.fast != null && h.fast !== '') return 'Крепёж ' + h.fast;
-  const d = Number(h && h.d) || 0;
+  const d = Number(h && h.d) || (Number(h && h.r) ? Number(h.r) * 2 : 0);
+  if (!d) return (h && h.name) || 'Отверстие ' + (i + 1);
+  const label = 'Ø' + d;
+  if (Number(h && h.mode) === 1) return label;
   const dp = Math.abs(Number(h && h.depth) || 0);
-  if (d) return 'Ø' + d + (dp ? '×' + dp : '');
-  return 'Отверстие ' + (i + 1);
+  return dp ? label + '×' + dp : label;
 }
 
 /** Порядок категории внутри группы (как в 3D: features/model.js). */

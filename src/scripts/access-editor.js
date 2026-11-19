@@ -141,7 +141,7 @@ export function createAccessEditor(opts = {}) {
       render();
       if (typeof opts.onChanged === 'function') opts.onChanged();
     } catch (e) {
-      /* отмена выбора — молча */
+      if (!(e && e.name === 'AbortError')) showErr(`не удалось подключить: ${(e && e.message) || e}`);
     }
   };
   closeBtn.onclick = () => close();

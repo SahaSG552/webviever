@@ -114,6 +114,18 @@ export function createMcpApi(d = {}) {
       if (!runtime || typeof runtime.lines !== 'function') throw new Error('Движок скриптов недоступен');
       return runtime.lines();
     },
+    // Исходник СМОНТИРОВАННОГО скрипта во вкладке (диагностика расхождений
+    // версий: папка на диске изменилась, в виртуальной ФС — старый снимок).
+    scriptSource: async args => {
+      if (!runtime || typeof runtime.sourceOf !== 'function') throw new Error('Движок скриптов недоступен');
+      const name = String((args && args.name) || '');
+      const src = name ? runtime.sourceOf(name) : null;
+      if (!src) throw new Error('скрипт не найден: ' + (name || '<пусто>'));
+      const text = String(src.text || '');
+      const off = Math.max(0, Number(args && args.offset) || 0);
+      const len = Math.min(Number(args && args.limit) || 30000, 100000);
+      return { name: src.name || name, len: text.length, text: text.slice(off, off + len) };
+    },
     preloadFiles: async args => {      if (!runtime || typeof runtime.addFile !== 'function') throw new Error('Движок скриптов недоступен');
       const files = Array.isArray(args && args.files) ? args.files : [];
       let n = 0;

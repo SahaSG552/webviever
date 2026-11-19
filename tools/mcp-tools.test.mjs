@@ -218,6 +218,17 @@ test('mcp-api: page_eval — код выполняется, ошибка при�
   await assert.rejects(() => api.pageEval({ code: ' ' }), /нужен code/);
 });
 
+test('mcp-api: script_source — кусок исходника смонтированного скрипта', async () => {
+  const api = createMcpApi({
+    runtime: { sourceOf: n => (n === 'x.js' ? { name: 'x.js', text: 'ABCDEF' } : null) },
+  });
+  const r = await api.scriptSource({ name: 'x.js', offset: 2, limit: 3 });
+  assert.deepEqual(r, { name: 'x.js', len: 6, text: 'CDE' });
+  await assert.rejects(() => api.scriptSource({ name: 'нет.js' }), /не найден/);
+  const bare = createMcpApi({});
+  await assert.rejects(() => bare.scriptSource({ name: 'x.js' }), /Движок скриптов недоступен/);
+});
+
 // ─────────────────── сервер: инструменты объявляются по stdio ───────────────────
 
 /** Кадр MCP stdio: заголовок Content-Length + тело. */
@@ -259,7 +270,7 @@ test('viewer-mcp: сервер объявляет инструменты скр�
     for (const n of ['run_script', 'list_fasteners', 'list_schemes', 'validate_scheme',
       'run_script_file', 'script_logs', 'gui_list', 'gui_click', 'gui_set',
       'run_script_path', 'preload_dir', 'set_dialogs', 'mount_scripts_dir', 'ui_click',
-      'page_eval']) {
+      'page_eval', 'script_source']) {
       assert.ok(names.includes(n), 'сервер должен объявлять инструмент ' + n);
     }
   } finally {

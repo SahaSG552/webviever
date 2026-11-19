@@ -132,15 +132,17 @@ function kindOrder(f, thk) {
   return (ENTITY_KINDS[f.kind] || {}).order || 99;
 }
 
-/** Имя отверстия: по diameter/глубине, как в списке операций Базиса. */
+/** Имя отверстия — ПО ПАРАМЕТРАМ (диаметр × глубина), как в Базисе.
+ *  Имя из модели (h.name) показывается только если диаметра нет; из-за этого
+ *  правка Ø/глубины всегда меняет и имя (35x13 → 35x12). */
 export function holeName(h, i) {
-  // Имя фурнитуры от движка сверления — осмысленное; uid — фолбэк.
-  if (h && h.name) return h.name;
-  if (h && h.fast != null && h.fast !== '') return 'Крепёж ' + h.fast;
-  const d = num(h && h.d);
-  const dp = num(h && h.depth);
-  if (d) return `Ø${d}${dp ? '×' + dp : ''}`;
-  return 'Отверстие ' + (i + 1);
+  const d = num(h && h.d) || (num(h && h.r) ? num(h.r) * 2 : 0);
+  if (!d) return (h && h.name) || 'Отверстие ' + (i + 1);
+  const label = 'Ø' + d;
+  // сквозное (mode 1) в Базисе показывается только диаметром
+  if (num(h && h.mode) === 1) return label;
+  const dp = Math.abs(num(h && h.depth));
+  return dp ? label + '×' + dp : label;
 }
 
 /**

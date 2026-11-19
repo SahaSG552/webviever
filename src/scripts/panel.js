@@ -331,10 +331,22 @@ export function mountScriptPanel(opts = {}) {
     renderMounts();
   }
 
-  /** Выбор папки через File System Access API (или webkitdirectory). */
+  /** Выбор папки через File System Access API (или webkitdirectory).
+   *  Отмена пользователя — null без шума; ЛЮБАЯ другая ошибка (SecurityError
+   *  у встроенного браузера, not focused, лимиты) — в журнал: «кнопка не
+   *  срабатывает» без причины не остаётся. */
   async function pickFolderHandle(mode) {
-    if (typeof win.showDirectoryPicker === 'function') return win.showDirectoryPicker({ mode });
-    return null;
+    if (typeof win.showDirectoryPicker !== 'function') {
+      logLine('error', 'диалог выбора папки недоступен: браузер не поддерживает showDirectoryPicker (нужен Chrome/Edge, страница — не во фрейме)');
+      return null;
+    }
+    try {
+      return await win.showDirectoryPicker({ mode });
+    } catch (e) {
+      if (e && e.name === 'AbortError') return null; // пользователь отменил
+      logLine('error', `диалог выбора папки не открылся: ${(e && (e.name + ': ' + e.message)) || e}`);
+      return null;
+    }
   }
 
   function registerMountedScripts(prefix) {
@@ -742,7 +754,9 @@ export function mountScriptPanel(opts = {}) {
             // Запускаем только когда подключены ВСЕ недостающие папки.
             if (lastRunPath) await runScript(lastRunPath);
           }
-        } catch (e) { /* отмена */ }
+        } catch (e) {
+          if (!(e && e.name === 'AbortError')) logLine('error', `не удалось подключить ${p}: ${(e && e.message) || e}`);
+        }
       };
       row.appendChild(btn);
       missBox.appendChild(row);

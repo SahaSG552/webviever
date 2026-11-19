@@ -289,6 +289,12 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
       return report;
     },
 
+    /** Покрывает ли подключённая (writable) папка путь — flush попадёт на диск. */
+    flushable(path) {
+      const m = mountFor(path);
+      return !!(m && m.kind === 'fsa' && m.writable !== false && relativeTo(m.prefix, normalizePath(path)));
+    },
+
     /** Пометить файл изменённым скриптом (вызывается из виртуальной ФС). */
     markDirty(path, bytes) {
       const n = normalizePath(path);

@@ -69,11 +69,23 @@ export function createScriptRuntime(opts = {}) {
   let comWarned = false;
   let scriptApiVersion = DEFAULT_API_VERSION;
 
+  /**
+   * Честный текст в журнале: «записан» — только когда путь попадает в
+   * подключённую с записью папку (flush действительно уйдёт на диск);
+   * иначе файл лежит в виртуальной ФС до «Записать в папку…»/zip.
+   */
+  function honestWrite(path) {
+    try {
+      if (mounts.flushable(path)) return `→ файл записан: ${path}`;
+    } catch (e) { /* mounts мог не подняться — считаем виртуальной ФС */ }
+    return `→ файл готов (виртуальная ФС, вне подключённых папок): ${path}`;
+  }
+
   const host = {
     log(text) { emit('log', text); },
     warn(text) { emit('warn', text); },
-    writeFile(path, text) { vfs.put(path, text); emit('log', `→ файл записан: ${path}`); },
-    writeFileBytes(path, bytes) { vfs.put(path, bytes); emit('log', `→ файл записан: ${path}`); },
+    writeFile(path, text) { vfs.put(path, text); },
+    writeFileBytes(path, bytes) { vfs.put(path, bytes); },
     includeScript(path) { includePath(path); },
 
     /**
@@ -143,7 +155,12 @@ export function createScriptRuntime(opts = {}) {
   };
   const mounts = createMounts({ vfs, host, put: putQuiet, snapshotEnabled: opts.folderCache });
   vfs.setHooks({
-    onWrite: (p, bytes) => { if (!quiet) mounts.markDirty(p, bytes); },
+    onWrite: (p, bytes) => {
+      if (!quiet) mounts.markDirty(p, bytes);
+      // честный журнал записи: скрипт пишет и через `fs.writeFileSync`, и через
+      // `system.writeTextFile` — одна точка правды (см. honestWrite)
+      if (dirStack.length) emit('log', honestWrite(p));
+    },
     onRename: (src, dst) => { if (!quiet) mounts.markRename(src, dst); },
     resolveMissing: (p) => mounts.resolveMissing(p),
   });

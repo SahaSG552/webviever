@@ -81,6 +81,10 @@ ledger: `.superpowers/sdd/2026-11-04-script-engine/progress.md`
 * **GUI — имена как в VCL:** `Left`, `Top`, `Width`, `Height`, `Caption`, `Text`,
   `Visible`, `OnClick`/`OnDblClick`/`OnChange`/`OnEditValueChanged`. Фабрики:
   `UI.components.New{Form,Label,Button,CheckBox,TextEdit,GroupBox,ScrollBox,ListBox,ComboBox,StringGrid}`.
+* **GUI скриптов — на токенах вьювера.** Окно, шапка, поля, сетка и кнопки в
+  `src/scripts/ui/dom.js` берут `--bv-*`; тема переключается существующим
+  `data-theme` без перерисовки формы. Своих светлых фонов и системного шрифта
+  у GUI быть не должно — иначе окно выпадает из тёмной темы.
 * **StringGrid:** 7 режимов записи ячеек (`Rows.Strings/Items/[c]`,
   `Cols.Strings/Items/[r]`, `Cells[col][row]`); `Cells` — **колонка первая**;
   `Rows[r].ToStringArray()`; `FixedRows` — шапка, **нумерация строк с 0**.
@@ -654,7 +658,7 @@ System Access API — прогон возобновляется, и повтор
 | `tools/scripts.drilling.test.mjs` (Ф2) | 28 |
 | `tools/scripts.gui.test.mjs` (Ф3) | 15 |
 | `tools/scripts.dxf-dashboard.test.mjs` (Ф3, **реальный** `DXF_to_CNC.js`) | 1 (нет файла ⇒ skip) |
-| `tools/scripts.gui.e2e.mjs` (Ф3, **настоящий браузер**: `npm run dev` + Chrome/Edge) | 12 |
+| `tools/scripts.gui.e2e.mjs` (Ф3, **настоящий браузер**: `npm run dev` + Chrome/Edge) | 15 |
 | `tools/scripts.fs.test.mjs` (Ф4: zip читает `node:zlib`, монтирование, запись на диск) | 13 |
 | `tools/scripts.fs.e2e.mjs` (Ф4, **настоящий браузер**: подключение реальной папки `Sudden`, чтение боевого конфига, скачивание zip) | 8 |
 | `tools/b3d.fronttex.test.mjs` (§front-tex: носители front/tex, угловой маркер) | 14 |

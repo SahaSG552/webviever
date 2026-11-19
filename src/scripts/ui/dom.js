@@ -14,31 +14,38 @@ const STYLE_ID = 'bv-script-ui-style';
 
 const CSS = [
   '.bv-ui-overlay{position:fixed;inset:0;pointer-events:none;z-index:700;}',
-  '.bv-ui-form{position:absolute;pointer-events:auto;background:var(--bv-ui-bg,#fff);color:var(--bv-ui-fg,#111);border:1px solid rgba(0,0,0,.35);border-radius:6px;box-shadow:0 10px 30px rgba(0,0,0,.28);font:12px/1.4 system-ui,"Segoe UI",sans-serif;overflow:hidden;display:flex;flex-direction:column;}',
-  '.bv-ui-form-title{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;background:linear-gradient(#f3f5f8,#e2e6ed);border-bottom:1px solid rgba(0,0,0,.18);font-weight:600;flex:0 0 auto;}',
+  '.bv-ui-form{position:absolute;pointer-events:auto;background:var(--bv-bg-panel);color:var(--bv-ink);border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-md);box-shadow:var(--bv-shadow-2);font:var(--bv-fs)/var(--bv-lh) var(--bv-font-ui);overflow:hidden;display:flex;flex-direction:column;}',
+  '.bv-ui-form-title{display:flex;align-items:center;justify-content:space-between;gap:8px;height:var(--bv-head-h);padding:0 8px;background:var(--bv-bg-header);border-bottom:1px solid var(--bv-line);font:500 var(--bv-fs-md)/var(--bv-head-h) var(--bv-font-ui);flex:0 0 auto;}',
   '.bv-ui-form-cap{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
-  '.bv-ui-form-x{border:0;background:transparent;cursor:pointer;font-size:14px;line-height:1;padding:0 2px;color:inherit;display:inline-flex;align-items:center;}',
+  '.bv-ui-form-x{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-right:-4px;padding:0;border:0;border-radius:var(--bv-r-xs);background:transparent;color:var(--bv-ink-3);cursor:pointer;line-height:1;}',
+  '.bv-ui-form-x:hover{background:var(--bv-bg-hover);color:var(--bv-ink);}',
   '.bv-ui-form-x .bv-icon{width:13px;height:13px;}',
   // Тело — flex-строка, занимающая всю высоту окна. Иначе оно схлопывается в 0
   // (все дети абсолютные ⇒ у блока нет высоты содержимого), overflow:auto обрезает
   // их, и клик по кнопке упирается в форму (поймал браузерный e2e).
-  '.bv-ui-form-body{position:relative;overflow:auto;flex:1 1 auto;min-height:0;}',
-  '.bv-ui-label{position:absolute;white-space:nowrap;}',
-  '.bv-ui-btn{position:absolute;font:inherit;padding:2px 10px;cursor:pointer;}',
-  '.bv-ui-chk{position:absolute;display:flex;align-items:center;gap:5px;}',
-  '.bv-ui-edit{position:absolute;box-sizing:border-box;font:inherit;padding:1px 4px;}',
-  '.bv-ui-group{position:absolute;box-sizing:border-box;border:1px solid var(--bv-line);border-radius:4px;padding:10px 6px 6px;margin:0;min-width:0;}',
-  '.bv-ui-group legend{font-size:11px;padding:0 4px;}',
+  '.bv-ui-form-body{position:relative;overflow:auto;flex:1 1 auto;min-height:0;background:var(--bv-bg-panel);}',
+  '.bv-ui-label{position:absolute;white-space:nowrap;color:var(--bv-ink);}',
+  '.bv-ui-btn{position:absolute;padding:2px 10px;background:var(--bv-bg-control);color:var(--bv-ink);border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-sm);font:inherit;cursor:pointer;transition:background var(--bv-dur-1) var(--bv-ease),border-color var(--bv-dur-1) var(--bv-ease);}',
+  '.bv-ui-btn:hover{background:var(--bv-bg-hover);border-color:var(--bv-accent-line);}',
+  '.bv-ui-btn:active{background:var(--bv-bg-active);}',
+  '.bv-ui-btn:focus-visible{outline:2px solid var(--bv-focus-ring);outline-offset:-2px;}',
+  '.bv-ui-chk{position:absolute;display:flex;align-items:center;gap:5px;color:var(--bv-ink);}',
+  '.bv-ui-chk input{margin:0;accent-color:var(--bv-accent);}',
+  '.bv-ui-edit{position:absolute;box-sizing:border-box;padding:1px 4px;background:var(--bv-bg-sunken);color:var(--bv-ink);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-sm);font:inherit;}',
+  '.bv-ui-edit:focus,.bv-ui-combo:focus,.bv-ui-list:focus{outline:none;border-color:var(--bv-accent);}',
+  '.bv-ui-group{position:absolute;box-sizing:border-box;border:1px solid var(--bv-line);border-radius:var(--bv-r-sm);padding:10px 6px 6px;margin:0;min-width:0;}',
+  '.bv-ui-group legend{padding:0 4px;color:var(--bv-ink-2);font-size:var(--bv-fs-sm);}',
   '.bv-ui-group-body{position:relative;width:100%;height:100%;}',
   '.bv-ui-scroll{position:absolute;overflow:auto;box-sizing:border-box;}',
   '.bv-ui-scroll-content{position:relative;min-width:100%;min-height:100%;}',
-  '.bv-ui-list,.bv-ui-combo{position:absolute;box-sizing:border-box;font:inherit;}',
-  '.bv-ui-grid{position:absolute;overflow:auto;box-sizing:border-box;border:1px solid var(--bv-line);}',
-  '.bv-ui-grid table{border-collapse:collapse;font:12px/1.35 system-ui,"Segoe UI",sans-serif;}',
+  '.bv-ui-list,.bv-ui-combo{position:absolute;box-sizing:border-box;background:var(--bv-bg-control);color:var(--bv-ink);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-sm);font:var(--bv-fs)/var(--bv-lh) var(--bv-font-ui);}',
+  '.bv-ui-grid{position:absolute;overflow:auto;box-sizing:border-box;border:1px solid var(--bv-line);background:var(--bv-bg-panel);}',
+  '.bv-ui-grid table{border-collapse:collapse;font:var(--bv-fs)/1.35 var(--bv-font-ui);}',
   '.bv-ui-grid th,.bv-ui-grid td{border:1px solid var(--bv-line);padding:2px 5px;text-align:left;white-space:nowrap;}',
+  '.bv-ui-grid td{background:var(--bv-bg-panel);}',
   '.bv-ui-grid th{background:var(--bv-bg-header);font-weight:600;}',
   '.bv-ui-grid tr.bv-sel td,.bv-ui-grid tr.bv-sel th{background:var(--bv-accent-weak);}',
-].join('\n');
+].join('\n');;
 
 /**
  * Рендерер GUI-слоя скриптов.

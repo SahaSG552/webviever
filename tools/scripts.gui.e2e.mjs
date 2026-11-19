@@ -104,6 +104,40 @@ await page.waitForTimeout(300);
 // ── 2. окно нарисовано ──────────────────────────────────────────────────────
 const form = await page.$('[data-bv-ui="form"]');
 check(!!form, 'окно дашборда появилось в DOM');
+
+// ── 2a. окно скрипта живёт на токенах вьювера в обеих темах ─────────────────
+const formChrome = () => page.evaluate(() => {
+  const el = document.querySelector('[data-bv-ui="form"]');
+  const title = document.querySelector('.bv-ui-form-title');
+  const css = getComputedStyle(el);
+  return {
+    bg: css.backgroundColor,
+    color: css.color,
+    font: css.fontFamily,
+    titleH: Math.round(title.getBoundingClientRect().height),
+    titleBg: getComputedStyle(title).backgroundColor,
+    buttonBg: getComputedStyle(document.querySelector('[data-bv-ui="button"]')).backgroundColor,
+    gridBg: getComputedStyle(document.querySelector('[data-bv-ui="stringgrid"]')).backgroundColor,
+  };
+});
+await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+const darkForm = await formChrome();
+check(darkForm.font.includes('Roboto'), 'шрифт формы — общий Roboto');
+check(darkForm.titleH === 32, 'шапка формы — общая метрика 32px');
+await page.evaluate(() => {
+  document.documentElement.dataset.theme = 'light';
+  window.dispatchEvent(new CustomEvent('bv-theme', { detail: { theme: 'light' } }));
+});
+await page.waitForTimeout(400);
+const lightForm = await formChrome();
+check(lightForm.bg !== darkForm.bg && lightForm.titleBg !== darkForm.titleBg
+  && lightForm.buttonBg !== darkForm.buttonBg && lightForm.gridBg !== darkForm.gridBg,
+  `окно, кнопки и сетка следуют теме: ${darkForm.bg} → ${lightForm.bg}`);
+await page.evaluate(() => {
+  document.documentElement.dataset.theme = 'dark';
+  window.dispatchEvent(new CustomEvent('bv-theme', { detail: { theme: 'dark' } }));
+});
+
 const cap = await page.$eval('.bv-ui-form-cap', (el) => el.textContent).catch(() => '');
 check(/DXF_to_CNC/.test(cap), 'подпись окна: ' + JSON.stringify(cap));
 const mats = await page.$$eval('[data-bv-ui="listbox"] option', (ns) => ns.map((n) => n.textContent));

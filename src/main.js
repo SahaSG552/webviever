@@ -777,12 +777,13 @@ const treeApi = {
     rerenderTree();
   },
   // ВЫДЕЛЕНИЕ ОБРАБОТКИ из структуры: двусторонняя связь с таблицей операций
-  // в панели «Свойства» и с подсветкой на канвасе.
-  onSelectFeature: (node, fid) => {
+  // в панели «Свойства» и с подсветкой на канвасе. mode — Ctrl/Shift
+  // мультивыделение строк (передаёт дерево).
+  onSelectFeature: (node, fid, mode) => {
     if (!node || !fid) return;
     const f = featuresOfNode(node).find(x => x.id === String(fid));
     if (!f) { setStats('обработка не найдена'); return; }
-    selectOpRow(node, f.source, f.index);
+    selectOpRow(node, f.source, f.index, mode);
   },
   // Дублировать отверстие-обработку из структуры (меню обработки): копия
   // рядом (+10 мм по X ЛСК панели), связь с фурнитурой у копии нет.
@@ -2453,6 +2454,17 @@ renderer.domElement.addEventListener('pointerup', e => {
   }
   // клик по подписи 3D-размера → ввод значения (управляющий размер)
   const dimHit = hits.find(h => h.object.userData.node && h.object.userData.node.type === 'size3d' && isShown(h.object));
+  // клик по отверстию панели (аналитический пик сверлений, см. pickHoleAt) —
+  // раньше размера: расстояния до его подписи больше, чем до оси сверла
+  const pHit = hits.find(h => h.object.userData.node && h.object.userData.node.panel && isShown(h.object));
+  if (pHit) {
+    const pnode = pHit.object.userData.node;
+    const idx = pickHoleAt(pnode, raycaster.ray);
+    if (idx >= 0) {
+      selectOpRow(pnode, 'hole', idx, (e.ctrlKey || e.metaKey) ? 'ctrl' : e.shiftKey ? 'shift' : null);
+      return;
+    }
+  }
   if (dimHit) {
     openDimInput(dimHit.object.userData.node, e.clientX, e.clientY);
     return;
@@ -3377,9 +3389,16 @@ function clearSelOp() {
 // применить .sel ко всем выбранным строкам таблицы обработок
 function applyOpSel() {
   document.querySelectorAll('#info tr.oprow.sel').forEach(tr => tr.classList.remove('sel'));
+  let vis = null;
   for (const s of selOps) {
     const tr = document.querySelector('#info tr.oprow[data-kind="' + s.kind + '"][data-i="' + s.i + '"]');
-    if (tr) tr.classList.add('sel');
+    if (tr) { tr.classList.add('sel'); vis = tr; }
+  }
+  // последняя выделенная строка — на виду: свёрнутую секцию развернуть, строку прокрутить
+  if (vis) {
+    const psec = [...document.querySelectorAll('#info tr.psec')].reverse().find(ps => ps.compareDocumentPosition(vis) & Node.DOCUMENT_POSITION_FOLLOWING);
+    if (psec && psec.classList.contains('closed')) psec.click();
+    vis.scrollIntoView({ block: 'nearest' });
   }
 }
 
@@ -3395,12 +3414,14 @@ function selectOpRow(n, kind, i, mode) {
   // восстанавливаем ПОСЛЕ показа узла.
   let next = [item];
   if (mode === 'ctrl') {
-    const cur = selOps.slice();
+    // мультивыделение осмысленно только внутри одного узла: операции другого
+    // узла (индексы чужих массивов) не переносятся — заменяем выбор
+    const cur = infoNode === n ? selOps.slice() : [];
     const at = cur.findIndex(s => key(s) === key(item));
     if (at >= 0) cur.splice(at, 1); else cur.push(item);
     next = cur;
     if (!next.length) { clearSelOp(); selectByUids([String(n.uid)], { silent: true }); return; }
-  } else if (mode === 'shift' && selOps.length) {
+  } else if (mode === 'shift' && selOps.length && infoNode === n) {
     const rows = [...document.querySelectorAll('#info tr.oprow')];
     const kOf = tr => tr.dataset.kind + ':' + tr.dataset.i;
     const a = rows.findIndex(tr => kOf(tr) === key(selOps[selOps.length - 1]));
@@ -3416,10 +3437,10 @@ function selectOpRow(n, kind, i, mode) {
   selOp = last;
   markOps(n, selOps.map(s => ({ kind: s.kind, i: s.i })));
   applyOpSel();
-  // та же обработка подсвечивается и в структуре (двусторонняя связь).
-  // ВНИМАНИЕ: selectByUids мог снять выделение (clearSelOp) — берём обработку
-  // из локальной переменной, а не из selOp.
-  setSelectedFeature(n.uid, last.kind + ':' + last.i);
+  // та же обработка(и) подсвечивается и в структуре (двусторонняя связь).
+  // ВНИМАНИЕ: selectByUids мог снять выделение (clearSelOp) — берём обработки
+  // из selOps, а не из selOp.
+  setSelectedFeature(n.uid, selOps.map(s => s.kind + ':' + s.i));
   // selOps выставлены ПОСЛЕ selectByUids (там refresh видел старое состояние)
   // — пересоздать манипулятор под выбранное отверстие.
   refreshElasticHandles();
@@ -3699,6 +3720,54 @@ function buildOpObj(n, kind, idx, mesh) {
   // направление входа — вдоль +Z панели (вглубь), как у отверстий
   grp.userData.vis = { sol, dash, through, p0: p0.clone().applyMatrix4(mesh.matrixWorld), dir: new THREE.Vector3(0, 0, 1).transformDirection(mesh.matrixWorld).normalize() };
   return grp;
+}
+
+// ── пик отверстия в 3D ──────────────────────────────────────────────────────
+// Меши сверлений в сцене не живут (отверстие — вычитание в BREP-геометрии
+// панели), поэтому «клик по отверстию» проверяется АНАЛИТИЧЕСКИ: локальный
+// луч против осей сверлений панели (расстояние ≤ 0.96·R, как у оверлея).
+
+/** Ближайшие точки луча (o, d — единичный) и отрезка p–p+vec: расстояние. */
+function raySegDist(o, d, p, vec, len) {
+  const w = o.clone().sub(p);
+  const b = d.dot(vec), c = vec.dot(vec);
+  const dd = d.dot(w), e = vec.dot(w);
+  const den = c - b * b;
+  let tSeg = den > 1e-9 ? (e - b * dd) / den : 0;
+  tSeg = Math.max(0, Math.min(len, tSeg));
+  const q = p.clone().addScaledVector(vec, tSeg / len);
+  const tRay = q.clone().sub(o).dot(d);
+  const dist = o.clone().addScaledVector(d, tRay).distanceTo(q);
+  return { dist, tRay };
+}
+
+/**
+ * Индекс отверстия панели под лучом камеры (или −1). Луч переводится в ЛСК
+ * панели; сверло — сегмент entry→entry+dir·depth радиуса 0.96·R (как в BREP
+ * panelops.holeCylinder); берётся отверстие с минимальным t вдоль луча.
+ */
+function pickHoleAt(n, ray) {
+  const obj = objByUid.get(String(n.uid));
+  if (!obj) return -1;
+  const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
+  const ro = ray.origin.clone().applyMatrix4(inv);
+  const rd = new THREE.Vector3().copy(ray.direction).transformDirection(inv).normalize();
+  const holes = (n.panel && n.panel.holes) || [];
+  let best = -1, bestT = Infinity;
+  for (let i = 0; i < holes.length; i++) {
+    const c = holeCylinder(holes[i], n.panel.thickness);
+    if (!(c.r > 0)) continue;
+    const p0 = new THREE.Vector3(c.entry.x, c.entry.y, c.entry.z);
+    let dir = new THREE.Vector3(c.dir.x, c.dir.y, c.dir.z);
+    if (dir.lengthSq() < 1e-9) dir.set(0, 0, 1);
+    dir.normalize();
+    const r = raySegDist(ro, rd, p0, dir, c.depth);
+    // 0.5 мм — допуск на толщину стенки у входа; tRay ≥ 0 — перед камерой
+    if (r.dist <= c.r * 0.96 + 0.5 && r.tRay >= 0 && r.tRay < bestT) {
+      bestT = r.tRay; best = i;
+    }
+  }
+  return best;
 }
 
 // выделить набор операций узла: одна группа-оверлей, у каждого объекта — своя видимость по стороне камеры

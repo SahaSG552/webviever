@@ -35,6 +35,7 @@ import { pickPrompt } from '../edgepick.js';
 import { createDirectoryStore } from './directory-store.js';
 import { createScriptSettings } from './script-settings.js';
 import { createScriptBrowser } from './script-browser.js';
+import { progressBegin } from '../ui/design/progress.js';
 import { createAccessEditor } from './access-editor.js';
 import { fsNeeds, filterUncovered, missingFromLogLines } from './fs-scan.js';
 import { pathKey, normalizePath, parentDir } from './paths.js';
@@ -244,10 +245,15 @@ export function mountScriptPanel(opts = {}) {
   let selected = null;
   /** Последний запущенный скрипт — к нему привязываем запомненный доступ. */
   let lastRunPath = null;
+  /** Полный путь выполняющегося скрипта (для состояния кнопки «Стоп»). */
+  let runningPath = null;
+  /** Пользователь нажал «Стоп» до старта/во время preflight. */
+  let stopRequested = false;
   const names = [];
   const directoryEntries = new Map();
 
   // ── журнал ─────────────────────────────────────────────────────────────
+  const baseName = (p) => String(p || '').replace(/\\/g, '/').split('/').pop();
   function logLine(kind, text) {
     const div = doc.createElement('div');
     div.className = 'k-' + kind;
@@ -273,6 +279,9 @@ export function mountScriptPanel(opts = {}) {
     },
     onParams: (rel) => openParams(scriptPathOf(rel)),
     onRun: (rel) => { runScript(scriptPathOf(rel)); },
+    onStop: (rel) => stopScript(scriptPathOf(rel)),
+    isRunning: (rel) => runningPath === scriptPathOf(rel),
+    hasParams: (rel) => (settings.paramsOf(scriptPathOf(rel)) || []).length > 0,
   });
   treeWrap.appendChild(browser.el);
   treeWrap.appendChild(treeHint);
@@ -639,7 +648,7 @@ export function mountScriptPanel(opts = {}) {
         document: doc,
         settings,
         scriptPath,
-        onChanged: () => { renderMounts(); },
+        onChanged: () => { renderMounts(); try { browser.refresh(); } catch (e) { /* дерево ещё не готово */ } },
         onRemoveAccess: (prefix) => {
           // Отзыв доступа — вместе с монтированием и сохранённым handle
           // (все варианты строки префикса, иначе handle воскреснет на старте).
@@ -648,6 +657,7 @@ export function mountScriptPanel(opts = {}) {
           settings.forgetMount(prefix);
           forgetDirectory(prefix);
           renderMounts();
+          try { browser.refresh(); } catch (e) { /* дерево ещё не готово */ }
         },
         onPickFolder: async (prefix) => {
           const p = String(prefix || '').trim();
@@ -913,7 +923,42 @@ export function mountScriptPanel(opts = {}) {
     return flushChain;
   }
 
+  /** Остановка до старта расчёта: снимает запрос на время preflight
+   *  (перечитывание папок, диалог доступа). Синхронный `rt.run` уже нельзя
+   *  прервать из UI — движок Базиса синхронный. */
+  function stopScript(path) {
+    if (!runningPath) return false;
+    if (path && path !== runningPath) return false;
+    stopRequested = true;
+    logLine('warn', 'остановка: запрошена');
+    try { browser.refresh(); } catch (e) { /* дерево ещё не смонтировано */ }
+    return true;
+  }
+
   async function runScript(path) {
+    if (runningPath) {
+      logLine('warn', `уже выполняется: ${baseName(path)}`);
+      return { ok: false, busy: true };
+    }
+    runningPath = path;
+    stopRequested = false;
+    try { browser.refresh(); } catch (e) { /* дерево ещё не смонтировано */ }
+    try { if (typeof opts.onStateChange === 'function') opts.onStateChange(); } catch (e) { /* панель не обязана */ }
+    const endProgress = progressBegin('Запуск: ' + baseName(path));
+    try {
+      const res = await runScriptInner(path);
+      if (stopRequested) logLine('warn', `остановлено: ${baseName(path)}`);
+      return res;
+    } finally {
+      runningPath = null;
+      stopRequested = false;
+      endProgress();
+      try { browser.refresh(); } catch (e) { /* панель уже закрыта */ }
+      try { if (typeof opts.onStateChange === 'function') opts.onStateChange(); } catch (e) { /* панель не обязана */ }
+    }
+  }
+
+  async function runScriptInner(path) {
     selected = path;
     lastRunPath = path;
     try {
@@ -922,6 +967,7 @@ export function mountScriptPanel(opts = {}) {
       logLine('warn', `не удалось перечитать подключённые папки: ${e && e.message}`);
     }
     await ensureAccess(path);
+    if (stopRequested) return { ok: false, cancelled: true };
     const from = rt.lines().length;
     const res = rt.run(path);
     if (res && res.ok) {
@@ -1140,6 +1186,10 @@ export function mountScriptPanel(opts = {}) {
     addFile,
     /** Запуск скрипта по полному пути (или относительному — от папки скриптов). */
     runScript,
+    /** Полный путь выполняющегося скрипта или null. */
+    runningPath: () => runningPath,
+    isRunning: (path) => !!runningPath && runningPath === path,
+    stopScript,
     run,
     /** Дождаться всех записей на диск. */
     settled() { return flushChain; },

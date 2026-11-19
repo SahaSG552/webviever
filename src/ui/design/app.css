@@ -1056,3 +1056,128 @@ body.sk2d #top { display: none !important; }
   transition: opacity var(--bv-dur-1) var(--bv-ease), transform var(--bv-dur-1) var(--bv-ease);
 }
 .bv-tip.is-on { opacity: 1; transform: none; }
+
+/* ===================== компактный режим ===================== */
+
+/* Меняется только плотность строк/шапок, не кегль: так интерфейс остаётся
+   читаемым, но в дерево и свойства влезает больше строк. */
+:root[data-density="compact"] {
+  --bv-head-h: 26px;
+  --bv-control-h: 24px;
+}
+:root[data-density="compact"] .panel > .phead { height: 26px; padding-left: 7px; }
+:root[data-density="compact"] .panel .pchev .bv-icon { width: 9px; height: 9px; }
+:root[data-density="compact"] #tree .ttools { padding: 4px 6px 2px; }
+:root[data-density="compact"] #tree .ttools button,
+:root[data-density="compact"] #tree .ttools input { height: 22px; }
+:root[data-density="compact"] #tree .trow { padding: 0 6px; }
+:root[data-density="compact"] #tree li.tnode { contain-intrinsic-size: auto 18px; }
+:root[data-density="compact"] #tree .ttoggle { height: 16px; }
+:root[data-density="compact"] #info .ptable td { padding: 1px 6px 1px 0; }
+:root[data-density="compact"] #info .ptable tr.psec td { padding-top: var(--bv-sp-3); padding-bottom: 1px; }
+:root[data-density="compact"] .bv-scr-uitree ui-tree-item-label { min-height: 18px; padding-top: 0; padding-bottom: 0; }
+:root[data-density="compact"] .bv-scr-tree td { padding-top: 0; padding-bottom: 0; }
+:root[data-density="compact"] .rcad-panel { padding: var(--bv-sp-2); }
+
+/* ===================== прогресс долгой операции ===================== */
+
+.bv-progress {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 2600;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--bv-dur-1) var(--bv-ease);
+  background: color-mix(in srgb, var(--bv-accent) 14%, transparent);
+}
+.bv-progress.is-on { opacity: 1; }
+.bv-progress > i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--bv-accent);
+  box-shadow: 0 0 8px var(--bv-accent);
+  transition: width var(--bv-dur-2) var(--bv-ease);
+}
+.bv-progress.is-indeterminate > i {
+  width: 28%;
+  animation: bv-progress-run 1.1s linear infinite;
+}
+.bv-progress-label {
+  position: absolute;
+  right: var(--bv-sp-5);
+  bottom: var(--bv-sp-3);
+  max-width: 46vw;
+  padding: 2px 7px;
+  border-radius: var(--bv-r-xs);
+  background: var(--bv-bg-raised);
+  border: 1px solid var(--bv-line);
+  color: var(--bv-ink-2);
+  font: 400 var(--bv-fs-xs)/1.3 var(--bv-font-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@keyframes bv-progress-run {
+  from { transform: translateX(-120%); }
+  to { transform: translateX(420%); }
+}
+
+/* ===================== пустые состояния ===================== */
+
+.bv-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--bv-sp-2);
+  padding: 22px 14px;
+  text-align: center;
+  color: var(--bv-ink-3);
+  font: 400 var(--bv-fs)/1.5 var(--bv-font-ui);
+}
+.bv-empty .bv-icon { width: 26px; height: 26px; color: var(--bv-ink-4); }
+.bv-empty b { color: var(--bv-ink-2); font-weight: 500; }
+.bv-empty p { margin: 0; max-width: 260px; }
+.bv-empty button { margin-top: var(--bv-sp-2); }
+
+/* ===================== состояния кнопок скриптов ===================== */
+
+.bv-scr-uitree button.is-starred,
+.bv-scr-tree button.is-starred {
+  color: var(--bv-warn);
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--bv-warn) 70%, transparent));
+}
+.bv-scr-uitree button.is-starred:hover,
+.bv-scr-tree button.is-starred:hover { color: var(--bv-warn); background: color-mix(in srgb, var(--bv-warn) 14%, transparent); }
+.bv-scr-uitree button.has-params,
+.bv-scr-tree button.has-params {
+  color: var(--bv-accent);
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--bv-accent) 65%, transparent));
+}
+.bv-scr-uitree button.has-params:hover,
+.bv-scr-tree button.has-params:hover { color: var(--bv-accent-quiet); background: var(--bv-accent-weak); }
+.bv-scr-uitree button.run-idle,
+.bv-scr-tree button.run-idle { color: var(--bv-ok); }
+.bv-scr-uitree button.run-idle:hover,
+.bv-scr-tree button.run-idle:hover { color: var(--bv-ok); background: color-mix(in srgb, var(--bv-ok) 14%, transparent); }
+.bv-scr-uitree button.is-running,
+.bv-scr-tree button.is-running {
+  color: var(--bv-danger);
+  background: color-mix(in srgb, var(--bv-danger) 14%, transparent);
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--bv-danger) 65%, transparent));
+  animation: bv-script-pulse 1.1s ease-in-out infinite;
+}
+.bv-scr-uitree button.is-running:hover,
+.bv-scr-tree button.is-running:hover {
+  color: var(--bv-accent-ink);
+  background: var(--bv-danger);
+  animation: none;
+}
+@keyframes bv-script-pulse {
+  0%, 100% { opacity: .65; }
+  50% { opacity: 1; }
+}

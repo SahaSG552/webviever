@@ -26,6 +26,8 @@ import { createHistory } from './history.js';
 import { mountPanels, addPanel, resetLayout, chromeInsets, setPanelVisible } from './panels.js';
 import { icon } from './ui/design/icons.js';
 import { initTheme, token } from './ui/design/theme.js';
+import { initDensity } from './ui/design/density.js';
+import { progressBegin, progressSet } from './ui/design/progress.js';
 import { initTooltips } from './ui/design/tooltip.js';
 import { onLayout } from './panels.js';
 import { mountViewsToolbar, mountFileToolbar, mountEditToolbar, toolbarLayout, mountToolbarsDone } from './toolbar.js';
@@ -490,6 +492,8 @@ const scriptsFavorites = createFavoritesPanel({
   document,
   settings: scriptsSettings,
   onRun: (path) => { scriptsPanel.runScript(path); },
+  onStop: (path) => { scriptsPanel.stopScript(path); },
+  isRunning: (path) => scriptsPanel.isRunning(path),
 });
 const scriptsPanel = mountScriptPanel({
   runtime: scriptsRt,
@@ -497,6 +501,7 @@ const scriptsPanel = mountScriptPanel({
   settings: scriptsSettings,
   directoryStore: scriptsDirectoryStore,
   onFavorites: () => setPanelVisible('scripts-fav', true),
+  onStateChange: () => { try { scriptsFavorites.refresh(); } catch (e) { /* панель ещё не создана */ } },
 });
 // Интерактивный GetEdge: скрипт приостанавливается, затем пользователь выбирает
 // подсвеченное ребро кликом по холсту. Проекция и подсветка принадлежат вьюверу;
@@ -1158,7 +1163,9 @@ async function buildAllBrep(auto) {
   modelGroup.traverse(o => { if (o.isMesh && o.userData.node && o.userData.node.panel && !o.userData.brep) meshes.push(o); });
   console.log('[brep] start: meshes=' + meshes.length + ' auto=' + auto + ' load=' + myLoad);
   if (!meshes.length) { if (!auto) setStats('BREP: все панели уже точные'); return; }
+  const endProgress = progressBegin('BREP: построение');
   const t0 = performance.now();
+  try {
   let done = 0, failed = 0;
   for (const m of meshes) {
     while (userInteracting && myLoad === loadSeq) await new Promise(r => setTimeout(r, 300)); // не строим пока крутят сцену
@@ -1175,12 +1182,16 @@ async function buildAllBrep(auto) {
       const n = m.userData.node;
       brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message });
     }
+    progressSet(done, meshes.length, `BREP ${done}/${meshes.length}`);
     if (done % 10 === 0) setStats(`BREP ${done}/${meshes.length}...`);
     await new Promise(r => setTimeout(r, 0)); // дать отрисоваться
   }
   if (myLoad !== loadSeq) return;
   setStats(`BREP готово: ${done} панелей, ошибок ${failed}, ${(performance.now() - t0).toFixed(0)} мс`);
   if (brepErrors.length) console.warn('BREP ошибки:', brepErrors);
+  } finally {
+    endProgress();
+  }
 }
 
 document.getElementById('brepSel').addEventListener('click', async () => {
@@ -4849,6 +4860,7 @@ function selectedIndexText(el) {
   return '';
 }
 initTheme();
+initDensity();
 initTooltips();
 
 // Пиктограммы экспорта/направления: текст остаётся, знак — из общего набора.

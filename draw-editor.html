@@ -1,14 +1,23 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <title>БАЗИС WebViewer — редактор компоновки чертежа</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
+<script>
+try { var t = localStorage.getItem('bv.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+try { if (localStorage.getItem('bv.compact') === '1') document.documentElement.dataset.density = 'compact'; } catch (e) {}
+</script>
+<link rel="stylesheet" href="/src/ui/design/tokens.css">
 <style>
   :root{
-    --bg:#12151b; --panel:#1b1f27; --panel2:#222834; --line:#333c4a;
-    --ink:#e8eef6; --dim:#93a0b2; --accent:#ff4d52; --ok:#4ec9a5; --warn:#ffb454;
+    /* поверхность и чернила — общие токены вьювера, чтобы страница
+       компоновки читалась как часть продукта в обеих темах */
+    --bg:var(--bv-bg-app); --panel:var(--bv-bg-panel); --panel2:var(--bv-bg-header);
+    --line:var(--bv-line); --ink:var(--bv-ink); --dim:var(--bv-ink-2);
+    --accent:var(--bv-accent); --ink-on-accent:var(--bv-accent-ink);
+    --ok:var(--bv-ok); --warn:var(--bv-warn); --danger:var(--bv-danger);
   }
   *{box-sizing:border-box}
   html,body{margin:0;height:100%}
@@ -29,9 +38,13 @@
   }
   button{cursor:pointer}
   button:hover{border-color:var(--accent)}
-  button.primary{background:var(--accent);border-color:transparent;color:#fff}
+  button:focus-visible{outline:2px solid var(--bv-focus-ring);outline-offset:1px}
+  button.primary{background:var(--accent);border-color:transparent;color:var(--ink-on-accent)}
   button.ghost{background:transparent}
   label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+  header label.filebtn{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:4px 7px;cursor:pointer;color:var(--ink)}
+  header label.filebtn:hover{border-color:var(--accent)}
+  header input[type=file]{display:none}
 
   main{display:grid;grid-template-columns:340px 1fr;min-height:0}
   aside{
@@ -160,7 +173,7 @@
 <body>
 <header>
   <h1>Редактор компоновки чертежа</h1>
-  <label>Модель <input type="file" id="file" accept=".b3d,.xml,.model.xml"></label>
+  <label class="filebtn" title="Открыть модель (.b3d или .model.xml)">Модель…<input type="file" id="file" accept=".b3d,.xml,.model.xml"></label>
   <select id="sample"></select>
   <button id="loadSample" class="ghost">Загрузить</button>
   <span class="sp"></span>
@@ -172,6 +185,7 @@
   <button id="import" class="ghost">Импорт JSON</button>
   <input type="file" id="jsonFile" accept=".json" hidden>
   <button id="pdf" class="primary">Скачать PDF</button>
+  <button id="theme" type="button" data-bv-theme-toggle aria-label="Переключить тему"></button>
 </header>
 <main>
   <aside>

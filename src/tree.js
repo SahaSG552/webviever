@@ -1,4 +1,5 @@
 import { icon } from './ui/design/icons.js';
+import { emptyState } from './ui/design/empty.js';
 // tree.js — «Структура модели» как в БАЗИС (3.1)
 // Колонки: Элемент|Поз.|Обозн.|Видим.|Цвет|Сб.ед.|Смета|Раскрой|ЧПУ|Докум.|Польз.
 // Отступ вложенности — внутри ячейки Элемент (сетка не съезжает).
@@ -207,6 +208,13 @@ export function renderTree(root, container, api, keepOpen) {
   ul.setAttribute('aria-multiselectable', 'true');
   body.appendChild(ul);
   appendKids(root, ul, api, keepOpen || new Set(), 0);
+  if (!ul.querySelector('li.tnode')) {
+    body.appendChild(emptyState(document, {
+      icon: 'structure',
+      title: 'Модель пуста',
+      hint: 'Откройте .b3d или .model.xml — дерево панелей, крепежа и операций появится здесь.',
+    }));
+  }
   syncTreeAria(body);
   tools.querySelector('#texpand').addEventListener('click', () => { body.querySelectorAll('li.closed').forEach(li => li.classList.remove('closed')); syncTreeAria(body); });
   tools.querySelector('#tcollapse').addEventListener('click', () => { body.querySelectorAll('li:has(ul)').forEach(li => li.classList.add('closed')); syncTreeAria(body); });

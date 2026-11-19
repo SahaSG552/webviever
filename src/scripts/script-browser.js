@@ -171,7 +171,7 @@ export function createScriptBrowser(opts = {}) {
   }
 
   const stop = (fn) => (e) => { if (e && e.stopPropagation) e.stopPropagation(); if (fn) fn(); };
-  function actionCell(action, iconName, title, handler, pressed) {
+  function actionCell(action, iconName, title, handler, pressed, extraClass) {
     const cell = el('span', 'bv-scr-actcell');
     const btn = el('button', null, '');
     btn.innerHTML = icon(iconName);
@@ -179,6 +179,7 @@ export function createScriptBrowser(opts = {}) {
     btn.title = title;
     btn.setAttribute('aria-label', title);
     if (pressed != null) btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+    if (extraClass) btn.classList.add(...extraClass.split(' ').filter(Boolean));
     btn.onpointerdown = (e) => { if (e.stopPropagation) e.stopPropagation(); };
     btn.onmousedown = (e) => { if (e.stopPropagation) e.stopPropagation(); };
     btn.onclick = stop(handler);
@@ -209,14 +210,23 @@ export function createScriptBrowser(opts = {}) {
 
       if (n.kind === 'file') {
         const starred = typeof opts.isStarred === 'function' ? opts.isStarred(n.path) : false;
+        const hasParams = typeof opts.hasParams === 'function' ? opts.hasParams(n.path) : false;
+        const running = typeof opts.isRunning === 'function' ? opts.isRunning(n.path) : false;
+        const runTitle = running ? 'Остановить ' + n.name : 'Запустить ' + n.name;
         label.append(
           actionCell('star', starred ? 'bookmarkOn' : 'bookmark',
             starred ? 'Убрать из быстрого запуска' : 'Добавить в быстрый запуск',
-            () => { if (typeof opts.onStar === 'function') opts.onStar(n.path); }, starred),
-          actionCell('params', 'sliders', 'Параметры (доступ к папкам и файлам)',
-            () => { if (typeof opts.onParams === 'function') opts.onParams(n.path); }),
-          actionCell('run', 'run', 'Запустить ' + n.name,
-            () => { if (typeof opts.onRun === 'function') opts.onRun(n.path); })
+            () => { if (typeof opts.onStar === 'function') opts.onStar(n.path); }, starred,
+            starred ? 'is-starred' : ''),
+          actionCell('params', 'sliders',
+            hasParams ? 'Параметры сохранены — открыть' : 'Параметры (доступ к папкам и файлам)',
+            () => { if (typeof opts.onParams === 'function') opts.onParams(n.path); }, null,
+            hasParams ? 'has-params' : ''),
+          actionCell('run', running ? 'stop' : 'run', runTitle,
+            () => {
+              if (running) { if (typeof opts.onStop === 'function') opts.onStop(n.path); }
+              else if (typeof opts.onRun === 'function') opts.onRun(n.path);
+            }, null, running ? 'is-running' : 'run-idle')
         );
       } else {
         label.append(el('span'), el('span'), el('span'));
@@ -325,25 +335,33 @@ export function createScriptBrowser(opts = {}) {
       const run = el('td', 'bv-scr-col-act');
       if (row.kind === 'file') {
         const starred = typeof opts.isStarred === 'function' ? opts.isStarred(row.path) : false;
+        const hasParams = typeof opts.hasParams === 'function' ? opts.hasParams(row.path) : false;
+        const running = typeof opts.isRunning === 'function' ? opts.isRunning(row.path) : false;
         const starBtn = el('button', null, '');
         starBtn.innerHTML = icon(starred ? 'bookmarkOn' : 'bookmark');
         starBtn.setAttribute('data-action', 'star');
         starBtn.title = starred ? 'Убрать из быстрого запуска' : 'Добавить в быстрый запуск';
         starBtn.setAttribute('aria-label', starBtn.title);
         starBtn.setAttribute('aria-pressed', starred ? 'true' : 'false');
+        if (starred) starBtn.classList.add('is-starred');
         starBtn.onclick = () => { if (typeof opts.onStar === 'function') opts.onStar(row.path); };
         const paramBtn = el('button', null, '');
         paramBtn.innerHTML = icon('sliders');
         paramBtn.setAttribute('data-action', 'params');
-        paramBtn.title = 'Параметры (доступ к папкам и файлам)';
+        paramBtn.title = hasParams ? 'Параметры сохранены — открыть' : 'Параметры (доступ к папкам и файлам)';
         paramBtn.setAttribute('aria-label', paramBtn.title);
+        if (hasParams) paramBtn.classList.add('has-params');
         paramBtn.onclick = () => { if (typeof opts.onParams === 'function') opts.onParams(row.path); };
         const runBtn = el('button', null, '');
-        runBtn.innerHTML = icon('run');
+        runBtn.innerHTML = icon(running ? 'stop' : 'run');
         runBtn.setAttribute('data-action', 'run');
-        runBtn.title = 'Запустить';
-        runBtn.setAttribute('aria-label', 'Запустить ' + row.name);
-        runBtn.onclick = () => { if (typeof opts.onRun === 'function') opts.onRun(row.path); };
+        runBtn.title = running ? 'Остановить ' + row.name : 'Запустить ' + row.name;
+        runBtn.setAttribute('aria-label', runBtn.title);
+        runBtn.classList.add(running ? 'is-running' : 'run-idle');
+        runBtn.onclick = () => {
+          if (running) { if (typeof opts.onStop === 'function') opts.onStop(row.path); }
+          else if (typeof opts.onRun === 'function') opts.onRun(row.path);
+        };
         star.appendChild(starBtn);
         param.appendChild(paramBtn);
         run.appendChild(runBtn);

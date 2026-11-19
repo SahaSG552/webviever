@@ -13,6 +13,9 @@
 import '@ui-sdk/web/collapsible';
 import { icon } from '../ui/design/icons.js';
 import { initTooltips } from '../ui/design/tooltip.js';
+import { initTheme } from '../ui/design/theme.js';
+import { initDensity } from '../ui/design/density.js';
+import { progressBegin, progressSet } from '../ui/design/progress.js';
 import {
   buildDrawing, drawingFileName, renderSvg, DEFAULT_FORMAT, mergeFormat, PAPER, resizeAnchoredBox,
   collectDrawing, buildDetailSheets, OPS_COLS, EDGE_COLS, GROOVE_COLS
@@ -1508,22 +1511,25 @@ renderDiff();
 async function buildEditorBrep() {
   if (!state.model || state.brepBuilding) return;
   state.brepBuilding = true;
+  const endProgress = progressBegin('Чертёж: построение BREP');
   try {
     const { buildPanelMesh } = await import('../brep.js');
     const { panelForBuild } = await import('../ops/features.js');
     const nodes = [];
     const walk = node => { if (node?.panel?.contour && ((node.panel.holes || []).length || (node.panel.cuts || []).length)) nodes.push(node); for (const child of node?.children || []) walk(child); };
     walk(state.model.root);
+    progressSet(0, nodes.length, `BREP 0/${nodes.length}`);
     for (const [i, node] of nodes.entries()) {
-      if (state.brepMeshes.has(String(node.uid))) continue;
+      if (state.brepMeshes.has(String(node.uid))) { progressSet(i + 1, nodes.length, `BREP ${i + 1}/${nodes.length}`); continue; }
       try {
         const mesh = await buildPanelMesh(panelForBuild(node) || node.panel);
         if (mesh?.verts?.length && mesh?.tris?.length) state.brepMeshes.set(String(node.uid), { verts: mesh.verts, tris: mesh.tris });
       } catch (error) { console.warn('[draw-editor] BREP panel failed', node.uid, error); }
+      progressSet(i + 1, nodes.length, `BREP ${i + 1}/${nodes.length}`);
       if (i % 2 === 1) { rebuild(); await new Promise(resolve => setTimeout(resolve, 0)); }
     }
     rebuild();
-  } finally { state.brepBuilding = false; }
+  } finally { endProgress(); state.brepBuilding = false; }
 }
 
 window.addEventListener('message', event => {
@@ -1539,5 +1545,7 @@ window.addEventListener('message', event => {
 if (window.opener && window.opener.location.origin === location.origin) {
   try { window.opener.postMessage({ type: 'bv-draw-editor-ready' }, location.origin); } catch (e) { /* opener может закрыться */ }
 }
+initTheme();
+initDensity();
 initTooltips();
 autoLoadFromViewer();   // fallback по имени, если редактор открыт напрямую

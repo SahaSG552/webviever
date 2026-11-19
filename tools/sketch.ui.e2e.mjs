@@ -79,7 +79,13 @@ const pickTool = async id => {
   await page.waitForTimeout(60);
   return page.getAttribute(`.rcad-palette button[data-id="${id}"]`, 'aria-pressed');
 };
-const topClass = async title => page.getAttribute(`.rcad-topbar button[title^="${title}"]`, 'class');
+const topClass = async title => page.evaluate(t => {
+  // подсказка на время наведения снимает title (чтобы не было нативного
+  // тултипа) и хранит текст в data-bv-tip — читаем оба канала
+  const b = [...document.querySelectorAll('.rcad-topbar button')]
+    .find(x => (x.getAttribute('title') || x.dataset.bvTip || '').startsWith(t));
+  return b ? b.className : null;
+}, title);
 const pt = (st, id) => st.pts.find(p => p.id === id);
 const auxOf = st => st.ents.filter(e => e.type === 'xline');
 
@@ -116,7 +122,7 @@ try {
   await page.waitForTimeout(80);
   const grid1 = await topClass('Показать сетку');
   check('топбар: «Сетка» переключается', grid0 !== grid1, `${grid0} → ${grid1}`);
-  await page.click('.rcad-topbar button[title^="Показать сетку"]');   // вернуть как было
+  await page.click('.rcad-topbar button[title^="Показать сетку"], .rcad-topbar button[data-bv-tip^="Показать сетку"]');   // вернуть как было
   await page.waitForTimeout(60);
 
   /* ---------- 2. бесконечная прямая ---------- */

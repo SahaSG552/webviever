@@ -17,6 +17,8 @@ function treeCompact(root) {
   return { kids, totalTop: kids.length };
 }
 
+import { emptyState } from './ui/design/empty.js';
+
 export function mountAgentPanel(el, api) {
   el.innerHTML =
     '<div class="agbody">' +
@@ -32,7 +34,14 @@ export function mountAgentPanel(el, api) {
   const renderHist = () => {
     const ts = loadTasks();
     histEl.innerHTML = '';
-    if (!ts.length) { histEl.innerHTML = '<div class="hempty">Пока пусто</div>'; return; }
+    if (!ts.length) {
+      histEl.appendChild(emptyState(document, {
+        icon: 'agent',
+        title: 'Задач пока нет',
+        hint: 'Соберите промпт из задачи — история появится здесь.',
+      }));
+      return;
+    }
     for (const t of ts) {
       const d = document.createElement('div');
       d.className = 'hitem';

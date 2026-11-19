@@ -1261,16 +1261,25 @@ export function openSketchMode(node, deps) {
     { id: 'entities', title: 'Сущности' },
     { id: 'section', title: 'Сечение паза' }
   ];
-  const MAIN_PANELS = ['tree', 'info', 'hist', 'agent', 'scripts'];
+  const MAIN_PANELS = ['tree', 'info', 'hist', 'agent', 'scripts', 'scripts-fav'];
 
   function mountDockPanels() {
-    for (const p of SK_PANELS) {
+    // 2D-панели — плавающие, как инструменты в основном канвасе: их можно
+    // перетащить в колонку или оставить поверх чертежа. Каскад по индексу,
+    // чтобы открытые подряд панели не вставали ровно друг на друга.
+    SK_PANELS.forEach((p, i) => {
       const box = el('div', '');
       box.className = 'rcad-panel';
       panelBoxes.set(p.id, box);
-      addPanel('sk-' + p.id, p.title, box, 'right', { temp: true });
+      const w = 360;
+      const x = Math.max(80, innerWidth - w - 24 - (i % 3) * 22);
+      const y = 76 + (i % 7) * 22;
+      addPanel('sk-' + p.id, p.title, box, 'right', {
+        temp: true,
+        float: { x, y, w, h: 460 },
+      });
       setPanelTempVisible('sk-' + p.id, false);
-    }
+    });
     // основные панели 3D на время 2D-режима убираем — освобождаем колонки.
     // Скрытие ВРЕМЕННОЕ: в раскладку (localStorage) оно не попадает, иначе
     // после перезагрузки страницы панели остались бы скрытыми (итерация 49).

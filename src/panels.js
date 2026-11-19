@@ -353,8 +353,16 @@ export function addPanel(id, title, el, side = 'right', { temp = false, float = 
   if (rec) {
     restoreRecord(rec);
   } else if (float) {
-    const d = defaultFloatPos(460, 620);
-    state.floats.push({ id, x: d.x, y: d.y, w: d.w, h: d.h, col: false });
+    const fd = float === true ? {} : float;
+    const d = defaultFloatPos(fd.w || 460, fd.h || 620);
+    state.floats.push({
+      id,
+      x: fd.x != null ? fd.x : d.x,
+      y: fd.y != null ? fd.y : d.y,
+      w: fd.w || d.w,
+      h: fd.h || d.h,
+      col: false,
+    });
   } else {
     state[side].items.push({ id, h: 300, col: false });
   }

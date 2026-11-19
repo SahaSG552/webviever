@@ -5,6 +5,7 @@
 // переживает перезагрузку страницы.
 
 import { icon } from '../ui/design/icons.js';
+import { emptyState } from '../ui/design/empty.js';
 
 const CSS = `
 .bv-scr-fav{display:flex;flex-direction:column;gap:2px;padding:4px 6px;font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8);overflow:auto}
@@ -16,6 +17,10 @@ const CSS = `
 .bv-scr-fav-name{flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .bv-scr-fav-row button{background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;padding:1px 3px}
 .bv-scr-fav-row button:hover{color:var(--bv-accent-quiet, #8fd8ff)}
+.bv-scr-fav-row button.run-idle{color:var(--bv-ok)}
+.bv-scr-fav-row button.is-running{color:var(--bv-danger);filter:drop-shadow(0 0 4px color-mix(in srgb, var(--bv-danger) 60%, transparent))}
+.bv-scr-fav-row button.is-running:hover{color:var(--bv-accent-ink);background:var(--bv-danger);border-radius:var(--bv-r-xs)}
+.bv-scr-fav-icon.is-starred{color:var(--bv-warn);filter:drop-shadow(0 0 4px color-mix(in srgb, var(--bv-warn) 65%, transparent))}
 .bv-scr-fav-empty{color:var(--bv-ink-2, #8b93a1);padding:6px 2px}
 `;
 
@@ -51,7 +56,11 @@ export function createFavoritesPanel(opts = {}) {
     root.textContent = '';
     items = settings ? settings.get().favorites : [];
     if (!items.length) {
-      root.appendChild(el('div', 'bv-scr-fav-empty', 'Избранных скриптов нет — отметьте их звёздочкой в панели «Скрипты».'));
+      root.appendChild(emptyState(doc, {
+        icon: 'bookmark',
+        title: 'Быстрый запуск пуст',
+        hint: 'Отметьте скрипт звёздочкой в панели «Скрипты» — он появится здесь.',
+      }));
       return;
     }
     for (const f of items) {
@@ -60,6 +69,7 @@ export function createFavoritesPanel(opts = {}) {
 
       // Пользовательская иконка — это данные (эмодзи допустим), по умолчанию — знак набора.
       const iconBox = el('span', 'bv-scr-fav-icon');
+      iconBox.classList.add('is-starred');
       if (f.icon) iconBox.textContent = f.icon;
       else iconBox.innerHTML = icon('scriptFile', { size: 16 });
       iconBox.title = 'Иконка (клик — сменить)';
@@ -93,11 +103,16 @@ export function createFavoritesPanel(opts = {}) {
       del.setAttribute('aria-label', 'Убрать из быстрого запуска: ' + (f.name || f.path));
       del.onclick = () => { settings.removeFavorite(f.path); };
 
+      const running = typeof opts.isRunning === 'function' ? opts.isRunning(f.path) : false;
       const run = el('button', null, '');
-      run.innerHTML = icon('run');
-      run.title = 'Запустить';
-      run.setAttribute('aria-label', 'Запустить ' + (f.name || f.path));
-      run.onclick = () => { if (typeof opts.onRun === 'function') opts.onRun(f.path, f); };
+      run.innerHTML = icon(running ? 'stop' : 'run');
+      run.title = running ? 'Остановить ' + (f.name || f.path) : 'Запустить';
+      run.setAttribute('aria-label', run.title);
+      run.classList.add(running ? 'is-running' : 'run-idle');
+      run.onclick = () => {
+        if (running) { if (typeof opts.onStop === 'function') opts.onStop(f.path, f); }
+        else if (typeof opts.onRun === 'function') opts.onRun(f.path, f);
+      };
 
       row.append(iconBox, name, up, down, del, run);
       root.appendChild(row);

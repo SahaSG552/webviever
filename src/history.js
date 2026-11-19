@@ -1,6 +1,8 @@
 // history.js — панель «История» (БАЗИС 3.2 + classcad.ai rollback bar)
 // Всегда есть стартовая точка «Модель открыта»: первая правка откатывается к ней.
 // В историю попадают только реальные изменения (пустые правки отсекает main.js).
+import { emptyState } from './ui/design/empty.js';
+
 export function createHistory(container) {
   const ops = [];
   let idx = -1;
@@ -15,7 +17,11 @@ export function createHistory(container) {
     if (badge) badge.textContent = (ops.length ? (idx) + '/' + (ops.length - 1) : '') + (idx !== savedIdx ? ' •' : '');
     body.innerHTML = '';
     if (ops.length <= 1) {
-      body.innerHTML = '<div class="hempty">Нет операций.<br/>Правки дерева, видимость, удаление — фиксируются здесь.</div>';
+      body.appendChild(emptyState(container.ownerDocument || document, {
+        icon: 'history',
+        title: 'Пока нет операций',
+        hint: 'Правки дерева, видимость и удаление фиксируются здесь — шаг можно откатить.',
+      }));
       return;
     }
     ops.forEach((op, i) => {

@@ -3,6 +3,7 @@
 // dropdown-кнопки (режимы рендера, экспорт), ПКМ по хедеру — чеклист панелей.
 // Файл: создать/открыть/сохранить/импорт(плейсхолдер)/экспорт/недавние/закрыть.
 import { setPanelVisible, isPanelVisible, resetLayout, panelMenuEntries } from './panels.js';
+import { isCompact, setDensity } from './ui/design/density.js';
 import { ICON_DRAWINGS, icon } from './ui/design/icons.js';
 
 const ICONS = Object.fromEntries(Object.keys(ICON_DRAWINGS).map(k => [k, icon(k)]));
@@ -657,6 +658,21 @@ function showPanelsMenu(x, y) {
     });
     m.appendChild(d);
   }
+  const sepd = document.createElement('div');
+  sepd.className = 'tmenu-sep';
+  m.appendChild(sepd);
+  const dense = isCompact();
+  const rd = document.createElement('div');
+  rd.className = 'tmenu-item';
+  rd.innerHTML = icon(dense ? 'checkboxOn' : 'checkbox') + '<span>Компактные панели</span>';
+  rd.setAttribute('role', 'menuitemcheckbox');
+  rd.setAttribute('aria-checked', dense ? 'true' : 'false');
+  rd.addEventListener('click', ev => {
+    ev.stopPropagation();
+    setDensity(!isCompact());
+    hidePanels();
+  });
+  m.appendChild(rd);
   // аварийный сброс раскладки: панель могли растянуть на всё окно или утащить
   const sep = document.createElement('div');
   sep.className = 'tmenu-sep';

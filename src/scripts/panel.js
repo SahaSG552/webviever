@@ -821,11 +821,12 @@ export function mountScriptPanel(opts = {}) {
       groups.set(dir, (groups.get(dir) || []).concat(p));
     }
     // сгруппировать вложенные каталоги: предок покрывает потомков
-    const dirs = [...groups.keys()].sort((a, b) => b.length - a.length);
+    // (короткие пути — первыми; вложенный вливается в пути предка)
+    const dirs = [...groups.keys()].sort((a, b) => a.length - b.length);
     for (const d of dirs) {
-      if (outTargets.some((t) => d.startsWith(t.dir.toLowerCase() + '/'))) continue;
-      const paths = dirs.filter((x) => x === d || x.startsWith(d + '/')).flatMap((x) => groups.get(x));
-      outTargets.push({ dir: d, paths });
+      const parent = outTargets.find((t) => d.startsWith(t.dir.toLowerCase() + '/'));
+      if (parent) { parent.paths = parent.paths.concat(groups.get(d)); continue; }
+      outTargets.push({ dir: d, paths: groups.get(d).slice() });
     }
     // dir из commonDirOf в нижнем регистре — вернуть каноническое написание
     outTargets = outTargets.map((t) => {

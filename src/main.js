@@ -1948,11 +1948,10 @@ function refreshElasticHandles() {
   if (sel.length === 1) {
     const n = findNode(sel[0]);
     if (!n || n.uid === undefined || n.uid === null) { elasticHandles.hide(); return; }
-    // ВЫБРАНА ОБРАБОТКА-ОТВЕРСТИЕ (одна) — манипулятор переноса силяет её:
-    // три оси в точке входа, в ЛСК панели (см. updateElasticHandlesForHole).
-    if (gumballState.on && n.panel && selOps.length === 1 && selOps[0].kind === 'hole'
-      && (n.panel.holes || [])[selOps[0].i]) {
-      updateElasticHandlesForHole(n, selOps[0]);
+    // ВЫБРАНЫ ОБРАБОТКИ-ОТВЕРСТИЯ (одна или несколько одной панели) —
+    // манипулятор на bbox выделенных сверлений (см. updateElasticHandlesForHolesOp).
+    if (gumballState.on && n.panel && selOps.length && selOps.every(s => s.kind === 'hole')) {
+      updateElasticHandlesForHolesOp(n, selOps);
       return;
     }
     updateElasticHandles(n);
@@ -1994,6 +1993,38 @@ function updateElasticHandlesForHole(n, s) {
  * x/y/z (точка входа). Глубина (вдоль оси сверла) не трогается: z зажимается
  * в полосу панели [0..толщина].
  */
+/**
+ * Вариант для одной или нескольких выделенных сверлений: анкор манипулятора —
+ * AABB выделенных отверстий в ЛСК панели. Одна — как раньше; несколько — таже
+ * стрелка переноса, но из центра bbox выделения (не панели).
+ */
+function updateElasticHandlesForHolesOp(n, ops) {
+  if (!gumballState.on) { opGumball = null; elasticHandles.hide(); return; }
+  const holes = n.panel.holes || [];
+  const idxs = ops.map(s => s.i).filter(i => holes[i]);
+  if (!idxs.length) { opGumball = null; elasticHandles.hide(); return; }
+  if (idxs.length === 1) { updateElasticHandlesForHole(n, { kind: 'hole', i: idxs[0] }); return; }
+  const frame = modelWorldFrame(currentModel.root, n.uid);
+  const quat = frame ? frame.quat : [0, 0, 0, 1];
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const i of idxs) {
+    const h = holes[i];
+    const r = Math.max(2, (h.d || (h.r || 0) * 2) / 2);
+    const c = [h.x || 0, h.y || 0, h.z == null ? 0 : h.z];
+    for (let a = 0; a < 3; a++) { min[a] = Math.min(min[a], c[a] - r); max[a] = Math.max(max[a], c[a] + r); }
+  }
+  opGumball = { node: n, kind: 'holes', idxs };
+  elasticHandles.show(n, {
+    bbox: { min, max },
+    localBox: { min, max },
+    origin: frame ? frame.pos : [0, 0, 0],
+    quat, rot: { 0: 0, 1: 0, 2: 0 },
+    anchor: { kind: 'center' }, snap: 0,
+    moveOnly: true,
+  });
+}
+
 function handleHoleMove(n, idx, delta) {
   const h = (n.panel.holes || [])[idx];
   if (!h || !delta) return;
@@ -2012,6 +2043,30 @@ function handleHoleMove(n, idx, delta) {
     hh.x = to.x; hh.y = to.y; hh.z = to.z;
   });
   // маркер и манипулятор — на новом месте
+  refreshElasticHandles();
+}
+
+/**
+ * Перенос НЕСКОЛЬКИХ выделенных отверстий манипулятором: мировая дельта →
+ * ЛСК панели → сдвиг каждой выделенной записи. Глубина (z) зажимается
+ * в полосу панели [0..толщина] индивидуально.
+ */
+function handleHolesMove(n, idxs, delta) {
+  if (!n || !idxs || !idxs.length || !delta) return;
+  const frame = modelWorldFrame(currentModel.root, n.uid);
+  const q = frame ? frame.quat : [0, 0, 0, 1];
+  const local = quatRot(quatConj(q), [delta.x, delta.y, delta.z]);
+  const thk = Math.abs(n.panel.thickness || 16);
+  editNode(n, 'Отверстия: перенос манипулятором (' + idxs.length + ')', nn => {
+    const holes = nn.panel.holes || [];
+    for (const i of idxs) {
+      const h = holes[i];
+      if (!h) continue;
+      h.x = round3((h.x || 0) + local[0]);
+      h.y = round3((h.y || 0) + local[1]);
+      h.z = Math.min(thk, Math.max(0, round3((h.z == null ? 0 : h.z) + local[2])));
+    }
+  });
   refreshElasticHandles();
 }
 
@@ -2237,8 +2292,12 @@ async function handleElasticRotate(node, rot) {
 /** Перемещение узла манипулятором (ось gumball): сдвиг в мировой системе. */
 async function handleElasticMove(node, delta) {
   if (!node || !delta) return;
-  // БЫЛА ВЫБРАНА ОБРАБОТКА-отверстие: переносим ЗАПИСЬ отверстия, не узел
-  if (opGumball && opGumball.node === node) { handleHoleMove(opGumball.node, opGumball.idx, delta); return; }
+  // БЫЛИ ВЫБРАНЫ ОБРАБОТКИ-отверстия: переносим ЗАПИСИ отверстий, не узел
+  if (opGumball && opGumball.node === node) {
+    if (opGumball.kind === 'holes') handleHolesMove(opGumball.node, opGumball.idxs, delta);
+    else handleHoleMove(opGumball.node, opGumball.idx, delta);
+    return;
+  }
   // МНОЖЕСТВЕННОЕ выделение: сдвигаем все выделенные узлы
   if (Array.isArray(node.uids) && node.uids.length) {
     const list = node.uids.map(findNode).filter(Boolean);

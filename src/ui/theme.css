@@ -1,86 +1,44 @@
 /* Палитра 2D-редактора. Общая система — src/ui/design/tokens.css:
-   акцент и шрифты берутся оттуда, чтобы 2D и 3D читались как один продукт.
-   Токены живут на :root, тема переключается через [data-theme] или prefers-color-scheme. */
+   поверхности, чернила, линии, акцент, шрифты и метрики берутся оттуда,
+   чтобы 2D и 3D читались как один продукт. Здесь остаются только имена,
+   которыми пользуется код редактора, и то, что относится к чертежу
+   (холст 2D, цвета осей, «бумага»). */
 
 :root {
-  /* --- чернила: основной тон, вторичный, третичный (серый «сделанное») --- */
-  --rcad-ink: #1b1f27;
-  --rcad-ink-2: #4a5260;
-  --rcad-ink-3: #6b7381;
+  /* --- чернила и поверхности: алиасы общих токенов --- */
+  --rcad-ink: var(--bv-ink);
+  --rcad-ink-2: var(--bv-ink-2);
+  --rcad-ink-3: var(--bv-ink-3);
 
-  /* --- бумага: фон приложения, фон панелей, холст --- */
-  --rcad-paper: #f4f5f7;
-  --rcad-panel: #ffffff;
-  --rcad-canvas: #e9ebef;
+  --rcad-paper: var(--bv-bg-app);
+  --rcad-panel: var(--bv-bg-panel);
+  --rcad-canvas: var(--bv-canvas-2d);
 
   /* --- акцент: один на всё приложение (см. tokens.css) --- */
-  --rcad-accent: var(--bv-accent, #4a90d9);
-  --rcad-accent-soft: color-mix(in srgb, var(--rcad-accent) 62%, #fff);
+  --rcad-accent: var(--bv-accent);
+  --rcad-accent-soft: color-mix(in srgb, var(--bv-accent) 22%, var(--bv-bg-panel));
 
   /* --- служебные --- */
-  --rcad-border: #d3d7de;
-  --rcad-border-strong: #b4bac4;
-  --rcad-shadow: 0 6px 24px rgba(20, 24, 32, 0.14);
+  --rcad-border: var(--bv-line);
+  --rcad-border-strong: var(--bv-line-strong);
+  --rcad-shadow: var(--bv-shadow-2);
 
   /* --- метрики --- */
-  --rcad-sp-1: 4px;
-  --rcad-sp-2: 8px;
+  --rcad-sp-1: var(--bv-sp-2);
+  --rcad-sp-2: var(--bv-sp-4);
   --rcad-sp-3: 14px;
-  --rcad-radius: 7px;
-  --rcad-icon: 20px;
+  --rcad-radius: var(--bv-r-md);
+  --rcad-icon: var(--bv-icon);
   --rcad-btn: 30px;
 
   /* --- шрифты --- */
-  --rcad-font-ui: var(--bv-font-ui, "Roboto", "Segoe UI", system-ui, sans-serif);
-  --rcad-font-mono: var(--bv-font-mono, "JetBrains Mono", Consolas, monospace);
+  --rcad-font-ui: var(--bv-font-ui);
+  --rcad-font-mono: var(--bv-font-mono);
 
-  --rcad-fg: var(--rcad-ink);
-  --rcad-fg-dim: var(--rcad-ink-2);
-  --rcad-bg: var(--rcad-paper);
-  --rcad-bg-raised: var(--rcad-panel);
-  color-scheme: light;
-}
-
-:root[data-theme="dark"],
-:root:not([data-theme="light"]) {
-  /* тёмная тема — по умолчанию (текущий вид 2D-режима и 3D-просмотрщика) */
-  --rcad-ink: #e8eef6;
-  --rcad-ink-2: #b3bdcc;
-  --rcad-ink-3: #8591a4;
-
-  --rcad-paper: #151a20;
-  --rcad-panel: #20242b;
-  --rcad-canvas: #10141a;
-
-  --rcad-accent: var(--bv-accent, #4a90d9);
-  --rcad-accent-soft: color-mix(in srgb, var(--rcad-accent) 62%, #fff);
-
-  --rcad-border: #333c48;
-  --rcad-border-strong: #4a5260;
-  --rcad-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
-
-  color-scheme: dark;
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    --rcad-ink: #1b1f27;
-    --rcad-ink-2: #4a5260;
-    --rcad-ink-3: #6b7381;
-
-    --rcad-paper: #f4f5f7;
-    --rcad-panel: #ffffff;
-    --rcad-canvas: #e9ebef;
-
-    --rcad-accent: var(--bv-accent, #4a90d9);
-    --rcad-accent-soft: color-mix(in srgb, var(--rcad-accent) 62%, #fff);
-
-    --rcad-border: #d3d7de;
-    --rcad-border-strong: #b4bac4;
-    --rcad-shadow: 0 6px 24px rgba(20, 24, 32, 0.14);
-
-    color-scheme: light;
-  }
+  --rcad-fg: var(--bv-ink);
+  --rcad-fg-dim: var(--bv-ink-2);
+  --rcad-bg: var(--bv-bg-app);
+  --rcad-bg-raised: var(--bv-bg-panel);
 }
 
 /* ===================== иконки ===================== */

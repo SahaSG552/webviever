@@ -12,6 +12,7 @@
 
 import '@ui-sdk/web/collapsible';
 import { icon } from '../ui/design/icons.js';
+import { initTooltips } from '../ui/design/tooltip.js';
 import {
   buildDrawing, drawingFileName, renderSvg, DEFAULT_FORMAT, mergeFormat, PAPER, resizeAnchoredBox,
   collectDrawing, buildDetailSheets, OPS_COLS, EDGE_COLS, GROOVE_COLS
@@ -1538,4 +1539,5 @@ window.addEventListener('message', event => {
 if (window.opener && window.opener.location.origin === location.origin) {
   try { window.opener.postMessage({ type: 'bv-draw-editor-ready' }, location.origin); } catch (e) { /* opener может закрыться */ }
 }
+initTooltips();
 autoLoadFromViewer();   // fallback по имени, если редактор открыт напрямую

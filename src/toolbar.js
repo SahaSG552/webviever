@@ -248,6 +248,7 @@ function makeToolbar(cfg) {
       paint();
       btn.appendChild(main); btn.appendChild(arr);
       btn.style.flexDirection = 'column'; btn.style.gap = '0';
+      btn.setAttribute('aria-haspopup', 'menu');
       const menu = ev => {
         ev.stopPropagation();
         hideMenu();
@@ -282,6 +283,7 @@ function makeToolbar(cfg) {
           m.appendChild(d);
         }
         document.body.appendChild(m);
+        setupMenuA11y(m, btn);
         setTimeout(() => document.addEventListener('click', hideMenu), 0);
       };
       btn.addEventListener('click', menu);
@@ -580,7 +582,50 @@ function dropSide(ev) {
 function loadLS(k, def) { try { const s = JSON.parse(localStorage.getItem(k)); if (s && s.side) return s; } catch (e) {} return def; }
 function saveLS(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 function notifyLayout() { window.dispatchEvent(new Event('bv-layout')); }
-function hideMenu() { const m = document.getElementById('tmenu'); if (m) m.remove(); document.removeEventListener('click', hideMenu); }
+let menuTrigger = null;
+function hideMenu() {
+  const m = document.getElementById('tmenu');
+  if (m) m.remove();
+  document.removeEventListener('click', hideMenu);
+  if (menuTrigger) {
+    menuTrigger.setAttribute('aria-expanded', 'false');
+    menuTrigger = null;
+  }
+}
+
+/** Клавиатура меню: стрелки/Home/End, Enter/Space, Escape. WAI-ARIA menu. */
+function setupMenuA11y(menu, trigger) {
+  menu.setAttribute('role', 'menu');
+  menuTrigger = trigger || null;
+  if (trigger) trigger.setAttribute('aria-expanded', 'true');
+  const items = [...menu.querySelectorAll('.tmenu-item')];
+  items.forEach((it) => {
+    if (!it.hasAttribute('role')) it.setAttribute('role', 'menuitem');
+    it.tabIndex = -1;
+  });
+  if (!items.length) return;
+  let at = 0;
+  const focusAt = (i) => {
+    at = (i + items.length) % items.length;
+    items[at].focus({ preventScroll: true });
+  };
+  menu.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); focusAt(at + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); focusAt(at - 1); }
+    else if (e.key === 'Home') { e.preventDefault(); focusAt(0); }
+    else if (e.key === 'End') { e.preventDefault(); focusAt(items.length - 1); }
+    else if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      const t = menuTrigger;
+      hideMenu();
+      if (t) t.focus({ preventScroll: true });
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      const it = document.activeElement;
+      if (it && it.classList.contains('tmenu-item')) { e.preventDefault(); it.click(); }
+    }
+  });
+  setTimeout(() => focusAt(0), 0);
+}
 
 const PANEL_NAMES = [
   ['tree', 'Структура', 'panel'], ['info', 'Свойства', 'panel'], ['hist', 'История', 'panel'],
@@ -632,6 +677,7 @@ function showPanelsMenu(x, y) {
   });
   m.appendChild(rt);
   document.body.appendChild(m);
+  setupMenuA11y(m, null);
   setTimeout(() => document.addEventListener('click', hidePanels), 0);
 }
 function hidePanels() { const m = document.getElementById('tmenu'); if (m) m.remove(); document.removeEventListener('click', hidePanels); }

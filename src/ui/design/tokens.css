@@ -41,6 +41,12 @@
   --bv-accent-line: rgba(74, 144, 217, 0.55);
   --bv-accent-quiet: #9fb4d8;
 
+  /* состояния: hover ≠ selected ≠ active ≠ focus */
+  --bv-selected-bg: rgba(74, 144, 217, 0.24);
+  --bv-selected-line: var(--bv-accent);
+  --bv-focus-ring: var(--bv-accent);
+  --bv-disabled-opacity: 0.42;
+
   /* семантика (не декор) */
   --bv-warn: #e6c26a;
   --bv-danger: #ff6b6b;
@@ -86,6 +92,7 @@
   --bv-shadow-3: 0 14px 48px rgba(0, 0, 0, 0.62);
   --bv-overlay: rgba(0, 0, 0, 0.62);
   --bv-canvas-3d: #14161a;
+  --bv-canvas-2d: #10141a;
 
   /* ---------- движение ---------- */
   --bv-dur-1: 110ms;
@@ -128,6 +135,11 @@
   --bv-accent-line: rgba(47, 109, 179, 0.5);
   --bv-accent-quiet: #2f6db3;
 
+  --bv-selected-bg: rgba(47, 109, 179, 0.14);
+  --bv-selected-line: var(--bv-accent);
+  --bv-focus-ring: var(--bv-accent);
+  --bv-disabled-opacity: 0.42;
+
   --bv-warn: #8a6212;
   --bv-danger: #c0362c;
   --bv-ok: #1f7a44;
@@ -137,6 +149,7 @@
   --bv-shadow-3: 0 14px 44px rgba(20, 30, 45, 0.22);
   --bv-overlay: rgba(20, 30, 45, 0.38);
   --bv-canvas-3d: #cfd6de;
+  --bv-canvas-2d: #e9ebef;
 
   color-scheme: light;
 }

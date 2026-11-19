@@ -32,16 +32,18 @@
 (служебное) → `--bv-ink-4` (самое тихое).
 
 Акцент один — `--bv-accent`; производные `--bv-accent-ink`, `--bv-accent-weak`,
-`--bv-accent-line`, `--bv-accent-quiet`. Активное состояние — заливка акцентом
-(кнопка, выбранная панель) или `--bv-accent-weak` + внутренняя линия 2 px
-(строка дерева, пункт меню). Красный/жёлтый/зелёный — только семантика
+`--bv-accent-line`, `--bv-accent-quiet`. Состояния разведены:
+`--bv-selected-bg`/`--bv-selected-line` (выбранная строка/элемент),
+`--bv-focus-ring` (фокус), `--bv-disabled-opacity`; `hover` остаётся
+`--bv-bg-hover`/`--bv-accent-weak`. Красный/жёлтый/зелёный — только семантика
 (ошибка/предупреждение/успех), не декор.
 
 Метрики: `--bv-sp-1…6`, `--bv-r-xs…lg`, `--bv-control-h`, `--bv-tool`,
 `--bv-head-h`, `--bv-icon`, `--bv-icon-stroke`.
 
-Типографика: `--bv-font-ui` (Roboto, тело), `--bv-font-display` (Cal Sans,
-заголовки панелей и окон, `font-optical-sizing: auto`, без letter-spacing),
+Типографика: `--bv-font-ui` (Roboto, тело и шапки панелей 12–13 px),
+`--bv-font-display` (Cal Sans — только заголовки окон/модалок и пустые
+состояния, 15 px+, `font-optical-sizing: auto`, без letter-spacing),
 `--bv-font-mono` (JetBrains Mono, числа и таблицы), шкала `--bv-fs-xs…lg`.
 Cal Sans — `public/fonts/CalSansVF.woff2`, лицензия OFL рядом
 (`OFL-CalSans.txt`).
@@ -90,8 +92,10 @@ id в `PANEL_ICONS`; новая иконка — рисунок в `ICON_DRAWING
 ## 2D-режим
 
 Панели скетча живут в тех же стыкуемых панелях (шапка, крестик, сворот —
-общие). `theme.css` держит палитру холста и дерева, но обе темы берут один
-акцент и шрифты из `tokens.css`, поэтому 2D и 3D не расходятся по цвету.
+общие). `theme.css` больше не дублирует палитру: `--rcad-ink/paper/panel/border`
+— алиасы `--bv-*`, а собственный токен только у холста — `--bv-canvas-2d`
+(тёмный `#10141a`, светлый `#e9ebef`). Поэтому 2D и 3D не расходятся по цвету
+и одинаково реагируют на `data-theme`.
 Инструментальные иконки — `SKETCH_ICON_DRAWINGS` (`icons-sketch.js`),
 палитра импортирует `icon`/`iconEl` из `design/icons.js`; глифов-эмодзи в
 интерфейсе нет (включая кнопки панели «Скрипты», дерево, тулбары и меню).
@@ -106,6 +110,13 @@ id в `PANEL_ICONS`; новая иконка — рисунок в `ICON_DRAWING
 Сплиттеры панелей — `role="separator"` + `aria-valuenow`, ←/→ и ↑/↓
 (Shift — крупный шаг). Дерево модели — `role="tree"/"treeitem"`,
 `aria-level/expanded/selected`, ↑/↓ по видимым строкам, →/← раскрывают/сводят.
+Меню тулбара/панелей — `role="menu"`, стрелки/Home/End, Enter/Space,
+Escape с возвратом фокуса на кнопку.
+
+Подсказка (`src/ui/design/tooltip.js`, `.bv-tip`): одна на всё приложение,
+задержка 520 мс, `aria-describedby`; системный `title` снимается на время
+показа и возвращается при уходе. Инициализируется в `main.js` и
+`draw-editor.js`.
 
 ## Внешние библиотеки поведения
 
@@ -114,8 +125,8 @@ id в `PANEL_ICONS`; новая иконка — рисунок в `ICON_DRAWING
 `formatShortcut`/`ariaKeyshortcuts` для подсказок клавиш (`a11y.js`);
 смена темы и ошибки 2D объявляются скринридеру. Стили ui-sdk (`web.css`) не
 подключаются: внешний вид целиком наш, из `tokens.css` + `app.css`.
-План переноса tree/dialog/collapsible и границы (что не переписываем) —
-`docs/agents/ui-sdk.md`.
+Перенесены `ui-tree` (скрипты), `ui-collapsible` (компоновка чертежа),
+`ui-dialog` (параметры скрипта); что не переписываем — `docs/agents/ui-sdk.md`.
 
 ## Проверка
 

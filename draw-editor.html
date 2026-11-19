@@ -105,6 +105,8 @@
   .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .row.is-changed{background:rgba(255,77,82,.13);outline:1px solid rgba(255,77,82,.45);border-radius:5px;padding:3px 5px;margin:-3px -5px}
   .field-reset{padding:2px 5px;color:var(--warn);line-height:1;display:inline-flex;align-items:center}
+  .bv-tip{position:fixed;z-index:2400;max-width:280px;padding:5px 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--ink);box-shadow:0 2px 10px #0008;font:400 11px/1.35 system-ui,sans-serif;white-space:pre-line;pointer-events:none;opacity:0;transform:translateY(2px);transition:opacity .11s,transform .11s}
+  .bv-tip.is-on{opacity:1;transform:none}
   .bv-icon{width:14px;height:14px;display:block;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
   .bv-icon *{vector-effect:non-scaling-stroke}
   .bv-icon [data-role="sub"]{opacity:.42}

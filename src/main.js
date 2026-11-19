@@ -26,6 +26,7 @@ import { createHistory } from './history.js';
 import { mountPanels, addPanel, resetLayout, chromeInsets, setPanelVisible } from './panels.js';
 import { icon } from './ui/design/icons.js';
 import { initTheme, token } from './ui/design/theme.js';
+import { initTooltips } from './ui/design/tooltip.js';
 import { onLayout } from './panels.js';
 import { mountViewsToolbar, mountFileToolbar, mountEditToolbar, toolbarLayout, mountToolbarsDone } from './toolbar.js';
 import { serializeModel, cp1251 } from './modelxml.js';
@@ -4848,6 +4849,7 @@ function selectedIndexText(el) {
   return '';
 }
 initTheme();
+initTooltips();
 
 // Пиктограммы экспорта/направления: текст остаётся, знак — из общего набора.
 for (const [id, name, label] of [['stepOut', 'download', 'STEP'], ['stlOut', 'download', 'STL'], ['glbOut', 'download', 'GLB']]) {

@@ -2,7 +2,7 @@
 // докинг к 4 сторонам (ориентация по стороне), сворот, скрытый скролл с индикатором,
 // dropdown-кнопки (режимы рендера, экспорт), ПКМ по хедеру — чеклист панелей.
 // Файл: создать/открыть/сохранить/импорт(плейсхолдер)/экспорт/недавние/закрыть.
-import { setPanelVisible, isPanelVisible, resetLayout } from './panels.js';
+import { setPanelVisible, isPanelVisible, resetLayout, panelMenuEntries } from './panels.js';
 import { ICON_DRAWINGS, icon } from './ui/design/icons.js';
 
 const ICONS = Object.fromEntries(Object.keys(ICON_DRAWINGS).map(k => [k, icon(k)]));
@@ -246,8 +246,8 @@ function makeToolbar(cfg) {
       arr.innerHTML = icon('chevronDown', { size: 9 });
       const paint = () => { main.innerHTML = ICONS[b.cur ? b.cur() : (typeof b.items === 'function' ? b.icon : b.items[0].icon)]; };
       paint();
+      btn.classList.add('split');
       btn.appendChild(main); btn.appendChild(arr);
-      btn.style.flexDirection = 'column'; btn.style.gap = '0';
       btn.setAttribute('aria-haspopup', 'menu');
       const menu = ev => {
         ev.stopPropagation();
@@ -627,19 +627,22 @@ function setupMenuA11y(menu, trigger) {
   setTimeout(() => focusAt(0), 0);
 }
 
-const PANEL_NAMES = [
-  ['tree', 'Структура', 'panel'], ['info', 'Свойства', 'panel'], ['hist', 'История', 'panel'],
-  ['agent', 'Агент', 'panel'], ['scripts', 'Скрипты', 'panel'],
+// Панели берём из registry (panels.js): новая панель, добавленная через
+// addPanel(), попадает в это меню автоматически — не нужно править список.
+const TOOLBAR_NAMES = [
   ['bv.toolbar', 'Виды', 'toolbar'], ['bv.filetb', 'Файл', 'toolbar'],
   ['bv.edittb', 'Редактирование', 'toolbar'], ['bv.draft3dtb', 'Построение 3D', 'toolbar'],
 ];
+function panelMenuNames() {
+  return [...panelMenuEntries().map((p) => [p.id, p.title, 'panel']), ...TOOLBAR_NAMES];
+}
 function showPanelsMenu(x, y) {
   hideMenu();
   const m = document.createElement('div');
   m.id = 'tmenu';
   m.style.left = Math.min(x, innerWidth - 220) + 'px';
   m.style.top = Math.min(y, innerHeight - 220) + 'px';
-  for (const [id, title, kind] of PANEL_NAMES) {
+  for (const [id, title, kind] of panelMenuNames()) {
     const d = document.createElement('div');
     d.className = 'tmenu-item';
     const vis = kind === 'panel' ? isPanelVisible(id) : !isToolbarHidden(id);

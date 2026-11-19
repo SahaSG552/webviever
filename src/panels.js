@@ -125,6 +125,16 @@ const tempHidden = new Set();
  */
 const tempPanels = new Set();
 
+/**
+ * Панели для контекстного меню «показать/скрыть»: единственный источник —
+ * registry. Новую панель достаточно добавить через addPanel()/mountPanels(),
+ * и она появится в меню по ПКМ без правки toolbar.js (правило для агентов).
+ * @returns {Array<{id:string,title:string}>}
+ */
+export function panelMenuEntries() {
+  return [...registry.entries()].map(([id, r]) => ({ id, title: r.title || id }));
+}
+
 export function isPanelVisible(id) {
   if (tempHidden.has(id)) return false;
   if (tempPanels.has(id)) return true;          // временная панель: только флаг

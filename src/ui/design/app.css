@@ -435,12 +435,17 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 }
 #vmenu { z-index: 50; min-width: 170px; }
 #tmenu .tmenu-item, #vmenu .tmenu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--bv-sp-4);
   padding: 6px 10px;
   border-radius: var(--bv-r-sm);
   cursor: pointer;
   font-size: var(--bv-fs);
   color: var(--bv-ink);
 }
+#tmenu .tmenu-item > .bv-icon, #vmenu .tmenu-item > .bv-icon { width: 14px; height: 14px; flex: none; }
+#tmenu .tmenu-item > span, #vmenu .tmenu-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #tmenu .tmenu-item:hover, #vmenu .tmenu-item:hover { background: var(--bv-accent-weak); color: var(--bv-ink); }
 #tmenu .tmenu-item.is-disabled, #vmenu .tmenu-item.is-disabled { color: var(--bv-ink-4); cursor: default; }
 #tmenu .tmenu-item.is-disabled:hover, #vmenu .tmenu-item.is-disabled:hover { background: transparent; }
@@ -646,6 +651,20 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 }
 .toolbar.side-left .thead, .toolbar.side-right .thead { width: 100%; height: 26px; }
 .toolbar.side-top .thead, .toolbar.side-bottom .thead, .toolbar.float .thead { width: 26px; height: 100%; }
+/* горизонтальная полоса: в заголовке знак сверху, стрелка снизу — как у
+   split-кнопок, чтобы верхний ряд иконок был на одной линии. */
+.toolbar.side-top .thead .tbicon .bv-icon,
+.toolbar.side-bottom .thead .tbicon .bv-icon,
+.toolbar.float:not(.vert) .thead .tbicon .bv-icon { width: 20px; height: 20px; }
+.toolbar.side-top .thead, .toolbar.side-bottom .thead, .toolbar.float:not(.vert) .thead {
+  display: grid;
+  grid-template-rows: 25px 9px;
+  gap: 0;
+  align-content: start;
+  justify-items: center;
+  padding: 4px 0;
+  box-sizing: border-box;
+}
 .toolbar.float.vert .thead { width: 100%; height: 26px; }
 .toolbar .thead:hover { background: var(--bv-bg-hover); color: var(--bv-ink); }
 .toolbar .thead:active { cursor: grabbing; }
@@ -673,9 +692,12 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   flex: none;
   width: var(--bv-tool);
   height: var(--bv-tool);
-  display: flex;
+  /* два ряда: верх — знак, низ — стрелка выпадающего списка. У обычной
+     кнопки нижний ряд пуст, поэтому все знаки стоят на одной линии. */
+  display: grid;
+  grid-template-rows: 1fr 9px;
   align-items: center;
-  justify-content: center;
+  justify-items: center;
   background: transparent;
   color: var(--bv-ink-2);
   border: 1px solid transparent;
@@ -683,6 +705,23 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   padding: 0;
   cursor: pointer;
 }
+.toolbar button > svg { grid-row: 1; align-self: center; }
+.toolbar button.split > span:first-child {
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.toolbar button.split > span:last-child {
+  grid-row: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 9px;
+  color: var(--bv-ink-4);
+  pointer-events: none;
+}
+.toolbar button.split > span:last-child .bv-icon { width: 9px; height: 9px; }
 .toolbar button:hover { background: var(--bv-bg-hover); color: var(--bv-ink); }
 .toolbar button.on { background: var(--bv-accent); border-color: var(--bv-accent); color: var(--bv-accent-ink); }
 .toolbar button svg { width: var(--bv-icon); height: var(--bv-icon); display: block; }

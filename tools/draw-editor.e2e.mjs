@@ -49,6 +49,23 @@ ok(await page.locator('#cats .cat').count() > 0, 'категории настр�
 ok(await page.locator('#cats .cat').count() >= 10, `категорий: ${await page.locator('#cats .cat').count()}`);
 ok(await page.locator('#diff').isHidden(), 'список отличий убран из интерфейса');
 
+// 1a. общий хром вьювера, а не отдельная стилистика
+const chrome = await page.evaluate(() => ({
+  font: getComputedStyle(document.body).fontFamily,
+  size: getComputedStyle(document.body).fontSize,
+  header: Math.round(document.querySelector('.de-top').getBoundingClientRect().height),
+  iconButtons: document.querySelectorAll('.de-top .de-btn.icon svg').length,
+  cats: document.querySelectorAll('#cats .cat').length,
+  chevrons: document.querySelectorAll('#cats .cat-trigger .cat-chev svg').length,
+  zoomIcons: document.querySelectorAll('#zoomIn svg, #zoomOut svg').length,
+  buttonH: Math.round(document.querySelector('.de-top .de-btn').getBoundingClientRect().height),
+}));
+ok(chrome.font.includes('Roboto') && chrome.size === '12px', 'шрифт — общий Roboto 12px');
+ok(chrome.header === 44 && chrome.buttonH === 28, 'шапка и кнопки — метрики основного вьювера');
+ok(chrome.iconButtons >= 6, `второстепенные действия — иконки: ${chrome.iconButtons}`);
+ok(chrome.chevrons === chrome.cats, 'у категорий — иконка-шеврон, а не текстовый символ');
+ok(chrome.zoomIcons === 2, 'масштаб листа — иконки zoomIn/zoomOut');
+
 // 2. образец загрузился
 await page.selectOption('#sample', 'MEBCOM1221.model.xml');
 await page.click('#loadSample');
@@ -62,7 +79,7 @@ const boxes = await page.locator('#paper .ov .box').count();
 ok(boxes > 0, `контейнеров на листе: ${boxes}`);
 ok(await page.locator('#layoutDesigner').isHidden(), 'отдельный мини-конструктор удалён');
 const sheetCategory = page.locator('#cats .cat[data-cat="sheet"]');
-if (!(await sheetCategory.evaluate(el => el.open))) await sheetCategory.locator('summary').click();
+if (!(await sheetCategory.evaluate(el => el.open))) await sheetCategory.locator('.cat-trigger').click();
 await page.waitForTimeout(200);
 ok(await sheetCategory.locator('.row[data-path="layout.mode"]').count() === 0, 'выбор отдельного движка компоновки удалён: лист всегда на flex-ячейках');
 ok(await page.locator('#paper .flex-overlay .flex-hit-cell').count() >= 5, 'flex-ячейки интерактивны прямо на листе');
@@ -119,18 +136,20 @@ if (await divider.count()) {
   ok(JSON.stringify(dividerBefore) !== JSON.stringify(dividerAfter), 'перетаскивание разделителя меняет flex-пропорции');
 } else ok(false, 'разделитель доступен для изменения размера');
 // 4. гамошка раскрывается
-await page.locator('#cats .cat').first().click();
+const firstCat = page.locator('#cats .cat').first();
+if (!(await firstCat.evaluate(el => !!el.open))) await firstCat.locator('.cat-trigger').click();
 await page.waitForTimeout(200);
-ok(await page.locator('#cats .cat[open]').count() > 0, 'гармошка раскрывается');
+ok(await firstCat.evaluate(el => !!el.open), 'гармошка раскрывается');
 
 // 5. категория остаётся раскрытой после редактирования, параметры размеров вынесены отдельно
 ok(await page.locator('#cats .cat[data-cat="dimensions"]').count() === 1, 'настройки размерных цепочек вынесены в отдельное меню');
-await page.locator('#cats .cat[data-cat="dimensions"] summary').click();
+await page.locator('#cats .cat[data-cat="dimensions"] .cat-trigger').click();
 const dimGap = page.locator('#cats .cat[data-cat="dimensions"] input[type=number]').nth(5);
 await dimGap.focus();
 await page.waitForTimeout(100);
-ok(await page.locator('#paper svg .dimension[stroke="#e11d48"], #paper svg text[fill="#e11d48"]').count() > 0, 'фокус на настройке размера подсвечивает размерные элементы в листе');
-await page.locator('#cats .cat[data-cat="lsk"] summary').click();
+const accent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bv-accent').trim());
+ok(await page.locator(`#paper svg .dimension[stroke="${accent}"], #paper svg text[fill="${accent}"]`).count() > 0, 'фокус на настройке размера подсвечивает размерные элементы в листе');
+await page.locator('#cats .cat[data-cat="lsk"] .cat-trigger').click();
 const lskSize = page.locator('#cats .cat[data-cat="lsk"] input[type=number]').nth(3);
 ok(await lskSize.count() === 1, 'настройка высоты текста ЛСК доступна');
 await page.locator('#cats .cat[data-cat="lsk"] input[type=checkbox]').check();

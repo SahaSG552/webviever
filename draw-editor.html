@@ -10,185 +10,40 @@ try { var t = localStorage.getItem('bv.theme'); if (t === 'light' || t === 'dark
 try { if (localStorage.getItem('bv.compact') === '1') document.documentElement.dataset.density = 'compact'; } catch (e) {}
 </script>
 <link rel="stylesheet" href="/src/ui/design/tokens.css">
-<style>
-  :root{
-    /* поверхность и чернила — общие токены вьювера, чтобы страница
-       компоновки читалась как часть продукта в обеих темах */
-    --bg:var(--bv-bg-app); --panel:var(--bv-bg-panel); --panel2:var(--bv-bg-header);
-    --line:var(--bv-line); --ink:var(--bv-ink); --dim:var(--bv-ink-2);
-    --accent:var(--bv-accent); --ink-on-accent:var(--bv-accent-ink);
-    --ok:var(--bv-ok); --warn:var(--bv-warn); --danger:var(--bv-danger);
-  }
-  *{box-sizing:border-box}
-  html,body{margin:0;height:100%}
-  body{
-    background:var(--bg); color:var(--ink);
-    font:13px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-    display:grid; grid-template-rows:auto 1fr; overflow:hidden;
-  }
-  header{
-    display:flex;align-items:center;gap:10px;padding:8px 12px;
-    background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap;
-  }
-  header h1{font-size:14px;margin:0 12px 0 0;font-weight:600}
-  header .sp{flex:1}
-  button,select,input[type=number],input[type=text]{
-    background:var(--panel2);color:var(--ink);border:1px solid var(--line);
-    border-radius:5px;padding:4px 7px;font:inherit;
-  }
-  button{cursor:pointer}
-  button:hover{border-color:var(--accent)}
-  button:focus-visible{outline:2px solid var(--bv-focus-ring);outline-offset:1px}
-  button.primary{background:var(--accent);border-color:transparent;color:var(--ink-on-accent)}
-  button.ghost{background:transparent}
-  label{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
-  header label.filebtn{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:4px 7px;cursor:pointer;color:var(--ink)}
-  header label.filebtn:hover{border-color:var(--accent)}
-  header input[type=file]{display:none}
-
-  main{display:grid;grid-template-columns:340px 1fr;min-height:0}
-  aside{
-    background:var(--panel);border-right:1px solid var(--line);
-    overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px;
-  }
-  #cats{display:flex;flex-direction:column;gap:6px}
-  .container-settings{border:1px solid var(--accent);border-radius:7px;background:var(--panel2);padding:8px}
-  .container-settings h3{margin:0 0 7px;font-size:13px}
-  .container-settings .row{gap:6px;margin:4px 0}
-  .container-settings .row>label:first-child{min-width:108px}
-  .container-settings input[type=number]{width:58px}
-  .layout-designer{display:none!important}
-  .layout-setting{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0}
-  .layout-setting input{width:80px}
-  .layout-cell-editor{border:1px solid var(--accent);border-radius:7px;background:var(--panel2);padding:8px}
-  .layout-cell-editor:empty{display:none}
-  .layout-cell-editor .flex-cell-menu{position:static;transform:none!important;min-width:0;max-width:none;padding:0;border:0;border-radius:0;background:transparent;color:var(--ink);box-shadow:none;pointer-events:auto}
-  .layout-cell-editor .flex-cell-menu>strong{font-size:13px}
-  .layout-library{border:1px solid var(--line);border-radius:7px;background:var(--panel2);padding:8px}
-  .layout-library:empty{display:none}
-  .layout-library .flex-library{position:static;max-width:none;padding:0;background:transparent;color:var(--ink);flex-direction:column;align-items:stretch}
-  .layout-library .flex-library strong{font-size:12px;color:var(--ink)}
-  .layout-library .flex-library-item{font-size:11px;color:var(--ink)}
-  .layout-cell-editor .flex-cell-menu button,.layout-cell-editor .flex-cell-menu select,.layout-cell-editor .flex-cell-menu input{background:var(--panel);color:var(--ink);border-color:var(--line)}
-  .paper{position:relative}
-  .flex-overlay{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:5}
-  .flex-hit-cell{position:absolute;box-sizing:border-box;border:1px solid transparent;pointer-events:auto;transition:background .12s,border-color .12s;cursor:pointer}
-  .flex-hit-cell.is-hovered{background:rgba(78,201,165,.08);border-color:rgba(25,145,112,.55)}
-  .flex-hit-cell.is-selected{background:rgba(25,145,112,.09);border:1.5px solid #14936f;box-shadow:inset 0 0 0 1px #ffffff88}
-  .flex-hit-cell.drag-target{background:rgba(255,180,84,.22);border:2px solid #e89932}
-  .flex-cell-label{position:absolute;left:5px;top:4px;max-width:calc(100% - 10px);padding:2px 5px;border-radius:4px;background:#102019d9;color:#eafff6;font:11px/1.3 system-ui,sans-serif;opacity:0;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .flex-hit-cell.is-hovered .flex-cell-label,.flex-hit-cell.is-selected .flex-cell-label{opacity:1}
-  .flex-divider{position:absolute;z-index:8;pointer-events:auto;touch-action:none;background:transparent;transform:none}
-  .flex-divider.is-vertical{width:9px;cursor:col-resize;transform:translateX(-50%)}.flex-divider.is-horizontal{height:9px;cursor:row-resize;transform:translateY(-50%)}
-  .flex-divider::after{content:"";position:absolute;background:#15946f;opacity:.0;transition:opacity .1s}
-  .flex-divider.is-vertical::after{left:3px;top:0;bottom:0;width:3px}.flex-divider.is-horizontal::after{top:3px;left:0;right:0;height:3px}
-  .flex-divider:hover::after,.flex-divider.is-dragging::after{opacity:1}
-  .flex-divider.is-dragging{filter:drop-shadow(0 0 3px #15946f)}
-  .flex-cell-menu{display:flex;flex-direction:column;gap:6px;font:12px/1.35 system-ui,sans-serif}
-  .flex-cell-menu>strong{font-size:12px}
-  .flex-cell-menu button,.flex-cell-menu select,.flex-cell-menu summary,.flex-cell-menu input{pointer-events:auto}
-  .flex-menu-actions{display:flex;gap:4px;flex-wrap:wrap}
-  .flex-cell-menu button,.flex-cell-menu select,.flex-cell-menu input{font:inherit;padding:3px 6px;background:#26342f;color:#effff8;border:1px solid #52665e;border-radius:4px}
-  .flex-cell-menu button:hover{border-color:#54d5a8}
-  .flex-cell-menu select{width:100%}
-  .flex-more-settings summary{cursor:pointer;color:#b7d6ca}
-  .flex-cell-settings{max-height:220px;overflow:auto}
-  .flex-library{position:absolute;z-index:10;left:8px;bottom:8px;max-width:45%;display:flex;gap:4px;align-items:center;flex-wrap:wrap;padding:5px;border-radius:6px;background:#14201ee8;color:#effff8;pointer-events:auto}
-  .flex-library strong{font-size:10px;color:#b7d6ca}
-  .flex-library-item{padding:3px 6px;border:1px dashed #709587;border-radius:4px;background:#21352d;font:10px/1.3 system-ui,sans-serif;cursor:grab;user-select:none}
-  .flex-library-item:active{cursor:grabbing}
-  .cat{border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--panel2)}
-  .cat ui-collapsible-trigger{display:block}
-  .cat-trigger{
-    width:100%;padding:7px 10px;cursor:pointer;font-weight:600;text-align:left;
-    display:flex;align-items:center;gap:8px;user-select:none;
-    background:none;border:0;color:var(--ink);font:inherit;
-  }
-  .cat-trigger:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-  .cat-trigger::before{content:"▸";color:var(--dim);transition:transform .12s}
-  .cat-trigger[aria-expanded="true"]::before{transform:rotate(90deg)}
-  .cat-trigger .badge{
-    margin-left:auto;font-weight:400;font-size:11px;color:var(--dim);
-    border:1px solid var(--line);border-radius:10px;padding:0 6px;
-  }
-  .cat-trigger .badge.changed{color:#fff;background:var(--accent);border-color:transparent}
-  .cat ui-collapsible-panel{display:block}
-  .cat ui-collapsible-panel[hidden]{display:none}
-  .cat .body{padding:4px 10px 10px;display:flex;flex-direction:column;gap:7px}
-  .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .row.is-changed{background:rgba(255,77,82,.13);outline:1px solid rgba(255,77,82,.45);border-radius:5px;padding:3px 5px;margin:-3px -5px}
-  .field-reset{padding:2px 5px;color:var(--warn);line-height:1;display:inline-flex;align-items:center}
-  .bv-tip{position:fixed;z-index:2400;max-width:280px;padding:5px 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel2);color:var(--ink);box-shadow:0 2px 10px #0008;font:400 11px/1.35 system-ui,sans-serif;white-space:pre-line;pointer-events:none;opacity:0;transform:translateY(2px);transition:opacity .11s,transform .11s}
-  .bv-tip.is-on{opacity:1;transform:none}
-  .bv-icon{width:14px;height:14px;display:block;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
-  .bv-icon *{vector-effect:non-scaling-stroke}
-  .bv-icon [data-role="sub"]{opacity:.42}
-  .bv-icon [data-role="guide"]{opacity:.2;stroke-dasharray:6 2.5 1 2.5}
-  .bv-icon [data-role="hidden"]{opacity:.38;stroke-dasharray:3 3.5}
-  .bv-icon [data-role="move"]{opacity:.38;stroke-dasharray:4 4.5}
-  .bv-icon [data-role="solid"]{fill:currentColor;stroke:none}
-  .bv-icon [data-fill]{fill:currentColor;fill-opacity:.16;stroke:none}
-  .field-reset .bv-icon{width:12px;height:12px}
-  .row.is-changed input:not([type=checkbox]),.row.is-changed select{border-color:var(--warn);color:#ffe0a8}
-  .ov text.box-size{font-size:2.5px;fill:#17212b;font-family:system-ui,sans-serif;stroke:#fff;stroke-width:.65px;paint-order:stroke;pointer-events:none}
-  .row>label:first-child{min-width:132px;color:var(--dim)}
-  .row input[type=number]{width:68px}
-  .cols{display:flex;flex-wrap:wrap;gap:4px}
-  .cols .col{
-    display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line);
-    border-radius:4px;padding:1px 4px;font-size:12px;background:var(--panel);
-  }
-  .cols .col.off{opacity:.38}
-  .cols .col button{border:none;background:none;color:var(--dim);padding:0 2px;line-height:1}
-  .hint{color:var(--dim);font-size:11px}
-
-  section.preview{padding:10px;overflow:auto;display:flex;flex-direction:column;gap:8px}
-  .sheetbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .sheetbar .stat{color:var(--dim)}
-  .paper{
-    background:#fff;border-radius:4px;box-shadow:0 4px 22px rgba(0,0,0,.55);
-    align-self:flex-start;transform-origin:top left;touch-action:none;
-  }
-  .paper.panning{cursor:grabbing;user-select:none}
-  .paper svg{display:block}
-  .ov rect.box{fill:none;stroke:#ff4d52;stroke-width:.4;stroke-dasharray:2 1.4;pointer-events:all;cursor:move}
-  .ov rect.box.multi{stroke:#ffb454}
-  .align-tools{display:flex;gap:2px}
-  .align-tools button{padding:2px 5px;line-height:1.2}
-  .ov rect.box.sel{stroke:#4ec9a5;stroke-dasharray:none;stroke-width:.6}
-  .ov rect.handle{fill:#ff4d52;stroke:#fff;stroke-width:.2;cursor:nwse-resize;pointer-events:all}
-  .snap-guides line{stroke:#1e88e5;stroke-width:.35;stroke-dasharray:2 1;pointer-events:none}
-  .ov text{font-size:2.6px;fill:#ff4d52;font-family:system-ui,sans-serif;pointer-events:none}
-
-  .diff{display:none;border:1px solid var(--line);border-radius:7px;background:var(--panel2);padding:8px 10px}
-  .diff h3{margin:0 0 6px;font-size:12px;color:var(--dim);font-weight:600}
-  .diff table{width:100%;border-collapse:collapse;font-size:12px}
-  .diff td{padding:2px 4px;border-bottom:1px solid var(--line);vertical-align:top}
-  .diff td.path{color:var(--warn);font-family:ui-monospace,Consolas,monospace;white-space:nowrap}
-  .diff td.val{color:var(--ok);font-family:ui-monospace,Consolas,monospace}
-  .empty{color:var(--dim);padding:6px 0}
-  .drop{border:1px dashed var(--line);border-radius:7px;padding:14px;text-align:center;color:var(--dim)}
-</style>
+<link rel="stylesheet" href="/src/ui/design/app.css">
+<link rel="stylesheet" href="/src/ui/design/draw-editor.css">
 </head>
 <body>
-<header>
-  <h1>Редактор компоновки чертежа</h1>
-  <label class="filebtn" title="Открыть модель (.b3d или .model.xml)">Модель…<input type="file" id="file" accept=".b3d,.xml,.model.xml"></label>
-  <select id="sample"></select>
-  <button id="loadSample" class="ghost">Загрузить</button>
-  <span class="sp"></span>
-  <button id="reset">Сбросить к дефолту</button>
-  <button id="saveDefaults" class="ghost">Сохранить в дефолт</button>
-  <button id="save" class="ghost">Сохранить</button>
-  <button id="load" class="ghost">Загрузить настройки</button>
-  <button id="export" class="ghost">Экспорт JSON</button>
-  <button id="import" class="ghost">Импорт JSON</button>
-  <input type="file" id="jsonFile" accept=".json" hidden>
-  <button id="pdf" class="primary">Скачать PDF</button>
-  <button id="theme" type="button" data-bv-theme-toggle aria-label="Переключить тему"></button>
+<header class="de-top">
+  <div class="de-brand">
+    <span class="de-logo" data-icon="grid" aria-hidden="true"></span>
+    <h1>Компоновка чертежа</h1>
+  </div>
+  <div class="de-group">
+    <label class="de-btn filebtn" title="Открыть модель (.b3d или .model.xml)">
+      <span data-icon="open" aria-hidden="true"></span><span>Модель…</span>
+      <input type="file" id="file" accept=".b3d,.xml,.model.xml">
+    </label>
+    <select id="sample" title="Образец модели" aria-label="Образец модели"></select>
+    <button id="loadSample" class="de-btn" data-icon="run" title="Загрузить выбранный образец"><span>Загрузить</span></button>
+  </div>
+  <span class="de-sep" aria-hidden="true"></span>
+  <div class="de-group" role="group" aria-label="Файл настроек">
+    <button id="reset" class="de-btn icon" data-icon="refresh" title="Сбросить к значениям по умолчанию" aria-label="Сбросить к значениям по умолчанию"></button>
+    <button id="saveDefaults" class="de-btn icon" data-icon="check" title="Сохранить текущие параметры как значения по умолчанию" aria-label="Сохранить как значения по умолчанию"></button>
+    <button id="save" class="de-btn icon" data-icon="save" title="Сохранить настройки в браузере" aria-label="Сохранить настройки"></button>
+    <button id="load" class="de-btn icon" data-icon="recent" title="Загрузить сохранённые настройки" aria-label="Загрузить сохранённые настройки"></button>
+    <button id="export" class="de-btn icon" data-icon="exp" title="Экспорт JSON" aria-label="Экспорт JSON"></button>
+    <button id="import" class="de-btn icon" data-icon="imp" title="Импорт JSON" aria-label="Импорт JSON"></button>
+    <input type="file" id="jsonFile" accept=".json" hidden>
+  </div>
+  <span class="de-sp"></span>
+  <button id="pdf" class="de-btn primary" data-icon="download" title="Скачать PDF"><span>PDF</span></button>
+  <button id="theme" class="de-btn icon" type="button" data-bv-theme-toggle aria-label="Переключить тему"></button>
 </header>
 <main>
   <aside>
+    <div class="de-side-head"><span data-icon="sliders" aria-hidden="true"></span><span>Параметры листа</span></div>
     <section id="layoutCellSettings" class="layout-cell-editor" aria-label="Настройки flex-ячейки"></section>
     <section id="layoutLibrary" class="layout-library" aria-label="Свободный контент"></section>
     <section id="layoutDesigner" class="layout-designer" hidden></section>
@@ -196,13 +51,19 @@ try { if (localStorage.getItem('bv.compact') === '1') document.documentElement.d
   </aside>
   <section class="preview">
     <div class="sheetbar">
-      <button id="prev" class="ghost">◀</button>
+      <button id="prev" class="de-btn icon" data-icon="chevronLeft" title="Предыдущий лист" aria-label="Предыдущий лист"></button>
       <span id="page" class="stat">—</span>
-      <button id="next" class="ghost">▶</button>
-      <label class="stat">деталь № <input type="number" id="detailIndex" min="1" step="1" value="1" style="width:64px"></label>
+      <button id="next" class="de-btn icon" data-icon="chevronRight" title="Следующий лист" aria-label="Следующий лист"></button>
+      <span class="de-sep" aria-hidden="true"></span>
+      <label class="stat">деталь № <input type="number" id="detailIndex" min="1" step="1" value="1"></label>
       <span id="sheetKind" class="stat"></span>
-      <span class="sp"></span>
-      <label class="stat">масштаб <input type="number" id="zoom" min="1" max="12" step="0.5" value="3" style="width:60px"> px/мм</label>
+      <span class="de-sp"></span>
+      <label class="stat">масштаб
+        <button id="zoomOut" class="de-btn icon" data-icon="zoomOut" title="Уменьшить масштаб" aria-label="Уменьшить масштаб"></button>
+        <input type="number" id="zoom" min="1" max="12" step="0.5" value="3" title="Масштаб, px/мм">
+        <button id="zoomIn" class="de-btn icon" data-icon="zoomIn" title="Увеличить масштаб" aria-label="Увеличить масштаб"></button>
+        px/мм
+      </label>
       <label class="stat"><input type="checkbox" id="showBoxes" checked> контейнеры</label>
     </div>
     <div class="paper" id="paper"></div>

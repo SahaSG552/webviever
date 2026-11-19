@@ -281,6 +281,9 @@ export const ICON_DRAWINGS = {
   columns:
     `<rect x="3.5" y="4.5" width="17" height="15" rx="1"/>` +
     `<g data-role="sub"><path d="M9 4.5v15M15 4.5v15"/></g>`,
+  rows:
+    `<rect x="3.5" y="4.5" width="17" height="15" rx="1"/>` +
+    `<g data-role="sub"><path d="M3.5 9.5h17M3.5 15h17"/></g>`,
   blockNew:
     `<g data-role="sub"><path d="M12 8.5v3.5M5.5 15.5v-2h13v2"/></g>` +
     `<rect x="8.5" y="3.5" width="7" height="5" rx="1"/>` +

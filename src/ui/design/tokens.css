@@ -49,7 +49,9 @@
 
   /* семантика (не декор) */
   --bv-warn: #e6c26a;
+  --bv-warn-weak: rgba(230, 194, 106, 0.16);
   --bv-danger: #ff6b6b;
+  --bv-danger-weak: rgba(255, 107, 107, 0.14);
   --bv-ok: #66c97f;
 
   /* ---------- метрики ---------- */
@@ -93,6 +95,11 @@
   --bv-overlay: rgba(0, 0, 0, 0.62);
   --bv-canvas-3d: #14161a;
   --bv-canvas-2d: #10141a;
+
+  /* бумага чертежа: остаётся светлой в обеих темах — это документ, не хром */
+  --bv-paper: #ffffff;
+  --bv-paper-ink: #1b1f27;
+  --bv-paper-line: #d9dee5;
 
   /* ---------- движение ---------- */
   --bv-dur-1: 110ms;
@@ -141,7 +148,9 @@
   --bv-disabled-opacity: 0.42;
 
   --bv-warn: #8a6212;
+  --bv-warn-weak: rgba(138, 98, 18, 0.14);
   --bv-danger: #c0362c;
+  --bv-danger-weak: rgba(192, 54, 44, 0.12);
   --bv-ok: #1f7a44;
 
   --bv-shadow-1: 0 2px 8px rgba(20, 30, 45, 0.10);

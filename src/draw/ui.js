@@ -26,27 +26,38 @@ const CSS = `
 @font-face{font-family:'JetBrains Mono';src:url('/fonts/JetBrainsMono-Medium.ttf') format('truetype');font-weight:500;font-display:swap}
 @font-face{font-family:'Roboto Mono';src:url('/fonts/RobotoMono.ttf') format('truetype');font-weight:400 700;font-display:swap}
 @font-face{font-family:'GOST 2.304-81 Type A';src:url('/fonts/GOST2.304-81TypeA-Regular.ttf') format('truetype');font-weight:400 700;font-display:swap}
-.bv-draw{position:fixed;z-index:60;top:60px;right:24px;width:520px;max-height:calc(100vh - 90px);
-  display:flex;flex-direction:column;background:var(--rcad-panel,#20242b);border:1px solid var(--rcad-border,#333c48);
-  border-radius:8px;box-shadow:var(--rcad-shadow,0 6px 24px rgba(0,0,0,.5));font:12px var(--rcad-font-ui,system-ui);color:var(--rcad-ink,#e8eef6)}
-.bv-draw h3{margin:0;padding:8px 10px;font-size:13px;font-weight:600;border-bottom:1px solid var(--rcad-border,#333c48);
-  display:flex;align-items:center;gap:8px}
-.bv-draw h3 button{margin-left:auto;background:none;border:none;color:var(--rcad-fg-dim,#9aa4b2);cursor:pointer;font-size:15px;line-height:1}
-.bv-draw .body{padding:10px;display:flex;flex-direction:column;gap:8px;overflow:auto}
-.bv-draw .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.bv-draw label{display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap}
-.bv-draw select,.bv-draw input[type=number]{background:var(--rcad-canvas,#10141a);color:inherit;border:1px solid var(--rcad-border,#333c48);
-  border-radius:5px;padding:3px 5px;font:inherit}
+.bv-draw{position:fixed;z-index:360;top:60px;right:24px;width:520px;max-height:calc(100vh - 90px);
+  display:flex;flex-direction:column;background:var(--bv-bg-panel);border:1px solid var(--bv-line);
+  border-radius:var(--bv-r-md);box-shadow:var(--bv-shadow-2);font:var(--bv-fs)/var(--bv-lh) var(--bv-font-ui);color:var(--bv-ink)}
+.bv-draw h3{margin:0;padding:0 10px;height:var(--bv-head-h);font:500 var(--bv-fs-md)/var(--bv-head-h) var(--bv-font-ui);
+  border-bottom:1px solid var(--bv-line);background:var(--bv-bg-header);display:flex;align-items:center;gap:8px}
+.bv-draw h3 .bv-icon{width:15px;height:15px;color:var(--bv-ink-2)}
+.bv-draw h3 button{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-left:auto;
+  padding:0;background:transparent;border:0;border-radius:var(--bv-r-xs);color:var(--bv-ink-3);cursor:pointer;line-height:1}
+.bv-draw h3 button:hover{background:var(--bv-bg-hover);color:var(--bv-ink)}
+.bv-draw .body{padding:8px;display:flex;flex-direction:column;gap:6px;overflow:auto}
+.bv-draw .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:26px}
+.bv-draw label{display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap;font-size:var(--bv-fs-sm);color:var(--bv-ink-2)}
+.bv-draw select,.bv-draw input[type=number]{height:26px;background:var(--bv-bg-control);color:var(--bv-ink);border:1px solid var(--bv-line-input);
+  border-radius:var(--bv-r-sm);padding:2px 6px;font:var(--bv-fs-sm)/1 var(--bv-font-ui)}
+.bv-draw select:focus,.bv-draw input[type=number]:focus{border-color:var(--bv-accent);outline:none}
 .bv-draw input[type=number]{width:52px}
-.bv-draw .acts{display:flex;gap:6px;flex-wrap:wrap}
-.bv-draw .acts button{background:var(--rcad-canvas,#10141a);color:inherit;border:1px solid var(--rcad-border,#333c48);
-  border-radius:5px;padding:5px 9px;cursor:pointer;font:inherit}
-.bv-draw .acts button:hover{border-color:var(--rcad-accent,#ff4d52)}
-.bv-draw .acts button.primary{background:var(--rcad-accent,#ff4d52);border-color:transparent;color:#fff}
-.bv-draw .stat{color:var(--rcad-fg-dim,#9aa4b2)}
-.bv-draw .prev{flex:1;min-height:220px;overflow:auto;background:#fff;border:1px solid var(--rcad-border,#333c48);border-radius:6px;padding:6px}
+.bv-draw .acts{display:flex;gap:4px;flex-wrap:wrap}
+.bv-draw .acts button{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;
+  background:var(--bv-bg-control);color:var(--bv-ink-2);border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-sm);
+  cursor:pointer;font:400 var(--bv-fs-sm)/1 var(--bv-font-ui)}
+.bv-draw .acts button .bv-icon{width:13px;height:13px;color:var(--bv-ink-3)}
+.bv-draw .acts button:hover{background:var(--bv-bg-hover);color:var(--bv-ink)}
+.bv-draw .acts button:hover .bv-icon{color:var(--bv-ink-2)}
+.bv-draw .acts button.primary{background:var(--bv-accent);border-color:var(--bv-accent);color:var(--bv-accent-ink)}
+.bv-draw .acts button.primary .bv-icon{color:currentColor}
+.bv-draw .stat{color:var(--bv-ink-3);font-size:var(--bv-fs-sm)}
+.bv-draw .prev{flex:1;min-height:220px;overflow:auto;background:var(--bv-paper);border:1px solid var(--bv-paper-line);border-radius:var(--bv-r-sm);padding:6px}
 .bv-draw .prev svg{width:100%;height:auto;display:block}
 .bv-draw .nav{display:flex;align-items:center;gap:6px;justify-content:center}
+.bv-draw .nav button{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-sm);background:var(--bv-bg-control);color:var(--bv-ink-2);cursor:pointer}
+.bv-draw .nav button:hover{background:var(--bv-bg-hover);color:var(--bv-ink)}
+.bv-draw .nav button .bv-icon{width:14px;height:14px}
 `;
 
 let styleAdded = false;
@@ -117,7 +128,7 @@ export function openDrawings(opts) {
   const brepMeshes = new Map();
 
   wrap.innerHTML = `
-    <h3>Выгрузка чертежей <button data-a="close" title="Закрыть" aria-label="Закрыть">${icon('close', { size: 14 })}</button></h3>
+    <h3>${icon('dimension', { size: 15 })}<span>Выгрузка чертежей</span><button data-a="close" title="Закрыть" aria-label="Закрыть">${icon('close', { size: 14 })}</button></h3>
     <div class="body">
       <div class="row">
         <label>Бумага <select data-k="paper">
@@ -162,11 +173,11 @@ export function openDrawings(opts) {
         <label><input type="checkbox" data-k="profiles.enabled" ${fmt.profiles && fmt.profiles.enabled ? 'checked' : ''}> чертежи профилей</label>
       </div>
       <div class="acts">
-        <button data-a="pdf" class="primary">Сохранить PDF</button>
-        <button data-a="svg">Сохранить SVG (лист)</button>
-        <button data-a="svgall">Сохранить все SVG</button>
-        <button data-a="editor" title="Визуальный редактор компоновки: контейнеры элементов, таблицы, выноски, ЛСК">Редактор компоновки</button>
-        <button data-a="rebuild">Пересобрать</button>
+        <button data-a="pdf" class="primary">${icon('download', { size: 13 })}Сохранить PDF</button>
+        <button data-a="svg">${icon('exp', { size: 13 })}Сохранить SVG</button>
+        <button data-a="svgall">${icon('exp', { size: 13 })}Все SVG</button>
+        <button data-a="editor" title="Визуальный редактор компоновки: контейнеры элементов, таблицы, выноски, ЛСК">${icon('grid', { size: 13 })}Редактор компоновки</button>
+        <button data-a="rebuild">${icon('refresh', { size: 13 })}Пересобрать</button>
       </div>
       <div class="stat" data-a="stat"></div>
       <div class="nav"><button data-a="prev" aria-label="Предыдущая страница">${icon('chevronLeft', { size: 14 })}</button><span data-a="page"></span><button data-a="next" aria-label="Следующая страница">${icon('chevronRight', { size: 14 })}</button></div>

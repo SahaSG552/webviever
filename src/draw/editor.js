@@ -13,7 +13,7 @@
 import '@ui-sdk/web/collapsible';
 import { icon } from '../ui/design/icons.js';
 import { initTooltips } from '../ui/design/tooltip.js';
-import { initTheme } from '../ui/design/theme.js';
+import { initTheme, token } from '../ui/design/theme.js';
 import { initDensity } from '../ui/design/density.js';
 import { progressBegin, progressSet } from '../ui/design/progress.js';
 import {
@@ -60,6 +60,15 @@ const state = {
 };
 
 /* ─────────────────────────── утилиты ─────────────────────────── */
+
+/** Вставляет иконки в статическую разметку страницы (data-icon). */
+function paintStaticIcons() {
+  for (const el of document.querySelectorAll('[data-icon]')) {
+    if (el.dataset.iconPainted === '1') continue;
+    el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon, { size: 14 }));
+    el.dataset.iconPainted = '1';
+  }
+}
 
 function getPath(obj, path) {
   let o = obj;
@@ -331,7 +340,7 @@ function renderCats() {
     box.className = 'cat';
     box.dataset.cat = cat.id;
     box.open = !!state.openCats?.[cat.id];
-    box.innerHTML = `<ui-collapsible-trigger><button type="button" class="cat-trigger">${cat.title}<span class="badge"></span></button></ui-collapsible-trigger><ui-collapsible-panel hidden><div class="body"></div></ui-collapsible-panel>`;
+    box.innerHTML = `<ui-collapsible-trigger><button type="button" class="cat-trigger"><span class="cat-chev">${icon('chevronRight', { size: 12 })}</span><span>${cat.title}</span><span class="badge"></span></button></ui-collapsible-trigger><ui-collapsible-panel hidden><div class="body"></div></ui-collapsible-panel>`;
     box.addEventListener('openchange', (e) => {
       state.openCats ||= {};
       state.openCats[cat.id] = !!(e.detail && e.detail.value);
@@ -653,15 +662,17 @@ function renderPreview() {
   const focusedSetting = document.activeElement?.dataset?.setting || document.activeElement?.dataset?.contentSetting || '';
   const focusKind = document.activeElement?.dataset?.setting ? 'setting' : focusedSetting ? 'contentSetting' : '';
   if (!sh) { paper.innerHTML = '<div class="drop">Загрузите модель (.b3d или .model.xml)</div>'; return; }
+  const accent = token('--bv-accent');
+  const contourAccent = token('--bv-ok');
   const previewSheet = { ...sh, scene: (sh.scene || []).map(item => {
     const copy = { ...item };
     const dimActive = state.previewPath?.startsWith('detail.dim');
     if (dimActive && (item.tag === 'dimension' || item.dim)) {
-      copy.s = '#e11d48'; copy.color = '#e11d48'; copy.w = Math.max(Number(item.w) || 0, 0.55); copy.lw = Math.max(Number(item.lw) || 0, 0.55);
+      copy.s = accent; copy.color = accent; copy.w = Math.max(Number(item.w) || 0, 0.55); copy.lw = Math.max(Number(item.lw) || 0, 0.55);
     } else if (state.previewPath === 'line.contour' && item.tag === 'contour') {
-      copy.s = '#0891b2'; copy.w = Math.max(Number(item.w) || 0, 0.75); copy.lw = Math.max(Number(item.lw) || 0, 0.75);
+      copy.s = contourAccent; copy.w = Math.max(Number(item.w) || 0, 0.75); copy.lw = Math.max(Number(item.lw) || 0, 0.75);
     } else if (state.previewPath?.startsWith('title.') && item.tag === 'perspective') {
-      copy.s = '#e11d48'; copy.w = Math.max(Number(item.w) || 0, 0.55);
+      copy.s = accent; copy.w = Math.max(Number(item.w) || 0, 0.55);
     }
     return copy;
   }) };
@@ -740,7 +751,10 @@ function renderFlexSheetEditor(paper, sheet) {
   const visibleContent = new Set(Object.keys(sheet.boxes).filter(key => !key.startsWith('cell:') && key !== 'drawing' && key !== 'content'));
   const used = new Set(cellNodes.map(node => node.content).filter(value => value && visibleContent.has(value)));
   const library = document.createElement('div'); library.className = 'flex-library';
-  const libraryTitle = document.createElement('strong'); libraryTitle.textContent = 'Свободный контент'; library.appendChild(libraryTitle);
+  const libraryTitle = document.createElement('strong');
+  libraryTitle.insertAdjacentHTML('afterbegin', icon('plus', { size: 14 }));
+  libraryTitle.appendChild(document.createTextNode('Свободный контент'));
+  library.appendChild(libraryTitle);
   const addToLibrary = (content, sourceId = null) => {
     if (sourceId) setCurrentTemplate(setLayoutContent(currentLayoutTree(), sourceId, null));
     state.draggingContent = null;
@@ -828,12 +842,20 @@ function renderFlexSheetEditor(paper, sheet) {
       if (menuY > 58) menu.style.transform = 'translateY(-100%)';
       menu.addEventListener('pointerdown', ev => ev.stopPropagation());
       menu.addEventListener('click', ev => ev.stopPropagation());
-      const title = document.createElement('strong'); title.textContent = labelOf(selected.content); menu.appendChild(title);
+      const title = document.createElement('strong');
+      title.insertAdjacentHTML('afterbegin', icon('sliders', { size: 14 }));
+      title.appendChild(document.createTextNode(labelOf(selected.content)));
+      menu.appendChild(title);
       const actions = document.createElement('div'); actions.className = 'flex-menu-actions';
-      const button = (text, titleText, action) => { const el = document.createElement('button'); el.type = 'button'; el.textContent = text; el.title = titleText; el.onclick = action; actions.appendChild(el); return el; };
-      button('│ Вертикально', 'Разделить вертикально: левая и правая ячейки', () => splitSelectedCell('row'));
-      button('─ Горизонтально', 'Разделить горизонтально: верхняя и нижняя ячейки', () => splitSelectedCell('column'));
-      button('× Ячейку', 'Удалить ячейку', () => { const parent = findLayoutParent(currentLayoutTree(), selected.id); if (parent) { setCurrentTemplate(removeLayoutNode(currentLayoutTree(), selected.id)); state.selectedLayoutId = ''; } });
+      const button = (text, iconName, titleText, action, danger = false) => {
+        const el = document.createElement('button');
+        el.type = 'button'; el.title = titleText; el.className = danger ? 'is-danger' : '';
+        el.innerHTML = icon(iconName, { size: 14 }) + `<span>${text}</span>`;
+        el.onclick = action; actions.appendChild(el); return el;
+      };
+      button('Вертикально', 'columns', 'Разделить вертикально: левая и правая ячейки', () => splitSelectedCell('row'));
+      button('Горизонтально', 'rows', 'Разделить горизонтально: верхняя и нижняя ячейки', () => splitSelectedCell('column'));
+      button('Удалить', 'trash', 'Удалить ячейку', () => { const parent = findLayoutParent(currentLayoutTree(), selected.id); if (parent) { setCurrentTemplate(removeLayoutNode(currentLayoutTree(), selected.id)); state.selectedLayoutId = ''; } }, true);
       menu.appendChild(actions);
       const content = document.createElement('select'); content.className = 'flex-content-select'; content.setAttribute('aria-label', 'Контент ячейки');
       const empty = document.createElement('option'); empty.value = ''; empty.textContent = 'Без контента'; content.appendChild(empty);
@@ -841,10 +863,11 @@ function renderFlexSheetEditor(paper, sheet) {
       content.value = selected.content || '';
       content.onchange = () => setCurrentTemplate(setLayoutContent(currentLayoutTree(), selected.id, content.value || null));
       menu.appendChild(content);
-      if (selected.content) button('Убрать контент', 'Вернуть контент в библиотеку', () => setCurrentTemplate(setLayoutContent(currentLayoutTree(), selected.id, null)));
+      if (selected.content) button('Убрать контент', 'minus', 'Вернуть контент в библиотеку', () => setCurrentTemplate(setLayoutContent(currentLayoutTree(), selected.id, null)));
       const settings = document.createElement('details'); settings.className = 'flex-more-settings';
       settings.open = state.flexSettingsOpen;
-      const summary = document.createElement('summary'); summary.textContent = 'Параметры контента';
+      const summary = document.createElement('summary');
+      summary.innerHTML = icon('chevronRight', { size: 12 }) + '<span>Параметры контента</span>';
       summary.addEventListener('click', () => setTimeout(() => { state.flexSettingsOpen = settings.open; }, 0));
       settings.appendChild(summary);
       const settingsHost = document.createElement('div'); settingsHost.className = 'flex-cell-settings'; settings.appendChild(settingsHost);
@@ -949,7 +972,6 @@ function renderLayoutCellSettings(host) {
   const node = tree && findLayoutNode(tree, state.selectedLayoutId);
   if (!node || Array.isArray(node.children)) { host.hidden = true; host.innerHTML = ''; return; }
   host.hidden = false; host.innerHTML = '';
-  const heading = document.createElement('strong'); heading.textContent = `Свойства контента · ${node.content || 'пустая ячейка'}`; host.appendChild(heading);
   const field = (label, control) => { const row = document.createElement('label'); row.className = 'layout-setting'; row.append(document.createTextNode(label), control); host.appendChild(row); };
   const number = (label, key, min = 0, step = 1) => {
     const input = document.createElement('input'); input.type = 'number'; input.min = String(min); input.step = String(step); input.value = String(node[key] ?? (key === 'priority' ? 1 : 0));
@@ -963,7 +985,7 @@ function renderLayoutCellSettings(host) {
   number('Доля flex', 'flex', 0, 0.1);
   const hug = document.createElement('button');
   hug.type = 'button';
-  hug.textContent = 'По размеру контента';
+  hug.innerHTML = icon('fit', { size: 13 }) + '<span>По размеру контента</span>';
   hug.title = 'flex=0: ячейка занимает натуральную высоту таблицы, а чертёж/вид поджимается. Шрифт таблицы не уменьшается.';
   hug.onclick = () => updateSelectedLayoutNode({ flex: 0, basis: 0, fit: 'intrinsic' });
   field('Размер ячейки', hug);
@@ -1401,10 +1423,14 @@ function bindUi() {
   };
   document.getElementById('prev').onclick = () => changeSheet(-1);
   document.getElementById('next').onclick = () => changeSheet(1);
-  document.getElementById('zoom').onchange = e => {
-    state.zoom = Math.max(1, Math.min(12, Number(e.target.value) || 3));
+  const setZoom = value => {
+    state.zoom = Math.max(1, Math.min(12, Number(value) || 3));
+    document.getElementById('zoom').value = String(state.zoom);
     renderPreview();
   };
+  document.getElementById('zoom').onchange = e => setZoom(e.target.value);
+  document.getElementById('zoomOut').onclick = () => setZoom(state.zoom - 0.5);
+  document.getElementById('zoomIn').onclick = () => setZoom(state.zoom + 0.5);
   const preview = document.querySelector('section.preview');
   preview.addEventListener('wheel', ev => {
     if (!ev.ctrlKey && !ev.metaKey) return;
@@ -1502,6 +1528,7 @@ function bindUi() {
 
 /* ─────────────────────────────── старт ─────────────────────────────── */
 
+paintStaticIcons();
 loadLocal();
 void loadLayoutFile().then(loaded => { if (loaded) { renderCats(); renderPreview(); renderDiff(); } });
 bindUi();

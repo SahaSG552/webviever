@@ -112,6 +112,10 @@ export default defineConfig({
     }
   },
   optimizeDeps: {
+    // dockview грузится динамически только при ?layout=dockview; без include
+    // Vite находит его уже в браузере, пересобирает deps и перезагружает
+    // страницу — на первом запуске это выглядит как зависание.
+    include: ['dockview'],
     exclude: ['@classcad/smlibwasm', 'replicad-opencascadejs']
   },
   worker: {

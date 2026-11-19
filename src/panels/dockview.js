@@ -111,11 +111,37 @@ function readJson(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; }
 }
 
+function validV2(s) {
+  if (!s || s.version !== 2 || s.rev !== 2 || !s.dockview || !s.dockview.grid) return false;
+  const dv = s.dockview;
+  const panels = dv.panels;
+  if (!panels || !panels[CANVAS_ID]) return false;
+  let leaves = 0;
+  const walk = (node, depth) => {
+    if (!node || depth > 40) return false;
+    if (node.type === 'leaf') {
+      leaves++;
+      const d = node.data;
+      if (!d || !Array.isArray(d.views) || !d.views.length) return false;
+      if (!Number.isFinite(node.size) || node.size <= 0) return false;
+      return d.views.every(id => panels[id]);
+    }
+    if (node.type !== 'branch' || !Array.isArray(node.data) || !node.data.length) return false;
+    if (!Number.isFinite(node.size) || node.size <= 0) return false;
+    return node.data.every(n => walk(n, depth + 1));
+  };
+  return walk(dv.grid.root, 0) && leaves < 500;
+}
+
 function loadV2() {
   const s = readJson(LS_V2);
   // rev=2: раскладки, сохранённые первой версией адаптера, могли иметь
   // группы в неверном порядке (referencePanel получал группу, не id).
-  if (!s || s.version !== 2 || s.rev !== 2 || !s.dockview || !s.dockview.grid) return null;
+  if (!validV2(s)) {
+    // Битый/слишком старый снимок не должен повторяться при каждом запуске.
+    if (s) try { localStorage.removeItem(LS_V2); } catch (e) {}
+    return null;
+  }
   return s;
 }
 

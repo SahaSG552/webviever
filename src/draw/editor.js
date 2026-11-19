@@ -37,6 +37,8 @@ const SAMPLES = [
 ];
 
 /** Состояние страницы. */
+let settingSeq = 0;
+
 const state = {
   model: null,
   modelName: '',
@@ -200,7 +202,7 @@ const CATS = [
       chk('detail.twoSided', 'Обе стороны на листе'),
       num('detail.gutter', 'Отступ от края, мм', 0, 30, 1),
       num('detail.sideGap', 'Зазор между сторонами, мм', 0, 40, 0.5),
-      sel('detail.scaleMode', 'Масштаб вида', () => [['auto', 'Авто (вписать в контейнер)'], ['step5', 'Кратно 5'], ['custom', 'Ввод знаменателя']]),
+      sel('detail.scaleMode', 'Масштаб вида', () => [['auto', 'Авто (вписать)'], ['step5', 'Кратно 5'], ['custom', 'Ввод знаменателя']]),
       num('detail.scaleDenominator', 'Знаменатель масштаба (1:N)', 1, 1000, 1),
       chk('detail.positions', 'Номера позиций')
     ]
@@ -307,8 +309,8 @@ const CATS = [
   {
     id: 'perspective', title: 'Перспективный вид', items: [
       chk('title.perspective', 'Показывать каркасный вид'),
-      sel('title.projection', 'Проекция', () => [['perspective', 'Перспектива'], ['axonometric', 'Ортогональная аксонометрия']]),
-      sel('title.fitMode', 'Вписывание', () => [['contain', 'Сохранять пропорции'], ['cover', 'Заполнять область (обрезка)']]),
+      sel('title.projection', 'Проекция', () => [['perspective', 'Перспектива'], ['axonometric', 'Аксонометрия']]),
+      sel('title.fitMode', 'Вписывание', () => [['contain', 'Сохранять пропорции'], ['cover', 'Заполнять (обрезка)']]),
       num('title.stretch', 'Коррекция ширины', 0.5, 2, 0.05),
       chk('title.autoView', 'Автоподбор ракурса'),
       num('title.azimuth', 'Азимут, градусы', -180, 180, 1),
@@ -415,13 +417,18 @@ function renderItem(it) {
   if (it.t === 'check') {
     const cb = document.createElement('input');
     cb.type = 'checkbox';
+    cb.id = `setting-${++settingSeq}`;
+    lab.htmlFor = cb.id;
     const cur = getPath(state.fmt, it.path);
     cb.checked = it.invert ? cur === 'landscape' : !!cur;
     cb.onchange = () => {
       setPath(state.fmt, it.path, it.invert ? (cb.checked ? 'landscape' : 'portrait') : cb.checked);
       changed(it.path);
     };
-    lab.appendChild(cb);
+    const control = document.createElement('span');
+    control.className = 'row-check';
+    control.appendChild(cb);
+    row.appendChild(control);
     addReset(row);
     return row;
   }
@@ -464,6 +471,7 @@ function renderItem(it) {
       if (String(cur) === String(v)) o.selected = true;
       sel.appendChild(o);
     }
+    const syncTitle = () => { sel.title = sel.options[sel.selectedIndex]?.text || ''; };
     sel.onfocus = () => { state.previewPath = it.path; renderPreview(); };
     sel.onblur = () => { state.previewPath = ''; renderPreview(); };
     sel.onchange = () => {
@@ -474,14 +482,17 @@ function renderItem(it) {
         v = fields[v] || state.fmt.header.fields || [];
       }
       setPath(state.fmt, it.path, v);
+      syncTitle();
       changed(it.path);
     };
+    syncTitle();
     row.appendChild(sel);
     addReset(row);
     return row;
   }
   if (it.t === 'list') {
     // набор полей (штамп) — галочки + порядок
+    row.classList.add('row-wide');
     const wrap = document.createElement('div');
     wrap.className = 'cols';
     const cur = (getPath(state.fmt, it.path) || []).slice();
@@ -509,6 +520,7 @@ function renderItem(it) {
     return row;
   }
   if (it.t === 'columns') {
+    row.classList.add('row-wide');
     const wrap = document.createElement('div');
     wrap.className = 'cols';
     const cur = (getPath(state.fmt, it.path) || []).slice();
@@ -1000,7 +1012,7 @@ function renderLayoutCellSettings(host) {
     const labelEl = document.createElement('label'); labelEl.append(document.createTextNode(label), input); margins.appendChild(labelEl);
   }
   host.appendChild(margins);
-  select('Вписывание', 'fit', [['contain', 'Вписать целиком (пропорции)'], ['intrinsic', 'Натуральный размер']]);
+  select('Вписывание', 'fit', [['contain', 'Вписать целиком'], ['intrinsic', 'Натуральный размер']]);
   select('Выравнивание X', 'alignX', [['start', 'Начало'], ['center', 'Центр'], ['end', 'Конец']]);
   select('Выравнивание Y', 'alignY', [['start', 'Начало'], ['center', 'Центр'], ['end', 'Конец']]);
   select('Рост контента', 'grow', [['start', 'От начала'], ['center', 'Из центра'], ['end', 'От конца']]);

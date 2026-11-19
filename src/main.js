@@ -80,6 +80,43 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 app.appendChild(renderer.domElement);
 
+// Размер 3D-вида = центральная группа панелей (dockview), а не всё окно:
+// канвас живёт внутри дока, иначе он растягивался бы под панелями и заставлял
+// браузер композитить полноэкранный прозрачный слой поверх WebGL.
+function viewportSize() {
+  const host = document.querySelector('#dockview .bv-dv-canvas');
+  if (host && host.clientWidth > 0 && host.clientHeight > 0) {
+    return { w: host.clientWidth, h: host.clientHeight };
+  }
+  return { w: innerWidth, h: innerHeight };
+}
+function viewportAspect() { const s = viewportSize(); return s.w / Math.max(1, s.h); }
+let viewportSyncTimer = 0;
+function syncViewportSize() {
+  viewportSyncTimer = 0;
+  const { w, h } = viewportSize();
+  const inDock = !!renderer.domElement.closest('.bv-dv-canvas');
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(w, h, !inDock);
+  if (inDock) {
+    // CSS уже задаёт 100%; inline-размеры от renderer.setSize здесь мешают.
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+  }
+  camera.aspect = w / Math.max(1, h);
+  camera.updateProjectionMatrix();
+  if (orthoCam) {
+    const a = w / Math.max(1, h);
+    orthoCam.left = -orthoHalf * a; orthoCam.right = orthoHalf * a;
+    orthoCam.top = orthoHalf; orthoCam.bottom = -orthoHalf;
+    orthoCam.updateProjectionMatrix();
+  }
+}
+function scheduleViewportSize() {
+  if (viewportSyncTimer) clearTimeout(viewportSyncTimer);
+  viewportSyncTimer = setTimeout(syncViewportSize, 80);
+}
+
 const scene = new THREE.Scene();
 function sceneBg() {
   try { return new THREE.Color(token('--bv-canvas-3d', '#14161a')); }
@@ -95,7 +132,7 @@ const dir2 = new THREE.DirectionalLight(0xffffff, 0.5);
 dir2.position.set(-1.5, -0.5, -1);
 scene.add(dir2);
 
-const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 1, 100000);
+const camera = new THREE.PerspectiveCamera(50, viewportAspect(), 1, 100000);
 camera.position.set(3000, 2000, 3000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 400, 0);
@@ -173,7 +210,7 @@ function selEdgeMat() {
 
 function ensureOrtho() {
   if (!orthoCam) {
-    const a = innerWidth / innerHeight;
+    const a = viewportAspect();
     orthoCam = new THREE.OrthographicCamera(-orthoHalf * a, orthoHalf * a, orthoHalf, -orthoHalf, 1, 400000);
     orthoCam.position.copy(activeCam.position);
     orthoCam.up.copy(activeCam.up);
@@ -362,7 +399,7 @@ buildCube(document.getElementById('vcube'), v => setView(activeCam, controls, v)
     controls.target.copy(c);
     if (activeCam.isOrthographicCamera) {
       orthoHalf = size * 0.62;
-      const a = innerWidth / innerHeight;
+      const a = viewportAspect();
       activeCam.left = -orthoHalf * a; activeCam.right = orthoHalf * a;
       activeCam.top = orthoHalf; activeCam.bottom = -orthoHalf;
       activeCam.updateProjectionMatrix();
@@ -427,6 +464,7 @@ function updateChrome() {
   }
   const ns = document.getElementById('navstack');
   if (ns && vc) ns.style.right = vc.style.right;
+  scheduleViewportSize();
 }
 onLayout(updateChrome);
 addEventListener('bv-layout', updateChrome);
@@ -438,6 +476,8 @@ mountPanels([
   { id: 'hist', title: 'История', el: document.getElementById('hist') },
   { id: 'agent', title: 'Агент', el: document.getElementById('agent') }
 ]);
+syncViewportSize();
+requestAnimationFrame(syncViewportSize);
 mountAgentPanel(document.getElementById('agent'), { model: () => currentModel });
 mountViewsToolbar();
 mountFileToolbar();
@@ -4263,7 +4303,7 @@ function fitView() {
   camera.updateProjectionMatrix();
   orthoHalf = size * 0.45;
   if (orthoCam) {
-    const a = innerWidth / innerHeight;
+    const a = viewportAspect();
     orthoCam.left = -orthoHalf * a; orthoCam.right = orthoHalf * a;
     orthoCam.top = orthoHalf; orthoCam.bottom = -orthoHalf;
     orthoCam.updateProjectionMatrix();
@@ -4367,17 +4407,7 @@ const qSample = new URLSearchParams(location.search).get('sample');
 if (qSample) { sel.value = SAMPLES.includes(qSample) ? qSample : ''; loadSampleByName(qSample); }
 else clearModel('новый документ');
 
-addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-  if (orthoCam) {
-    const a = innerWidth / innerHeight;
-    orthoCam.left = -orthoHalf * a; orthoCam.right = orthoHalf * a;
-    orthoCam.top = orthoHalf; orthoCam.bottom = -orthoHalf;
-    orthoCam.updateProjectionMatrix();
-  }
-  renderer.setSize(innerWidth, innerHeight);
-});
+addEventListener('resize', syncViewportSize);
 
 document.addEventListener('keydown', e => {
   if (sketchMode) return;

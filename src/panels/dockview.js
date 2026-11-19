@@ -16,6 +16,7 @@ import { icon, panelIconName } from '../ui/design/icons.js';
 const LS_V2 = 'bv.layout.v2';
 const LS_V1 = 'bv.layout.v1';
 const CANVAS_ID = '__canvas';
+let collapsedSides = new Map(); // side -> width свёрнутой полосы
 
 const registry = new Map(); // id -> {el, title, icon, float, temp, side}
 const hidden = new Set();   // пользовательское скрытие, пишется в v2
@@ -164,6 +165,7 @@ function save() {
         rev: 2,
         dockview: api.toJSON(),
         hidden: [...hidden],
+        collapsed: Object.fromEntries(collapsedSides),
       }));
     } catch (e) { /* квота/приватный режим — не ломаем UI */ }
     dispatchLayout();
@@ -183,6 +185,114 @@ export function panelMenuEntries() {
 }
 
 export function onLayout(cb) { layoutCbs.add(cb); return () => layoutCbs.delete(cb); }
+
+function groupSide(group) {
+  const cb = canvasGroup()?.api.boundingBox;
+  const b = group?.api?.boundingBox;
+  if (!cb || !b) return null;
+  if (b.left + b.width <= cb.left + 2) return 'left';
+  if (b.left >= cb.left + cb.width - 2) return 'right';
+  return null;
+}
+
+function sideGroups(side) {
+  if (!api) return [];
+  return api.groups.filter(g => g !== canvasGroup()
+    && !g.element.closest('.dv-floating')
+    && groupSide(g) === side);
+}
+
+function expandSide(side) {
+  const width = collapsedSides.get(side);
+  if (!width) return;
+  const groups = sideGroups(side);
+  const other = sideGroups(side === 'left' ? 'right' : 'left');
+  const canvas = canvasGroup();
+  const otherWidth = other[0] ? Math.round(other[0].api.boundingBox.width) : 0;
+  const canvasWidth = canvas ? Math.round(canvas.api.boundingBox.width) : 0;
+  collapsedSides.delete(side);
+  for (const g of groups) g.element.classList.remove('bv-side-collapsed');
+  try {
+    groups[0]?.api.setConstraints({ minimumWidth: 34 });
+    groups[0]?.api.setSize({ width, height: groups[0]?.api.height });
+    if (other[0] && otherWidth) other[0].api.setSize({ width: otherWidth, height: other[0].api.height });
+    if (canvas && canvasWidth) canvas.api.setSize({ width: canvasWidth - (width - 34) });
+  } catch (e) {}
+  dispatchLayout();
+  save();
+}
+
+function collapseSide(side) {
+  if (collapsedSides.has(side)) return;
+  const groups = sideGroups(side);
+  const other = sideGroups(side === 'left' ? 'right' : 'left');
+  const canvas = canvasGroup();
+  if (!groups.length || !canvas) return;
+  const width = Math.round(groups[0].api.boundingBox.width);
+  if (width <= 40) return;
+  const otherWidth = other[0] ? Math.round(other[0].api.boundingBox.width) : 0;
+  const canvasWidth = Math.round(canvas.api.boundingBox.width);
+  collapsedSides.set(side, width);
+  for (const g of groups) g.element.classList.add('bv-side-collapsed');
+  // Сжимаем саму боковую колонку до полосы иконок. У групп стоит
+  // minimumWidth: 34 (optionsFor), иначе dockview держит минимум 100px.
+  try {
+    groups[0].api.setConstraints({ minimumWidth: 34 });
+    groups[0].api.setSize({ width: 34, height: groups[0].api.height });
+  } catch (e) {}
+  // Dockview отдаёт освободившееся место соседней колонке. Возвращаем
+  // противоположной колонке её ширину и отдаём прибавку холсту.
+  try {
+    if (other[0] && otherWidth) other[0].api.setSize({ width: otherWidth, height: other[0].api.height });
+    canvas.api.setSize({ width: canvasWidth + width - 34 });
+  } catch (e) {}
+  dispatchLayout();
+  save();
+}
+
+function toggleSide(side) {
+  if (collapsedSides.has(side)) expandSide(side);
+  else collapseSide(side);
+}
+
+function makeSideToggle(id) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'pclose bv-dv-collapse';
+  b.title = 'Свернуть колонку';
+  b.setAttribute('aria-label', 'Свернуть колонку');
+  b.addEventListener('pointerdown', e => e.stopPropagation());
+  b.addEventListener('click', e => {
+    e.stopPropagation();
+    const side = groupSide(api?.getPanel(id)?.group);
+    if (side) toggleSide(side);
+  });
+  return b;
+}
+
+function makeFloat(id) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'pclose bv-dv-float';
+  b.title = 'Сделать плавающей';
+  b.setAttribute('aria-label', 'Сделать плавающей');
+  b.innerHTML = icon('panel', { size: 12 });
+  b.addEventListener('pointerdown', e => e.stopPropagation());
+  b.addEventListener('click', e => {
+    e.stopPropagation();
+    const p = api?.getPanel(id);
+    if (!p || p.group?.element?.closest('.dv-resize-container')) return;
+    const r = container.getBoundingClientRect();
+    const box = p.group.api.boundingBox;
+    api.addFloatingGroup(p, {
+      x: Math.max(8, Math.round(box.left - r.left + 24)),
+      y: Math.max(8, Math.round(box.top - r.top + 24)),
+      width: Math.max(280, Math.min(480, Math.round(box.width))),
+      height: Math.max(180, Math.min(620, Math.round(box.height))),
+    });
+  });
+  return b;
+}
 
 function makeClose(id) {
   const b = document.createElement('button');
@@ -216,7 +326,14 @@ function tabRenderer(id) {
       ic.innerHTML = icon(r?.icon || panelIconName(id));
       title.textContent = t;
       el.title = t;
-      el.append(makeClose(id));
+      const toggle = makeSideToggle(id);
+      toggle.innerHTML = icon('chevronRight', { size: 11 });
+      el.append(toggle, makeFloat(id), makeClose(id));
+      el.addEventListener('click', e => {
+        if (e.target.closest('.bv-dv-close,.bv-dv-float,.bv-dv-collapse')) return;
+        const s = groupSide(api?.getPanel(id)?.group);
+        if (s && collapsedSides.has(s)) expandSide(s);
+      });
       try {
         offTitle = params.api.onDidTitleChange(ev => {
           title.textContent = ev.title || t;
@@ -235,7 +352,18 @@ function contentRenderer(name, id) {
   const el = document.createElement('div');
   if (name === 'bv-canvas') {
     el.className = 'bv-dv-canvas';
-    return { element: el, init() {} };
+    return {
+      element: el,
+      init() {
+        // v2: WebGL-канвас живёт ВНУТРИ центральной группы, а не под
+        // прозрачным полноэкранным слоем dockview. Иначе браузер композитит
+        // весь экран поверх WebGL каждый кадр — на слабых GPU это даёт
+        // просадку и «зависание». Перенос узла сохраняет WebGL-контекст.
+        const canvas = document.querySelector('#app > canvas, #dockview .bv-dv-canvas > canvas');
+        if (canvas && canvas.parentElement !== el) el.appendChild(canvas);
+        window.dispatchEvent(new Event('bv-canvas-host'));
+      },
+    };
   }
   el.className = 'bv-dv-host';
   el.dataset.pid = id;
@@ -262,6 +390,8 @@ function optionsFor(id, extra = {}) {
     tabComponent: 'bv-tab',
     title: r?.title || id,
     initialWidth: id === 'tree' ? 560 : 340,
+    // Узкая полоса свёрнутой колонки: без этого dockview держит минимум 100px.
+    minimumWidth: 34,
     ...extra,
   };
 }
@@ -275,6 +405,9 @@ function addCanvas() {
     inactive: true,
   });
   p.group.header.hidden = true;
+  // Не даём уронить чужую панель в группу с невидимой шапкой: иначе она
+  // станет вкладкой «Холста» и потеряется. Сплиты от краёв разрешены.
+  try { p.group.locked = true; } catch (e) {}
   p.group.element.classList.add('bv-canvas-group');
   return p.group;
 }
@@ -382,17 +515,24 @@ function buildInitial() {
       restoring = true;
       hidden.clear();
       for (const id of v2.hidden || []) hidden.add(id);
+      collapsedSides = new Map(Object.entries(v2.collapsed || {})
+        .filter(([side, d]) => (side === 'left' || side === 'right') && Number.isFinite(d) && d > 0)
+        .map(([side, d]) => [side, Math.round(d)]));
       api.fromJSON(v2.dockview, { reuseExistingPanels: false });
       restoring = false;
       addCanvas();
       if (api.getPanel(CANVAS_ID)) {
         const g = api.getPanel(CANVAS_ID).group;
         g.header.hidden = true;
+        try { g.locked = true; } catch (e) {}
         g.element.classList.add('bv-canvas-group');
       } else {
         throw new Error('no canvas placeholder');
       }
       for (const id of registry.keys()) addMissing(id);
+      for (const side of collapsedSides.keys()) {
+        for (const g of sideGroups(side)) g.element.classList.add('bv-side-collapsed');
+      }
       dispatchLayout();
       return;
     } catch (e) {
@@ -400,11 +540,13 @@ function buildInitial() {
       console.warn('[panels] v2 layout rejected, falling back', e);
       try { api.clear(); } catch (e2) {}
       hidden.clear();
+      collapsedSides.clear();
     }
   }
 
   const v1 = readJson(LS_V1) || defaultV1();
   hidden.clear();
+  collapsedSides.clear();
   for (const id of v1.hidden || []) hidden.add(id);
   v1ToLayout(v1);
   for (const id of registry.keys()) addMissing(id);
@@ -445,7 +587,7 @@ function init() {
   window.addEventListener('beforeunload', () => {
     if (!api) return;
     try {
-      localStorage.setItem(LS_V2, JSON.stringify({ version: 2, rev: 2, dockview: api.toJSON(), hidden: [...hidden] }));
+      localStorage.setItem(LS_V2, JSON.stringify({ version: 2, rev: 2, dockview: api.toJSON(), hidden: [...hidden], collapsed: Object.fromEntries(collapsedSides) }));
     } catch (e) {}
   });
 }
@@ -621,6 +763,7 @@ export function resetLayout() {
   hidden.clear();
   tempHidden.clear();
   hiddenRecords.clear();
+  collapsedSides.clear();
   preHideLayout = null;
   // Панели 2D — временные: сброс 3D-раскладки не должен вываливать их все.
   for (const [id, r] of registry) if (r.temp) tempHidden.add(id);

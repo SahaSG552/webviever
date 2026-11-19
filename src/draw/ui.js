@@ -3,6 +3,7 @@
 // Модуль самодостаточен: модель и снимок 3D-сцены передаёт вызывающий код
 // (в приложении — window.__viewer.model и window.__viewer.snapshot()).
 
+import { icon } from '../ui/design/icons.js';
 import { buildDrawing, drawingFileName, renderSvg, DEFAULT_FORMAT, mergeFormat, PAPER } from './index.js';
 // pdf.js (pdf-lib + fontkit) грузится лениво — не тянем ~600 КБ в основной бандл
 
@@ -116,7 +117,7 @@ export function openDrawings(opts) {
   const brepMeshes = new Map();
 
   wrap.innerHTML = `
-    <h3>Выгрузка чертежей <button title="Закрыть">✕</button></h3>
+    <h3>Выгрузка чертежей <button data-a="close" title="Закрыть" aria-label="Закрыть">${icon('close', { size: 14 })}</button></h3>
     <div class="body">
       <div class="row">
         <label>Бумага <select data-k="paper">
@@ -168,7 +169,7 @@ export function openDrawings(opts) {
         <button data-a="rebuild">Пересобрать</button>
       </div>
       <div class="stat" data-a="stat"></div>
-      <div class="nav"><button data-a="prev">◀</button><span data-a="page"></span><button data-a="next">▶</button></div>
+      <div class="nav"><button data-a="prev" aria-label="Предыдущая страница">${icon('chevronLeft', { size: 14 })}</button><span data-a="page"></span><button data-a="next" aria-label="Следующая страница">${icon('chevronRight', { size: 14 })}</button></div>
       <div class="prev" data-a="preview"></div>
     </div>`;
 

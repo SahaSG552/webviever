@@ -4,6 +4,10 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <link rel="icon" href="data:,"/>
+<script>
+// Тема до первой отрисовки: иначе светлая тема мигает тёмным кадром.
+try { var t = localStorage.getItem('bv.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
 <title>БАЗИС WebViewer</title>
 <link rel="stylesheet" href="/src/ui/design/tokens.css"/>
 <link rel="stylesheet" href="/src/ui/design/app.css"/>
@@ -16,7 +20,7 @@
   <input type="file" id="file" accept=".xml,.b3d"/>
   <button id="brepSel" title="Точная BREP-геометрия выделенной панели">BREP выбранная</button>
   <button id="brepAll" title="Точная BREP-геометрия всех панелей">BREP всё</button>
-  <button id="stepOut" title="Экспорт собранных BREP в STEP">STEP ↓</button>
+  <button id="stepOut" title="Экспорт собранных BREP в STEP">STEP</button>
   <button id="furnCat" title="Каталог параметрической фурнитуры и схемы крепежа (как в Базисе)">Фурнитура</button>
 </div>
 <div id="tree"><h2>Структура модели</h2></div>
@@ -27,7 +31,7 @@
   <select id="secaxis"><option value="x">X</option><option value="y" selected>Y</option><option value="z">Z</option></select>
   <input type="range" id="secoff" min="-100" max="100" value="0" style="width:140px"/>
   <span id="secval">0</span>
-  <button id="secflip" title="Направление">⇄</button>
+  <button id="secflip" title="Направление"></button>
 </div>
 <div id="vcube" title="Куб видов"></div>
 <div id="vbar" style="display:none">
@@ -47,8 +51,8 @@
   <button data-mode="xray" title="Полупрозрачный">Рентген</button>
   <span class="sep"></span>
   <button id="secbtn" title="Сечение плоскостью">Сечение</button>
-  <button id="stlOut" title="Экспорт STL">STL ↓</button>
-  <button id="glbOut" title="Экспорт glTF">GLB ↓</button>
+  <button id="stlOut" title="Экспорт STL">STL</button>
+  <button id="glbOut" title="Экспорт glTF">GLB</button>
 </div>
 <div id="navstack" title="Навигация">
   <button id="navZoom" title="Вписать: выделенное, иначе всё (проекция не меняется)"></button>
@@ -59,6 +63,7 @@
   <span id="stStats" class="st-stats"></span>
   <span class="st-flex"></span>
   <span id="stHint" class="st-hint">ЛКМ — вращение · колесо — зум · ПКМ — панорама · клик — выбор</span>
+  <button id="stTheme" class="st-theme" type="button" data-bv-theme-toggle aria-label="Переключить тему"></button>
   <span id="stFps" class="st-fps"></span>
 </div>
 <script type="module" src="/src/main.js"></script>

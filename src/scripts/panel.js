@@ -29,6 +29,7 @@
 // из скрипта (system.requestFolder).
 
 import { setPanelVisible, isPanelVisible } from '../panels.js';
+import { icon } from '../ui/design/icons.js';
 import { decodeScriptBytes } from './encoding.js';
 import { pickPrompt } from '../edgepick.js';
 import { createDirectoryStore } from './directory-store.js';
@@ -50,6 +51,8 @@ const CSS = `
 .bv-scr-tools input[type=text]{flex:1 1 160px;min-width:120px;background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);
   border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit}
 .bv-scr-tools input[type=file]{display:none}
+.bv-scr-tools .bv-icon{width:15px;height:15px}
+.bv-scr-favbtn{display:inline-flex;align-items:center;gap:5px}
 .bv-scr-setup{display:flex;gap:6px;align-items:center;padding:0 8px 6px;flex-wrap:wrap;flex:none}
 .bv-scr-setup input,.bv-scr-setup select{background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);
   border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit}
@@ -158,9 +161,12 @@ export function mountScriptPanel(opts = {}) {
   readOnlyOption.selected = true;
   const mountBtn = el('button', null, 'Подключить папку…');
   const mountScriptsBtn = el('button', null, 'Подключить папку скриптов…');
-  const refreshBtn = el('button', null, '⟳');
+  const refreshBtn = el('button', null, '');
+  refreshBtn.innerHTML = icon('refresh');
   refreshBtn.title = 'Перечитать папку скриптов';
-  const favBtn = el('button', null, '⭐ Быстрый запуск');
+  refreshBtn.setAttribute('aria-label', 'Перечитать папку скриптов');
+  const favBtn = el('button', 'bv-scr-favbtn', '');
+  favBtn.innerHTML = icon('bookmark') + '<span>Быстрый запуск</span>';
   favBtn.title = 'Панель быстрого запуска';
   // Пути/режим/прямое монтирование — только пока папка скриптов не выбрана
   // (первичная настройка); после подключения панель — просто дерево + ⟳.
@@ -208,8 +214,8 @@ export function mountScriptPanel(opts = {}) {
   // выбрать эту папку на диске, и все её файлы запишутся напрямую (ФС-мост).
   const outBox = el('div', 'bv-scr-zip');
   outBox.style.display = 'none';
-  outBox.style.background = '#17251b';
-  outBox.style.color = '#9fe0a8';
+  outBox.style.background = 'color-mix(in srgb, var(--bv-ok) 14%, transparent)';
+  outBox.style.color = 'var(--bv-ok)';
 
   // «Скрипту не хватило доступа» — предлагаем подключить недостающую папку.
   const missBox = el('div', 'bv-scr-miss');
@@ -607,7 +613,8 @@ export function mountScriptPanel(opts = {}) {
           logLine('error', `не удалось перечитать ${m.prefix}: ${e && e.message}`);
         }
       };
-      const dropBtn = el('button', null, '×');
+      const dropBtn = el('button', null, '');
+      dropBtn.innerHTML = icon('close', { size: 13 });
       dropBtn.title = 'Отозвать доступ';
       dropBtn.onclick = () => {
         rt.mounts.unmount(m.prefix);
@@ -841,7 +848,7 @@ export function mountScriptPanel(opts = {}) {
       const row = el('div', 'bv-scr-miss-row');
       const bp = el('b', null, t.dir + ' — файлов: ' + t.paths.length);
       bp.title = t.dir + ' — клик: скопировать путь';
-      bp.style.color = '#9fe0a8';
+      bp.style.color = 'var(--bv-ok)';
       bp.onclick = () => {
         if (navigator.clipboard) navigator.clipboard.writeText(t.dir).catch(() => {});
         logLine('log', 'путь скопирован: ' + t.dir);

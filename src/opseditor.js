@@ -4,6 +4,7 @@
 // и отверстия (Ø/глубина/X/Y). Правка идёт через api: главный модуль оборачивает
 // её в запись истории и пересобирает BREP панели.
 
+import { icon } from './ui/design/icons.js';
 import { resizeCut, editHole } from './ops/edit.js';
 
 let modal = null;
@@ -23,7 +24,7 @@ export function openOpsEditor(nodes, api) {
   modal.innerHTML =
     '<div class="matbox">' +
     '<div class="mathead"><span>Пазы и отверстия (' + nodes.length + ' дет.)</span>' +
-    '<button class="matx" title="Закрыть">×</button></div>' +
+    '<button class="matx" title="Закрыть" aria-label="Закрыть">' + icon('close', { size: 14 }) + '</button></div>' +
     '<div class="matmain"><div class="mattree"></div><div class="matlist"></div></div>' +
     '<div class="matfoot"><span class="matcur"></span>' +
     '<button class="mataddcut">+ паз</button><button class="mataddhole">+ отверстие</button></div>' +
@@ -72,9 +73,10 @@ export function openOpsEditor(nodes, api) {
 
   function delBtn(label, onClick) {
     const b = document.createElement('button');
-    b.textContent = '×';
+    b.innerHTML = icon('close', { size: 13 });
     b.title = label;
-    b.style.cssText = 'background:none;border:none;color:#8b93a1;font-size:15px;cursor:pointer;padding:0 4px';
+    b.setAttribute('aria-label', label);
+    b.style.cssText = 'background:none;border:none;color:var(--bv-ink-3);font-size:15px;cursor:pointer;padding:0 4px';
     b.addEventListener('click', onClick);
     return b;
   }

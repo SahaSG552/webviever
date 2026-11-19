@@ -20,6 +20,7 @@
 // src/entities.js → paramsOfKind): Ø и глубина сверления, ширина и глубина
 // паза, угол, радиус, грань. Правка поля пишет в запись панели.
 
+import { icon } from '../../ui/design/icons.js';
 import { colorOfKind, ENTITY_COLORS } from '../colors.js';
 import { drawSection } from './sectionpreview.js';
 
@@ -276,7 +277,8 @@ export function buildEntitiesPanel(box, ctx) {
           inp.addEventListener('blur', commit);
         };
 
-        const bDel = el('button', 'rcad-tree-btn', '×');
+        const bDel = el('button', 'rcad-tree-btn', '');
+        bDel.innerHTML = icon('close', { size: 12 });
         bDel.type = 'button';
         bDel.title = 'Удалить профиль «' + u.name + '»';
         let armed = false;

@@ -23,6 +23,7 @@ import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelecte
 import { createHistory } from './history.js';
 import { mountPanels, addPanel, resetLayout, chromeInsets, setPanelVisible } from './panels.js';
 import { icon } from './ui/design/icons.js';
+import { initTheme, token } from './ui/design/theme.js';
 import { onLayout } from './panels.js';
 import { mountViewsToolbar, mountFileToolbar, mountEditToolbar, toolbarLayout, mountToolbarsDone } from './toolbar.js';
 import { serializeModel, cp1251 } from './modelxml.js';
@@ -75,7 +76,12 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x14161a);
+function sceneBg() {
+  try { return new THREE.Color(token('--bv-canvas-3d', '#14161a')); }
+  catch { return new THREE.Color(0x14161a); }
+}
+scene.background = sceneBg();
+window.addEventListener('bv-theme', () => { scene.background = sceneBg(); });
 scene.add(new THREE.HemisphereLight(0xffffff, 0x555a66, 1.15));
 const dir = new THREE.DirectionalLight(0xffffff, 1.6);
 dir.position.set(1, 2, 1.5);
@@ -1453,7 +1459,7 @@ function showRecent(x, y) {
   m.id = 'tmenu';
   m.style.left = Math.min(x, innerWidth - 260) + 'px';
   m.style.top = Math.min(y, innerHeight - 40 - Math.max(list.length, 1) * 30) + 'px';
-  if (!list.length) { const d = document.createElement('div'); d.className = 'tmenu-item'; d.style.color = '#5a6270'; d.textContent = 'Пока пусто'; m.appendChild(d); }
+  if (!list.length) { const d = document.createElement('div'); d.className = 'tmenu-item'; d.style.color = 'var(--bv-ink-4)'; d.textContent = 'Пока пусто'; m.appendChild(d); }
   for (const r of list) {
     const row = document.createElement('div');
     row.style.display = 'flex';
@@ -1479,8 +1485,9 @@ function showRecent(x, y) {
     });
     const x = document.createElement('div');
     x.className = 'tmenu-item';
-    x.textContent = '×';
+    x.innerHTML = icon('close', { size: 13 });
     x.title = 'Убрать из списка';
+    x.setAttribute('aria-label', 'Убрать из списка');
     x.addEventListener('click', async ev => {
       ev.stopPropagation();
       // удаляем запись; если это текущий грязный файл — сначала предлагаем сохранить
@@ -1686,7 +1693,7 @@ function toggleSelDeep() {
   try { localStorage.setItem('bv.selDeep', selDeep ? '1' : '0'); } catch (e) {}
   const b = document.getElementById('tseldeep');
   if (b) {
-    b.textContent = selDeep ? '▣' : '□';
+    b.innerHTML = icon(selDeep ? 'selectBlock' : 'selectItem');
     b.classList.toggle('on', selDeep);
     b.title = selDeep ? 'Выделение: блок целиком (Space — отдельные)' : 'Выделение: отдельные элементы (Space — блок)';
   }
@@ -2153,15 +2160,16 @@ function openDimInput(node, x, y) {
   box.className = 'bv-gumball-input';
   box.innerHTML = '<span style="color:#9aa3b0">Размер</span>'
     + '<input type="number" step="1" value="' + val + '"/> <span>мм</span>'
-    + '<button title="Применить">↵</button><button title="Отмена">✕</button>';
+    + '<button class="bv-dim-ok" title="Применить" aria-label="Применить">' + icon('check') + '</button>'
+    + '<button class="bv-dim-cancel" title="Отмена" aria-label="Отмена">' + icon('close') + '</button>';
   box.style.cssText = 'position:fixed;z-index:400;display:flex;gap:4px;align-items:center;'
-    + 'background:#1b1e24;border:1px solid #4a90d9;border-radius:6px;padding:3px 6px;'
-    + 'font:12px sans-serif;color:#dfe3e8;box-shadow:0 6px 18px #000a';
+    + 'background:var(--bv-bg-raised);border:1px solid var(--bv-accent);border-radius:var(--bv-r-sm);padding:3px 6px;'
+    + 'font:var(--bv-fs) var(--bv-font-ui);color:var(--bv-ink);box-shadow:var(--bv-shadow-2)';
   box.style.left = Math.round(x + 12) + 'px';
   box.style.top = Math.round(y - 12) + 'px';
   document.body.appendChild(box);
   const inp = box.querySelector('input');
-  inp.style.cssText = 'width:74px;background:#23262d;border:1px solid #333945;border-radius:4px;color:#dfe3e8;padding:2px 5px';
+  inp.style.cssText = 'width:74px;background:var(--bv-bg-control);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-xs);color:var(--bv-ink);padding:2px 5px';
   inp.focus(); inp.select();
   const apply = () => {
     const v = Number(inp.value);
@@ -2841,7 +2849,7 @@ function elasticHtml(n) {
     h += row('Плоскость ' + AX[ax] + (many ? ' #' + cnt[ax] : '') + (p.auto ? ' (авто)' : ''),
       '<input class="nin nin-num" id="elPl' + i + '" type="number" step="0.001" value="' + escA(p.pos) + '" title="Положение плоскости по ' + AX[ax] + '"/> мм'
       + ' <input class="nin nin-num" id="elPw' + i + '" type="number" step="0.1" min="0.1" value="' + escA(p.weight || 1) + '" title="Вес плоскости — доля изменения размера"/>'
-      + (p.auto ? '' : ' <button class="elDel" data-i="' + i + '" title="Удалить плоскость">✕</button>'));
+      + (p.auto ? '' : ' <button class="elDel" data-i="' + i + '" title="Удалить плоскость" aria-label="Удалить плоскость">' + icon('close') + '</button>'));
   });
   h += '<tr><td class="label"></td><td class="value">'
     + '<button id="elAdd0" title="Добавить секущую плоскость X">+ X</button> '
@@ -3443,24 +3451,24 @@ function opTablesHtml(p) {
         if (g.kind === 'contour') {
           h += '<td class="opnm">' + nm + '</td><td>' + esc(c.sign || '') + '</td>' +
             '<td><a class="opcontour" data-oi="' + i + '" href="#">открыть</a></td>' +
-            '<td><button class="opdel" data-oi="' + i + '" title="Удалить">×</button></td>';
+            '<td><button class="opdel" data-oi="' + i + '" title="Удалить" aria-label="Удалить">' + icon('close', { size: 12 }) + '</button></td>';
         } else if (g.kind === 'straight') {
           const w = c.w || (m ? +m.w.toFixed(1) : ''), d = c.d || (m ? +m.d.toFixed(1) : '');
           h += '<td class="opnm">' + nm + '</td>' +
             opCell('cut', i, 'w', w) + opCell('cut', i, 'd', d) + opCell('cut', i, 'off', c.off || 0) +
-            '<td><button class="opdel" data-oi="' + i + '" title="Удалить">×</button></td>';
+            '<td><button class="opdel" data-oi="' + i + '" title="Удалить" aria-label="Удалить">' + icon('close', { size: 12 }) + '</button></td>';
         } else if (g.kind === 'bevel') {
           h += '<td class="opnm">' + nm + '</td>' + opCell('cut', i, 'ang', c.ang || 0) +
             (m ? opCell('cut', i, 'd', c.d || +m.d.toFixed(1)) : '<td></td>') +
-            '<td><button class="opdel" data-oi="' + i + '" title="Удалить">×</button></td>';
+            '<td><button class="opdel" data-oi="' + i + '" title="Удалить" aria-label="Удалить">' + icon('close', { size: 12 }) + '</button></td>';
         } else if (g.kind === 'round') {
           h += '<td class="opnm">' + nm + '</td>' + opCell('cut', i, 'r', c.r || 0) +
-            '<td><button class="opdel" data-oi="' + i + '" title="Удалить">×</button></td>';
+            '<td><button class="opdel" data-oi="' + i + '" title="Удалить" aria-label="Удалить">' + icon('close', { size: 12 }) + '</button></td>';
         } else {
           h += '<td class="opnm">' + nm + '</td>' + opCell('cut', i, 'w', c.w || (m ? +m.w.toFixed(1) : '')) +
             opCell('cut', i, 'd', c.d || (m ? +m.d.toFixed(1) : '')) + opCell('cut', i, 'ang', c.ang || 0) +
             opCell('cut', i, 'r', c.r || 0) + opCell('cut', i, 'off', c.off || 0) +
-            '<td><button class="opdel" data-oi="' + i + '" title="Удалить">×</button></td>';
+            '<td><button class="opdel" data-oi="' + i + '" title="Удалить" aria-label="Удалить">' + icon('close', { size: 12 }) + '</button></td>';
         }
         h += '</tr>';
       }
@@ -3485,7 +3493,7 @@ function opTablesHtml(p) {
           h += opCell('hole', i, 'x', x.x) + opCell('hole', i, 'y', x.y) + opCell('hole', i, 'd', hm.dia) +
             opCell('hole', i, 'depth', hm.depth) + opCell('hole', i, 'mode', x.mode == null ? '0' : x.mode) +
             '<td class="opside" data-hi="' + i + '" title="Сменить сторону">' + side + '</td>' +
-            '<td><button class="opdel" data-hi="' + i + '" title="Удалить">×</button></td>';
+            '<td><button class="opdel" data-hi="' + i + '" title="Удалить" aria-label="Удалить">' + icon('close', { size: 12 }) + '</button></td>';
         } else {
           const len = Math.hypot(x.dx || 0, x.dy || 0, x.dz || 0) || 1;
           const ax = Math.abs(x.dz) / len > 0.9 ? 'Z' : Math.abs(x.dx) / len >= Math.abs(x.dy) / len ? 'X' : 'Y';
@@ -3496,7 +3504,7 @@ function opTablesHtml(p) {
           h += opCell('hole', i, 'x', x.x) + opCell('hole', i, 'y', x.y) + opCell('hole', i, 'z', x.z) +
             '<td class="opax">' + ax + '</td>' + opCell('hole', i, 'd', hm.dia) + opCell('hole', i, 'depth', hm.depth) +
             '<td class="opro">' + offTxt + '</td>' +
-            '<td><button class="opdel" data-hi="' + i + '" title="Удалить">×</button></td>';
+            '<td><button class="opdel" data-hi="' + i + '" title="Удалить" aria-label="Удалить">' + icon('close', { size: 12 }) + '</button></td>';
         }
         h += '</tr>';
       }
@@ -3864,17 +3872,18 @@ function showMulti(el, nodes) {
     ['Толщина', n => String((n.panel && n.panel.thickness) || (n.body && n.body.thick) || '')],
     ['Габариты', n => n.gsize && (n.gsize.x || n.gsize.y || n.gsize.z) ? (n.gsize.x + ' × ' + n.gsize.y + ' × ' + n.gsize.z) : ''],
     ['Цвет рёбер', n => n.edgeColor || ''],
-    ['Сб. ед.', n => (n.asmUnit === 1 || n.asmUnit === '1') ? '✓' : '—'],
-    ['Смета', n => (n.estimate === 0 || n.estimate === '0') ? '—' : '✓'],
-    ['Раскрой', n => (n.cutting === 0 || n.cutting === '0') ? '—' : '✓'],
-    ['ЧПУ', n => (n.cnc === 0 || n.cnc === '0') ? '—' : '✓']
+    ['Сб. ед.', n => (n.asmUnit === 1 || n.asmUnit === '1') ? icon('check') : '—'],
+    ['Смета', n => (n.estimate === 0 || n.estimate === '0') ? '—' : icon('check')],
+    ['Раскрой', n => (n.cutting === 0 || n.cutting === '0') ? '—' : icon('check')],
+    ['ЧПУ', n => (n.cnc === 0 || n.cnc === '0') ? '—' : icon('check')]
   ];
   let h = '<table class="ptable"><colgroup><col style="width:40%"><col></colgroup>';
   h += '<tr class="phead"><td colspan="2">Выбрано элементов: ' + nodes.length + '</td></tr>';
   for (const [label, get] of FIELDS) {
     const vals = nodes.map(get);
     const same = vals.every(v => v === vals[0]);
-    h += row(label, same ? esc(vals[0] || '—') : '<span class="pdash" title="Значения различаются">—</span>');
+    const html = same && String(vals[0] || '').startsWith('<svg');
+    h += row(label, same ? (html ? vals[0] : esc(vals[0] || '—')) : '<span class="pdash" title="Значения различаются">—</span>');
   }
   h += secRow('Состав (' + Math.min(nodes.length, 60) + (nodes.length > 60 ? ' из ' + nodes.length : '') + ')');
   h += nodes.slice(0, 60).map(x => row(esc(x.type || ''), esc(x.artPos || '') + ' ' + esc(x.name || ''))).join('');
@@ -4708,6 +4717,18 @@ function selectedIndexText(el) {
   if (el.selectedIndex >= 0 && el.options[el.selectedIndex]) return el.options[el.selectedIndex].text;
   return '';
 }
+initTheme();
+
+// Пиктограммы экспорта/направления: текст остаётся, знак — из общего набора.
+for (const [id, name, label] of [['stepOut', 'download', 'STEP'], ['stlOut', 'download', 'STL'], ['glbOut', 'download', 'GLB']]) {
+  const b = document.getElementById(id);
+  if (b) b.innerHTML = icon(name, { size: 12 }) + '<span>' + label + '</span>';
+}
+{
+  const b = document.getElementById('secflip');
+  if (b) { b.innerHTML = icon('swap', { size: 13 }); b.setAttribute('aria-label', 'Направление'); }
+}
+
 initMcpApi({
   getModel: () => currentModel,
   findNode,

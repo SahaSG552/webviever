@@ -15,6 +15,9 @@ import { anchorCuts, remapGrooves } from './grooveanchor.js';
 // Модель вида 2D-редактора (src/sketch/nav.js) удалена (подпроект C): кадром
 // владеет камера 3D — 2D-слой проецируется той же камерой, что и сама деталь.
 import { createPalette, sketchPaletteGroups } from './ui/palette.js';
+import { icon } from '../ui/design/icons.js';
+import { syncThemeButton } from '../ui/design/theme.js';
+import { announce } from '../ui/design/a11y.js';
 import { createOptionsCard } from './ui/options.js';
 // Модификации и семейства дуг — как namespace (используются как MOD./FAM.).
 import { MOD, FAM } from './ui/geomarea.js';
@@ -360,6 +363,9 @@ export function openSketchMode(node, deps) {
     console.warn('[2D-режим]', msg);
     cmdBar.setMessage(msg, kind);
     if (deps.toast) deps.toast(msg);
+    // Скринридер: подсказки инструмента не читаем (их слишком много),
+    // а ошибки — читаем сразу.
+    if (kind === 'err') announce(msg, 'assertive');
   };
   /** Ошибка инструмента — показывается в панели параметров красным. */
   const fail = msg => toast(msg, 'err');
@@ -483,12 +489,17 @@ export function openSketchMode(node, deps) {
     let cs;
     try { cs = getComputedStyle(document.documentElement); } catch (e) { return; }
     const g = n => (cs.getPropertyValue(n) || '').trim();
-    const ink = g('--rcad-ink'), sub = g('--rcad-ink-3');
+    const ink = g('--rcad-ink'), sub = g('--rcad-ink-3'), ink2 = g('--rcad-ink-2');
     if (ink) THEME.ink = ink;
     if (sub) THEME.sub = sub;
+    if (ink2) THEME.inkDim = ink2;
     const cv = g('--rcad-canvas'), pn = g('--rcad-panel');
     if (cv) THEME.canvas = cv;
     if (pn) THEME.panel = pn;
+    const accent = g('--bv-accent'), danger = g('--bv-danger'), ok = g('--bv-ok');
+    if (accent) { THEME.select = accent; THEME.preview = accent; }
+    if (danger) THEME.fixed = danger;
+    if (ok) { THEME.free = ok; THEME.edge = ok; }
   }
 
   // Правило: видимая на текущей стороне операция — редактируема, невидимая (пунктир) — нет.
@@ -6475,11 +6486,17 @@ export function openSketchMode(node, deps) {
 
   /* --- верхняя панель --- */
 
-  const topBtn = (label, fn, cls) => {
+  const topBtn = (label, fn, cls, iconName) => {
     const b = document.createElement('button');
     b.type = 'button';
     if (cls) b.className = cls;
-    b.textContent = label;
+    if (iconName) {
+      b.innerHTML = icon(iconName, { size: 14 });
+      b.title = label;
+      b.setAttribute('aria-label', label);
+    } else {
+      b.textContent = label;
+    }
     b.onclick = fn;
     topbar.appendChild(b);
     return b;
@@ -6493,9 +6510,9 @@ export function openSketchMode(node, deps) {
     topbar.appendChild(sep);
   }
   // --- навигация вида ---
-  topBtn('Показать всё', fitAll, 'rcad-nav');
-  topBtn('+', () => { view3d.zoomAt(rw / 2, rh / 2, 1 / 1.25, rw, rh); draw(); }, 'rcad-nav');
-  topBtn('−', () => { view3d.zoomAt(rw / 2, rh / 2, 1.25, rw, rh); draw(); }, 'rcad-nav');
+  topBtn('Показать всё', fitAll, 'rcad-nav', 'fit');
+  topBtn('Приблизить', () => { view3d.zoomAt(rw / 2, rh / 2, 1 / 1.25, rw, rh); draw(); }, 'rcad-nav', 'zoomIn');
+  topBtn('Отдалить', () => { view3d.zoomAt(rw / 2, rh / 2, 1.25, rw, rh); draw(); }, 'rcad-nav', 'zoomOut');
   if (editable) {
     const sep2 = el('span', '');
     sep2.className = 'rcad-sep';
@@ -6542,10 +6559,8 @@ export function openSketchMode(node, deps) {
     sep4.className = 'rcad-sep';
     topbar.appendChild(sep4);
     // --- история ---
-    const undoBtn = topBtn('↶', undo, 'rcad-nav');
-    undoBtn.title = 'Отменить (Ctrl+Z)';
-    const redoBtn = topBtn('↷', redo, 'rcad-nav');
-    redoBtn.title = 'Повторить (Ctrl+Y)';
+    topBtn('Отменить (Ctrl+Z)', undo, 'rcad-nav', 'undo');
+    topBtn('Повторить (Ctrl+Y)', redo, 'rcad-nav', 'redo');
     const selBtn = topBtn('Снять выделение', () => {
       state.sel.clear(); state.selGranular = false; refreshSelectionInfo(); draw();
     }, 'rcad-nav');
@@ -6556,6 +6571,9 @@ export function openSketchMode(node, deps) {
     const saveBtn = topBtn('Сохранить', saveModel, 'rcad-primary');
     saveBtn.title = 'Применить правки к детали и вернуться в 3D (файл — Ctrl+S в 3D)';
   }
+  const themeBtn = topBtn('Тема', null, 'rcad-nav');
+  themeBtn.setAttribute('data-bv-theme-toggle', '');
+  syncThemeButton();
   topBtn('Отмена', cancel);
   palette.setActive(state.tool);
 

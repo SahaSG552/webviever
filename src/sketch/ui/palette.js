@@ -1,4 +1,4 @@
-import { iconSVG } from '../../ui/icons.js';
+import { icon, iconEl } from '../../ui/design/icons.js';
 
 /**
  * Вертикальная палитра инструментов в стиле rcad: группы, иконка 20×20,
@@ -60,8 +60,8 @@ export function createPalette(root, { groups, onSelect, variantsOf }) {
       b.title = item.key ? `${item.title} (${item.key})` : item.title;
       if (item.disabled) b.disabled = true;
 
-      const icon = iconSVG(item.icon, { title: item.title });
-      if (icon) b.appendChild(icon);
+      const ic = iconEl(item.icon, { size: 20 });
+      if (ic) b.appendChild(ic);
       else b.textContent = '?';
 
       const variants = variantsOf ? (variantsOf(item.id) || []) : [];
@@ -80,7 +80,7 @@ export function createPalette(root, { groups, onSelect, variantsOf }) {
         caret.type = 'button';
         caret.title = item.title + ' — варианты построения';
         caret.setAttribute('aria-label', item.title + ' — варианты построения');
-        caret.textContent = '▾';
+        caret.innerHTML = icon('chevronDown', { size: 9 });
         caret.addEventListener('click', ev => {
           ev.stopPropagation();
           if (b.disabled) return;
@@ -211,17 +211,17 @@ export function sketchPaletteGroups({ canEdit = true } = {}) {
       id: 'panels',
       label: 'Панели',
       items: [
-        { id: 'edit', icon: 'details', title: 'Редактирование детали', key: 'Shift+E' },
-        { id: 'mat', icon: 'details', title: 'Материал', key: 'Shift+M' },
-        { id: 'furn', icon: 'ops', title: 'Фурнитура', key: 'Shift+F' },
-        { id: 'details', icon: 'details', title: 'Скетч', key: 'B' },
-        { id: 'entities', icon: 'tree', title: 'Сущности' },
-        { id: 'ops', icon: 'ops', title: 'Операции', key: 'I' },
-        { id: 'gaps', icon: 'ops', title: 'Пазы', key: 'Shift+G' },
+        { id: 'edit', icon: 'edit', title: 'Редактирование детали', key: 'Shift+E' },
+        { id: 'mat', icon: 'material', title: 'Материал', key: 'Shift+M' },
+        { id: 'furn', icon: 'furniture', title: 'Фурнитура', key: 'Shift+F' },
+        { id: 'details', icon: 'sketch', title: 'Скетч', key: 'B' },
+        { id: 'entities', icon: 'entities', title: 'Сущности' },
+        { id: 'ops', icon: 'drilling', title: 'Операции', key: 'I' },
+        { id: 'gaps', icon: 'grooves', title: 'Пазы', key: 'Shift+G' },
         { id: 'edges', icon: 'edges', title: 'Кромки', key: 'E' },
         { id: 'contour', icon: 'contour', title: 'Контур и вырезы', key: 'Shift+R' },
         { id: 'expressions', icon: 'expressions', title: 'Константы', key: 'K' },
-        { id: 'cons', icon: 'coincident', title: 'Ограничения' }
+        { id: 'cons', icon: 'constraints', title: 'Ограничения' }
       ]
     }
   ];

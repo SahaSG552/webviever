@@ -1,3 +1,4 @@
+import { icon } from '../ui/design/icons.js';
 // src/scripts/access-editor.js — редактор параметров скрипта (доступ к ФС).
 //
 // Параметры скрипта — это ПАПКИ и ФАЙЛЫ, к которым скрипту нужен доступ на
@@ -107,7 +108,8 @@ export function createAccessEditor(opts = {}) {
       row.setAttribute('data-prefix', a.prefix);
       row.appendChild(el('b', null, a.prefix));
       row.appendChild(el('span', null, a.writable ? '· чтение и запись' : '· только чтение'));
-      const del = el('button', null, '×');
+      const del = el('button', null, '');
+      del.innerHTML = icon('close', { size: 13 });
       del.title = 'Убрать';
       del.onclick = () => {
         settings.removeAccess(scriptPath, a.prefix);

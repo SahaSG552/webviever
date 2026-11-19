@@ -190,7 +190,7 @@
 .rcad-tool[aria-pressed="true"] {
   background: var(--rcad-accent);
   border-color: var(--rcad-accent);
-  color: #fff;
+  color: var(--bv-accent-ink);
 }
 
 .rcad-tool[disabled] { opacity: 0.35; cursor: default; }
@@ -278,7 +278,7 @@
 .rcad-topbar button.rcad-primary {
   background: var(--rcad-accent);
   border-color: var(--rcad-accent);
-  color: #fff;
+  color: var(--bv-accent-ink);
 }
 
 .rcad-topbar button.rcad-primary:hover { filter: brightness(1.08); }
@@ -550,7 +550,7 @@
 }
 
 .rcad-badge-through { color: var(--rcad-ink-3); }
-.rcad-badge-end { color: #e2a03f; }
+.rcad-badge-end { color: var(--bv-warn); }
 
 .rcad-badge-btn {
   cursor: pointer;
@@ -718,10 +718,10 @@
 .rcad-panel-err {
   margin-top: 6px;
   padding: 4px 6px;
-  border: 1px solid color-mix(in srgb, #ff7b7b 45%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bv-danger) 45%, transparent);
   border-radius: 4px;
-  background: color-mix(in srgb, #ff7b7b 10%, transparent);
-  color: #ff9d9d;
+  background: color-mix(in srgb, var(--bv-danger) 10%, transparent);
+  color: var(--bv-danger);
   font: 10px/1.4 var(--rcad-font-ui);
 }
 
@@ -764,7 +764,7 @@
   background: var(--rcad-panel);
   border: 1px solid var(--rcad-border);
   border-bottom: none;
-  box-shadow: 0 -2px 12px #0007;
+  box-shadow: var(--bv-shadow-2);
   color: var(--rcad-ink-2);
   font: 12px/1.3 var(--rcad-font-ui);
   pointer-events: auto;
@@ -791,7 +791,7 @@
 }
 .rcad-cmd-msg { color: var(--rcad-ink-2); max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rcad-cmd-msg.rcad-err { color: var(--rcad-accent); font-weight: 600; }
-.rcad-cmd-msg.rcad-ok { color: #2f9e57; }
+.rcad-cmd-msg.rcad-ok { color: var(--bv-ok); }
 .rcad-cmd-coords { font: 11px/1 var(--rcad-font-mono); color: var(--rcad-ink-2); white-space: nowrap; }
 
 .rcad-cmd-param { display: inline-flex; align-items: center; gap: 4px; }
@@ -809,6 +809,9 @@
 
 .rcad-cmd-acts { display: inline-flex; align-items: center; gap: 4px; }
 .rcad-cmd-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 3px 8px;
   font: 11px/1.2 var(--rcad-font-ui);
   color: var(--rcad-ink);
@@ -821,6 +824,9 @@
 .rcad-cmd-btn:disabled { opacity: 0.4; cursor: default; }
 .rcad-cmd-ok { border-color: var(--rcad-accent); }
 .rcad-cmd-help { padding: 3px 7px; }
+.rcad-cmd-btn .bv-icon { width: 13px; height: 13px; }
+.rcad-mini-btn .bv-icon { width: 12px; height: 12px; }
+.rcad-tree-btn .bv-icon { width: 12px; height: 12px; }
 
 /* ===================== 2D-режим: панели в общих колонках ===================== */
 
@@ -906,10 +912,10 @@ body.sk2d .drop-edge { z-index: 71; }
   cursor: pointer;
 }
 .rcad-cmd-pitem:hover { background: color-mix(in srgb, var(--rcad-ink) 8%, transparent); }
-.rcad-cmd-pitem.is-active { background: var(--rcad-accent); color: #fff; }
+.rcad-cmd-pitem.is-active { background: var(--rcad-accent); color: var(--bv-accent-ink); }
 .rcad-cmd-pname { flex: 1 1 auto; }
 .rcad-cmd-pid { flex: 0 0 auto; font: 11px/1.2 var(--rcad-font-mono); color: var(--rcad-ink-3); }
-.rcad-cmd-pitem.is-active .rcad-cmd-pid { color: #fff; opacity: 0.85; }
+.rcad-cmd-pitem.is-active .rcad-cmd-pid { color: var(--bv-accent-ink); opacity: 0.85; }
 
 /* блок у курсора: подсказка шага + поля параметров */
 .rcad-cmd-dyn {
@@ -995,36 +1001,36 @@ body.sk2d .drop-edge { z-index: 71; }
 /* --- панели редактора живут в ТЁМНОЙ колонке приложения ---
    Палитра скетча (--rcad-*) рассчитана на светлый холст, поэтому в колонке
    панелей чернила берём у самой колонки — иначе текст не читается. */
-body.sk2d .rcad-panel { color: #dfe3e8; }
-body.sk2d .rcad-panel h4 { color: #e8ecf1; }
+body.sk2d .rcad-panel { color: var(--rcad-ink); }
+body.sk2d .rcad-panel h4 { color: var(--rcad-ink); }
 body.sk2d .rcad-panel h5,
-body.sk2d .rcad-subhead { color: #8b94a3; }
-body.sk2d .rcad-table th { color: #8b94a3; }
-body.sk2d .rcad-table td { color: #dfe3e8; }
+body.sk2d .rcad-subhead { color: var(--rcad-ink-3); }
+body.sk2d .rcad-table th { color: var(--rcad-ink-3); }
+body.sk2d .rcad-table td { color: var(--rcad-ink); }
 body.sk2d .rcad-panel input,
 body.sk2d .rcad-panel select,
-body.sk2d .rcad-panel textarea { color: #e8ecf1; }
+body.sk2d .rcad-panel textarea { color: var(--rcad-ink); }
 body.sk2d .rcad-panel input[type="number"],
 body.sk2d .rcad-panel input[type="text"] {
   background: transparent;
-  border: 1px solid #3a4150;
+  border: 1px solid var(--rcad-border);
   border-radius: 3px;
 }
 body.sk2d .rcad-panel input[type="number"]:focus,
-body.sk2d .rcad-panel input[type="text"]:focus { border-color: #4a90d9; outline: none; }
-body.sk2d .rcad-edges input[type="text"] { color: #e8ecf1; }
-body.sk2d .rcad-mini-btn { color: #b3bdcc; }
+body.sk2d .rcad-panel input[type="text"]:focus { border-color: var(--rcad-accent); outline: none; }
+body.sk2d .rcad-edges input[type="text"] { color: var(--rcad-ink); }
+body.sk2d .rcad-mini-btn { color: var(--rcad-ink-2); }
 body.sk2d .rcad-panel-empty,
-body.sk2d .rcad-panel-foot { color: #8b94a3; }
-body.sk2d .rcad-badge { color: #b3bdcc; }
-body.sk2d .rcad-panel-row > span:first-child { color: #8b94a3; }
+body.sk2d .rcad-panel-foot { color: var(--rcad-ink-3); }
+body.sk2d .rcad-badge { color: var(--rcad-ink-2); }
+body.sk2d .rcad-panel-row > span:first-child { color: var(--rcad-ink-3); }
 
 /* --- панель «Сущности»: дерево детали --- */
 .rcad-tree { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; }
 .rcad-tree-head {
   margin: 8px 0 2px;
   font: 600 11px/1.2 var(--rcad-font-ui);
-  color: #8b94a3;
+  color: var(--rcad-ink-3);
 }
 .rcad-tree-item {
   display: flex;
@@ -1034,25 +1040,25 @@ body.sk2d .rcad-panel-row > span:first-child { color: #8b94a3; }
   border-radius: 3px;
   cursor: pointer;
   font: 400 12px/1.3 var(--rcad-font-ui);
-  color: #dfe3e8;
+  color: var(--rcad-ink);
 }
-.rcad-tree-item:hover { background: rgba(255, 255, 255, 0.06); }
-.rcad-tree-item.active { background: rgba(255, 176, 32, 0.18); color: #ffd08a; }
+.rcad-tree-item:hover { background: color-mix(in srgb, var(--rcad-ink) 8%, transparent); }
+.rcad-tree-item.active { background: color-mix(in srgb, var(--rcad-accent) 18%, transparent); color: var(--rcad-accent); }
 /* Выделенная единица (итерация 44) — синяя подсветка (активная сущность — оранжевая) */
-.rcad-tree-item.sel { background: rgba(74, 163, 255, 0.16); color: #cfe6ff; }
+.rcad-tree-item.sel { background: color-mix(in srgb, var(--rcad-accent) 14%, transparent); color: var(--rcad-ink); }
 /* Операция на другой стороне детали (итерация A) — бледная строка: видна, но не правится */
-.rcad-tree-item.other-side { opacity: .55; color: #a7b0bd; }
+.rcad-tree-item.other-side { opacity: .55; color: var(--rcad-ink-2); }
 .rcad-tree-item.other-side .rcad-tree-dot { opacity: .5; }
 .rcad-tree-item.other-side.active { opacity: .8; }
 .rcad-tree-note {
   margin: 4px 0 6px;
   padding: 6px 8px;
   font: 400 11px/1.35 var(--rcad-font-ui);
-  color: #a7b0bd;
-  background: rgba(255, 255, 255, .05);
+  color: var(--rcad-ink-2);
+  background: color-mix(in srgb, var(--rcad-ink) 6%, transparent);
   border-radius: 4px;
 }
-.rcad-tree-note.other-side { border-left: 2px solid #8b94a3; }
+.rcad-tree-note.other-side { border-left: 2px solid var(--rcad-ink-3); }
 .rcad-tree-item.lvl1 { padding-left: 18px; }
 .rcad-tree-item.lvl2 { padding-left: 32px; }
 .rcad-tree-item.rcad-tree-cat { font-weight: 600; }
@@ -1063,35 +1069,35 @@ body.sk2d .rcad-panel-row > span:first-child { color: #8b94a3; }
   width: 88px;
   padding: 2px 4px;
   font: 400 12px/1.2 var(--rcad-font-ui);
-  color: #dfe3e8;
-  background: #171b21;
-  border: 1px solid #333a44;
+  color: var(--rcad-ink);
+  background: var(--rcad-panel);
+  border: 1px solid var(--rcad-border);
   border-radius: 3px;
 }
 .rcad-tree-field:focus { border-color: var(--rcad-accent); outline: none; }
-.rcad-tree-field:disabled { color: #8b94a3; background: #1d222a; }
+.rcad-tree-field:disabled { color: var(--rcad-ink-3); background: var(--rcad-panel); }
 .rcad-tree-item .rcad-tree-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   flex: none;
 }
-.rcad-tree-count { margin-left: auto; color: #8b94a3; font-size: 11px; }
+.rcad-tree-count { margin-left: auto; color: var(--rcad-ink-3); font-size: 11px; }
 /* Действия над сечением операции (панель «Сущности», итерация 47). */
 .rcad-tree-item.rcad-tree-actions { cursor: default; }
 .rcad-tree-btn {
   margin-left: auto;
   padding: 2px 8px;
   font: 400 12px/1.4 var(--rcad-font-ui);
-  color: #dfe3e8;
-  background: #1d222a;
-  border: 1px solid #333a44;
+  color: var(--rcad-ink);
+  background: var(--rcad-panel);
+  border: 1px solid var(--rcad-border);
   border-radius: 3px;
   cursor: pointer;
 }
-.rcad-tree-btn:hover { border-color: var(--rcad-accent); color: #ffd08a; }
-.rcad-tree-btn:disabled { color: #8b94a3; cursor: default; }
-.rcad-tree-btn:disabled:hover { border-color: #333a44; color: #8b94a3; }
+.rcad-tree-btn:hover { border-color: var(--rcad-accent); color: var(--rcad-accent); }
+.rcad-tree-btn:disabled { color: var(--rcad-ink-3); cursor: default; }
+.rcad-tree-btn:disabled:hover { border-color: var(--rcad-border); color: var(--rcad-ink-3); }
 /* Группа кнопок управления библиотекой профилей (итерация 51). */
 .rcad-tree-btngroup { margin-left: auto; display: flex; gap: 4px; align-items: center; }
 .rcad-tree-btngroup .rcad-tree-btn { margin-left: 0; }
@@ -1138,7 +1144,7 @@ body.sk2d .rcad-panel-row > span:first-child { color: #8b94a3; }
 }
 .rcad-skopt-btn:hover { border-color: var(--rcad-accent, #4a90d9); }
 .rcad-skopt-btn.is-on {
-  color: #fff;
+  color: var(--bv-accent-ink);
   background: var(--rcad-accent, #4a90d9);
   border-color: var(--rcad-accent, #4a90d9);
 }
@@ -1158,7 +1164,7 @@ body.sk2d .rcad-panel-row > span:first-child { color: #8b94a3; }
   background: var(--rcad-accent, #4a90d9);
   transition: width .12s linear;
 }
-.rcad-skopt-bar i.is-zero { background: #d16a5a; }
+.rcad-skopt-bar i.is-zero { background: var(--bv-danger); }
 .rcad-skopt-dof b { font-weight: 600; min-width: 18px; }
 
 /* --- контекстное меню 2D-редактора (итерация 45) --- */
@@ -1167,19 +1173,19 @@ body.sk2d .rcad-panel-row > span:first-child { color: #8b94a3; }
   z-index: 1200;
   min-width: 190px;
   padding: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--rcad-border);
   border-radius: 6px;
-  background: #1e232b;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  background: var(--rcad-panel);
+  box-shadow: var(--rcad-shadow);
   font: 400 12px/1.35 var(--rcad-font-ui);
-  color: #dfe3e8;
+  color: var(--rcad-ink);
   user-select: none;
 }
 .rcad-ctxmenu-title {
   padding: 5px 8px 6px;
   font: 600 11px/1.25 var(--rcad-font-ui);
-  color: #8b94a3;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+  color: var(--rcad-ink-3);
+  border-bottom: 1px solid var(--rcad-border);
   margin-bottom: 3px;
   white-space: nowrap;
 }
@@ -1191,28 +1197,28 @@ body.sk2d .rcad-panel-row > span:first-child { color: #8b94a3; }
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #dfe3e8;
+  color: var(--rcad-ink);
   font: 400 12px/1.3 var(--rcad-font-ui);
   cursor: pointer;
 }
 .rcad-ctxmenu-item:hover:not([disabled]),
 .rcad-ctxmenu-item:focus:not([disabled]) {
   background: var(--rcad-accent, #4a90d9);
-  color: #fff;
+  color: var(--bv-accent-ink);
   outline: none;
 }
-.rcad-ctxmenu-item[disabled] { color: #6d7683; cursor: default; }
+.rcad-ctxmenu-item[disabled] { color: var(--rcad-ink-3); cursor: default; }
 .rcad-ctxmenu-sep {
   height: 1px;
   margin: 4px 2px;
-  background: rgba(255, 255, 255, 0.10);
+  background: var(--rcad-border);
 }
 
 /* Превью сечения операции (итерация 44) */
 .rcad-tree-section {
   display: block;
   margin: 6px 0 2px;
-  border: 1px solid #2b3340;
+  border: 1px solid var(--rcad-border);
   border-radius: 4px;
-  background: #12161c;
+  background: var(--rcad-canvas);
 }

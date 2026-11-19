@@ -256,7 +256,7 @@ export function mountPanels(list) {
     const ic = document.createElement('span'); ic.className = 'picon';
     ic.innerHTML = icon(p.icon || panelIconName(p.id));
     const t = document.createElement('span'); t.className = 'ptitle'; t.textContent = p.title;
-    const chev = document.createElement('span'); chev.className = 'pchev'; chev.textContent = '▾';
+    const chev = document.createElement('span'); chev.className = 'pchev'; chev.innerHTML = icon('chevronDown', { size: 10 });
     const badge = document.createElement('span'); badge.className = 'pbadge'; badge.id = 'badge-' + p.id;
     head.append(ic, t, chev, badge);
     addCloseBtn(head, p.id);
@@ -313,7 +313,7 @@ export function addPanel(id, title, el, side = 'right', { temp = false, float = 
   t.className = 'ptitle';
   t.textContent = title;
   const chev = document.createElement('span');
-  chev.className = 'pchev'; chev.textContent = '▾';
+  chev.className = 'pchev'; chev.innerHTML = icon('chevronDown', { size: 10 });
   const badge = document.createElement('span');
   badge.className = 'pbadge'; badge.id = 'badge-' + id;
   head.append(ic, t, chev, badge);

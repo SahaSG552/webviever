@@ -211,7 +211,7 @@ function makeToolbar(cfg) {
   const st = loadLS(cfg.ls, { collapsed: false });
   const el = document.createElement('div');
   el.className = 'toolbar';
-  el.innerHTML = '<div class="thead" title="' + (cfg.title || 'Панель') + ': тяни — переместить/стыковать, клик — свернуть, ПКМ — панели"><span class="tbicon">' + (ICONS[cfg.icon] || '') + '</span><span class="chev">▾</span></div><div class="tb-scrollwrap"><div class="tbody"></div></div><div class="tmore">•••</div>';
+  el.innerHTML = '<div class="thead" title="' + (cfg.title || 'Панель') + ': тяни — переместить/стыковать, клик — свернуть, ПКМ — панели"><span class="tbicon">' + (ICONS[cfg.icon] || '') + '</span><span class="chev">' + icon('chevronDown', { size: 9 }) + '</span></div><div class="tb-scrollwrap"><div class="tbody"></div></div><div class="tmore">•••</div>';
   const body = el.querySelector('.tbody');
   const chev = el.querySelector('.chev');
   const scrollwrap = el.querySelector('.tb-scrollwrap');
@@ -220,7 +220,7 @@ function makeToolbar(cfg) {
   function apply() {
     // вид члена (сворот); позицией и ориентацией управляет полоса
     el.classList.toggle('collapsed', !!api.st.collapsed);
-    chev.textContent = api.st.collapsed ? '▸' : '▾';
+    chev.innerHTML = icon('chevronDown', { size: 9 });
     api.save();
     if (bands) renderBands();
     setTimeout(checkOverflow, 50);
@@ -597,7 +597,9 @@ function showPanelsMenu(x, y) {
     const d = document.createElement('div');
     d.className = 'tmenu-item';
     const vis = kind === 'panel' ? isPanelVisible(id) : !isToolbarHidden(id);
-    d.textContent = (vis ? '☑ ' : '☐ ') + title;
+    d.innerHTML = icon(vis ? 'checkboxOn' : 'checkbox') + '<span>' + title + '</span>';
+    d.setAttribute('role', 'menuitemcheckbox');
+    d.setAttribute('aria-checked', vis ? 'true' : 'false');
     d.addEventListener('click', ev => {
       ev.stopPropagation();
       if (kind === 'panel') setPanelVisible(id, !isPanelVisible(id));
@@ -612,7 +614,7 @@ function showPanelsMenu(x, y) {
   m.appendChild(sep);
   const rs = document.createElement('div');
   rs.className = 'tmenu-item';
-  rs.textContent = '⟲ Сбросить раскладку панелей';
+  rs.innerHTML = icon('refresh') + '<span>Сбросить раскладку панелей</span>';
   rs.addEventListener('click', ev => {
     ev.stopPropagation();
     resetLayout();
@@ -621,7 +623,7 @@ function showPanelsMenu(x, y) {
   m.appendChild(rs);
   const rt = document.createElement('div');
   rt.className = 'tmenu-item';
-  rt.textContent = '⟲ Сбросить раскладку тулбаров';
+  rt.innerHTML = icon('refresh') + '<span>Сбросить раскладку тулбаров</span>';
   rt.addEventListener('click', ev => {
     ev.stopPropagation();
     resetToolbars();

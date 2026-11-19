@@ -12,6 +12,7 @@
 // можно проверять в node (linkedom) и переиспользовать в панели быстрого запуска.
 
 import { buildTree, flattenTree } from './script-tree.js';
+import { icon, iconEl } from '../ui/design/icons.js';
 
 const CSS = `
 .bv-scr-tree{width:100%;border-collapse:collapse;font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8)}
@@ -20,8 +21,14 @@ const CSS = `
 .bv-scr-tree tr:hover td{background:var(--bv-bg-hover, #1b222c)}
 .bv-scr-tree td.bv-scr-col-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;width:100%}
 .bv-scr-tree td.bv-scr-col-act{width:34px;text-align:center}
-.bv-scr-tree button{background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;font-size:13px;padding:2px 4px}
-.bv-scr-tree button:hover{color:var(--bv-accent-quiet, #8fd8ff)}
+.bv-scr-tree button{display:inline-flex;align-items:center;justify-content:center;background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;padding:2px 4px;border-radius:var(--bv-r-xs, 4px)}
+.bv-scr-tree button:hover{color:var(--bv-accent-quiet, #8fd8ff);background:var(--bv-bg-hover, #1b222c)}
+.bv-scr-tree button .bv-icon{width:15px;height:15px}
+.bv-scr-tree th{width:34px}
+.bv-scr-tree th:first-child{width:auto}
+.bv-scr-tree th .bv-icon{width:15px;height:15px;margin:0 auto}
+.bv-scr-kind{display:inline-flex;color:var(--bv-ink-3, #6b7381);vertical-align:-3px;margin-right:5px}
+.bv-scr-kind .bv-icon{width:15px;height:15px}
 .bv-scr-tree .bv-scr-dir{color:var(--bv-warn, #e6c26a)}
 .bv-scr-tree .bv-scr-file{color:var(--bv-ink, #dfe3e8)}
 .bv-scr-tree .bv-scr-toggle{width:14px;display:inline-block}
@@ -63,7 +70,19 @@ export function createScriptBrowser(opts = {}) {
   const table = el('table', 'bv-scr-tree');
   const thead = el('thead');
   const hrow = el('tr');
-  for (const t of ['Файл', '★', '⚙', '▶']) hrow.appendChild(el('th', null, t));
+  const headings = [
+    { title: 'Файл', icon: null },
+    { title: 'Избранное', icon: 'bookmark' },
+    { title: 'Параметры', icon: 'sliders' },
+    { title: 'Запуск', icon: 'run' }
+  ];
+  for (const h of headings) {
+    const th = el('th', null, h.icon ? '' : h.title);
+    if (h.icon) th.innerHTML = icon(h.icon);
+    th.title = h.title;
+    if (h.icon) th.setAttribute('aria-label', h.title);
+    hrow.appendChild(th);
+  }
   thead.appendChild(hrow);
   const tbody = el('tbody');
   table.append(thead, tbody);
@@ -127,8 +146,10 @@ export function createScriptBrowser(opts = {}) {
       const nameCell = el('td', 'bv-scr-col-name');
       const toggle = el('span', 'bv-scr-toggle');
       if (row.kind === 'dir') {
-        const btn = el('button', null, collapsed.has(row.path) ? '▸' : '▾');
+        const btn = el('button', null, '');
+        btn.innerHTML = icon(collapsed.has(row.path) ? 'chevronRight' : 'chevronDown');
         btn.title = collapsed.has(row.path) ? 'Развернуть' : 'Свернуть';
+        btn.setAttribute('aria-label', btn.title);
         btn.onclick = (e) => {
           e.stopPropagation();
           if (collapsed.has(row.path)) collapsed.delete(row.path);
@@ -139,9 +160,11 @@ export function createScriptBrowser(opts = {}) {
         toggle.appendChild(btn);
       }
       nameCell.appendChild(toggle);
+      const kindIcon = el('span', 'bv-scr-kind');
+      kindIcon.innerHTML = icon(row.kind === 'dir' ? 'folder' : 'scriptFile');
       const label = el('span', row.kind === 'dir' ? 'bv-scr-dir' : 'bv-scr-file', row.name);
       label.style.paddingLeft = `${row.depth * 12}px`;
-      nameCell.appendChild(label);
+      nameCell.append(kindIcon, label);
       tr.appendChild(nameCell);
 
       const star = el('td', 'bv-scr-col-act');
@@ -149,17 +172,24 @@ export function createScriptBrowser(opts = {}) {
       const run = el('td', 'bv-scr-col-act');
       if (row.kind === 'file') {
         const starred = typeof opts.isStarred === 'function' ? opts.isStarred(row.path) : false;
-        const starBtn = el('button', null, starred ? '★' : '☆');
+        const starBtn = el('button', null, '');
+        starBtn.innerHTML = icon(starred ? 'bookmarkOn' : 'bookmark');
         starBtn.setAttribute('data-action', 'star');
         starBtn.title = starred ? 'Убрать из быстрого запуска' : 'Добавить в быстрый запуск';
+        starBtn.setAttribute('aria-label', starBtn.title);
+        starBtn.setAttribute('aria-pressed', starred ? 'true' : 'false');
         starBtn.onclick = () => { if (typeof opts.onStar === 'function') opts.onStar(row.path); };
-        const paramBtn = el('button', null, '⚙');
+        const paramBtn = el('button', null, '');
+        paramBtn.innerHTML = icon('sliders');
         paramBtn.setAttribute('data-action', 'params');
         paramBtn.title = 'Параметры (доступ к папкам и файлам)';
+        paramBtn.setAttribute('aria-label', paramBtn.title);
         paramBtn.onclick = () => { if (typeof opts.onParams === 'function') opts.onParams(row.path); };
-        const runBtn = el('button', null, '▶');
+        const runBtn = el('button', null, '');
+        runBtn.innerHTML = icon('run');
         runBtn.setAttribute('data-action', 'run');
         runBtn.title = 'Запустить';
+        runBtn.setAttribute('aria-label', 'Запустить ' + row.name);
         runBtn.onclick = () => { if (typeof opts.onRun === 'function') opts.onRun(row.path); };
         star.appendChild(starBtn);
         param.appendChild(paramBtn);

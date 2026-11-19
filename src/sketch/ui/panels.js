@@ -1,3 +1,4 @@
+import { icon } from '../../ui/design/icons.js';
 import * as M from '../model.js';
 import { sideState, cutSide } from '../../ops/side.js';
 
@@ -64,7 +65,10 @@ function button(label, title, onClick, cls) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'rcad-mini-btn' + (cls ? ' ' + cls : '');
-  b.textContent = label;
+  if (label === '×' || label === '✕') {
+    b.innerHTML = icon('close', { size: 12 });
+    b.setAttribute('aria-label', title || 'Удалить');
+  } else b.textContent = label;
   if (title) b.title = title;
   b.onclick = onClick;
   return b;

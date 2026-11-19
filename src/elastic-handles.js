@@ -41,6 +41,7 @@
 //   side  — 1: «дальняя» грань (max, блок растёт/сжимается наружу);
 //           0: «ближняя» грань (min, блок растёт/сжимается внутрь).
 
+import { icon } from './ui/design/icons.js';
 import * as THREE from 'three';
 import { quatRot } from './b3d/xform.js';
 
@@ -950,9 +951,9 @@ export class ElasticHandles {
       const el = document.createElement('div');
       el.className = 'bv-gumball-value';
       el.style.cssText = 'position:fixed;z-index:401;pointer-events:none;'
-        + 'background:#1b1e24;border:1px solid #4a90d9;border-radius:4px;padding:1px 6px;'
-        + 'color:#dfe3e8;font:12px "Segoe UI",Arial,sans-serif;white-space:nowrap;'
-        + 'box-shadow:0 4px 12px #0008';
+        + 'background:var(--bv-bg-raised);border:1px solid var(--bv-accent);border-radius:var(--bv-r-sm);padding:1px 6px;'
+        + 'color:var(--bv-ink);font:12px var(--bv-font-mono);white-space:nowrap;'
+        + 'box-shadow:var(--bv-shadow-2)';
       document.body.appendChild(el);
       this.valueEl = el;
     }
@@ -1128,10 +1129,11 @@ export class ElasticHandles {
       : '';
     box.innerHTML = '<span style="color:#9aa3b0"></span>' + seg
       + '<input type="number" step="1" value="0"/> <span class="unit">мм</span>'
-      + '<button class="bv-apply" title="Применить">↵</button><button class="bv-cancel" title="Отмена">✕</button>';
+      + '<button class="bv-apply" title="Применить" aria-label="Применить">' + icon('check', { size: 14 }) + '</button>'
+      + '<button class="bv-cancel" title="Отмена" aria-label="Отмена">' + icon('close', { size: 14 }) + '</button>';
     box.style.cssText = 'position:fixed;z-index:400;display:flex;gap:4px;align-items:center;'
-      + 'background:#1b1e24;border:1px solid #4a90d9;border-radius:6px;padding:3px 6px;'
-      + 'font:12px sans-serif;color:#dfe3e8;box-shadow:0 6px 18px #000a';
+      + 'background:var(--bv-bg-raised);border:1px solid var(--bv-accent);border-radius:var(--bv-r-sm);padding:3px 6px;'
+      + 'font:var(--bv-fs) var(--bv-font-ui);color:var(--bv-ink);box-shadow:var(--bv-shadow-2)';
     box.style.left = Math.round(x + 12) + 'px';
     box.style.top = Math.round(y - 12) + 'px';
     document.body.appendChild(box);
@@ -1166,8 +1168,8 @@ export class ElasticHandles {
         box.querySelectorAll('.bv-seg button').forEach(b2 => {
           const on = b2.dataset.m === mode;
           b2.classList.toggle('on', on);
-          b2.style.background = on ? '#2f6fb5' : '#23262d';
-          b2.style.color = on ? '#eaf2ff' : '#9aa3b0';
+          b2.style.background = on ? 'var(--bv-accent)' : 'var(--bv-bg-control)';
+          b2.style.color = on ? 'var(--bv-accent-ink)' : 'var(--bv-ink-2)';
         });
         setLabel();
         inp.focus();

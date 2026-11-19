@@ -16,6 +16,8 @@
  * (innerHTML) и панели; для DOM есть iconEl().
  */
 
+import { SKETCH_ICON_DRAWINGS } from './icons-sketch.js';
+
 const svg = (body) => `<svg class="bv-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${body}</svg>`;
 
 /* Одна «плита» — панель/лист/деталь в ортогональной проекции. */
@@ -26,6 +28,7 @@ const plate = (x = 3.5, y = 4.5, w = 17, h = 15) =>
 const region = (d) => `<path data-fill d="${d}"/>`;
 
 export const ICON_DRAWINGS = {
+  ...SKETCH_ICON_DRAWINGS,
   /* ───────── панели: структура, свойства, история, агент ───────── */
 
   // иерархия: корень и две ветви; связи — вторичные, узлы — основная форма
@@ -195,6 +198,73 @@ export const ICON_DRAWINGS = {
     `<path d="M6 18v2M18 18v2M6 19h12M5 9h14M5 6.5v5M19 6.5v5"/>` +
     `<circle cx="12" cy="10.5" r="1.1" data-role="solid"/>`,
 
+  /* ───────── файлы, запуск, состояние ───────── */
+
+  folder:
+    `<path d="M3 6.5h5.5l2 2.5H21V19H3Z"/>` +
+    `<g data-role="sub"><path d="M3 9h18"/></g>`,
+  file:
+    `<path d="M5 2.5h8.5L18.5 7.5v14H5Z"/><path d="M13.5 2.5v5h5"/>`,
+  // скрипт: лист с исполняемыми строками
+  scriptFile:
+    `<path d="M4.5 2.5h9L18.5 7.5v14h-14Z"/><path d="M13.5 2.5v5h5"/>` +
+    `<g data-role="sub"><path d="M7.5 11.5h4M7.5 14.5h5.5M7.5 17.5h3"/></g>`,
+  // закладка: «закрепить в быстром запуске»
+  bookmark: `<path d="M6.5 3.5h11v17l-5.5-3.8L6.5 20.5Z"/>`,
+  bookmarkOn: `<path d="M6.5 3.5h11v17l-5.5-3.8L6.5 20.5Z" data-fill/><path d="M6.5 3.5h11v17l-5.5-3.8L6.5 20.5Z"/>`,
+  // параметры доступа: две направляющие и ползунки
+  sliders:
+    `<g data-role="sub"><path d="M3 7.5h18M3 16.5h18"/></g>` +
+    `<circle cx="9" cy="7.5" r="2.1"/><circle cx="16" cy="16.5" r="2.1"/>`,
+  // перечитать / обновить: круговое движение с наконечником
+  refresh:
+    `<path d="M19.5 12a7.5 7.5 0 1 1-2.6-5.7"/>` +
+    `<path d="M20.5 3.5v5h-5"/>`,
+  // выполнить: сплошной знак «пуск» в рамке шага
+  run: `<path d="M8 5.5 19 12 8 18.5Z" data-role="solid"/>`,
+  stop: `<rect x="6" y="6" width="12" height="12" rx="1" data-role="solid"/>`,
+  check: `<path d="M4.5 12.5 9.5 17.5 19.5 6.5"/>`,
+  checkbox: `<rect x="4" y="4" width="16" height="16" rx="2"/>`,
+  checkboxOn:
+    `<rect x="4" y="4" width="16" height="16" rx="2" data-fill/>` +
+    `<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12.2 11 15.2 16.5 9"/>`,
+  checkboxPartial:
+    `<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12h8"/>`,
+  plus: `<path d="M12 5v14M5 12h14"/>`,
+  minus: `<path d="M5 12h14"/>`,
+  arrowUp: `<path d="M12 20V5M6.5 10.5 12 5l5.5 5.5"/>`,
+  arrowDown: `<path d="M12 4v15M6.5 13.5 12 19l5.5-5.5"/>`,
+  trash:
+    `<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 14h9l1-14"/>` +
+    `<g data-role="sub"><path d="M10.5 11v6M13.5 11v6"/></g>`,
+  eye:
+    `<path d="M2.5 12S6 6.5 12 6.5 21.5 12 21.5 12 18 17.5 12 17.5 2.5 12 2.5 12Z"/>` +
+    `<circle cx="12" cy="12" r="2.6"/>`,
+  eyeOff:
+    `<path d="M3.5 7.5C5.8 10.5 8.6 12 12 12s6.2-1.5 8.5-4.5"/>` +
+    `<path d="M4 4l16 16"/>` +
+    `<g data-role="sub"><path d="M6.5 14.5 4.5 17M17.5 14.5l2 2.5M12 15.5V19"/></g>`,
+  eyePartial:
+    `<path d="M2.5 12S6 6.5 12 6.5 21.5 12 21.5 12 18 17.5 12 17.5 2.5 12 2.5 12Z"/>` +
+    `<path d="M12 6.5a5.5 5.5 0 0 1 0 11Z" data-fill/>` +
+    `<circle cx="12" cy="12" r="2.6"/>`,
+  // терминал: приглашение к выполнению
+  terminal:
+    `<rect x="3" y="4.5" width="18" height="15" rx="1.5"/>` +
+    `<path d="M7 9.5 10.5 12 7 14.5"/><g data-role="sub"><path d="M12.5 15h4.5"/></g>`,
+  sun:
+    `<circle cx="12" cy="12" r="4"/>` +
+    `<g data-role="sub"><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/></g>`,
+  moon:
+    `<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/>`,
+  grid:
+    `<rect x="3.5" y="3.5" width="17" height="17" rx="1"/>` +
+    `<g data-role="sub"><path d="M9 3.5v17M15 3.5v17M3.5 9h17M3.5 15h17"/></g>`,
+  snap:
+    `<g data-role="sub"><path d="M4 4l16 16M20 4 4 20"/></g>` +
+    `<circle cx="12" cy="12" r="2.4"/>` +
+    `<circle cx="12" cy="12" r="0.9" data-role="solid"/>`,
+
   /* ───────── управление деревом ───────── */
 
   expandAll: `<path d="M7 4 12 9 17 4M7 11 12 16 17 11"/>`,
@@ -269,10 +339,27 @@ export const ICON_DRAWINGS = {
     `<circle cx="12" cy="17" r="0.9" data-role="solid"/>`,
   fit:
     `<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>`,
+  rotate:
+    `<path d="M19.5 12a7.5 7.5 0 1 1-2.5-5.5"/>` +
+    `<path d="M20.2 3.4v4.4h-4.4"/>` +
+    `<circle cx="12" cy="12" r="1.2" data-role="solid"/>`,
+  assign:
+    `<path d="M3.5 11.8V3.5h8.3l8.7 8.7-8.3 8.3-8.7-8.7Z"/>` +
+    `<circle cx="8.2" cy="8.2" r="1.2" data-role="solid"/>`,
   zoomsel:
     `<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>` +
     `<rect x="8" y="8" width="8" height="8" rx="1"/>` +
     `<circle cx="12" cy="12" r="1" data-role="solid"/>`,
+  download:
+    `<path d="M12 3.5v12M7.5 11 12 15.5 16.5 11"/>` +
+    `<path d="M4 17.5v2a1.5 1.5 0 0 0 1.5 1.5h13a1.5 1.5 0 0 0 1.5-1.5v-2"/>`,
+  swap:
+    `<path d="M3.5 8.5h16M16 5l3.5 3.5L16 12"/>` +
+    `<path d="M20.5 15.5h-16M8 12l-3.5 3.5L8 19"/>`,
+  zoomIn:
+    `<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5M10.5 7.8v5.4M7.8 10.5h5.4"/>`,
+  zoomOut:
+    `<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5M7.8 10.5h5.4"/>`,
   fwd: `<path d="M4 12h16M13 5l7 7-7 7"/>`,
   arrowBack: `<path d="M20 12H4M11 5l-7 7 7 7"/>`,
   undo: `<path d="M4 10h10a5 5 0 0 1 0 10H9"/><path d="M8 5 3 10l5 5"/>`,

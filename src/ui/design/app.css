@@ -148,7 +148,8 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 }
 #top #modelname { color: var(--bv-ink-2); font-family: var(--bv-font-ui); font-weight: 400; }
 #top select { max-width: 220px; }
-#top button { height: var(--bv-control-h); padding: 0 10px; font-size: var(--bv-fs-sm); }
+#top button { height: var(--bv-control-h); padding: 0 10px; font-size: var(--bv-fs-sm); display: inline-flex; align-items: center; gap: 5px; }
+#top button .bv-icon { width: 12px; height: 12px; }
 
 /* ===================== информация (свойства) ===================== */
 
@@ -180,8 +181,18 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   cursor: pointer;
   user-select: none;
 }
-#info .ptable tr.psec td::before { content: '▾ '; color: var(--bv-ink-3); }
-#info .ptable tr.psec.closed td::before { content: '▸ '; }
+#info .ptable tr.psec td::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 6px;
+  vertical-align: 1px;
+  border-right: 1.5px solid var(--bv-ink-3);
+  border-bottom: 1.5px solid var(--bv-ink-3);
+  transform: rotate(45deg);
+}
+#info .ptable tr.psec.closed td::before { transform: rotate(-45deg); }
 #info .ptable tr.prow-hidden { display: none; }
 #info .pdash { color: var(--bv-ink-4); }
 #info .ptable tr.phead td {
@@ -336,13 +347,41 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #tree .trow.dim { color: var(--bv-ink-4); }
 #tree .trow.dim .teye, #tree .trow.dim .c-artPos { color: var(--bv-ink-4); }
 #tree .trow.dim .tlabel { color: var(--bv-ink-3); text-decoration: none; }
-#tree .ttoggle { width: 12px; color: var(--bv-ink-3); cursor: pointer; font-size: 10px; }
-#tree li.haskids > .trow > .ttoggle::before { content: "▾"; }
-#tree li.haskids.closed > .trow > .ttoggle::before { content: "▸"; }
+#tree .ttoggle { width: 12px; height: 18px; display: flex; align-items: center; justify-content: center; color: var(--bv-ink-3); cursor: pointer; font-size: 10px; }
+#tree li.haskids > .trow > .ttoggle::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid var(--bv-ink-3);
+  border-bottom: 1.5px solid var(--bv-ink-3);
+  transform: rotate(45deg);
+  vertical-align: 1px;
+}
+#tree li.haskids.closed > .trow > .ttoggle::before { transform: rotate(-45deg); }
 #tree li.closed > ul { display: none; }
 #tree .tc { overflow: hidden; text-overflow: ellipsis; }
 #tree .c-label { display: flex; align-items: center; gap: 5px; min-width: 0; padding-left: calc(var(--d, 0) * 14px); }
-#tree .teye { background: none; border: none; color: var(--bv-accent-quiet); cursor: pointer; font-size: 12px; padding: 0 2px; }
+#tree .teye {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  background: none;
+  border: none;
+  border-radius: var(--bv-r-xs);
+  color: var(--bv-ink-3);
+  cursor: pointer;
+  padding: 0;
+}
+#tree .teye:hover { color: var(--bv-ink); background: var(--bv-bg-active); }
+#tree .teye .bv-icon { width: 14px; height: 14px; }
+#tree .c-asm .bv-icon,
+#tree .c-estimate .bv-icon,
+#tree .c-cutting .bv-icon,
+#tree .c-cnc .bv-icon,
+#tree .c-docs .bv-icon { width: 13px; height: 13px; color: var(--bv-ok); vertical-align: -2px; }
 #tree .tlabel { overflow: hidden; text-overflow: ellipsis; cursor: default; }
 #tree .c-artPos { cursor: text; color: var(--bv-ink); }
 #tree .c-asm, #tree .c-estimate, #tree .c-cutting, #tree .c-cnc, #tree .c-docs { cursor: pointer; text-align: center; }
@@ -357,8 +396,17 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #tree li.tfeat-group { list-style: none; }
 #tree li.tfeat-group > .trow.tfeat-head { cursor: default; color: var(--bv-ink-2); font-size: 11.5px; font-weight: 500; }
 #tree li.tfeat-group > .trow.tfeat-head:hover { background: var(--bv-bg-hover); }
-#tree li.tfeat-group > .trow.tfeat-head .ttoggle::before { content: "▾"; }
-#tree li.tfeat-group.closed > .trow.tfeat-head .ttoggle::before { content: "▸"; }
+#tree li.tfeat-group > .trow.tfeat-head .ttoggle::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid var(--bv-ink-3);
+  border-bottom: 1.5px solid var(--bv-ink-3);
+  transform: rotate(45deg);
+  vertical-align: 1px;
+}
+#tree li.tfeat-group.closed > .trow.tfeat-head .ttoggle::before { transform: rotate(-45deg); }
 #tree ul.tfeat { padding-left: 14px; margin: 1px 0 3px 0; border-left: 1px solid var(--bv-line); }
 #tree li.tfeat-item { margin: 0; outline: none; }
 #tree li.tfeat-item .trow { grid-template-columns: 12px minmax(120px, 1fr); gap: var(--bv-sp-2); padding: 1px 4px; border-radius: var(--bv-r-xs); font-size: 11.5px; color: var(--bv-ink-2); }
@@ -432,7 +480,7 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 }
 .panel + .panel { margin-top: var(--bv-sp-3); }
 
-.panel .phead {
+.panel > .phead {
   height: var(--bv-head-h);
   flex: none;
   display: flex;
@@ -447,8 +495,8 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   position: relative;
   z-index: 3;
 }
-.panel .phead:hover { background: var(--bv-bg-hover); }
-.panel .phead:active { cursor: grabbing; }
+.panel > .phead:hover { background: var(--bv-bg-hover); }
+.panel > .phead:active { cursor: grabbing; }
 .panel .picon { display: flex; color: var(--bv-ink-2); }
 .panel .picon .bv-icon { width: 16px; height: 16px; }
 .panel .ptitle {
@@ -461,11 +509,12 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 }
 .panel .pchev {
   margin-left: auto;
+  display: flex;
   color: var(--bv-ink-3);
-  font-size: 9px;
   line-height: 1;
   transition: transform var(--bv-dur-2) var(--bv-ease);
 }
+.panel .pchev .bv-icon { width: 10px; height: 10px; }
 .panel.collapsed .pchev { transform: rotate(-90deg); }
 .panel .pbadge {
   color: var(--bv-ink-3);
@@ -494,7 +543,7 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 .panel .pbody { flex: 1; overflow: auto; position: relative; min-height: 0; }
 .panel.collapsed { flex: none !important; height: auto !important; }
 .panel.collapsed .pbody { display: none; }
-.panel.collapsed .phead { border-bottom-color: transparent; }
+.panel.collapsed > .phead { border-bottom-color: transparent; }
 .panel.dragging {
   position: fixed;
   z-index: 300;
@@ -556,7 +605,8 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   padding: 5px var(--bv-sp-4);
   z-index: 10;
 }
-#vbar button { padding: 4px 9px; font-size: var(--bv-fs-sm); border-color: var(--bv-line-strong); }
+#vbar button { padding: 4px 9px; font-size: var(--bv-fs-sm); border-color: var(--bv-line-strong); display: inline-flex; align-items: center; gap: 5px; }
+#vbar button .bv-icon { width: 12px; height: 12px; }
 #vbar button.on { background: var(--bv-accent); border-color: var(--bv-accent); color: var(--bv-accent-ink); }
 #vbar .sep { width: 1px; background: var(--bv-line); margin: 2px 3px; }
 
@@ -597,7 +647,9 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 .toolbar .thead:active { cursor: grabbing; }
 .toolbar .thead .tbicon { display: flex; color: var(--bv-ink-2); }
 .toolbar .thead .tbicon .bv-icon { width: 15px; height: 15px; }
-.toolbar .thead .chev { font-size: 9px; color: var(--bv-ink-4); }
+.toolbar .thead .chev { display: flex; color: var(--bv-ink-4); }
+.toolbar .thead .chev .bv-icon { width: 9px; height: 9px; }
+.toolbar.collapsed .thead .chev { transform: rotate(-90deg); }
 .toolbar .tbody {
   flex: 1;
   display: flex;
@@ -777,6 +829,8 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #secbar.on { display: flex; }
 #secbar span { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #secbar select, #secbar input[type=range] { padding: 2px 6px; font-size: var(--bv-fs); }
+#secbar button { display: inline-flex; align-items: center; justify-content: center; padding: 2px 6px; }
+#secbar button .bv-icon { width: 13px; height: 13px; }
 
 /* ===================== строка состояния ===================== */
 
@@ -813,6 +867,22 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 }
 #statusbar .stlink:hover { background: var(--bv-accent-weak); color: var(--bv-ink); }
 #statusbar .st-fps { color: var(--bv-ink-4); min-width: 52px; text-align: right; font-family: var(--bv-font-mono); font-size: var(--bv-fs-xs); }
+#statusbar .st-theme {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  flex: none;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: var(--bv-r-xs);
+  color: var(--bv-ink-3);
+  cursor: pointer;
+}
+#statusbar .st-theme:hover { background: var(--bv-bg-hover); color: var(--bv-ink); }
+#statusbar .st-theme .bv-icon { width: 13px; height: 13px; }
 
 /* ===================== командная палитра ===================== */
 
@@ -838,7 +908,7 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   position: fixed;
   inset: 0;
   z-index: 500;
-  background: rgba(0, 0, 0, 0.62);
+  background: var(--bv-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -879,6 +949,19 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #matmodal .matcur { flex: 1; color: var(--bv-ink-3); font-size: var(--bv-fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #matmodal .matapply { background: var(--bv-accent); border: 1px solid var(--bv-accent); color: var(--bv-accent-ink); border-radius: var(--bv-r-sm); padding: 6px 18px; cursor: pointer; }
 #matmodal .matapply:disabled { opacity: .4; cursor: default; }
+
+/* ===================== иконки в служебных кнопках ===================== */
+
+.matx, .bv-furn-x, .bv-ui-form-x, .bv-dim-ok, .bv-dim-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.matx .bv-icon, .bv-furn-x .bv-icon, .bv-ui-form-x .bv-icon { width: 14px; height: 14px; }
+.bv-dim-ok .bv-icon, .bv-dim-cancel .bv-icon { width: 13px; height: 13px; }
+#info button.opdel { display: inline-flex; align-items: center; justify-content: center; }
+#info button.opdel .bv-icon { width: 12px; height: 12px; }
+#info .ptable .value .bv-icon { width: 13px; height: 13px; color: var(--bv-ok); vertical-align: -2px; }
 
 /* ===================== 2D-режим ===================== */
 

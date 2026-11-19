@@ -122,6 +122,8 @@ function clone(v) {
   return v == null ? v : JSON.parse(JSON.stringify(v));
 }
 
+import { icon } from '../ui/design/icons.js';
+
 /** Записать значение по пути «A.B.C» в объект (создавая промежуточные объекты). */
 function setPath(obj, path, value) {
   const parts = path.split('.');
@@ -191,7 +193,8 @@ export function openFurnitureModal(opts = {}) {
     const headSub = el('span', 'bv-furn-sub', '');
     head.appendChild(headTitle);
     head.appendChild(headSub);
-    const xBtn = el('button', 'bv-furn-x', '✕');
+    const xBtn = el('button', 'bv-furn-x', '');
+    xBtn.innerHTML = icon('close', { size: 14 });
     xBtn.title = 'Закрыть';
     head.appendChild(xBtn);
     box.appendChild(head);

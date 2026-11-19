@@ -336,8 +336,9 @@ function toggleColMenu(container) {
     if (c.fixed) return;
     const d = document.createElement('div');
     d.className = 'tmenu-item';
-    const cb = hiddenCols.has(c.id) ? '☐' : '☑';
-    d.textContent = cb + ' ' + c.title;
+    d.innerHTML = icon(hiddenCols.has(c.id) ? 'checkbox' : 'checkboxOn') + '<span>' + c.title + '</span>';
+    d.setAttribute('role', 'menuitemcheckbox');
+    d.setAttribute('aria-checked', hiddenCols.has(c.id) ? 'false' : 'true');
     d.addEventListener('click', ev => {
       ev.stopPropagation();
       if (hiddenCols.has(c.id)) hiddenCols.delete(c.id); else hiddenCols.add(c.id);
@@ -353,7 +354,7 @@ function toggleColMenu(container) {
 
 function uidToNode(api, uid) { return api.findNode ? api.findNode(uid) : { uid }; }
 
-function check(v) { return (v === 0 || v === '0' || v === false) ? '—' : '✓'; }
+function check(v) { return (v === 0 || v === '0' || v === false) ? '—' : icon('check'); }
 
 /**
  * КАТЕГОРИИ ОБРАБОТОК внутри детали — по эталону solidcraft: обработки это
@@ -416,7 +417,7 @@ function appendFeatureGroups(node, ul, api, keepOpen, depth) {
           + (f.params.profile ? ' · ' + (f.params.profileLib || 'профиль') : '') + pn;
       row.innerHTML =
         '<span class="ttoggle"></span>' +
-        '<span class="tc c-label"><button class="teye" title="Подавить/восстановить">' + (f.suppressed ? '○' : '◉') + '</button>' +
+        '<span class="tc c-label"><button class="teye" title="Подавить/восстановить">' + icon(f.suppressed ? 'eyeOff' : 'eye') + '</button>' +
         '<span class="tlabel"></span></span>';
       row.querySelector('.c-label').style.setProperty('--d', depth + 1);
       row.querySelector('.tlabel').textContent = f.name + (params ? ' (' + params + ')' : '');
@@ -523,7 +524,7 @@ function appendKids(node, ul, api, keepOpen, depth) {
     row.className = 'trow';
     row.innerHTML =
       '<span class="ttoggle"></span>' +
-      '<span class="tc c-label"><button class="teye" title="Видимость">◉</button><span class="tlabel"></span></span>' +
+      '<span class="tc c-label"><button class="teye" title="Видимость">' + icon('eye') + '</button><span class="tlabel"></span></span>' +
       '<span class="tc c-artPos"></span>' +
       '<span class="tc c-desig"></span>' +
       '<span class="tc c-color"></span>' +
@@ -613,7 +614,7 @@ function paintRow(row, c) {
   row.querySelector('.c-desig').textContent = c.desig || '';
   const vst = visState(c);
   const eye = row.querySelector('.teye');
-  eye.textContent = vst === 'off' ? '○' : vst === 'mix' ? '◐' : '◉';
+  eye.innerHTML = icon(vst === 'off' ? 'eyeOff' : vst === 'mix' ? 'eyePartial' : 'eye');
   eye.title = vst === 'mix' ? 'Видимость: частично скрыто' : 'Видимость';
   const col = row.querySelector('.c-color');
   col.textContent = '';
@@ -623,11 +624,11 @@ function paintRow(row, c) {
   sw.style.background = hex;
   sw.title = 'Цвет рёбер: ' + hex + ' (клик — изменить)';
   col.appendChild(sw);
-  row.querySelector('.c-asm').textContent = (c.asmUnit === 1 || c.asmUnit === '1' || c.asmUnit === true) ? '✓' : '—';
-  row.querySelector('.c-estimate').textContent = check(c.estimate !== undefined ? c.estimate : 1);
-  row.querySelector('.c-cutting').textContent = check(c.cutting !== undefined ? c.cutting : 1);
-  row.querySelector('.c-cnc').textContent = check(c.cnc !== undefined ? c.cnc : 1);
-  row.querySelector('.c-docs').textContent = check(c.docs !== undefined ? c.docs : 1);
+  row.querySelector('.c-asm').innerHTML = (c.asmUnit === 1 || c.asmUnit === '1' || c.asmUnit === true) ? icon('check') : '—';
+  row.querySelector('.c-estimate').innerHTML = check(c.estimate !== undefined ? c.estimate : 1);
+  row.querySelector('.c-cutting').innerHTML = check(c.cutting !== undefined ? c.cutting : 1);
+  row.querySelector('.c-cnc').innerHTML = check(c.cnc !== undefined ? c.cnc : 1);
+  row.querySelector('.c-docs').innerHTML = check(c.docs !== undefined ? c.docs : 1);
   row.querySelector('.c-props').textContent = (c.props && c.props.length) ? String(c.props.length) : '';
   if (selected.has(c.uid) || selected.has(String(c.uid))) row.classList.add('sel');
 }

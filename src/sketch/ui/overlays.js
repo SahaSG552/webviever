@@ -5,15 +5,24 @@ import { drawConstraintGlyphs } from './glyphs.js';
  * Цвета берутся из токенов дизайн-системы, чтобы читались в обеих темах.
  */
 
+function tok(name, fallback) {
+  try {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  } catch { return fallback; }
+}
+
+// Геттеры: цвет читается в момент отрисовки, поэтому смена темы
+// (data-theme на <html>) сразу отражается на холсте.
 export const OVERLAY_COLORS = {
-  ink: '#e8eef6',
-  sub: '#73849a',
-  accent: '#ffb020',
-  dim: '#c9f2a8',
-  conflict: '#ff6b6b',
-  preview: '#7fd1ff',
-  fixed: '#ff7b7b',
-  free: '#9fe08a'
+  get ink() { return tok('--rcad-ink', '#e8eef6'); },
+  get sub() { return tok('--rcad-ink-3', '#73849a'); },
+  get accent() { return tok('--bv-accent', '#4a90d9'); },
+  get dim() { return tok('--bv-ok', '#4a9e6f'); },
+  get conflict() { return tok('--bv-danger', '#e2574c'); },
+  get preview() { return tok('--bv-accent', '#4a90d9'); },
+  get fixed() { return tok('--bv-danger', '#e2574c'); },
+  get free() { return tok('--bv-ok', '#4a9e6f'); }
 };
 
 /** Подложка под текст размера, чтобы он читался поверх линий. */
@@ -22,8 +31,10 @@ function label(ctx, text, x, y, { color, font = '12px ui-monospace, SFMono-Regul
   ctx.font = font;
   const w = ctx.measureText(text).width;
   ctx.setLineDash([]);
-  ctx.fillStyle = 'rgba(16, 20, 26, 0.78)';
+  ctx.globalAlpha = 0.85;
+  ctx.fillStyle = tok('--rcad-canvas', '#10141a');
   ctx.fillRect(x - 3, y - 11, w + 6, 15);
+  ctx.globalAlpha = 1;
   ctx.fillStyle = color;
   ctx.fillText(text, x, y);
   ctx.restore();

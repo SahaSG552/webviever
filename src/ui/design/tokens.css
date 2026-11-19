@@ -11,6 +11,8 @@
  */
 
 :root {
+  color-scheme: dark;
+
   /* ---------- поверхность ---------- */
   --bv-bg-app: #14161a;          /* холст приложения */
   --bv-bg-sunken: #101216;       /* поля ввода, впадины */
@@ -82,6 +84,8 @@
   --bv-shadow-1: 0 2px 10px rgba(0, 0, 0, 0.35);
   --bv-shadow-2: 0 8px 28px rgba(0, 0, 0, 0.5);
   --bv-shadow-3: 0 14px 48px rgba(0, 0, 0, 0.62);
+  --bv-overlay: rgba(0, 0, 0, 0.62);
+  --bv-canvas-3d: #14161a;
 
   /* ---------- движение ---------- */
   --bv-dur-1: 110ms;
@@ -89,4 +93,50 @@
   --bv-ease: cubic-bezier(0.2, 0.7, 0.3, 1);
 
   color-scheme: dark;
+}
+
+
+/* ===================== светлая тема =====================
+ *
+ * Та же роль токенов, другая поверхность: бумага вместо сцены.
+ * Акцент темнее (текст на заливке — 4.5:1), тени мягче, overlay светлее.
+ * Переключение — data-theme на <html> (src/ui/design/theme.js).
+ */
+
+:root[data-theme="light"] {
+  --bv-bg-app: #eceff3;
+  --bv-bg-sunken: #f6f8fa;
+  --bv-bg-panel: #ffffff;
+  --bv-bg-header: #f4f6f8;
+  --bv-bg-raised: #ffffff;
+  --bv-bg-control: #f7f8fa;
+  --bv-bg-hover: #eceff3;
+  --bv-bg-active: #e1e6ec;
+
+  --bv-ink: #1b1f27;
+  --bv-ink-2: #4a5260;
+  --bv-ink-3: #6b7381;
+  --bv-ink-4: #98a1ae;
+
+  --bv-line: #dde1e7;
+  --bv-line-strong: #c3cad3;
+  --bv-line-input: #d3d8e0;
+
+  --bv-accent: #2f6db3;
+  --bv-accent-ink: #ffffff;
+  --bv-accent-weak: rgba(47, 109, 179, 0.12);
+  --bv-accent-line: rgba(47, 109, 179, 0.5);
+  --bv-accent-quiet: #2f6db3;
+
+  --bv-warn: #8a6212;
+  --bv-danger: #c0362c;
+  --bv-ok: #1f7a44;
+
+  --bv-shadow-1: 0 2px 8px rgba(20, 30, 45, 0.10);
+  --bv-shadow-2: 0 8px 24px rgba(20, 30, 45, 0.16);
+  --bv-shadow-3: 0 14px 44px rgba(20, 30, 45, 0.22);
+  --bv-overlay: rgba(20, 30, 45, 0.38);
+  --bv-canvas-3d: #cfd6de;
+
+  color-scheme: light;
 }

@@ -2,6 +2,7 @@
 // Правила смены толщины (БАЗИС-практика): толщина детали = толщине листа; кромки должны
 // покрывать новую толщину; глубинные обработки от противоположной пласти пересчитываются;
 // сквозные сохраняются. BREP панели пересобирается, всё — одной записью истории.
+import { icon } from './ui/design/icons.js';
 import { loadMaterials, searchSheets, thickList, rowGet, tcolorCss, groupTree, TYPENAMES } from './materials.js';
 
 let modal = null;
@@ -14,7 +15,7 @@ export function openMatEditor(nodes, api) {
   modal.id = 'matmodal';
   modal.innerHTML =
     '<div class="matbox">' +
-    '<div class="mathead"><span>Замена материала (' + nodes.length + ' пн.)</span><button class="matx" title="Закрыть">×</button></div>' +
+    '<div class="mathead"><span>Замена материала (' + nodes.length + ' пн.)</span><button class="matx" title="Закрыть" aria-label="Закрыть">' + icon('close', { size: 14 }) + '</button></div>' +
     '<div class="mattools"><input id="matq" placeholder="Поиск: имя или артикул…"/><select id="matth"><option value="">толщина…</option></select></div>' +
     '<div class="matmain"><div class="mattree"></div><div class="matlist"></div></div>' +
     '<div class="matwarn"></div>' +

@@ -6,6 +6,12 @@
 //
 // Формат элементов — как в `cut.prof` (см. src/modelxml.js → serContour и
 // src/parse.js → parseContour): {t:'line', p1, p2} | {t:'arc', c, p1, p2, r, dir}.
+function tok(name, fallback) {
+  try {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  } catch { return fallback; }
+}
 const BG = '#12161c';
 const INK = '#e8eef6';
 const PLATE = '#3d4653';
@@ -21,9 +27,10 @@ export function drawSection(canvas, elems, thk, opts = {}) {
   const ctx = canvas.getContext('2d');
   const dpr = opts.dpr || 1;
   const w = canvas.width / dpr, h = canvas.height / dpr;
+  const bg = tok('--rcad-canvas', BG), ink = tok('--rcad-ink', INK), plate = tok('--rcad-border-strong', PLATE);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = BG;
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
   const list = flatten(elems);
   const t = Math.abs(thk || 16);
@@ -40,13 +47,13 @@ export function drawSection(canvas, elems, thk, opts = {}) {
   const Y = y => oy - (y - y0) * s;
 
   /* плита — серым: контекст толщины */
-  ctx.fillStyle = PLATE;
+  ctx.fillStyle = plate;
   ctx.globalAlpha = 0.25;
   ctx.fillRect(X(x0), Y(t), (x1 - x0) * s, t * s);
   ctx.globalAlpha = 1;
 
   /* сечение */
-  ctx.strokeStyle = INK;
+  ctx.strokeStyle = ink;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   for (const e of list) {

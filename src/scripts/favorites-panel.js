@@ -4,11 +4,15 @@
 // вниз, удалить). Состояние — в настройках (./script-settings.js), поэтому
 // переживает перезагрузку страницы.
 
+import { icon } from '../ui/design/icons.js';
+
 const CSS = `
 .bv-scr-fav{display:flex;flex-direction:column;gap:2px;padding:4px 6px;font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8);overflow:auto}
 .bv-scr-fav-row{display:flex;align-items:center;gap:6px;padding:2px 4px;border-radius:var(--bv-r-xs, 4px)}
 .bv-scr-fav-row:hover{background:var(--bv-bg-hover, #1b222c)}
-.bv-scr-fav-icon{width:18px;text-align:center;cursor:pointer}
+.bv-scr-fav-icon{width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;color:var(--bv-ink-2, #8b93a1);text-align:center;cursor:pointer}
+.bv-scr-fav-icon .bv-icon{width:16px;height:16px}
+.bv-scr-fav-row button .bv-icon{width:14px;height:14px}
 .bv-scr-fav-name{flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .bv-scr-fav-row button{background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;padding:1px 3px}
 .bv-scr-fav-row button:hover{color:var(--bv-accent-quiet, #8fd8ff)}
@@ -54,10 +58,15 @@ export function createFavoritesPanel(opts = {}) {
       const row = el('div', 'bv-scr-fav-row');
       row.setAttribute('data-path', f.path);
 
-      const icon = el('span', 'bv-scr-fav-icon', f.icon || '📜');
-      icon.title = 'Иконка (клик — сменить)';
-      icon.onclick = () => {
-        const next = prompt('Иконка для скрипта:', f.icon || '📜');
+      // Пользовательская иконка — это данные (эмодзи допустим), по умолчанию — знак набора.
+      const iconBox = el('span', 'bv-scr-fav-icon');
+      if (f.icon) iconBox.textContent = f.icon;
+      else iconBox.innerHTML = icon('scriptFile', { size: 16 });
+      iconBox.title = 'Иконка (клик — сменить)';
+      iconBox.setAttribute('role', 'button');
+      iconBox.setAttribute('tabindex', '0');
+      iconBox.onclick = () => {
+        const next = prompt('Иконка для скрипта:', f.icon || '');
         if (next === null || next === undefined) return;
         settings.setFavoriteIcon(f.path, String(next).slice(0, 4));
       };
@@ -66,23 +75,31 @@ export function createFavoritesPanel(opts = {}) {
       name.title = f.path;
       name.onclick = () => { if (typeof opts.onRun === 'function') opts.onRun(f.path, f); };
 
-      const up = el('button', null, '↑');
+      const up = el('button', null, '');
+      up.innerHTML = icon('arrowUp');
       up.title = 'Выше';
+      up.setAttribute('aria-label', 'Переместить выше: ' + (f.name || f.path));
       up.onclick = () => { settings.moveFavorite(f.path, -1); };
 
-      const down = el('button', null, '↓');
+      const down = el('button', null, '');
+      down.innerHTML = icon('arrowDown');
       down.title = 'Ниже';
+      down.setAttribute('aria-label', 'Переместить ниже: ' + (f.name || f.path));
       down.onclick = () => { settings.moveFavorite(f.path, 1); };
 
-      const del = el('button', null, '×');
+      const del = el('button', null, '');
+      del.innerHTML = icon('close');
       del.title = 'Убрать из быстрого запуска';
+      del.setAttribute('aria-label', 'Убрать из быстрого запуска: ' + (f.name || f.path));
       del.onclick = () => { settings.removeFavorite(f.path); };
 
-      const run = el('button', null, '▶');
+      const run = el('button', null, '');
+      run.innerHTML = icon('run');
       run.title = 'Запустить';
+      run.setAttribute('aria-label', 'Запустить ' + (f.name || f.path));
       run.onclick = () => { if (typeof opts.onRun === 'function') opts.onRun(f.path, f); };
 
-      row.append(icon, name, up, down, del, run);
+      row.append(iconBox, name, up, down, del, run);
       root.appendChild(row);
     }
   }

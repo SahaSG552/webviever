@@ -46,7 +46,7 @@ export function showShortcutsHelp(x, y) {
       g = s.group;
       const h = document.createElement('div');
       h.className = 'tmenu-item';
-      h.style.cssText = 'color:#9fb4d8;font-weight:600;cursor:default';
+      h.style.cssText = 'color:var(--bv-accent-quiet);font-weight:600;cursor:default';
       h.textContent = g;
       m.appendChild(h);
     }
@@ -54,7 +54,7 @@ export function showShortcutsHelp(x, y) {
     d.className = 'tmenu-item';
     d.style.cssText = 'display:flex;justify-content:space-between;gap:12px;cursor:default';
     const k = document.createElement('b'); k.textContent = s.keys;
-    const t = document.createElement('span'); t.style.color = '#8b93a1'; t.textContent = s.desc;
+    const t = document.createElement('span'); t.style.color = 'var(--bv-ink-3)'; t.textContent = s.desc;
     d.appendChild(t); d.appendChild(k);
     m.appendChild(d);
   }

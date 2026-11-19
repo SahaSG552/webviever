@@ -9,6 +9,7 @@
 //   • снять кромки.
 // Материал/толщина/ширина — как в БАЗИС: кромка 0.4 / 1 / 2 мм, полоса 19 мм.
 
+import { icon } from './ui/design/icons.js';
 import { edgeGroups, assignButtsTo, replaceButts, clearButts, buttMaterials } from './sketch/edgeops.js';
 import { closeMatEditor } from './mateditor.js';
 
@@ -40,7 +41,7 @@ export function openEdgeEditor(nodes, api) {
   modal.id = 'matmodal';
   modal.innerHTML =
     '<div class="matbox">' +
-    '<div class="mathead"><span>Кромки (' + nodes.length + ' пн.)</span><button class="matx" title="Закрыть">×</button></div>' +
+    '<div class="mathead"><span>Кромки (' + nodes.length + ' пн.)</span><button class="matx" title="Закрыть" aria-label="Закрыть">' + icon('close', { size: 14 }) + '</button></div>' +
     '<div class="matmain"><div class="mattree"></div><div class="matlist"></div></div>' +
     '<div class="matwarn"></div>' +
     '<div class="matfoot"><span class="matcur"></span><button class="matapply" disabled>Применить</button></div>' +

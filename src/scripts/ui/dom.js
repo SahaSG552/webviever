@@ -1,3 +1,4 @@
+import { icon } from '../../ui/design/icons.js';
 // ui/dom.js — отрисовка модели контролов в DOM.
 //
 // Модель (./controls.js) не знает про DOM, здесь она превращается в элементы.
@@ -16,7 +17,8 @@ const CSS = [
   '.bv-ui-form{position:absolute;pointer-events:auto;background:var(--bv-ui-bg,#fff);color:var(--bv-ui-fg,#111);border:1px solid rgba(0,0,0,.35);border-radius:6px;box-shadow:0 10px 30px rgba(0,0,0,.28);font:12px/1.4 system-ui,"Segoe UI",sans-serif;overflow:hidden;display:flex;flex-direction:column;}',
   '.bv-ui-form-title{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;background:linear-gradient(#f3f5f8,#e2e6ed);border-bottom:1px solid rgba(0,0,0,.18);font-weight:600;flex:0 0 auto;}',
   '.bv-ui-form-cap{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
-  '.bv-ui-form-x{border:0;background:transparent;cursor:pointer;font-size:14px;line-height:1;padding:0 2px;color:inherit;}',
+  '.bv-ui-form-x{border:0;background:transparent;cursor:pointer;font-size:14px;line-height:1;padding:0 2px;color:inherit;display:inline-flex;align-items:center;}',
+  '.bv-ui-form-x .bv-icon{width:13px;height:13px;}',
   // Тело — flex-строка, занимающая всю высоту окна. Иначе оно схлопывается в 0
   // (все дети абсолютные ⇒ у блока нет высоты содержимого), overflow:auto обрезает
   // их, и клик по кнопке упирается в форму (поймал браузерный e2e).
@@ -102,7 +104,7 @@ export function createDomRenderer(opts = {}) {
     const close = doc.createElement('button');
     close.type = 'button';
     close.className = 'bv-ui-form-x';
-    close.textContent = '×';
+    close.innerHTML = icon('close', { size: 13 });
     close.addEventListener('click', () => ctl.Hide());
     title.appendChild(cap);
     title.appendChild(close);

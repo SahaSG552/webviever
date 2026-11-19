@@ -10,6 +10,7 @@
 // Найденные настройки выгружаются в JSON (кнопка «Экспорт JSON») — этот патч
 // переносится в конечный продукт.
 
+import { icon } from '../ui/design/icons.js';
 import {
   buildDrawing, drawingFileName, renderSvg, DEFAULT_FORMAT, mergeFormat, PAPER, resizeAnchoredBox,
   collectDrawing, buildDetailSheets, OPS_COLS, EDGE_COLS, GROOVE_COLS
@@ -515,7 +516,7 @@ function renderItem(it) {
       chip.appendChild(cb);
       chip.appendChild(document.createTextNode(' ' + (it.map[key] || key)));
       const up = document.createElement('button');
-      up.textContent = '◀';
+      up.innerHTML = icon('arrowUp', { size: 13 });
       up.title = 'выше';
       up.onclick = () => {
         const list = (getPath(state.fmt, it.path) || []).slice();
@@ -523,7 +524,7 @@ function renderItem(it) {
         if (i > 0) { list.splice(i - 1, 0, list.splice(i, 1)[0]); setPath(state.fmt, it.path, list); changed(it.path); }
       };
       const dn = document.createElement('button');
-      dn.textContent = '▶';
+      dn.innerHTML = icon('arrowDown', { size: 13 });
       dn.title = 'ниже';
       dn.onclick = () => {
         const list = (getPath(state.fmt, it.path) || []).slice();

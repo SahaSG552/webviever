@@ -864,7 +864,7 @@ export function createScriptRuntime(opts = {}) {
     dirStack.push(dir);
     realm.set('__filename', path);
     realm.set('__dirname', dir);
-    emit('run', `▶ ${baseName(path)}`);
+    emit('run', `run: ${baseName(path)}`);
     ui.setScriptFile(path);
     // Скрипт стартует с первого вызова — счётчик вызовов `GetEdge` общий на прогон
     // (ответы сессии лежат по порядку вызовов).
@@ -885,18 +885,18 @@ export function createScriptRuntime(opts = {}) {
         folderSession.pending = null;
         emitFolder(null);
       }
-      emit('done', `✔ ${baseName(path)} — готово`);
+      emit('done', `ok: ${baseName(path)} — готово`);
       adoptCreated();
       return { ok: true, value: res.value, error: null, logs: lines.slice(from) };
     }
     if (pickSession.pending) {
       const p = pickSession.pending;
-      emit('log', `⏸ ${baseName(path)} — ожидает выбора ребра: ${p.hint || ''}`);
+      emit('log', `pause: ${baseName(path)} — ожидает выбора ребра: ${p.hint || ''}`);
       return { ok: false, suspended: true, pick: { hint: p.hint, axis: p.axis }, value: undefined, error: null, logs: lines.slice(from) };
     }
     if (folderSession.pending) {
       const f = folderSession.pending;
-      emit('log', `⏸ ${baseName(path)} — ожидает выбора папки: ${f.path}`);
+      emit('log', `pause: ${baseName(path)} — ожидает выбора папки: ${f.path}`);
       return { ok: false, suspended: true, folder: { path: f.path, mode: f.mode }, value: undefined, error: null, logs: lines.slice(from) };
     }
     // Мягкое прерывание скрипта (`execution.CancelExecution` /
@@ -906,7 +906,7 @@ export function createScriptRuntime(opts = {}) {
       cancelSnapshot = null;
       const cancelled = res.error.name === 'ExecutionCancelled';
       emit(cancelled ? 'warn' : 'done',
-        `${cancelled ? '✖' : '✔'} ${baseName(path)} — выполнение ${cancelled ? 'отменено' : 'завершено'}`);
+        `${cancelled ? 'error' : 'ok'}: ${baseName(path)} — выполнение ${cancelled ? 'отменено' : 'завершено'}`);
       adoptCreated();
       return { ok: true, value: undefined, error: null, cancelled, logs: lines.slice(from) };
     }

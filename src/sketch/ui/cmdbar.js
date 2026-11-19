@@ -1,3 +1,5 @@
+import { icon } from '../../ui/design/icons.js';
+
 /**
  * Панель параметров и командная строка 2D-редактора.
  *
@@ -44,13 +46,16 @@ export function createCmdBar(root, handlers = {}) {
 
   // --- действия ---
   const acts = el('span', 'rcad-cmd-acts');
-  const bUndo = el('button', 'rcad-cmd-btn', '↶ Шаг');
+  const bUndo = el('button', 'rcad-cmd-btn', '');
+  bUndo.innerHTML = icon('undo') + '<span>Шаг</span>';
   bUndo.type = 'button';
   bUndo.title = 'Отменить текущий шаг (Esc)';
-  const bFinish = el('button', 'rcad-cmd-btn rcad-cmd-ok', '✓ Закончить');
+  const bFinish = el('button', 'rcad-cmd-btn rcad-cmd-ok', '');
+  bFinish.innerHTML = icon('check') + '<span>Закончить</span>';
   bFinish.type = 'button';
   bFinish.title = 'Закончить построение (Enter)';
-  const bCancel = el('button', 'rcad-cmd-btn', '✕ Отмена');
+  const bCancel = el('button', 'rcad-cmd-btn', '');
+  bCancel.innerHTML = icon('close') + '<span>Отмена</span>';
   bCancel.type = 'button';
   bCancel.title = 'Отменить команду (Esc дважды)';
   const bHelp = el('button', 'rcad-cmd-btn rcad-cmd-help', '?');

@@ -208,6 +208,11 @@ const TOOLS = [
     description: 'Клик по кнопке интерфейса вьювера по data-bid («bv.filetb:Создать») или подстроке title кнопки (тулбар/панели)',
     inputSchema: { type: 'object', properties: { bid: { type: 'string' }, title: { type: 'string' } } },
   },
+  {
+    name: 'page_eval',
+    description: 'Выполнить JS в контексте вкладки вьювера (диагностика: DOM, консольные ошибки, состояние). Не для постоянного использования.',
+    inputSchema: { type: 'object', properties: { code: { type: 'string', description: 'Код; return-ом можно вернуть значение' } }, required: ['code'] },
+  },
 ];
 
 const TOOLS_JSON = TOOLS.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));

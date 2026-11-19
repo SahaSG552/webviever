@@ -63,6 +63,10 @@ export async function dispatch(op, args, api) {
     case 'import_model_xml': return api.importModelB64(args.b64);
     case 'mount_scripts_dir_host': return api.mountScriptsDirHost(args);
     case 'ui_click': return api.uiClick(args);
+    // Диагностика моста: выполнить JS в контексте страницы (?mcp=… вкладки).
+    // Ошибки обработчиков обычно видны только в консоли вкладки — мостом их
+    // удобно собрать именно отсюда.
+    case 'page_eval': return api.pageEval(args);
     default: throw new Error('Неизвестный op: ' + op);
   }
 }

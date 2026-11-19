@@ -77,6 +77,36 @@ ok(/Поз/.test(pageText), 'модель загрузилась: ' + pageText);
 ok(await page.locator('#paper svg').count() > 0, 'лист отрисован в предпросмотре');
 const boxes = await page.locator('#paper .ov .box').count();
 ok(boxes > 0, `контейнеров на листе: ${boxes}`);
+ok(await page.locator('#fitPage, #fitWidth, #pan').count() === 3, 'есть навигация: вписать лист, по ширине и панорамирование');
+const fitInfo = await page.evaluate(() => {
+  const pr = document.querySelector('section.preview').getBoundingClientRect();
+  const bar = document.querySelector('.sheetbar').getBoundingClientRect();
+  const pa = document.querySelector('#paper').getBoundingClientRect();
+  const aw = pr.width - 24, ah = pr.height - bar.height - 24;
+  return { ratio: Math.max(pa.width / aw, pa.height / ah), zoom: Number(document.querySelector('#zoom').value) };
+});
+ok(fitInfo.ratio > 0.9, `лист вписан в свободную область (${Math.round(fitInfo.ratio * 100)}%)`);
+const fitZoom = fitInfo.zoom;
+await page.click('#fitWidth');
+await page.waitForTimeout(120);
+const widthInfo = await page.evaluate(() => {
+  const pr = document.querySelector('section.preview').getBoundingClientRect();
+  const pa = document.querySelector('#paper').getBoundingClientRect();
+  return { ratio: pa.width / (pr.width - 24), zoom: Number(document.querySelector('#zoom').value) };
+});
+ok(widthInfo.ratio > 0.9 && widthInfo.zoom >= fitZoom, 'вписать по ширине использует ширину окна');
+const previewBox = await page.locator('section.preview').boundingBox();
+await page.mouse.move(previewBox.x + previewBox.width * 0.6, previewBox.y + previewBox.height * 0.6);
+await page.mouse.wheel(0, -300);
+await page.waitForTimeout(150);
+ok(Number(await page.locator('#zoom').inputValue()) > widthInfo.zoom, 'колесо мыши зумирует лист');
+await page.click('#fitPage');
+await page.waitForTimeout(120);
+await page.click('#pan');
+ok(await page.locator('section.preview').evaluate(el => el.classList.contains('is-pan')), 'режим панорамирования включается');
+await page.click('#pan');
+ok(await page.locator('section.preview').evaluate(el => !el.classList.contains('is-pan')), 'режим панорамирования выключается');
+
 ok(await page.locator('#layoutDesigner').isHidden(), 'отдельный мини-конструктор удалён');
 const sheetCategory = page.locator('#cats .cat[data-cat="sheet"]');
 if (!(await sheetCategory.evaluate(el => el.open))) await sheetCategory.locator('.cat-trigger').click();
@@ -201,6 +231,33 @@ for (let i = 0; i < 55; i++) {
 }
 ok(foundOverview && await page.locator('#paper .flex-hit-cell[data-cell-id="overview-view"]').count() === 1,
   'общий вид управляется flex-ячейками');
+// 3a. вид модели: орто-ракурсы и невидимые линии
+const modelCat = page.locator('#cats .cat[data-cat="perspective"]');
+ok((await modelCat.innerText()).includes('Вид модели'), 'категория называется «Вид модели», а не «Перспективный вид»');
+if (!(await modelCat.evaluate(el => el.open))) await modelCat.locator('.cat-trigger').click();
+await page.waitForTimeout(150);
+const viewSelect = page.locator('#cats .row[data-path="title.view"] select');
+ok(await viewSelect.count() === 1, 'есть выбор ракурса: 3/4, спереди, сзади, слева, справа');
+const hiddenBox = page.locator('#cats .row[data-path="title.hiddenLines"] input');
+ok(await hiddenBox.count() === 1 && await hiddenBox.isChecked(), 'невидимые линии показываются по умолчанию');
+const grayLines = () => page.evaluate(() => document.querySelectorAll('#paper svg line[stroke="#c0c0c0"]').length);
+const grayBefore = await grayLines();
+ok(grayBefore > 0, `на виде есть невидимые рёбра: ${grayBefore}`);
+await viewSelect.selectOption('front');
+await page.waitForTimeout(650);
+const frontLength = await page.locator('#paper svg').evaluate(el => el.innerHTML.length);
+await viewSelect.selectOption('back');
+await page.waitForTimeout(650);
+const backLength = await page.locator('#paper svg').evaluate(el => el.innerHTML.length);
+ok(frontLength > 0 && backLength > 0 && frontLength !== backLength, 'орто-ракурсы спереди и сзади строят разные проекции');
+await hiddenBox.uncheck();
+await page.waitForTimeout(650);
+ok(await grayLines() === 0, 'без невидимых линий серые рёбра не выводятся');
+ok(!(await page.locator('#paper svg').evaluate(el => el.textContent)).includes('невидимые рёбра — светло-серым'),
+  'подпись под видом меняется при отключении невидимых линий');
+await hiddenBox.check();
+await viewSelect.selectOption('default');
+await page.waitForTimeout(650);
 // 9. таблица отличий удалена; изменения подсвечиваются в самих настройках.
 ok(await page.locator('#diff').isHidden(), 'таблица отличий не отображается');
 const changedRows = await page.locator('#cats .row.is-changed').count();

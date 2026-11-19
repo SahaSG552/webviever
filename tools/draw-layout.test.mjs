@@ -636,5 +636,30 @@ const buildFlex = build;
   }
 }
 
+/* 13. орто-ракурсы спереди/сзади/слева/справа и скрытые линии */
+{
+  const { wireView, drawWireSegments } = await imp('src/draw/wire.js');
+  const expectedAz = { front: 0, back: 180, left: 270, right: 90 };
+  const area = { x: 5, y: 5, w: 260, h: 190 };
+  for (const orientation of ['front', 'back', 'left', 'right']) {
+    const view = wireView(model, area, {
+      orientation, autoView: true, azimuth: 33, elevation: 47,
+      projection: 'perspective', margin: 7
+    });
+    const pts = view.segments.flatMap(s => [s.a, s.b]);
+    const inside = pts.length > 0 && pts.every(p => p.x >= area.x - 0.01 && p.x <= area.x + area.w + 0.01
+      && p.y >= area.y - 0.01 && p.y <= area.y + area.h + 0.01);
+    const az = ((view.cam.azimuth % 360) + 360) % 360;
+    ok(inside && view.cam.projection === 'axonometric' && view.cam.elevation === 0 && az === expectedAz[orientation],
+      `${orientation}: ортогональная камера без наклона, каркас вписан в лист`);
+  }
+  const hidden = [{ hidden: true, a: { x: 0, y: 0 }, b: { x: 10, y: 10 } }];
+  const withHidden = [], withoutHidden = [];
+  drawWireSegments(withHidden, hidden, DEFAULT_FORMAT, { hidden: true });
+  drawWireSegments(withoutHidden, hidden, DEFAULT_FORMAT, { hidden: false });
+  ok(withHidden.length === 1 && withoutHidden.length === 0,
+    'невидимые рёбра выводятся или пропускаются по настройке');
+}
+
 console.log(fails ? `\n✗ провалено проверок: ${fails}` : '\n✓ все проверки пройдены');
 process.exit(fails ? 1 : 0);

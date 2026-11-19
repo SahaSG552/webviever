@@ -222,7 +222,7 @@ export function openDrawings(opts) {
     cur = 0;
     show();
     if (fmt.title.enabled && fmt.title.perspective && opts.model && opts.buildPanelMesh) {
-      stat.textContent = 'Строю точную BREP-перспективу…';
+      stat.textContent = 'Строю точный BREP-вид модели…';
       buildBrepPerspective(seq);
     }
   }
@@ -238,7 +238,7 @@ export function openDrawings(opts) {
       const node = operationNodes[i];
       if (seq !== buildSeq) return;
       if (meshes.has(String(node.uid))) continue;
-      stat.textContent = `Точная BREP-перспектива: ${i + 1}/${operationNodes.length} панелей с обработками…`;
+      stat.textContent = `Точный BREP-вид модели: ${i + 1}/${operationNodes.length} панелей с обработками…`;
       try {
         const panel = opts.panelForBuild ? opts.panelForBuild(node) : node.panel;
         const result = await opts.buildPanelMesh(panel);
@@ -251,9 +251,9 @@ export function openDrawings(opts) {
     if (seq !== buildSeq) return;
     doc = buildDrawing(opts.model, fmt, { brepMeshes });
     cur = Math.min(cur, doc.sheets.length - 1);
-    stat.textContent = `Точная BREP-перспектива: ${meshes.size}/${operationNodes.length} панелей с обработками` +
+    stat.textContent = `Точный BREP-вид модели: ${meshes.size}/${operationNodes.length} панелей с обработками` +
       (errors.length ? ` · ошибок ${errors.length} (см. консоль)` : ' · вычитания отверстий и пазов включены');
-    if (errors.length) console.warn('[draw] BREP-перспектива: не все панели построены', errors);
+    if (errors.length) console.warn('[draw] BREP-вид модели: не все панели построены', errors);
     show();
   }
 

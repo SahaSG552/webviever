@@ -18,9 +18,11 @@ const EPS = 1e-4;
  * Каркас на листе: видимые рёбра — чёрные сплошные (толще), невидимые —
  * светло-серые сплошные (RGB 192, как в эталонных чертежах БАЗИС).
  */
-export function drawWireSegments(scene, segments, format) {
+export function drawWireSegments(scene, segments, format, opts = {}) {
+  const showHidden = opts.hidden !== false;
   for (const s of segments) {
     if (s.hidden) {
+      if (!showHidden) continue;
       scene.push(line(s.a.x, s.a.y, s.b.x, s.b.y, {
         w: format.line.thin * 0.65, s: '#c0c0c0'
       }));
@@ -522,9 +524,15 @@ export function wireView(model, area, opts = {}) {
 
   // камера: в БАЗИС модель — X (ширина), Y (высота), Z (глубина); смотрим спереди-сбоку-сверху
   const fov = opts.fov || 26;
+  const orientation = ['front', 'back', 'left', 'right'].includes(opts.orientation) ? opts.orientation : '';
+  const orthoAngles = { front: [0, 0], back: [180, 0], left: [-90, 0], right: [90, 0] };
   let az = (opts.azimuth != null ? opts.azimuth : 26) * Math.PI / 180;
   let el = (opts.elevation != null ? opts.elevation : 30) * Math.PI / 180;
-  if (opts.autoView !== false) {
+  if (orientation) {
+    const [oaz, oel] = orthoAngles[orientation];
+    az = oaz * Math.PI / 180;
+    el = oel * Math.PI / 180;
+  } else if (opts.autoView !== false) {
     // подбор направления по выборке точек (быстро)
     const step = Math.max(1, Math.floor(world.edges.length / 1500));
     const pts = [];
@@ -534,7 +542,8 @@ export function wireView(model, area, opts = {}) {
     const v = pickView(center, size, area, pts, opts);
     az = v.az; el = v.el;
   }
-  const { cam, dir, dist } = makeCamera(center, size, area, az, el, fov, opts.projection);
+  const projection = orientation ? 'axonometric' : (opts.projection || 'perspective');
+  const { cam, dir, dist } = makeCamera(center, size, area, az, el, fov, projection);
   const inv = cam.matrixWorldInverse;
   const aspect = area.w / area.h;
 
@@ -542,7 +551,7 @@ export function wireView(model, area, opts = {}) {
   const margin = opts.margin != null ? opts.margin : 3;
   const tmp = new Vector3();
   const camTmp = new Vector3();
-  const ortho = opts.projection === 'axonometric';
+  const ortho = projection === 'axonometric';
   const proj = v => {
     tmp.copy(v).project(cam);
     camTmp.copy(v).applyMatrix4(inv);
@@ -708,7 +717,7 @@ export function wireView(model, area, opts = {}) {
     // диагностика камеры (используется инструментами замера)
     cam: {
       pos: cam.position.toArray(), center: center.toArray(), size, dist,
-      fov, aspect, near: cam.near, far: cam.far,
+      fov, aspect, near: cam.near, far: cam.far, projection,
       dir: dir.toArray(), azimuth: az * 180 / Math.PI, elevation: el * 180 / Math.PI
     }
   };

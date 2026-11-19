@@ -58,12 +58,18 @@ try { if (localStorage.getItem('bv.compact') === '1') document.documentElement.d
       <label class="stat">деталь № <input type="number" id="detailIndex" min="1" step="1" value="1"></label>
       <span id="sheetKind" class="stat"></span>
       <span class="de-sp"></span>
-      <label class="stat">масштаб
-        <button id="zoomOut" class="de-btn icon" data-icon="zoomOut" title="Уменьшить масштаб" aria-label="Уменьшить масштаб"></button>
-        <input type="number" id="zoom" min="1" max="12" step="0.5" value="3" title="Масштаб, px/мм">
-        <button id="zoomIn" class="de-btn icon" data-icon="zoomIn" title="Увеличить масштаб" aria-label="Увеличить масштаб"></button>
-        px/мм
-      </label>
+      <div class="view-controls" role="group" aria-label="Просмотр листа">
+        <label class="stat">масштаб
+          <button id="zoomOut" class="de-btn icon" data-icon="zoomOut" title="Уменьшить масштаб (−)" aria-label="Уменьшить масштаб"></button>
+          <input type="number" id="zoom" min="0.25" max="12" step="0.05" value="3" title="Масштаб, px/мм">
+          <button id="zoomIn" class="de-btn icon" data-icon="zoomIn" title="Увеличить масштаб (+)" aria-label="Увеличить масштаб"></button>
+          px/мм
+        </label>
+        <span class="de-sep" aria-hidden="true"></span>
+        <button id="fitPage" class="de-btn icon" data-icon="fit" title="Вписать лист в окно (0)" aria-label="Вписать лист в окно" aria-keyshortcuts="0"></button>
+        <button id="fitWidth" class="de-btn icon" data-icon="columns" title="Вписать по ширине (9)" aria-label="Вписать по ширине" aria-keyshortcuts="9"></button>
+        <button id="pan" class="de-btn icon" data-icon="move" title="Панорамирование: ЛКМ или СКМ (P)" aria-label="Панорамирование" aria-pressed="false" aria-keyshortcuts="P"></button>
+      </div>
       <label class="stat"><input type="checkbox" id="showBoxes" checked> контейнеры</label>
     </div>
     <div class="paper" id="paper"></div>

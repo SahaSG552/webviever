@@ -56,12 +56,13 @@ export function buildTitleSheet(doc, format, opts = {}) {
     if (ci === 0 && format.title.perspective) {
       const wire = opts.model ? wireView(opts.model, viewArea, {
         azimuth: opts.azimuth ?? format.title.azimuth, elevation: opts.elevation ?? format.title.elevation,
-        projection: format.title.projection, fov: format.title.fov, autoView: format.title.autoView,
-        fitMode: format.title.fitMode, stretch: format.title.stretch, margin: 7, brepMeshes: opts.brepMeshes
+        orientation: format.title.view, projection: format.title.projection, fov: format.title.fov,
+        autoView: format.title.autoView, fitMode: format.title.fitMode, stretch: format.title.stretch,
+        margin: 7, brepMeshes: opts.brepMeshes
       }) : null;
       if (wire && wire.segments.length) {
         // каркас: видимые рёбра — чёрные, скрытые — светло-серые сплошные
-        drawWireSegments(scene, wire.segments, format);
+        drawWireSegments(scene, wire.segments, format, { hidden: format.title.hiddenLines !== false });
         drawWireOps(scene, wire.opPolys, format);
         drawWireDims(scene, wire.dimPolys, format);
         // выноски с номерами позиций: номер — у силуэта детали, короткая
@@ -83,16 +84,19 @@ export function buildTitleSheet(doc, format, opts = {}) {
             size: c.fs, anchor: 'middle', bold: true, color: '#111'
           }));
         }
+        const hiddenNote = format.title.hiddenLines === false
+          ? 'без невидимых рёбер'
+          : 'невидимые рёбра — светло-серым';
         scene.push(text(viewArea.x, viewArea.y + viewArea.h + format.text.size * 1.2,
-          'Каркасный вид изделия; невидимые рёбра — светло-серым; номера — по спецификации', {
+          `Каркасный вид изделия; ${hiddenNote}; номера — по спецификации`, {
             size: format.text.table, color: '#666', italic: true
           }));
-      } else if (opts.preview) {
+      } else if (opts.preview && (!format.title.view || format.title.view === 'default')) {
         const iw = viewArea.w, ih = Math.min(viewArea.h, iw * 0.72);
         scene.push(image(viewArea.x, viewArea.y, iw, ih, opts.preview));
         scene.push(rect(viewArea.x, viewArea.y, iw, ih, { lw: format.line.thin, s: '#bbb' }));
         scene.push(text(viewArea.x, viewArea.y + ih + format.text.size * 1.4,
-          'Перспективный вид изделия (нумерация позиций — в таблице)', {
+          'Вид модели изделия (нумерация позиций — в таблице)', {
             size: format.text.table, color: '#666', italic: true
           }));
       } else {

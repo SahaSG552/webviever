@@ -53,6 +53,9 @@ const state = {
   zoom: 3,               // px на мм
   pan: { x: 0, y: 0 },
   panning: null,
+  fitMode: 'page',       // 'page' | 'width' | null — авто-вписывание
+  panMode: false,        // панорамирование левой кнопкой
+  viewKey: '',           // размер листа, для которого уже вписан вид
   showBoxes: true,
   selectedLayoutId: '',
   hoveredLayoutId: '',
@@ -307,15 +310,24 @@ const CATS = [
     ]
   },
   {
-    id: 'perspective', title: 'Перспективный вид', items: [
-      chk('title.perspective', 'Показывать каркасный вид'),
-      sel('title.projection', 'Проекция', () => [['perspective', 'Перспектива'], ['axonometric', 'Аксонометрия']]),
+    id: 'perspective', title: 'Вид модели', items: [
+      chk('title.perspective', 'Показывать вид модели'),
+      sel('title.view', 'Ракурс', () => [
+        ['default', '3/4 (объёмный)'],
+        ['front', 'Спереди (орто)'],
+        ['back', 'Сзади (орто)'],
+        ['left', 'Слева (орто)'],
+        ['right', 'Справа (орто)']
+      ]),
+      { t: 'hint', text: 'Спереди / сзади / слева / справа — ортогональная камера; азимут, наклон и FOV для них не используются.' },
+      sel('title.projection', 'Проекция 3/4', () => [['perspective', 'Перспектива'], ['axonometric', 'Аксонометрия']]),
+      chk('title.hiddenLines', 'Показывать невидимые линии'),
       sel('title.fitMode', 'Вписывание', () => [['contain', 'Сохранять пропорции'], ['cover', 'Заполнять (обрезка)']]),
       num('title.stretch', 'Коррекция ширины', 0.5, 2, 0.05),
-      chk('title.autoView', 'Автоподбор ракурса'),
-      num('title.azimuth', 'Азимут, градусы', -180, 180, 1),
-      num('title.elevation', 'Наклон камеры, градусы', 1, 89, 1),
-      num('title.fov', 'Угол перспективы (FOV)', 10, 90, 1)
+      chk('title.autoView', 'Автоподбор ракурса 3/4'),
+      num('title.azimuth', 'Азимут 3/4, градусы', -180, 180, 1),
+      num('title.elevation', 'Наклон камеры 3/4, градусы', 0, 89, 1),
+      num('title.fov', 'Угол перспективы (FOV) 3/4', 10, 90, 1)
     ]
   },
   {
@@ -646,6 +658,11 @@ function rebuild() {
   state.sheetIndex = Math.min(state.sheetIndex, Math.max(0, state.sheets.length - 1));
   state.buildMs = Math.round(performance.now() - t0);
   state.sheet = state.sheets[state.sheetIndex] || null;
+  const viewKey = sheetViewKey();
+  if (viewKey !== state.viewKey) {
+    state.viewKey = viewKey;
+    if (state.fitMode) scheduleFit(state.fitMode);
+  }
   renderPreview();
   renderDiff();
   updateSheetNav();
@@ -710,6 +727,93 @@ function renderPreview() {
   };
   restore();
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore);
+}
+
+/* ─────────────────────── навигация по листу ─────────────────────── */
+
+function sheetViewKey(sheet = state.sheet) {
+  return sheet ? `${sheet.kind}:${sheet.width}x${sheet.height}` : '';
+}
+
+function syncZoomField() {
+  const input = document.getElementById('zoom');
+  if (input) input.value = String(Math.round(state.zoom * 100) / 100);
+}
+
+function applyPaperTransform() {
+  const paper = document.getElementById('paper');
+  if (paper) paper.style.transform = `translate(${state.pan.x}px, ${state.pan.y}px)`;
+}
+
+/** Меняет только масштаб листа, не перестраивая SVG и оверлеи. */
+function applyViewSize() {
+  const paper = document.getElementById('paper');
+  const sh = state.sheet;
+  if (!paper || !sh) return;
+  paper.style.width = Math.round(sh.width * state.zoom) + 'px';
+  paper.style.height = Math.round(sh.height * state.zoom) + 'px';
+  const svg = paper.querySelector('svg');
+  if (svg) { svg.style.width = '100%'; svg.style.height = 'auto'; }
+  applyPaperTransform();
+}
+
+/** Вписывает лист в свободную область: целиком или по ширине. */
+function fitToView(mode = 'page') {
+  const preview = document.querySelector('section.preview');
+  const sh = state.sheet;
+  if (!preview || !sh) return;
+  const barH = preview.querySelector('.sheetbar')?.offsetHeight || 0;
+  const pad = 12;
+  const availW = preview.clientWidth - pad * 2;
+  const availH = preview.clientHeight - barH - pad * 2;
+  if (availW < 20 || availH < 20) return;
+  const zx = availW / sh.width;
+  const zy = availH / sh.height;
+  const fit = mode === 'width' ? zx : Math.min(zx, zy);
+  state.fitMode = mode;
+  state.zoom = Math.round(Math.max(0.25, Math.min(12, fit)) * 100) / 100;
+  const paperW = sh.width * state.zoom;
+  const paperH = sh.height * state.zoom;
+  const areaH = preview.clientHeight - barH;
+  state.pan = {
+    x: Math.round((preview.clientWidth - paperW) / 2 - pad),
+    y: Math.round((areaH - paperH) / 2 - pad)
+  };
+  syncZoomField();
+  renderPreview();
+}
+
+/** Зум вокруг точки под курсором. */
+function zoomAt(factor, clientX, clientY) {
+  const paper = document.getElementById('paper');
+  if (!paper || !state.sheet) return;
+  const next = Math.max(0.25, Math.min(12, state.zoom * factor));
+  if (Math.abs(next - state.zoom) < 0.001) return;
+  const rect = paper.getBoundingClientRect();
+  const k = next / state.zoom;
+  state.pan.x += (clientX - rect.left) * (1 - k);
+  state.pan.y += (clientY - rect.top) * (1 - k);
+  state.zoom = Math.round(next * 100) / 100;
+  state.fitMode = null;
+  syncZoomField();
+  applyViewSize();
+}
+
+function setPanMode(on) {
+  state.panMode = !!on;
+  const preview = document.querySelector('section.preview');
+  const button = document.getElementById('pan');
+  preview?.classList.toggle('is-pan', state.panMode);
+  button?.classList.toggle('on', state.panMode);
+  button?.setAttribute('aria-pressed', String(state.panMode));
+}
+
+/** Вписать после загрузки модели / смены листа, когда размеры уже посчитаны. */
+function scheduleFit(mode = 'page') {
+  state.fitMode = mode;
+  const run = () => { if (state.sheet) fitToView(mode); };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+  else run();
 }
 
 /** Рамки контейнеров поверх чертежа. */
@@ -1076,9 +1180,9 @@ function renderSpecificContentSettings(host, node) {
     const group = section('Таблица позиций');
     add(group, 'layout.templates.assembly.positionsVisible', 'Показывать таблицу позиций');
   }
-  // Вид/перспектива настраиваются в категории «Перспективный вид»: здесь
-  // дублировать их не нужно, иначе параметры ячейки выглядят как хозяева
-  // глобальных настроек.
+  // Вид модели настраивается в категории «Вид модели»: здесь дублировать
+  // его не нужно, иначе параметры ячейки выглядят как хозяева глобальных
+  // настроек.
   if (content === 'spec') {
     const group = section('Содержимое спецификации');
     add(group, 'spec.panels', 'Панели'); add(group, 'spec.profiles', 'Профили'); add(group, 'spec.hardware', 'Фурнитура');
@@ -1217,7 +1321,9 @@ function changeSheet(delta) {
   if (!state.sheets.length) return;
   state.sheetIndex = (state.sheetIndex + delta + state.sheets.length) % state.sheets.length;
   state.sheet = state.sheets[state.sheetIndex];
-  renderPreview();
+  state.viewKey = sheetViewKey();
+  if (state.fitMode) fitToView(state.fitMode);
+  else { state.pan = { x: 0, y: 0 }; renderPreview(); }
 }
 
 function renderDiff() {
@@ -1328,6 +1434,8 @@ async function loadModelFromBytes(buf, name) {
   state.brepMeshes.clear();
   state.partIndex = 0;
   state.snapshot = null;
+  state.fitMode = 'page';
+  state.viewKey = '';
   rebuild();
 }
 
@@ -1430,41 +1538,87 @@ function bindUi() {
     const part = currentParts()[state.partIndex];
     if (part) {
       const target = state.sheets.findIndex(sh => sh.kind === 'detail' && String(sh.parts?.[0]?.pos) === String(part.pos));
-      if (target >= 0) { state.sheetIndex = target; state.sheet = state.sheets[target]; renderPreview(); }
+      if (target >= 0) {
+        state.sheetIndex = target;
+        state.sheet = state.sheets[target];
+        state.viewKey = sheetViewKey();
+        if (state.fitMode) fitToView(state.fitMode);
+        else { state.pan = { x: 0, y: 0 }; renderPreview(); }
+      }
     }
   };
   document.getElementById('prev').onclick = () => changeSheet(-1);
   document.getElementById('next').onclick = () => changeSheet(1);
   const setZoom = value => {
-    state.zoom = Math.max(1, Math.min(12, Number(value) || 3));
-    document.getElementById('zoom').value = String(state.zoom);
-    renderPreview();
+    state.zoom = Math.round(Math.max(0.25, Math.min(12, Number(value) || 3)) * 100) / 100;
+    state.fitMode = null;
+    syncZoomField();
+    applyViewSize();
   };
   document.getElementById('zoom').onchange = e => setZoom(e.target.value);
   document.getElementById('zoomOut').onclick = () => setZoom(state.zoom - 0.5);
   document.getElementById('zoomIn').onclick = () => setZoom(state.zoom + 0.5);
+  document.getElementById('fitPage').onclick = () => fitToView('page');
+  document.getElementById('fitWidth').onclick = () => fitToView('width');
+  document.getElementById('pan').onclick = () => setPanMode(!state.panMode);
   const preview = document.querySelector('section.preview');
   preview.addEventListener('wheel', ev => {
-    if (!ev.ctrlKey && !ev.metaKey) return;
+    if (ev.target.closest('.sheetbar')) return;
     ev.preventDefault();
-    const next = Math.max(1, Math.min(12, state.zoom * (ev.deltaY < 0 ? 1.1 : 1 / 1.1)));
-    state.zoom = Math.round(next * 10) / 10;
-    document.getElementById('zoom').value = String(state.zoom);
-    renderPreview();
+    zoomAt(Math.exp(-ev.deltaY * 0.0015), ev.clientX, ev.clientY);
   }, { passive: false });
-  const paper = document.getElementById('paper');
-  paper.addEventListener('mousedown', ev => {
-    if (ev.button !== 1) return;
+  preview.addEventListener('mousedown', ev => {
+    if (ev.target.closest('.sheetbar')) return;
+    const panButton = ev.button === 1 || (ev.button === 0 && state.panMode);
+    if (!panButton) return;
     ev.preventDefault();
+    state.fitMode = null;
     state.panning = { x: ev.clientX, y: ev.clientY, pan: { ...state.pan } };
-    paper.classList.add('panning');
+    preview.classList.add('panning');
   });
   window.addEventListener('mousemove', ev => {
     if (!state.panning) return;
     state.pan = { x: state.panning.pan.x + ev.clientX - state.panning.x, y: state.panning.pan.y + ev.clientY - state.panning.y };
-    paper.style.transform = `translate(${state.pan.x}px, ${state.pan.y}px)`;
+    applyPaperTransform();
   });
-  window.addEventListener('mouseup', () => { state.panning = null; paper.classList.remove('panning'); });
+  window.addEventListener('mouseup', () => {
+    state.panning = null;
+    preview.classList.remove('panning');
+    document.getElementById('paper')?.classList.remove('panning');
+  });
+  document.addEventListener('keydown', ev => {
+    const target = ev.target;
+    if (target?.closest?.('input, select, textarea, [contenteditable="true"]')) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const step = ev.shiftKey ? 120 : 40;
+    if (ev.code === 'Digit0' || ev.code === 'Numpad0' || ev.code === 'KeyF' || ev.code === 'Home') {
+      ev.preventDefault(); fitToView('page');
+    } else if (ev.code === 'Digit9' || ev.code === 'Numpad9') {
+      ev.preventDefault(); fitToView('width');
+    } else if (ev.code === 'KeyP') {
+      ev.preventDefault(); setPanMode(!state.panMode);
+    } else if (ev.key === '+' || ev.key === '=') {
+      ev.preventDefault(); setZoom(state.zoom + 0.5);
+    } else if (ev.key === '-' || ev.key === '_') {
+      ev.preventDefault(); setZoom(state.zoom - 0.5);
+    } else if (ev.code === 'Escape') {
+      setPanMode(false);
+    } else if (ev.key.startsWith('Arrow')) {
+      ev.preventDefault();
+      state.fitMode = null;
+      if (ev.key === 'ArrowLeft') state.pan.x += step;
+      if (ev.key === 'ArrowRight') state.pan.x -= step;
+      if (ev.key === 'ArrowUp') state.pan.y += step;
+      if (ev.key === 'ArrowDown') state.pan.y -= step;
+      applyPaperTransform();
+    }
+  });
+  let fitResizeTimer = 0;
+  window.addEventListener('resize', () => {
+    if (!state.fitMode) return;
+    clearTimeout(fitResizeTimer);
+    fitResizeTimer = setTimeout(() => fitToView(state.fitMode), 120);
+  });
   document.getElementById('showBoxes').onchange = e => {
     state.showBoxes = e.target.checked;
     renderPreview();
@@ -1579,6 +1733,7 @@ window.addEventListener('message', event => {
   state.brepMeshes.clear();
   window.opener?.postMessage({ type: 'bv-draw-editor-model-received' }, location.origin);
   rebuild();
+  scheduleFit('page');
   void buildEditorBrep();
 });
 if (window.opener && window.opener.location.origin === location.origin) {

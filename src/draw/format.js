@@ -28,8 +28,10 @@ export const DEFAULT_FORMAT = {
   title: {
     enabled: true,          // титульный лист
     mode: 'blocks',         // 'blocks' — общий вид + сборки блоков, 'single' — один титул
-    perspective: true,      // вставлять каркасный 3D-вид
-    projection: 'perspective', // 'perspective' | 'axonometric'
+    perspective: true,      // вставлять каркасный вид модели
+    view: 'default',        // 'default' — 3/4; 'front'|'back'|'left'|'right' — орто
+    projection: 'perspective', // 'perspective' | 'axonometric' (для 3/4)
+    hiddenLines: true,      // показывать невидимые рёбра
     azimuth: 26,
     elevation: 30,
     fov: 26,

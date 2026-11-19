@@ -138,7 +138,7 @@ function blockItems(wire, blocks) {
  */
 function drawWire(scene, wire, format, items, area, opts = {}) {
   // видимые рёбра — чёрные, скрытые — светло-серые сплошные
-  drawWireSegments(scene, wire.segments, format);
+  drawWireSegments(scene, wire.segments, format, { hidden: format.title.hiddenLines !== false });
   // операции (отверстия, пазы) и размеры 3D — поверх каркаса
   if (opts.ops !== false) drawWireOps(scene, wire.opPolys, format);
   if (opts.dims !== false) drawWireDims(scene, wire.dimPolys, format);
@@ -217,14 +217,18 @@ export function buildOverviewSheet(doc, format, opts = {}) {
   const viewStart = scene.length;
   const wire = opts.model ? wireView(opts.model, viewArea, {
     azimuth: opts.azimuth ?? format.title.azimuth, elevation: opts.elevation ?? format.title.elevation,
-    projection: format.title.projection, fov: format.title.fov, autoView: format.title.autoView,
-    fitMode: format.title.fitMode, stretch: format.title.stretch, margin: 7, brepMeshes: opts.brepMeshes
+    orientation: format.title.view, projection: format.title.projection, fov: format.title.fov,
+    autoView: format.title.autoView, fitMode: format.title.fitMode, stretch: format.title.stretch,
+    margin: 7, brepMeshes: opts.brepMeshes
   }) : null;
   if (wire && wire.segments.length) {
     const items = blockItems(wire, blocks);
     drawWire(scene, wire, format, items, viewArea, { mode: 'local', r: 2.2 });
+    const hiddenNote = format.title.hiddenLines === false
+      ? 'без невидимых рёбер'
+      : 'невидимые рёбра — светло-серым';
     scene.push(text(viewArea.x, viewArea.y + viewArea.h + format.text.size * 1.2,
-      'Каркасный вид изделия; невидимые рёбра — светло-серым; номера блоков — по таблице', {
+      `Каркасный вид изделия; ${hiddenNote}; номера блоков — по таблице`, {
         size: format.text.table, color: '#666', italic: true
       }));
   }
@@ -310,9 +314,9 @@ export function buildBlockSheet(doc, format, opts = {}) {
     if (ci === 0 && opts.model) {
       const wire = wireView(opts.model, viewArea, {
         azimuth: opts.azimuth ?? format.title.azimuth, elevation: opts.elevation ?? format.title.elevation,
-        projection: format.title.projection, fov: format.title.fov, autoView: format.title.autoView,
-        fitMode: format.title.fitMode, stretch: format.title.stretch, margin: 7,
-        subtree: block.node, brepMeshes: opts.brepMeshes
+        orientation: format.title.view, projection: format.title.projection, fov: format.title.fov,
+        autoView: format.title.autoView, fitMode: format.title.fitMode, stretch: format.title.stretch,
+        margin: 7, subtree: block.node, brepMeshes: opts.brepMeshes
       });
       if (wire && wire.segments.length) {
         const byUid = new Map(doc.parts.map(p => [String(p.node.uid), p.pos]));
@@ -322,8 +326,11 @@ export function buildBlockSheet(doc, format, opts = {}) {
           if (pos != null) items.push({ pos, center: l.center, box: l.box, pts: l.pts });
         }
         drawWire(scene, wire, format, items, viewArea, { r: 1.9 });
+        const hiddenNote = format.title.hiddenLines === false
+          ? 'без невидимых рёбер'
+          : 'невидимые рёбра — светло-серым';
         scene.push(text(viewArea.x, viewArea.y + viewArea.h + format.text.size * 1.2,
-          'Каркас блока; невидимые рёбра — светло-серым', {
+          `Каркас блока; ${hiddenNote}`, {
             size: format.text.table, color: '#666', italic: true
           }));
       }

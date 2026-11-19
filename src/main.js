@@ -2159,7 +2159,7 @@ function openDimInput(node, x, y) {
   const val = Number(b.val !== undefined ? b.val : b.size) || 0;
   const box = document.createElement('div');
   box.className = 'bv-gumball-input';
-  box.innerHTML = '<span style="color:#9aa3b0">Размер</span>'
+  box.innerHTML = '<span style="color:var(--bv-ink-2)">Размер</span>'
     + '<input type="number" step="1" value="' + val + '"/> <span>мм</span>'
     + '<button class="bv-dim-ok" title="Применить" aria-label="Применить">' + icon('check') + '</button>'
     + '<button class="bv-dim-cancel" title="Отмена" aria-label="Отмена">' + icon('close') + '</button>';
@@ -2867,7 +2867,7 @@ function elasticHtml(n) {
     + '<button id="elAdd0" title="Добавить секущую плоскость X">+ X</button> '
     + '<button id="elAdd1" title="Добавить секущую плоскость Y">+ Y</button> '
     + '<button id="elAdd2" title="Добавить секущую плоскость Z">+ Z</button>'
-    + ' <span id="elasticMsg" style="color:#888"></span></td></tr>';
+    + ' <span id="elasticMsg" style="color:var(--bv-ink-3)"></span></td></tr>';
   return h;
 }
 

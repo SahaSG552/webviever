@@ -442,7 +442,25 @@ function render() {
     // край-ресайз только там, где есть живые панели (пустая колонка не перехватывает курсор)
     const edge = document.createElement('div');
     edge.className = 'dedge';
+    edge.tabIndex = 0;
+    edge.setAttribute('role', 'separator');
+    edge.setAttribute('aria-orientation', 'vertical');
+    edge.setAttribute('aria-label', side === 'left' ? 'Ширина левой колонки' : 'Ширина правой колонки');
+    edge.setAttribute('aria-valuenow', String(st.w));
+    edge.title = 'Потяните или используйте ←/→ (Shift — крупнее)';
     edge.addEventListener('pointerdown', e => startEdge(e, side));
+    edge.addEventListener('keydown', e => {
+      const dir = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+      if (!dir) return;
+      e.preventDefault();
+      const other = side === 'left' ? state.right.w : state.left.w;
+      const maxW = Math.max(MIN_COL_W, innerWidth - MIN_CANVAS - other);
+      const step = e.shiftKey ? 32 : 8;
+      st.w = Math.round(clamp(st.w + dir * step * (side === 'left' ? 1 : -1), MIN_COL_W, maxW));
+      col.style.width = st.w + 'px';
+      edge.setAttribute('aria-valuenow', String(st.w));
+      save();
+    });
     if (vis.length) {
       col.appendChild(edge);
       requestAnimationFrame(() => {
@@ -467,7 +485,24 @@ function render() {
       if (idx < vis.length - 1) {
         const vs = document.createElement('div');
         vs.className = 'vsplit';
+        vs.tabIndex = 0;
+        vs.setAttribute('role', 'separator');
+        vs.setAttribute('aria-orientation', 'horizontal');
+        vs.setAttribute('aria-label', 'Высота панели');
+        vs.setAttribute('aria-valuenow', String(it.h || 300));
+        vs.title = 'Потяните или используйте ↑/↓ (Shift — крупнее)';
         vs.addEventListener('pointerdown', e => startVSplit(e, side, st.items.indexOf(it)));
+        vs.addEventListener('keydown', e => {
+          const dir = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+          if (!dir) return;
+          e.preventDefault();
+          const step = e.shiftKey ? 32 : 8;
+          it.h = Math.max(60, (it.h || 300) + dir * step);
+          const w = registry.get(it.id).wrap;
+          w.style.height = it.h + 'px';
+          vs.setAttribute('aria-valuenow', String(it.h));
+          save();
+        });
         col.appendChild(vs);
       }
     });

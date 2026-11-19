@@ -2365,8 +2365,11 @@ export function openSketchMode(node, deps) {
             const txt = 'R' + rr.toFixed(1);
             const tw = ctx.measureText(txt).width;
             ctx.setLineDash([]);
-            ctx.fillStyle = 'rgba(16, 20, 26, 0.78)';
+            ctx.save();
+            ctx.globalAlpha = 0.85;
+            ctx.fillStyle = THEME.canvas;
             ctx.fillRect(lx - 3, ly - 11, tw + 6, 15);
+            ctx.restore();
             ctx.fillStyle = col;
             ctx.fillText(txt, lx, ly);
           }

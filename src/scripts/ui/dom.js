@@ -27,17 +27,17 @@ const CSS = [
   '.bv-ui-btn{position:absolute;font:inherit;padding:2px 10px;cursor:pointer;}',
   '.bv-ui-chk{position:absolute;display:flex;align-items:center;gap:5px;}',
   '.bv-ui-edit{position:absolute;box-sizing:border-box;font:inherit;padding:1px 4px;}',
-  '.bv-ui-group{position:absolute;box-sizing:border-box;border:1px solid rgba(0,0,0,.25);border-radius:4px;padding:10px 6px 6px;margin:0;min-width:0;}',
+  '.bv-ui-group{position:absolute;box-sizing:border-box;border:1px solid var(--bv-line);border-radius:4px;padding:10px 6px 6px;margin:0;min-width:0;}',
   '.bv-ui-group legend{font-size:11px;padding:0 4px;}',
   '.bv-ui-group-body{position:relative;width:100%;height:100%;}',
   '.bv-ui-scroll{position:absolute;overflow:auto;box-sizing:border-box;}',
   '.bv-ui-scroll-content{position:relative;min-width:100%;min-height:100%;}',
   '.bv-ui-list,.bv-ui-combo{position:absolute;box-sizing:border-box;font:inherit;}',
-  '.bv-ui-grid{position:absolute;overflow:auto;box-sizing:border-box;border:1px solid rgba(0,0,0,.25);}',
+  '.bv-ui-grid{position:absolute;overflow:auto;box-sizing:border-box;border:1px solid var(--bv-line);}',
   '.bv-ui-grid table{border-collapse:collapse;font:12px/1.35 system-ui,"Segoe UI",sans-serif;}',
-  '.bv-ui-grid th,.bv-ui-grid td{border:1px solid rgba(0,0,0,.16);padding:2px 5px;text-align:left;white-space:nowrap;}',
-  '.bv-ui-grid th{background:rgba(0,0,0,.06);font-weight:600;}',
-  '.bv-ui-grid tr.bv-sel td,.bv-ui-grid tr.bv-sel th{background:rgba(72,140,255,.28);}',
+  '.bv-ui-grid th,.bv-ui-grid td{border:1px solid var(--bv-line);padding:2px 5px;text-align:left;white-space:nowrap;}',
+  '.bv-ui-grid th{background:var(--bv-bg-header);font-weight:600;}',
+  '.bv-ui-grid tr.bv-sel td,.bv-ui-grid tr.bv-sel th{background:var(--bv-accent-weak);}',
 ].join('\n');
 
 /**

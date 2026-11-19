@@ -6,7 +6,7 @@
   /* --- чернила: основной тон, вторичный, третичный (серый «сделанное») --- */
   --rcad-ink: #1b1f27;
   --rcad-ink-2: #4a5260;
-  --rcad-ink-3: #8b94a3;
+  --rcad-ink-3: #6b7381;
 
   /* --- бумага: фон приложения, фон панелей, холст --- */
   --rcad-paper: #f4f5f7;
@@ -46,7 +46,7 @@
   /* тёмная тема — по умолчанию (текущий вид 2D-режима и 3D-просмотрщика) */
   --rcad-ink: #e8eef6;
   --rcad-ink-2: #b3bdcc;
-  --rcad-ink-3: #73849a;
+  --rcad-ink-3: #8591a4;
 
   --rcad-paper: #151a20;
   --rcad-panel: #20242b;
@@ -66,7 +66,7 @@
   :root:not([data-theme="dark"]) {
     --rcad-ink: #1b1f27;
     --rcad-ink-2: #4a5260;
-    --rcad-ink-3: #8b94a3;
+    --rcad-ink-3: #6b7381;
 
     --rcad-paper: #f4f5f7;
     --rcad-panel: #ffffff;

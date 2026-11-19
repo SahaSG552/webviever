@@ -23,6 +23,7 @@
 | `docs/agents/workers.md` | файлы > 8 МБ в Web Worker, чтение без хвоста (payload до конца файла) |
 | `docs/agents/front-tex.md` | носитель front/tex панели: u8-поле после строки материала, отсутствие = default (2/0) |
 | `docs/agents/ui-design.md` | дизайн-система: токены, тёмная/светлая тема, грамматика иконок, панели, единый стиль 3D/2D, `@ui-sdk/core` (a11y) |
+| `docs/agents/ui-sdk.md` | интеграция `@ui-sdk/core/web`: что переносим (tree/dialog/collapsible), что оставляем своим (дерево модели, док-панели, VCL-скрипты), пилоты и дизайн-аудит |
 | `docs/agents/uid.md` | UID — число, ключи objByUid, привязка фурнитура→панель не хранится |
 | `docs/agents/materials.md` | мост материал → текстура (Firebird, bz_materials.json, public/materials-tex.json) |
 | `docs/agents/b3d2xml.md` | связь со standalone B3D2XML (реверс, lossless, стороны независимы) |

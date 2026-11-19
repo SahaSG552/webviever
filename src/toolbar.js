@@ -270,9 +270,10 @@ function makeToolbar(cfg) {
           // крестик у пункта (шаблоны в «Открыть»): удалить запись списка
           if (it.del) {
             const x = document.createElement('span');
-            x.textContent = '×';
+            x.innerHTML = icon('close', { size: 12 });
             x.title = it.del.title || 'Убрать';
-            x.style.cssText = 'padding:0 4px;cursor:pointer;color:#8b93a1;border-radius:3px';
+            x.setAttribute('aria-label', x.title);
+            x.style.cssText = 'padding:0 4px;display:inline-flex;align-items:center;cursor:pointer;color:var(--bv-ink-3);border-radius:var(--bv-r-xs)';
             x.addEventListener('click', e3 => { e3.stopPropagation(); hideMenu(); it.del.onClick(); paint(); });
             d.appendChild(x);
           }

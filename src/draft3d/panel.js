@@ -4,9 +4,9 @@
 // Стили — инлайн (свои CSS-файлы править нельзя), тема — как у остальных панелей.
 
 const CSS_FIELD =
-  'width:62px;background:#12151a;color:#c7cdd8;border:1px solid #2a2e36;border-radius:4px;' +
-  'padding:2px 4px;font:12px "Segoe UI",Arial,sans-serif;text-align:right';
-const CSS_LABEL = 'display:flex;gap:5px;align-items:center;color:#9aa3b0;white-space:nowrap';
+  'width:62px;background:var(--bv-bg-sunken);color:var(--bv-ink);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-sm);' +
+  'padding:2px 4px;font:var(--bv-fs) var(--bv-font-ui);text-align:right';
+const CSS_LABEL = 'display:flex;gap:5px;align-items:center;color:var(--bv-ink-2);white-space:nowrap';
 
 /**
  * Панель параметров. tool — объект из src/draft3d/tool.js
@@ -17,9 +17,9 @@ export function createParamsPanel(tool) {
   el.id = 'draft3d-params';
   el.style.cssText = [
     'position:fixed', 'left:12px', 'bottom:12px', 'z-index:60', 'display:none',
-    'background:rgba(20,23,29,.94)', 'border:1px solid #2a2e36', 'border-radius:8px',
-    'padding:8px 10px', 'color:#c7cdd8', 'font:12px "Segoe UI",Arial,sans-serif',
-    'box-shadow:0 6px 18px rgba(0,0,0,.45)', 'pointer-events:auto',
+    'background:var(--bv-bg-panel)', 'border:1px solid var(--bv-line)', 'border-radius:var(--bv-r-md)',
+    'padding:8px 10px', 'color:var(--bv-ink)', 'font:var(--bv-fs) var(--bv-font-ui)',
+    'box-shadow:var(--bv-shadow-2)', 'pointer-events:auto',
   ].join(';');
 
   el.innerHTML =
@@ -31,7 +31,7 @@ export function createParamsPanel(tool) {
     + '<label style="' + CSS_LABEL + '" data-f="offset">Смещение от грани, мм'
     + '<input id="draft3d-offset" type="number" step="1" value="0" style="' + CSS_FIELD + '"></label>'
     + '</div>'
-    + '<div id="draft3d-hint" style="margin-top:6px;color:#8b93a1;max-width:420px"></div>';
+    + '<div id="draft3d-hint" style="margin-top:6px;color:var(--bv-ink-3);max-width:420px"></div>';
 
   document.body.appendChild(el);
 

@@ -11,20 +11,20 @@ import { icon } from '../ui/design/icons.js';
 // (./script-settings.js): выбранные пути запоминаются за скриптом.
 
 const CSS = `
-.bv-scr-acc{position:fixed;inset:0;background:rgba(10,12,16,.55);display:flex;align-items:center;justify-content:center;z-index:1200}
-.bv-scr-acc-box{background:#1b1e24;border:1px solid var(--bv-line-input, #333945);border-radius:8px;color:var(--bv-ink, #dfe3e8);font:12px var(--bv-font-ui, system-ui, sans-serif);padding:10px 12px;min-width:460px;max-width:640px;max-height:70vh;overflow:auto}
+.bv-scr-acc{position:fixed;inset:0;background:var(--bv-overlay);display:flex;align-items:center;justify-content:center;z-index:1200}
+.bv-scr-acc-box{background:var(--bv-bg-panel);border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-md);color:var(--bv-ink);font:12px var(--bv-font-ui, system-ui, sans-serif);padding:10px 12px;min-width:460px;max-width:640px;max-height:70vh;overflow:auto}
 .bv-scr-acc-title{font-weight:600;margin-bottom:6px}
-.bv-scr-acc-hint{color:var(--bv-ink-2, #8b93a1);margin-bottom:8px}
+.bv-scr-acc-hint{color:var(--bv-ink-2);margin-bottom:8px}
 .bv-scr-acc-row{display:flex;align-items:center;gap:8px;padding:2px 0}
 .bv-scr-acc-row b{flex:1 1 auto;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bv-scr-acc-row button{background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);border-radius:var(--bv-r-sm, 6px);padding:3px 8px;font:inherit;cursor:pointer}
+.bv-scr-acc-row button{background:var(--bv-bg-control);color:var(--bv-ink);border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-sm);padding:3px 8px;font:inherit;cursor:pointer}
 .bv-scr-acc-row button:hover{background:var(--bv-bg-hover, #384049)}
 .bv-scr-acc-tools{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
-.bv-scr-acc-empty{color:var(--bv-ink-2, #8b93a1);padding:4px 0}
-.bv-scr-acc-err{color:var(--bv-danger, #ff9d92);min-height:16px;padding:2px 0}
+.bv-scr-acc-empty{color:var(--bv-ink-2);padding:4px 0}
+.bv-scr-acc-err{color:var(--bv-danger);min-height:16px;padding:2px 0}
 .bv-scr-acc-sug{margin-bottom:8px}
-.bv-scr-acc-sug button{display:inline-block;margin:2px 4px 2px 0;background:var(--bv-bg-control, #2c313a);color:var(--bv-accent-quiet, #8fd8ff);border:1px dashed var(--bv-line-strong, #3a4150);border-radius:var(--bv-r-sm, 6px);padding:2px 7px;font:11px ui-monospace,monospace;cursor:pointer;word-break:break-all}
-.bv-scr-acc-sug button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong, #4a5568)}
+.bv-scr-acc-sug button{display:inline-block;margin:2px 4px 2px 0;background:var(--bv-bg-control);color:var(--bv-accent-quiet);border:1px dashed var(--bv-line-strong);border-radius:var(--bv-r-sm);padding:2px 7px;font:11px ui-monospace,monospace;cursor:pointer;word-break:break-all}
+.bv-scr-acc-sug button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong)}
 `;
 
 /**
@@ -58,8 +58,14 @@ export function createAccessEditor(opts = {}) {
 
   const overlay = el('div', 'bv-scr-acc');
   overlay.style.display = 'none';
+  overlay.setAttribute('aria-hidden', 'true');
   const box = el('div', 'bv-scr-acc-box');
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-labelledby', 'bv-scr-acc-title');
+  box.tabIndex = -1;
   const title = el('div', 'bv-scr-acc-title', 'Параметры скрипта');
+  title.id = 'bv-scr-acc-title';
   const hint = el('div', 'bv-scr-acc-hint',
     'Папки и файлы, к которым скрипту нужен доступ. Они подключаются перед запуском и запоминаются.');
   const list = el('div');
@@ -67,7 +73,7 @@ export function createAccessEditor(opts = {}) {
   const pathInput = doc.createElement('input');
   pathInput.type = 'text';
   pathInput.placeholder = 'путь папки (E:\\…\\bazis_import)';
-  pathInput.style.cssText = 'flex:1 1 auto;background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit';
+  pathInput.style.cssText = 'flex:1 1 auto;background:var(--bv-bg-control);color:var(--bv-ink);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-sm);padding:3px 7px;font:inherit';
   const addBtn = el('button', null, 'Выбрать папку…');
   addRow.append(pathInput, addBtn);
   const tools = el('div', 'bv-scr-acc-tools');
@@ -148,14 +154,32 @@ export function createAccessEditor(opts = {}) {
   };
   closeBtn.onclick = () => close();
   overlay.onclick = (e) => { if (e.target === overlay) close(); };
+  overlay.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    if (e.key !== 'Tab') return;
+    // Ловушка фокуса: Tab не уходит в интерфейс под модалкой.
+    const focusable = [...box.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+      .filter(x => !x.disabled && x.offsetParent !== null);
+    if (!focusable.length) { e.preventDefault(); box.focus(); return; }
+    const first = focusable[0], last = focusable[focusable.length - 1];
+    if (e.shiftKey && doc.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && doc.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
 
+  let returnFocus = null;
   function open() {
+    returnFocus = doc.activeElement;
     renderSuggestions();
     render();
     overlay.style.display = '';
+    overlay.setAttribute('aria-hidden', 'false');
+    setTimeout(() => pathInput.focus(), 0);
   }
   function close() {
     overlay.style.display = 'none';
+    overlay.setAttribute('aria-hidden', 'true');
+    if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
+    returnFocus = null;
   }
 
   return {

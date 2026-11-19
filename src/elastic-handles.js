@@ -1127,7 +1127,7 @@ export class ElasticHandles {
     const seg = isFace
       ? '<span class="bv-seg"><button data-m="shift" class="on">Смещение</button><button data-m="size">Размер</button></span>'
       : '';
-    box.innerHTML = '<span style="color:#9aa3b0"></span>' + seg
+    box.innerHTML = '<span style="color:var(--bv-ink-2)"></span>' + seg
       + '<input type="number" step="1" value="0"/> <span class="unit">мм</span>'
       + '<button class="bv-apply" title="Применить" aria-label="Применить">' + icon('check', { size: 14 }) + '</button>'
       + '<button class="bv-cancel" title="Отмена" aria-label="Отмена">' + icon('close', { size: 14 }) + '</button>';
@@ -1157,11 +1157,11 @@ export class ElasticHandles {
     setLabel();
     if (isPlane) inp.value = String(Math.round((item.base || 0) * 1000) / 1000);
     if (isRot) inp.value = String(Math.round((Number(item.curAngle) || 0) * 180 / Math.PI * 10) / 10);
-    inp.style.cssText = 'width:74px;background:#23262d;border:1px solid #333945;border-radius:4px;color:#dfe3e8;padding:2px 5px';
+    inp.style.cssText = 'width:74px;background:var(--bv-bg-sunken);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-sm);color:var(--bv-ink);padding:2px 5px';
     inp.focus(); inp.select();
     // переключатель «Смещение / Размер»
     box.querySelectorAll('.bv-seg button').forEach(btn => {
-      btn.style.cssText = 'background:#23262d;border:1px solid #333945;color:#9aa3b0;border-radius:4px;padding:1px 6px;cursor:pointer';
+      btn.style.cssText = 'background:var(--bv-bg-control);border:1px solid var(--bv-line-input);color:var(--bv-ink-2);border-radius:var(--bv-r-sm);padding:1px 6px;cursor:pointer';
       btn.addEventListener('click', e2 => {
         e2.stopPropagation();
         mode = btn.dataset.m;

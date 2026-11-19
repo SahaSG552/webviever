@@ -66,7 +66,7 @@ export function openOpsEditor(nodes, api) {
     inp.step = '0.1';
     inp.value = (Math.round((Number(val) || 0) * 100) / 100);
     inp.title = title || '';
-    inp.style.cssText = 'width:64px;background:#23262d;border:1px solid #333945;border-radius:5px;color:#dfe3e8;padding:2px 5px;font-size:11px';
+    inp.style.cssText = 'width:64px;background:var(--bv-bg-sunken);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-sm);color:var(--bv-ink);padding:2px 5px;font-size:11px';
     inp.addEventListener('change', () => onChange(Number(inp.value)));
     return inp;
   }
@@ -89,7 +89,7 @@ export function openOpsEditor(nodes, api) {
     list.innerHTML = '';
     const head = document.createElement('div');
     head.className = 'matwarn';
-    head.style.cssText = 'color:#8b93a1;padding:6px 8px;font-size:11px';
+    head.style.cssText = 'color:var(--bv-ink-2);padding:6px 8px;font-size:11px';
     head.textContent = (n.artPos || '') + ' ' + (n.name || '') + ' · ' + (p.mat || '') + ' ' + p.thickness + ' мм';
     list.appendChild(head);
 

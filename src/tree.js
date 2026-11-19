@@ -202,10 +202,14 @@ export function renderTree(root, container, api, keepOpen) {
   });
   const ul = document.createElement('ul');
   ul.className = 'troot';
+  ul.setAttribute('role', 'tree');
+  ul.setAttribute('aria-label', 'Структура модели');
+  ul.setAttribute('aria-multiselectable', 'true');
   body.appendChild(ul);
   appendKids(root, ul, api, keepOpen || new Set(), 0);
-  tools.querySelector('#texpand').addEventListener('click', () => body.querySelectorAll('li.closed').forEach(li => li.classList.remove('closed')));
-  tools.querySelector('#tcollapse').addEventListener('click', () => body.querySelectorAll('li:has(ul)').forEach(li => li.classList.add('closed')));
+  syncTreeAria(body);
+  tools.querySelector('#texpand').addEventListener('click', () => { body.querySelectorAll('li.closed').forEach(li => li.classList.remove('closed')); syncTreeAria(body); });
+  tools.querySelector('#tcollapse').addEventListener('click', () => { body.querySelectorAll('li:has(ul)').forEach(li => li.classList.add('closed')); syncTreeAria(body); });
   tools.querySelector('#tsearch').addEventListener('input', e => {
     const q = e.target.value.trim().toLowerCase();
     body.querySelectorAll('li.tnode').forEach(li => {
@@ -231,6 +235,27 @@ export function renderTree(root, container, api, keepOpen) {
       e.preventDefault();
       const owner = uidToNode(api, frow.dataset.owner);
       if (api.onDeleteFeature) api.onDeleteFeature(owner, frow.dataset.fid);
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const items = visibleTreeItems(body);
+      const at = items.indexOf(li);
+      const next = items[at + (e.key === 'ArrowDown' ? 1 : -1)];
+      if (next) next.focus({ preventScroll: false });
+      return;
+    }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const isOpen = !li.classList.contains('closed');
+      const sub = li.querySelector(':scope > ul');
+      if (e.key === 'ArrowRight' && sub) {
+        if (!isOpen) { li.classList.remove('closed'); syncTreeAria(body); }
+        else { const first = sub.querySelector(':scope > li.tnode'); if (first) first.focus(); }
+      } else if (e.key === 'ArrowLeft') {
+        if (isOpen && sub) { li.classList.add('closed'); syncTreeAria(body); }
+        else { const p = li.parentElement && li.parentElement.closest('li.tnode'); if (p) p.focus(); }
+      }
       return;
     }
     if (e.key === 'F2') { e.preventDefault(); startRename(li, api); }
@@ -523,6 +548,10 @@ function appendKids(node, ul, api, keepOpen, depth) {
     li.dataset.uid = c.uid || '';
     li.dataset.label = ((c.artPos || '') + ' ' + (c.name || '') + ' ' + (c.type || '') + ' ' + (c.desig || '')).trim();
     li.tabIndex = 0;
+    li.setAttribute('role', 'treeitem');
+    li.setAttribute('aria-level', String(depth + 1));
+    li.setAttribute('aria-selected', selected.has(c.uid) ? 'true' : 'false');
+    if (hasKids || hasFeat) li.setAttribute('aria-expanded', li.classList.contains('closed') ? 'false' : 'true');
     const row = document.createElement('div');
     row.className = 'trow';
     row.innerHTML =
@@ -539,7 +568,11 @@ function appendKids(node, ul, api, keepOpen, depth) {
       '<span class="tc c-props"></span>';
     row.querySelector('.c-label').style.setProperty('--d', depth);
     paintRow(row, c);
-    row.querySelector('.ttoggle').addEventListener('click', ev => { ev.stopPropagation(); li.classList.toggle('closed'); });
+    row.querySelector('.ttoggle').addEventListener('click', ev => {
+      ev.stopPropagation();
+      li.classList.toggle('closed');
+      syncTreeAria(container);
+    });
     row.addEventListener('click', ev => {
       if (ev.target.closest('input')) return;
       if (pickTarget) {                      // режим «Вложить в…»: клик выбирает приёмника
@@ -575,6 +608,7 @@ function appendKids(node, ul, api, keepOpen, depth) {
     li.appendChild(row);
     if (hasKids || hasFeat) {
       const sub = document.createElement('ul');
+      sub.setAttribute('role', 'group');
       if (hasKids) appendKids(c, sub, api, keepOpen, depth + 1);
       // категории обработок — ВНУТРИ детали, рядом с её детьми
       appendFeatureGroups(c, sub, api, keepOpen, depth + 1);
@@ -667,7 +701,25 @@ export function paintVisBulk(container, nodes) {
 
 function paintSelection(body) {
   body = body || document;
-  body.querySelectorAll('.trow.sel').forEach(r => r.classList.remove('sel'));
+  body.querySelectorAll('.trow.sel').forEach(r => {
+    r.classList.remove('sel');
+    const li = r.closest('li.tnode');
+    if (li) li.setAttribute('aria-selected', 'false');
+  });
+}
+
+/** Синхронизировать aria-expanded у ветвей после сворачивания/разворачивания. */
+function syncTreeAria(body) {
+  if (!body || !body.querySelectorAll) return;
+  body.querySelectorAll('li.tnode').forEach(li => {
+    const has = li.querySelector(':scope > ul');
+    if (has) li.setAttribute('aria-expanded', li.classList.contains('closed') ? 'false' : 'true');
+  });
+}
+
+/** Видимые строки дерева — для стрелок ↑/↓ по паттерну WAI-ARIA Tree. */
+function visibleTreeItems(body) {
+  return [...body.querySelectorAll('li.tnode')].filter(li => !li.closest('li.closed') && !li.classList.contains('hidden'));
 }
 
 export function treeHighlight(container, uids, visible) {
@@ -678,6 +730,7 @@ export function treeHighlight(container, uids, visible) {
     const li = container.querySelector(`li[data-uid="${uid}"]`);
     if (li) {
       li.querySelector('.trow').classList.add('sel');
+      li.setAttribute('aria-selected', 'true');
       li.scrollIntoView({ block: 'nearest' });
     }
   }

@@ -227,7 +227,7 @@ export function mountScriptPanel(opts = {}) {
   // Единый store снапшота папки, «Недавних» и текстур (src/store/opfs.js);
   // directory-store, modeldb (снапшоты моделей) и настройки НЕ трогаются.
   const cacheBox = el('div', 'bv-scr-cache');
-  cacheBox.style.cssText = 'display:flex;gap:8px;align-items:center;margin:4px 0;font-size:12px;color:#5a6270;';
+  cacheBox.style.cssText = 'display:flex;gap:8px;align-items:center;margin:4px 0;font-size:12px;color:var(--bv-ink-3);';
   const cacheChk = doc.createElement('input');
   cacheChk.type = 'checkbox';
   cacheChk.checked = settings.get().cacheFolder !== false;

@@ -34,6 +34,14 @@ import { TOOL_INFO } from './tools.js';
 
 const elemsOf = prof => (prof && Array.isArray(prof.elems) ? prof.elems : []);
 
+/** Цвет токена в момент рисования: canvas не понимает var(). */
+function tok(name, fallback) {
+  try {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  } catch { return fallback; }
+}
+
 /**
  * Отражение сечения по грани операции: Y → thk − Y.
  *
@@ -358,17 +366,22 @@ export function createSectionEditor(opts) {
   function render() {
     layout();
     const { w, h } = view;
+    const ink = tok('--rcad-ink', '#e8eef6');
+    const ink3 = tok('--rcad-ink-3', '#73849a');
+    const accent = tok('--bv-accent', '#4a90d9');
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = 'rgba(18,22,28,0.35)';
+    ctx.fillStyle = tok('--rcad-canvas', '#10141a');
     ctx.fillRect(0, 0, w, h);
 
     /* полоса материала: Y 0…thk (грань сверху) */
     const g0 = toScreen({ x: 0, y: 0 });
     const g1 = toScreen({ x: 0, y: st.thk });
-    ctx.fillStyle = 'rgba(140,150,165,0.16)';
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = ink3;
     ctx.fillRect(0, Math.min(g0.y, g1.y), w, Math.abs(g1.y - g0.y));
+    ctx.globalAlpha = 1;
     /* линия траектории (X = 0) */
-    ctx.strokeStyle = 'rgba(150,165,185,0.55)';
+    ctx.strokeStyle = ink3;
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
@@ -376,22 +389,24 @@ export function createSectionEditor(opts) {
     ctx.stroke();
     ctx.setLineDash([]);
     /* грань (Y = 0) — сплошная, низ полосы — тонкая */
-    ctx.strokeStyle = 'rgba(190,205,225,0.9)';
+    ctx.strokeStyle = ink;
     ctx.beginPath();
     ctx.moveTo(0, g0.y); ctx.lineTo(w, g0.y);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(140,150,165,0.5)';
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = ink3;
     ctx.beginPath();
     ctx.moveTo(0, g1.y); ctx.lineTo(w, g1.y);
     ctx.stroke();
+    ctx.globalAlpha = 1;
 
     /* геометрия */
     for (const e of st.sk.entities) {
       const sel = st.sel.has(e.id);
-      strokeGeom(geomOfEntity(e), sel ? '#ffd27f' : '#7fd1ff', sel ? 2 : 1.6);
+      strokeGeom(geomOfEntity(e), sel ? accent : ink, sel ? 2 : 1.6);
     }
     /* узлы выбранного */
-    ctx.fillStyle = '#ffb020';
+    ctx.fillStyle = accent;
     for (const e of st.sk.entities) {
       if (!st.sel.has(e.id)) continue;
       for (const pid of pointIdsOf(e)) {
@@ -404,16 +419,19 @@ export function createSectionEditor(opts) {
       }
     }
     /* предпросмотр текущего инструмента */
-    if (preview) strokeGeom(preview, 'rgba(127,209,255,0.55)', 1.2);
+    if (preview) {
+      ctx.globalAlpha = 0.55; strokeGeom(preview, accent, 1.2); ctx.globalAlpha = 1;
+    }
     if (st.tmp.length) {
-      ctx.fillStyle = 'rgba(255,176,32,0.9)';
+      ctx.globalAlpha = 0.9; ctx.fillStyle = accent;
       for (const p of st.tmp) {
         const s = toScreen(p);
         ctx.beginPath(); ctx.arc(s.x, s.y, 2.5, 0, Math.PI * 2); ctx.fill();
       }
+      ctx.globalAlpha = 1;
     }
     if (!st.sk.entities.length) {
-      ctx.fillStyle = 'rgba(180,195,215,0.75)';
+      ctx.fillStyle = ink3;
       ctx.font = '11px system-ui, sans-serif';
       ctx.fillText('нет сечения — рисуйте инструментом', 10, h - 10);
     }
@@ -778,6 +796,9 @@ export function createSectionEditor(opts) {
     return false;
   }
 
+  const onTheme = () => { try { render(); } catch { /* ещё не смонтирован */ } };
+  if (typeof window !== 'undefined') window.addEventListener('bv-theme', onTheme);
+
   function clear() {
     reset();
     st.dirty = false;
@@ -805,6 +826,6 @@ export function createSectionEditor(opts) {
       enabled: st.enabled,
     }),
     setEnabled(on) { st.enabled = !!on; root.classList.toggle('is-disabled', !on); },
-    destroy() { root.remove(); },
+    destroy() { if (typeof window !== 'undefined') window.removeEventListener('bv-theme', onTheme); root.remove(); },
   };
 }

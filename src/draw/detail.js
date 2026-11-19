@@ -1907,7 +1907,7 @@ export function drawLsk(scene, face, x, y, format, opts = {}) {
   scene.push(line(x, y + dirY * r, x, y + dy, { w, s: '#333' }));
   // стрелки на концах осей
   const arrow = (ax, ay, ux, uy) => {
-    const L = 3.8;
+    const L = opts.arrow > 0 ? opts.arrow : 3.8;
     const a = Math.tan(12 * Math.PI / 180) * L;
     scene.push(line(ax, ay, ax - ux * L - uy * a, ay - uy * L + ux * a, { w, s: '#333' }));
     scene.push(line(ax, ay, ax - ux * L + uy * a, ay - uy * L - ux * a, { w, s: '#333' }));

@@ -192,6 +192,8 @@ await page.locator('#paper .flex-hit-cell[data-cell-id="detail-ops"]').click();
 await page.waitForTimeout(250);
 ok(await contentSettings.locator('[data-content-setting="layout.lsk.textSize"]').count() === 1,
   'настройки знака ЛСК находятся в параметрах таблицы операций');
+ok(await contentSettings.locator('[data-content-setting="layout.lsk.arrow"]').count() === 1,
+  'у знака ЛСК есть настройка размера стрелок');
 ok(await contentSettings.locator('.row[data-path="layout.tables.ops.columns"]').count() === 1,
   'колонки таблицы операций остаются в её параметрах');
 const lskSize = contentSettings.locator('[data-content-setting="layout.lsk.textSize"]');

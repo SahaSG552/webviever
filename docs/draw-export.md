@@ -299,7 +299,8 @@ http://localhost:5173/draw-editor.html        # dev-сервер
 layout: {
   view:    { x: null, y: null, w: null, h: null, visible: true },
   edges:   { x: 96, y: 168, w: 78, h: 26, visible: true },   // перенести в центр
-  lsk:     { anchor: 'ops', offset: 1.1, corner: 'bl', circle: 0.4, arm: 7.3, labels: false },
+  lsk:     { anchor: 'ops', offset: 1.1, corner: 'bl', circle: 0.4, arm: 7.3,
+             arrow: 3.8, textSize: 2.2, labels: false },
   sheets:  { overview: { x: null, y: null, w: null, h: null } },
   callout: { mode: 'outside', distance: 0, radius: 1.2 },
   tables: {
@@ -334,7 +335,8 @@ layout: {
 `layout.lsk.offset` (по умолчанию **1.1 мм** — 30 px в редакторе при 3 px/мм,
 уменьшено втрое по требованию заказчика). **Точка привязки знака = точка
 пересечения его осевых линий.** Оси смотрят в сторону базы: лицевая сторона —
-X вправо, обратная — влево. Круг Ø0.8 мм, лучи 7.3 мм.
+X вправо, обратная — влево. Круг Ø0.8 мм, лучи 7.3 мм, стрелки на концах
+лучей — `layout.lsk.arrow` (по умолчанию **3.8 мм**).
 
 ### Таблица кромок
 

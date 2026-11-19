@@ -447,7 +447,7 @@ function buildFlexDetailSheet(part, sides, format, frame, scene, options) {
     const ax = left ? opsBox.x - offset : opsBox.x + opsBox.w + offset;
     const ay = bottom ? opsBox.y + opsBox.h + offset : opsBox.y - offset;
     const bx = left ? opsBox.x + opsBox.w + offset : opsBox.x - offset;
-    const common = { arm: lskCfg.arm, circle: radius, textSize: lskCfg.textSize, labels: lskCfg.labels === true, dirY: bottom ? -1 : 1 };
+    const common = { arm: lskCfg.arm, arrow: lskCfg.arrow, circle: radius, textSize: lskCfg.textSize, labels: lskCfg.labels === true, dirY: bottom ? -1 : 1 };
     if (sides.includes('top')) { drawLsk(scene, 'top', ax, ay, format, { ...common, dirX: left ? 1 : -1 }); lskMarks.push({ x: ax, y: ay, face: 'top' }); }
     if (sides.includes('bottom')) { drawLsk(scene, 'bottom', bx, ay, format, { ...common, dirX: left ? -1 : 1 }); lskMarks.push({ x: bx, y: ay, face: 'bottom' }); }
   }

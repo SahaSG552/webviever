@@ -502,6 +502,18 @@ const buildFlex = build;
   ok(defaultDot && Math.abs(defaultDot.r - 0.4) < 0.01, 'диаметр компактного круга ЛСК по умолчанию 0.8 мм');
   const defaultOffset = DEFAULT_FORMAT.layout.lsk.offset;
   ok(defaultOffset === 1.1 && DEFAULT_FORMAT.layout.lsk.arm === 7.3, 'оффсет уменьшен втрое, лучи компактные');
+  ok(DEFAULT_FORMAT.layout.lsk.arrow === 3.8, 'стрелки ЛСК компактные по умолчанию (3,8 мм)');
+  const arrowBig = build({ layout: { lsk: { corner: 'bl', offset: 6, arm: 20, arrow: 8 } } });
+  const ab = arrowBig.boxes.lsk;
+  const tip = { x: ab.x + 20, y: ab.y };
+  const arrowLens = arrowBig.scene
+    .filter(it => it.t === 'line' && (
+      (Math.abs(it.x1 - tip.x) < 0.01 && Math.abs(it.y1 - tip.y) < 0.01)
+      || (Math.abs(it.x2 - tip.x) < 0.01 && Math.abs(it.y2 - tip.y) < 0.01)))
+    .map(it => Math.hypot(it.x2 - it.x1, it.y2 - it.y1))
+    .filter(len => len > 1 && len < 10);
+  ok(arrowLens.length === 2 && Math.abs(arrowLens[0] - 8 / Math.cos(12 * Math.PI / 180)) < 0.02,
+    `длина стрелки ЛСК берётся из настройки (${arrowLens.map(v => v.toFixed(2)).join(' / ')})`);
   // явная длина луча и радиус кружка
   const big = build({ layout: { lsk: { corner: 'bl', offset: 6, arm: 20, circle: 2 } } });
   const b = big.boxes.lsk;

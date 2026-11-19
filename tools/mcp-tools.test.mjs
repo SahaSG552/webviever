@@ -207,6 +207,17 @@ test('mcp-api: run_script_file / script_logs / GUI-опсы пробрасыва
   await assert.rejects(() => bare.mountScriptsDirHost({ path: 'x' }), /панель скриптов недоступна/);
 });
 
+test('mcp-api: page_eval — код выполняется, ошибка приходит как {ok:false}', async () => {
+  if (typeof Function === 'undefined') return; // не среда с JS-движком
+  const api = createMcpApi({});
+  const okRes = await api.pageEval({ code: 'return 1 + 2' });
+  assert.deepEqual(okRes, { ok: true, result: 3 });
+  const errRes = await api.pageEval({ code: 'return nope.nope' });
+  assert.equal(errRes.ok, false);
+  assert.match(String(errRes.error), /nope/);
+  await assert.rejects(() => api.pageEval({ code: ' ' }), /нужен code/);
+});
+
 // ─────────────────── сервер: инструменты объявляются по stdio ───────────────────
 
 /** Кадр MCP stdio: заголовок Content-Length + тело. */
@@ -247,7 +258,8 @@ test('viewer-mcp: сервер объявляет инструменты скр�
     const names = answer.result.tools.map(t => t.name);
     for (const n of ['run_script', 'list_fasteners', 'list_schemes', 'validate_scheme',
       'run_script_file', 'script_logs', 'gui_list', 'gui_click', 'gui_set',
-      'run_script_path', 'preload_dir', 'set_dialogs', 'mount_scripts_dir', 'ui_click']) {
+      'run_script_path', 'preload_dir', 'set_dialogs', 'mount_scripts_dir', 'ui_click',
+      'page_eval']) {
       assert.ok(names.includes(n), 'сервер должен объявлять инструмент ' + n);
     }
   } finally {

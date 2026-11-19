@@ -172,6 +172,18 @@ export function createMcpApi(d = {}) {
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       loadText(new TextDecoder('windows-1251').decode(bytes), 'mcp-import');
       return { ok: true };
+    },
+    // Выполнить JS в контексте вкладки (диагностика UI, который мостом
+    // недоступен: оверлеи, подписки, консольные ошибки). Только локальный мост.
+    pageEval: async args => {
+      const code = String((args && args.code) || '');
+      if (!code.trim()) throw new Error('page_eval: нужен code');
+      const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+      let value;
+      try { value = await new AsyncFn(code)(); } catch (e) { return { ok: false, error: (e && e.stack) || String(e) }; }
+      if (value === undefined) return { ok: true, result: null };
+      try { return { ok: true, result: JSON.parse(JSON.stringify(value)) }; }
+      catch (e) { return { ok: true, result: String(value) }; }
     }
   };
 }

@@ -181,11 +181,6 @@ const editCand = await page.evaluate((uid) => {
 if (!editCand) {
   console.log('· (нет отверстия с глубиной >1 — правка глубины не проверена)');
 } else {
-  // маркер: была ли группа обработок узла пересоздана после правки
-  await page.evaluate((uid) => {
-    const g = document.querySelector(`#tree li[data-uid="${uid}"] :scope li.tfeat-group`);
-    if (g) g.dataset.refreshProbe = 'old';
-  }, target.uid);
   // выделить строку кликом, затем даблклик по ячейке глубины
   await page.click(`#info tr.oprow[data-kind="hole"][data-i="${editCand.i}"]`);
   await page.waitForTimeout(300);
@@ -199,12 +194,14 @@ if (!editCand) {
     inp.dispatchEvent(new Event('change', { bubbles: true }));
     return { ok: true };
   }, { i: editCand.i });
-  await page.waitForTimeout(900);
-  const probe = await page.evaluate((uid) => {
-    const g = document.querySelector(`#tree li[data-uid="${uid}"] li.tfeat-group[data-refresh-probe="old"]`);
-    return { refreshed: !g };
-  }, target.uid);
-  console.log('· группы обработок пересозданы:', probe.refreshed);
+  // ждём появления нового имени в дереве (пересборка BREP асинхронная)
+  try {
+    await page.waitForFunction(() => [...document.querySelectorAll('#tree li.tfeat-item .tlabel')]
+      .some(t => /×12\b/.test(t.textContent || '')), { timeout: 15000 });
+    console.log('· дерево обновилось (ожидание нового имени ок)');
+  } catch (e) {
+    console.log('· дерево не обновилось за 15 с');
+  }
   const holesNow = await page.evaluate(uid => window.__T.holesOf(uid), target.uid);
   if (edited.err) fail('даблклик по ГЛ не открыл input: ' + edited.err);
   else {
@@ -219,7 +216,22 @@ if (!editCand) {
       return { hasNew: labels.some(t => /×12\b/.test(t || '')), hasOld: labels.some(t => new RegExp('×' + dOld + '\\b').test(t || '')), labels: labels.filter(t => /×(1[0-9]|[2-9][0-9]?)\b/.test(t || '')).slice(0, 6) };
     }, { uid: target.uid, dOld: editCand.depth });
     if (editCand.depth === 12) console.log('· (глубина уже была 12 — проверка имени не показательна)');
-    else if (!renamed.hasNew) fail('имя отверстия не пересчиталось после правки глубины: ' + JSON.stringify(renamed.labels));
+    else if (!renamed.hasNew) {
+      fail('имя отверстия не пересчиталось после правки глубины: ' + JSON.stringify(renamed.labels));
+      const dbg = await page.evaluate(({ uid, idx }) => {
+        const lis = [...document.querySelectorAll(`#tree li[data-uid="${uid}"]`)];
+        let holes = null;
+        const walk = n => { if (String(n.uid) === String(uid)) holes = (n.panel.holes || []).slice(0, 6).map(h => [h.d, h.depth, h.mode]); for (const c of n.children || []) walk(c); };
+        walk(window.__viewer.model.root);
+        return {
+          dupLi: lis.length,
+          labels: lis.map(li => [...li.querySelectorAll('li.tfeat-item .tlabel')].map(t => t.textContent).slice(0, 8)),
+          holes,
+          hasFn: typeof window.__dbgRefresh,
+        };
+      }, { uid: target.uid, idx: editCand.i });
+      console.log('  debug:', JSON.stringify(dbg));
+    }
     else if (renamed.hasOld) fail('в дереве осталось старое имя ×' + editCand.depth);
     else ok('имя пересчитано из параметров (×' + editCand.depth + ' → ×12)');
   }

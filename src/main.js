@@ -51,7 +51,7 @@ import { openDrawings } from './draw/ui.js';
 import { buildPanelMesh } from './brep.js';
 // Дерево модели и BREP-конструкции — по одному входу (фасады П4).
 import {
-  renderTree, treeHighlight, refreshRow, expandedUids, getSelected, isHidden,
+  renderTree, treeHighlight, refreshRow, refreshFeatureRows, expandedUids, getSelected, isHidden,
   visState, revealUid, tcolorHex, paintVisBulk, setSelectedFeature,
   sortChildren, unparentNode, reparentNode, moveNode, createBlock, explodeBlock,
   setSuppressed, featuresOfNode, panelForBuild, carrySuppressed,
@@ -1367,6 +1367,9 @@ function editNode(n, label, mutate) {
     }
     if (o && n.pos) o.position.set(n.pos.x || 0, n.pos.y || 0, n.pos.z || 0);
     refreshRow(treeEl, n);
+    // строки обработок узла тоже устаревают (имена из параметров, удалённые/
+    // продублированные отверстия) — обновить точечно, без rerenderTree
+    refreshFeatureRows(treeEl, n, treeApi);
   };
   const reshow = () => {
     const pk = pickedNodes();

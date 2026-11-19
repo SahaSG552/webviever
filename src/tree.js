@@ -458,6 +458,32 @@ function appendFeatureGroups(node, ul, api, keepOpen, depth) {
   }
 }
 
+/**
+ * Точечное обновление групп обработок одного узла: после правки параметров
+ * (глубина/диаметр), удаления (Delete) или дублирования строки-обработки в
+ * структуре устаревают — имена и пересчитываются из параметров, лишние
+ * уходят. Полный rerenderTree не нужен: раскрытость категорий узла
+ * сохраняем (переносим 'feat:-ключи' незакрытых групп в keepOpen).
+ */
+export function refreshFeatureRows(container, node, api) {
+  const li = node && node.uid && container.querySelector(`li[data-uid="${node.uid}"]`);
+  if (!li) return;
+  const sub = li.querySelector(':scope > ul');
+  if (!sub) return;
+  const groups = [...sub.querySelectorAll(':scope > li.tfeat-group')];
+  const cats = featureCategories(node);
+  if (!groups.length && !cats.length) return;
+  const keepOpen = new Set();
+  for (const g of groups) {
+    if (!g.classList.contains('closed')) keepOpen.add(featKey(g.dataset.featOwner, g.dataset.featCat));
+  }
+  const rowDepth = li.querySelector(':scope > .trow .c-label');
+  const depth = rowDepth ? (parseInt(rowDepth.style.getPropertyValue('--d'), 10) || 0) + 1 : 1;
+  groups.forEach(g => g.remove());
+  appendFeatureGroups(node, sub, api, keepOpen, depth);
+  paintFeatureSel(sub);
+}
+
 /** Меню обработки: подавить/восстановить, удалить. */
 function showFeatureMenu(x, y, node, f, api) {
   hideMenu();

@@ -12,6 +12,10 @@ import { icon } from '../ui/design/icons.js';
 
 const CSS = `
 .bv-scr-acc{position:fixed;inset:0;background:var(--bv-overlay);display:flex;align-items:center;justify-content:center;z-index:1200}
+/* ui-dialog: фон и центрирование делает наш слой, поведение — ui-sdk. */
+.bv-scr-acc-dialog ui-dialog-backdrop{position:fixed;inset:0;background:var(--bv-overlay);z-index:1200}
+.bv-scr-acc-dialog ui-dialog-content{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:transparent;z-index:1201}
+.bv-scr-acc-dialog ui-dialog-content[hidden],.bv-scr-acc-dialog ui-dialog-backdrop[hidden]{display:none}
 .bv-scr-acc-box{background:var(--bv-bg-panel);border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-md);color:var(--bv-ink);font:12px var(--bv-font-ui, system-ui, sans-serif);padding:10px 12px;min-width:460px;max-width:640px;max-height:70vh;overflow:auto}
 .bv-scr-acc-title{font-weight:600;margin-bottom:6px}
 .bv-scr-acc-hint{color:var(--bv-ink-2);margin-bottom:8px}
@@ -56,8 +60,27 @@ export function createAccessEditor(opts = {}) {
     return d;
   }
 
-  const overlay = el('div', 'bv-scr-acc');
-  overlay.style.display = 'none';
+  // ui-dialog в браузере (focus trap, Escape, top layer), обычный overlay —
+  // фолбэк для node/linkedom-тестов, где customElements нет.
+  let useDialog = false;
+  try {
+    const win = doc.defaultView;
+    useDialog = !!(win && win.customElements && win.customElements.get('ui-dialog'));
+  } catch { useDialog = false; }
+  let overlay;
+  let content = null;
+  if (useDialog) {
+    overlay = el('ui-dialog', 'bv-scr-acc-dialog');
+    const backdrop = el('ui-dialog-backdrop');
+    backdrop.hidden = true;
+    content = el('ui-dialog-content');
+    content.hidden = true;
+    content.setAttribute('initial-focus', '#bv-scr-acc-path');
+    overlay.append(backdrop, content);
+  } else {
+    overlay = el('div', 'bv-scr-acc');
+    overlay.style.display = 'none';
+  }
   overlay.setAttribute('aria-hidden', 'true');
   const box = el('div', 'bv-scr-acc-box');
   box.setAttribute('role', 'dialog');
@@ -71,6 +94,7 @@ export function createAccessEditor(opts = {}) {
   const list = el('div');
   const addRow = el('div', 'bv-scr-acc-row bv-scr-acc-add');
   const pathInput = doc.createElement('input');
+  pathInput.id = 'bv-scr-acc-path';
   pathInput.type = 'text';
   pathInput.placeholder = 'путь папки (E:\\…\\bazis_import)';
   pathInput.style.cssText = 'flex:1 1 auto;background:var(--bv-bg-control);color:var(--bv-ink);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-sm);padding:3px 7px;font:inherit';
@@ -85,7 +109,8 @@ export function createAccessEditor(opts = {}) {
   const sugRow = el('div', 'bv-scr-acc-sug');
   sugRow.style.display = 'none';
   box.append(title, hint, sugRow, list, addRow, errEl, tools);
-  overlay.appendChild(box);
+  if (content) content.appendChild(box);
+  else overlay.appendChild(box);
 
   function showErr(text) { errEl.textContent = String(text || ''); }
   function renderSuggestions() {
@@ -156,7 +181,7 @@ export function createAccessEditor(opts = {}) {
   overlay.onclick = (e) => { if (e.target === overlay) close(); };
   overlay.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }
-    if (e.key !== 'Tab') return;
+    if (useDialog || e.key !== 'Tab') return;
     // Ловушка фокуса: Tab не уходит в интерфейс под модалкой.
     const focusable = [...box.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
       .filter(x => !x.disabled && x.offsetParent !== null);
@@ -171,13 +196,28 @@ export function createAccessEditor(opts = {}) {
     returnFocus = doc.activeElement;
     renderSuggestions();
     render();
-    overlay.style.display = '';
     overlay.setAttribute('aria-hidden', 'false');
-    setTimeout(() => pathInput.focus(), 0);
+    if (useDialog) {
+      overlay.open = true;
+      // ui-dialog сам ставит фокус по initial-focus; дублируем только если
+      // селектор почему-то не сработал.
+      setTimeout(() => {
+        if (doc.activeElement && box.contains(doc.activeElement)) return;
+        pathInput.focus();
+      }, 30);
+    } else {
+      overlay.style.display = '';
+      setTimeout(() => pathInput.focus(), 0);
+    }
   }
   function close() {
-    overlay.style.display = 'none';
     overlay.setAttribute('aria-hidden', 'true');
+    if (useDialog) {
+      overlay.open = false;
+      returnFocus = null;
+      return;
+    }
+    overlay.style.display = 'none';
     if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
     returnFocus = null;
   }

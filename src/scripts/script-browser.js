@@ -33,6 +33,26 @@ const CSS = `
 .bv-scr-tree .bv-scr-file{color:var(--bv-ink, #dfe3e8)}
 .bv-scr-tree .bv-scr-toggle{width:14px;display:inline-block}
 .bv-scr-thead{display:flex;gap:4px;align-items:center;padding:3px 6px;flex:none}
+/* ui-tree: те же колонки «Файл / ★ / ⚙ / ▶», что и в таблице-фолбэке. */
+.bv-scr-cols{display:grid;grid-template-columns:minmax(0,1fr) 34px 34px 34px;align-items:center;gap:2px;padding:3px 6px;border-bottom:1px solid var(--bv-line, #2a2e36);font:600 12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink-2, #8b93a1)}
+.bv-scr-cols>span{text-align:center;display:flex;justify-content:center}
+.bv-scr-cols>span:first-child{justify-content:flex-start;text-align:left}
+.bv-scr-cols .bv-icon{width:15px;height:15px}
+.bv-scr-uitree{font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8);outline:none}
+.bv-scr-uitree ui-tree-item,.bv-scr-uitree ui-tree-group{display:block}
+.bv-scr-uitree ui-tree-item-label{display:grid;grid-template-columns:minmax(0,1fr) 34px 34px 34px;align-items:center;gap:2px;min-height:22px;padding:1px 6px;border-bottom:1px solid var(--bv-line, #1e2229);cursor:default}
+.bv-scr-uitree ui-tree-item-label:hover{background:var(--bv-bg-hover, #1b222c)}
+.bv-scr-uitree ui-tree-item-label:focus-visible{outline:2px solid var(--bv-accent);outline-offset:-2px}
+.bv-scr-uitree .bv-scr-name{display:flex;align-items:center;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bv-scr-uitree .bv-scr-name>span:last-child{overflow:hidden;text-overflow:ellipsis}
+.bv-scr-uitree ui-tree-item-indicator{display:inline-flex;align-items:center;justify-content:center;width:14px;flex:none;color:var(--bv-ink-3, #6b7381)}
+.bv-scr-uitree ui-tree-item-indicator .bv-icon{width:13px;height:13px;transition:transform var(--bv-dur-1, .12s) var(--bv-ease, ease)}
+.bv-scr-uitree ui-tree-item-indicator[data-expanded] .bv-icon{transform:rotate(90deg)}
+.bv-scr-uitree button{display:inline-flex;align-items:center;justify-content:center;background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;padding:2px 4px;border-radius:var(--bv-r-xs, 4px)}
+.bv-scr-uitree button:hover{color:var(--bv-accent-quiet, #8fd8ff);background:var(--bv-bg-hover, #1b222c)}
+.bv-scr-uitree button:focus-visible{outline:2px solid var(--bv-accent);outline-offset:1px}
+.bv-scr-uitree button .bv-icon{width:15px;height:15px}
+.bv-scr-uitree .bv-scr-actcell{display:flex;justify-content:center}
 `;
 
 /**
@@ -107,8 +127,137 @@ export function createScriptBrowser(opts = {}) {
     render();
   };
 
+  // ── вид дерева: ui-tree в браузере, таблица — фолбэк для node/linkedom ──
+  // @ui-sdk/web/tree регистрируется в main.js (браузерный вход). В тестах
+  // customElements нет, поэтому остаётся прежняя таблица с теми же
+  // data-path/кнопками — её и проверяют.
+  function uiTreeAvailable() {
+    try {
+      const win = doc.defaultView;
+      return !!(win && win.customElements && win.customElements.get('ui-tree'));
+    } catch { return false; }
+  }
+  const useUiTree = uiTreeAvailable();
+
+  const cols = el('div', 'bv-scr-cols');
+  cols.setAttribute('aria-hidden', 'true');
+  const fileHead = el('span', null, 'Файл');
+  cols.appendChild(fileHead);
+  for (const h of headings.slice(1)) {
+    const cell = el('span');
+    cell.innerHTML = icon(h.icon);
+    cell.title = h.title;
+    cols.appendChild(cell);
+  }
+
+  const uiTree = el('ui-tree', 'bv-scr-uitree');
+  uiTree.setAttribute('aria-label', 'Скрипты');
+  uiTree.setAttribute('mode', 'none');
+  uiTree.setAttribute('expand-on-press', 'true');
+  let settingExpanded = false;
+
+  /** Все папки дерева — для controlled expanded. */
+  function allDirPaths(nodes) {
+    const out = [];
+    const walk = (list) => {
+      for (const n of list || []) {
+        if (n.kind !== 'dir') continue;
+        out.push(n.path);
+        walk(n.children);
+      }
+    };
+    walk(nodes);
+    return out;
+  }
+
+  const stop = (fn) => (e) => { if (e && e.stopPropagation) e.stopPropagation(); if (fn) fn(); };
+  function actionCell(action, iconName, title, handler, pressed) {
+    const cell = el('span', 'bv-scr-actcell');
+    const btn = el('button', null, '');
+    btn.innerHTML = icon(iconName);
+    btn.setAttribute('data-action', action);
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    if (pressed != null) btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+    btn.onpointerdown = (e) => { if (e.stopPropagation) e.stopPropagation(); };
+    btn.onmousedown = (e) => { if (e.stopPropagation) e.stopPropagation(); };
+    btn.onclick = stop(handler);
+    cell.appendChild(btn);
+    return cell;
+  }
+
+  function buildUiNodes(nodes, depth) {
+    const out = [];
+    for (const n of nodes || []) {
+      const item = el('ui-tree-item');
+      item.setAttribute('value', n.path);
+      item.dataset.path = n.path;
+      item.dataset.kind = n.kind;
+      const label = el('ui-tree-item-label');
+      const name = el('span', 'bv-scr-name');
+      name.style.paddingLeft = `${depth * 12}px`;
+      if (n.kind === 'dir') {
+        const ind = el('ui-tree-item-indicator');
+        ind.innerHTML = icon('chevronRight');
+        name.appendChild(ind);
+      }
+      const kindIcon = el('span', 'bv-scr-kind');
+      kindIcon.innerHTML = icon(n.kind === 'dir' ? 'folder' : 'scriptFile');
+      const text = el('span', n.kind === 'dir' ? 'bv-scr-dir' : 'bv-scr-file', n.name);
+      name.append(kindIcon, text);
+      label.appendChild(name);
+
+      if (n.kind === 'file') {
+        const starred = typeof opts.isStarred === 'function' ? opts.isStarred(n.path) : false;
+        label.append(
+          actionCell('star', starred ? 'bookmarkOn' : 'bookmark',
+            starred ? 'Убрать из быстрого запуска' : 'Добавить в быстрый запуск',
+            () => { if (typeof opts.onStar === 'function') opts.onStar(n.path); }, starred),
+          actionCell('params', 'sliders', 'Параметры (доступ к папкам и файлам)',
+            () => { if (typeof opts.onParams === 'function') opts.onParams(n.path); }),
+          actionCell('run', 'run', 'Запустить ' + n.name,
+            () => { if (typeof opts.onRun === 'function') opts.onRun(n.path); })
+        );
+      } else {
+        label.append(el('span'), el('span'), el('span'));
+      }
+      item.appendChild(label);
+      if (n.kind === 'dir' && n.children && n.children.length) {
+        const group = el('ui-tree-group');
+        group.append(...buildUiNodes(n.children, depth + 1));
+        item.appendChild(group);
+      }
+      out.push(item);
+    }
+    return out;
+  }
+
+  function onExpandedChange(e) {
+    if (settingExpanded) return;
+    if (e && e.detail && e.detail.reason === 'imperative') return;
+    const next = new Set((e && e.detail && e.detail.value) || []);
+    const changed = [];
+    for (const p of allDirPaths(tree)) {
+      const isCollapsed = collapsed.has(p);
+      if (next.has(p) && isCollapsed) { collapsed.delete(p); changed.push(p); }
+      else if (!next.has(p) && !isCollapsed) { collapsed.add(p); changed.push(p); }
+    }
+    if (changed.length && typeof opts.onToggle === 'function') opts.onToggle(changed[0]);
+  }
+  if (useUiTree) uiTree.addEventListener('expandedchange', onExpandedChange);
+
+  function renderUiTree(showTree, q) {
+    uiTree.textContent = '';
+    uiTree.append(...buildUiNodes(showTree, 0));
+    settingExpanded = true;
+    try {
+      uiTree.expanded = q ? allDirPaths(showTree) : allDirPaths(tree).filter((p) => !collapsed.has(p));
+    } finally { settingExpanded = false; }
+  }
+
   const root = el('div');
-  root.append(tools, table);
+  if (useUiTree) root.append(tools, cols, uiTree);
+  else root.append(tools, table);
 
   /** Перерисовать дерево по новому списку файлов. */
   function setFiles(list) {
@@ -133,9 +282,13 @@ export function createScriptBrowser(opts = {}) {
   }
 
   function render() {
-    tbody.textContent = '';
     const q = (search.value || '').trim().toLowerCase();
     const showTree = q ? filteredTree(q) : tree;
+    if (useUiTree) {
+      renderUiTree(showTree, q);
+      return;
+    }
+    tbody.textContent = '';
     const useCollapsed = q ? collapsed : collapsed; // поиск раскрывает всё
     const rows = flattenTree(showTree, q ? new Set() : useCollapsed);
     for (const row of rows) {

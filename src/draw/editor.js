@@ -10,6 +10,7 @@
 // Найденные настройки выгружаются в JSON (кнопка «Экспорт JSON») — этот патч
 // переносится в конечный продукт.
 
+import '@ui-sdk/web/collapsible';
 import { icon } from '../ui/design/icons.js';
 import {
   buildDrawing, drawingFileName, renderSvg, DEFAULT_FORMAT, mergeFormat, PAPER, resizeAnchoredBox,
@@ -322,22 +323,22 @@ function renderCats() {
   const host = document.getElementById('cats');
   host.innerHTML = '';
   CATS.forEach(cat => {
-    const det = document.createElement('details');
-    det.className = 'cat';
-    det.open = !!state.openCats?.[cat.id];
-    det.dataset.cat = cat.id;
-    det.innerHTML = `<summary>${cat.title}<span class="badge"></span></summary><div class="body"></div>`;
-    det.addEventListener('toggle', () => {
+    const box = document.createElement('ui-collapsible');
+    box.className = 'cat';
+    box.dataset.cat = cat.id;
+    box.open = !!state.openCats?.[cat.id];
+    box.innerHTML = `<ui-collapsible-trigger><button type="button" class="cat-trigger">${cat.title}<span class="badge"></span></button></ui-collapsible-trigger><ui-collapsible-panel hidden><div class="body"></div></ui-collapsible-panel>`;
+    box.addEventListener('openchange', (e) => {
       state.openCats ||= {};
-      state.openCats[cat.id] = det.open;
-      try { localStorage.setItem(LS + '.openCats', JSON.stringify(state.openCats)); } catch (e) { /* storage unavailable */ }
+      state.openCats[cat.id] = !!(e.detail && e.detail.value);
+      try { localStorage.setItem(LS + '.openCats', JSON.stringify(state.openCats)); } catch (e2) { /* storage unavailable */ }
     });
-    const body = det.querySelector('.body');
+    const body = box.querySelector('.body');
     for (const it of cat.items) {
       const el = renderItem(it);
       if (el) body.appendChild(el);
     }
-    host.appendChild(det);
+    host.appendChild(box);
   });
   updateCatState();
 }

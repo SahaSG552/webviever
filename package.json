@@ -16,6 +16,7 @@
     "@classcad/smlibwasm": "^0.2.3",
     "@pdf-lib/fontkit": "^1.1.1",
     "@ui-sdk/core": "^0.1.0-beta.10",
+    "@ui-sdk/web": "^0.1.0-beta.12",
     "opfs-tools": "^0.8.1",
     "pdf-lib": "^1.17.1",
     "polygon-clipping": "^0.15.7",

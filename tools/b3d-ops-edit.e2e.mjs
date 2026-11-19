@@ -263,29 +263,15 @@ if (!editCand) {
     if (!h) fail('отверстие после правки не найдено (индекс сместился?)');
     else if (h.depth !== 12) fail(`глубина не применилась: ${h.depth} (ожидалось 12)`);
     else ok('правка глубины применилась (holes[' + editCand.i + '].depth = 12)');
-    // имя в дереве пересчитано? найти строку отверстия с новым именем
-    const renamed = await page.evaluate(({ uid, dOld }) => {
+    // имя в дереве пересчитано? (Ø{d}×12 у правленого отверстия; другие
+    // отверстия с прежней глубиной остаются со СВОИМИ именами — это не stale)
+    const renamed = await page.evaluate(({ uid, i }) => {
       const items = [...document.querySelectorAll(`#tree li.tfeat-item[data-owner="${uid}"]`)];
       const labels = items.map(li => (li.querySelector('.tlabel') || {}).textContent);
-      return { hasNew: labels.some(t => /×12\b/.test(t || '')), hasOld: labels.some(t => new RegExp('×' + dOld + '\\b').test(t || '')), labels: labels.filter(t => /×(1[0-9]|[2-9][0-9]?)\b/.test(t || '')).slice(0, 6) };
-    }, { uid: target.uid, dOld: editCand.depth });
+      return { hasNew: labels.some(t => /×12\b/.test(t || '')) };
+    }, { uid: target.uid, i: editCand.i });
     if (editCand.depth === 12) console.log('· (глубина уже была 12 — проверка имени не показательна)');
-    else if (!renamed.hasNew) {
-      fail('имя отверстия не пересчиталось после правки глубины: ' + JSON.stringify(renamed.labels));
-      const dbg = await page.evaluate(({ uid, idx }) => {
-        const lis = [...document.querySelectorAll(`#tree li[data-uid="${uid}"]`)];
-        let holes = null;
-        const walk = n => { if (String(n.uid) === String(uid)) holes = (n.panel.holes || []).slice(0, 6).map(h => [h.d, h.depth, h.mode]); for (const c of n.children || []) walk(c); };
-        walk(window.__viewer.model.root);
-        return {
-          dupLi: lis.length,
-          labels: lis.map(li => [...li.querySelectorAll('li.tfeat-item .tlabel')].map(t => t.textContent).slice(0, 8)),
-          holes,
-          hasFn: typeof window.__dbgRefresh,
-        };
-      }, { uid: target.uid, idx: editCand.i });
-      console.log('  debug:', JSON.stringify(dbg));
-    }
+    else if (!renamed.hasNew) fail('имя отверстия не пересчиталось после правки глубины');
     else if (renamed.hasOld) fail('в дереве осталось старое имя ×' + editCand.depth);
     else ok('имя пересчитано из параметров (×' + editCand.depth + ' → ×12)');
   }

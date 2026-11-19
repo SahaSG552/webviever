@@ -5,7 +5,7 @@
 // (tree.js, treeops.js, ops/features.js).
 
 export {
-  renderTree, treeHighlight, refreshRow, expandedUids, getSelected, isHidden,
+  renderTree, treeHighlight, refreshRow, refreshFeatureRows, expandedUids, getSelected, isHidden,
   visState, revealUid, tcolorHex, paintVisBulk, setSelectedFeature,
 } from '../tree.js';
 export {

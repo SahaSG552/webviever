@@ -382,6 +382,8 @@ const buildFlex = build;
   const titleSheet = buildDrawing(model, fmt).sheets.find(x => x.kind === 'title');
   ok(!titleSheet?.scene.some(it => it.t === 'text' && it.s === 'Позиции деталей'),
     'скрытие ячейки позиций убирает таблицу из листа');
+  ok(titleSheet?.scene.filter(it => it.t === 'text' && /^Сборочный чертёж/.test(it.s || '')).length === 1,
+    'заголовок «Сборочный чертёж» не дублируется — он уже есть в шапке');
 }
 
 /* 2.3 состав полей шапки: заказ берётся из параметров изделия */
@@ -683,6 +685,8 @@ const buildFlex = build;
     'вторая ячейка добавляет свой каркас, а не переиспользует первый');
   ok(modelViewConfig(fmt, v1).view === 'default' && modelViewConfig(fmt, v2).view === 'front',
     'ракурсы ячеек независимы: 3/4 и фронтальный орто');
+  ok(!single.scene.some(it => it.t === 'text' && /Каркасный вид изделия/.test(it.s || '')),
+    'подпись «Каркасный вид изделия…» убрана со сборочного листа');
 }
 
 console.log(fails ? `\n✗ провалено проверок: ${fails}` : '\n✓ все проверки пройдены');

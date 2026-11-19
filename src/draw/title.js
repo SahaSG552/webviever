@@ -7,7 +7,7 @@ import { drawFrame, drawHeader, frameRect } from './sheets.js';
 import { drawTable, tableExtent } from './spec.js';
 import { applyLayoutTemplate, layoutFlexTree, layoutTreeFor, pruneLayoutTree, normalizeLayoutTree, DEFAULT_LAYOUT_TEMPLATES } from './layout.js';
 import { layoutCallouts, layoutCalloutsLocal } from './wire.js';
-import { modelViewCells, drawModelView, modelViewNote } from './model-view.js';
+import { modelViewCells, drawModelView } from './model-view.js';
 
 /**
  * Титульный лист (может вернуться несколько листов, если позиций много).
@@ -44,12 +44,6 @@ export function buildTitleSheet(doc, format, opts = {}) {
     const scene = [];
     const f = drawFrame(scene, format);
     const editableStart = scene.length;
-    let y = f.y + headerH + 2;
-    scene.push(text(f.x + 2, y + titleSize, ci === 0 ? 'Сборочный чертёж' : 'Сборочный чертёж (продолжение)', {
-      size: titleSize, bold: true, color: '#111'
-    }));
-    y += titleSize * 1.5;
-
     const tableW = usePositions ? Math.max(20, Math.min(Number(positionsCfg.w) || Math.min(f.w * 0.42, 120), f.w - 8)) : 0;
     const tableX = positionsCfg.x != null ? Number(positionsCfg.x) : f.x + f.w - tableW - 2;
     const wTable = positionsCfg.w != null ? Number(positionsCfg.w) : tableW;
@@ -106,12 +100,6 @@ export function buildTitleSheet(doc, format, opts = {}) {
             scene.push(text(c.x, c.y + c.fs * 0.36, String(c.pos), {
               size: c.fs, anchor: 'middle', bold: true, color: '#111'
             }));
-          }
-          if (views.length === 1) {
-            scene.push(text(cell.x, cell.y + cell.h + format.text.size * 1.2,
-              `${modelViewNote(cfg, 'изделия')}; номера — по спецификации`, {
-                size: format.text.table, color: '#666', italic: true
-              }));
           }
         } else if (opts.preview && cfg.view === 'default') {
           const iw = cell.w, ih = Math.min(cell.h, iw * 0.72);

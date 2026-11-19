@@ -172,6 +172,11 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'Имя/путь скрипта в движке, напр. Sudden/Фасады_мастер.js' } }, required: ['name'] },
   },
   { name: 'script_logs', description: 'Журнал движка скриптов (логи/alert/confirm последнего прогона)', inputSchema: { type: 'object', properties: {} } },
+  {
+    name: 'script_source',
+    description: 'Исходник смонтированного скрипта во вкладке (диагностика расхождений с папкой на диске; offset/limit — кусок)',
+    inputSchema: { type: 'object', properties: { name: { type: 'string' }, offset: { type: 'number' }, limit: { type: 'number' } }, required: ['name'] },
+  },
   { name: 'gui_list', description: 'Контролы открытого GUI-скрипта (индекс, тип, текст, значение)', inputSchema: { type: 'object', properties: {} } },
   {
     name: 'gui_click',

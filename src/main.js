@@ -1007,6 +1007,9 @@ function selectByUids(uids, opts) {
   treeHighlight(treeEl, uids);
   for (const u of uids) revealUid(treeEl, u); // выбор на канвасе раскрывает структуру
   refreshHiddenBox();
+  // выделение сменилось — манипулятор обязан переехать (иначе gumball
+  // появлялся только после правки/пересборки сцены)
+  refreshElasticHandles();
 }
 
 // покрытие выделения: сами узлы + все потомки + все предки (скрытие/показ не должны
@@ -3355,6 +3358,8 @@ function clearSelOp() {
   selOps = [];
   markOp(null);
   setSelectedFeature(null, null);
+  // обработка снята с выделения — манипулятор возвращается к узлу (или прячется)
+  refreshElasticHandles();
 }
 
 // применить .sel ко всем выбранным строкам таблицы обработок
@@ -3403,6 +3408,9 @@ function selectOpRow(n, kind, i, mode) {
   // ВНИМАНИЕ: selectByUids мог снять выделение (clearSelOp) — берём обработку
   // из локальной переменной, а не из selOp.
   setSelectedFeature(n.uid, last.kind + ':' + last.i);
+  // selOps выставлены ПОСЛЕ selectByUids (там refresh видел старое состояние)
+  // — пересоздать манипулятор под выбранное отверстие.
+  refreshElasticHandles();
 }
 
 // секции «Пазы»/«Отверстия»: сворачиваемые группы, свои колонки, даблклик-правка

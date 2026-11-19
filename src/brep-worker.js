@@ -363,9 +363,43 @@ function drillCylinder(c) {
  * плитой (intersect) — получается вырез в краю, как в Базисе; (3) в крайнем
  * случае — уменьшить радиус, чтобы круг не выходил за контур.
  */
-function cutHole(part, prism, c, contourElems) {
+// Касание с уже вырезанным пазом: стенка паза совпадает с образующей
+// цилиндра (например, отверстие Ø10 ровно упирается в паз). OCCT считает это
+// касанием, а не объёмным пересечением. Сдвиг на 0.05 мм в любую сторону
+// разрывает касание; смещение меньше точности станка.
+const HOLE_NUDGES = [
+  { x: 0.05, y: 0 }, { x: -0.05, y: 0 }, { x: 0, y: 0.05 }, { x: 0, y: -0.05 },
+  { x: 0.05, y: 0.05 }, { x: 0.05, y: -0.05 }, { x: -0.05, y: 0.05 }, { x: -0.05, y: -0.05 },
+];
+
+/** Сдвиги «в сторону уже вырезанного паза» — чтобы отверстие открывалось в паз,
+ *  а не оставляло 0.05 мм перемычку. */
+function nudgesTowardCuts(c, cutTools) {
+  const out = [];
+  for (const tool of cutTools || []) {
+    let b = null;
+    try { b = tool.bbox(); } catch (e) { continue; }
+    if (!b || !b.min || !b.max) continue;
+    const nx = Math.max(b.min.x, Math.min(c.entry.x, b.max.x));
+    const ny = Math.max(b.min.y, Math.min(c.entry.y, b.max.y));
+    const dx = c.entry.x - nx, dy = c.entry.y - ny;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 1e-6 && Math.abs(dist - c.r) < 0.2) {
+      out.push({ x: -dx / dist * 0.05, y: -dy / dist * 0.05 });
+    }
+  }
+  return out;
+}
+
+function cutWithDrill(part, c) {
+  const tool = drillCylinder(c);
+  try { return part.cut(tool); }
+  finally { try { tool.dispose && tool.dispose(); } catch (e) {} }
+}
+
+function cutHole(part, prism, c, contourElems, cutTools = []) {
   try {
-    return part.cut(drillCylinder(c));
+    return cutWithDrill(part, c);
   } catch (e1) {
     const near = (c.vertical && contourElems.length)
       ? nearestContourPoint(contourElems, c.entry.x, c.entry.y)
@@ -380,7 +414,7 @@ function cutHole(part, prism, c, contourElems) {
           entry: { x: c.entry.x + nx / len * EPS, y: c.entry.y + ny / len * EPS, z: c.entry.z },
           center: { x: c.center.x + nx / len * EPS, y: c.center.y + ny / len * EPS, z: c.center.z },
         });
-        try { return part.cut(drillCylinder(c2)); } catch (e2) { /* дальше — intersect */ }
+        try { return cutWithDrill(part, c2); } catch (e2) { /* дальше — intersect */ }
       }
       if (near.d < c.r) {
         // отверстие выходит за контур — вырезаем пересечение с плитой (вырез в краю)
@@ -389,8 +423,20 @@ function cutHole(part, prism, c, contourElems) {
           return part.cut(tool);
         } catch (e3) { /* не вышло — уменьшенный радиус */ }
         const r2 = Math.max(0.5, near.d - EPS);
-        try { return part.cut(drillCylinder(Object.assign({}, c, { r: r2 }))); } catch (e4) { /* не вышло */ }
+        try { return cutWithDrill(part, Object.assign({}, c, { r: r2 })); } catch (e4) { /* не вышло */ }
       }
+    }
+    // Отверстие касается стенки ранее вырезанного паза/отверстия. Пробуем
+    // сдвинуть сверло на доли миллиметра, чтобы boolean увидел объём.
+    const nudges = nudgesTowardCuts(c, cutTools);
+    for (const d of HOLE_NUDGES) nudges.push(d);
+    for (const d of nudges) {
+      const c2 = {
+        ...c,
+        entry: { x: c.entry.x + d.x, y: c.entry.y + d.y, z: c.entry.z },
+        center: { x: c.center.x + d.x, y: c.center.y + d.y, z: c.center.z },
+      };
+      try { return cutWithDrill(part, c2); } catch (e5) { /* следующий сдвиг */ }
     }
     throw e1;
   }
@@ -442,12 +488,12 @@ function buildPanel(panel) {
         tool = null;
       }
       if (trimFailed) {
-        part = cutHole(part, prism, c, panel.contour?.elems || []);
+        part = cutHole(part, prism, c, panel.contour?.elems || [], cutTools);
         continue;
       }
       if (!tool || tool.volume < 1e-5) continue;
       try { part = part.cut(tool); }
-      catch (e) { part = cutHole(part, prism, c, panel.contour?.elems || []); }
+      catch (e) { part = cutHole(part, prism, c, panel.contour?.elems || [], cutTools); }
     } catch (e) {
       // Ошибку не глотаем — иначе отверстие молча пропадает.
       holeFails.push({ x: h.x, y: h.y, d: h.d, err: String(e && e.message || e) });

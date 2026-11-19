@@ -661,5 +661,29 @@ const buildFlex = build;
     'невидимые рёбра выводятся или пропускаются по настройке');
 }
 
+/* 14. несколько видов модели на одном листе: у каждой ячейки свой ракурс */
+{
+  const { splitLayoutNode, updateLayoutNode } = await imp('src/draw/layout.js');
+  const { modelViewConfig } = await imp('src/draw/model-view.js');
+  const base = mergeFormat(DEFAULT_FORMAT, { title: { mode: 'single' } });
+  const single = buildDrawing(model, base).sheets.find(sh => sh.kind === 'title');
+  const fmt = mergeFormat(DEFAULT_FORMAT, { title: { mode: 'single' } });
+  let tree = fmt.layout.templates.title;
+  tree = splitLayoutNode(tree, 'title-view', 'row', 'title-view2');
+  tree = updateLayoutNode(tree, 'title-view-a', { content: 'view', view: { view: 'default', projection: 'axonometric' } });
+  tree = updateLayoutNode(tree, 'title-view2', { content: 'view2', view: { view: 'front' } });
+  fmt.layout.templates.title = tree;
+  const multi = buildDrawing(model, fmt).sheets.find(sh => sh.kind === 'title');
+  const find = (n, id) => n?.id === id ? n : (n?.children || []).map(c => find(c, id)).find(Boolean);
+  const v1 = find(tree, 'title-view-a');
+  const v2 = find(tree, 'title-view2');
+  ok(multi.boxes.view && multi.boxes.view2 && multi.boxes['cell:title-view2'],
+    'на одном листе размещены две независимые ячейки вида');
+  ok(multi.scene.length > single.scene.length,
+    'вторая ячейка добавляет свой каркас, а не переиспользует первый');
+  ok(modelViewConfig(fmt, v1).view === 'default' && modelViewConfig(fmt, v2).view === 'front',
+    'ракурсы ячеек независимы: 3/4 и фронтальный орто');
+}
+
 console.log(fails ? `\n✗ провалено проверок: ${fails}` : '\n✓ все проверки пройдены');
 process.exit(fails ? 1 : 0);

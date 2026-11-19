@@ -46,7 +46,7 @@ const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if 
 
 // 1. страница открылась
 ok(await page.locator('#cats .cat').count() > 0, 'категории настроек отрисованы');
-ok(await page.locator('#cats .cat').count() >= 10, `категорий: ${await page.locator('#cats .cat').count()}`);
+ok(await page.locator('#cats .cat').count() >= 4, `общих категорий: ${await page.locator('#cats .cat').count()}`);
 ok(await page.locator('#diff').isHidden(), 'список отличий убран из интерфейса');
 
 // 1a. общий хром вьювера, а не отдельная стилистика
@@ -171,22 +171,30 @@ if (!(await firstCat.evaluate(el => !!el.open))) await firstCat.locator('.cat-tr
 await page.waitForTimeout(200);
 ok(await firstCat.evaluate(el => !!el.open), 'гармошка раскрывается');
 
-// 5. категория остаётся раскрытой после редактирования, параметры размеров вынесены отдельно
-ok(await page.locator('#cats .cat[data-cat="dimensions"]').count() === 1, 'настройки размерных цепочек вынесены в отдельное меню');
-await page.locator('#cats .cat[data-cat="dimensions"] .cat-trigger').click();
-const dimGap = page.locator('#cats .cat[data-cat="dimensions"] input[type=number]').nth(5);
+// 5. частные настройки контента живут в параметрах выделенной ячейки
+const detailViewCell = page.locator('#paper .flex-hit-cell[data-cell-id="detail-view"]');
+await detailViewCell.click();
+await page.waitForTimeout(250);
+const contentSettings = page.locator('#layoutCellSettings');
+ok(await contentSettings.locator('[data-content-setting="detail.dimChainGap"]').count() === 1,
+  'настройки размерных цепочек находятся в параметрах вида детали');
+ok(await contentSettings.locator('[data-content-setting="layout.lsk.textSize"]').count() === 1,
+  'настройки знака ЛСК находятся в параметрах вида детали');
+ok(await page.locator('#cats .cat[data-cat="dimensions"]').count() === 0
+  && await page.locator('#cats .cat[data-cat="lsk"]').count() === 0,
+  'частные настройки убраны из общих панелей');
+const dimGap = contentSettings.locator('[data-content-setting="detail.dimChainGap"]');
 await dimGap.focus();
-await page.waitForTimeout(100);
+await page.waitForTimeout(120);
 const accent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bv-accent').trim());
-ok(await page.locator(`#paper svg .dimension[stroke="${accent}"], #paper svg text[fill="${accent}"]`).count() > 0, 'фокус на настройке размера подсвечивает размерные элементы в листе');
-await page.locator('#cats .cat[data-cat="lsk"] .cat-trigger').click();
-const lskSize = page.locator('#cats .cat[data-cat="lsk"] input[type=number]').nth(3);
-ok(await lskSize.count() === 1, 'настройка высоты текста ЛСК доступна');
-await page.locator('#cats .cat[data-cat="lsk"] input[type=checkbox]').check();
+ok(await page.locator(`#paper svg [data-tag="dimension"][stroke="${accent}"], #paper svg text[fill="${accent}"]`).count() > 0, 'фокус на настройке размера подсвечивает размерные элементы в листе');
+const lskSize = contentSettings.locator('[data-content-setting="layout.lsk.textSize"]');
+const lskLabels = contentSettings.locator('[data-content-setting="layout.lsk.labels"]');
+await lskLabels.check();
 await lskSize.fill('3.1');
 await lskSize.dispatchEvent('change');
-await page.waitForTimeout(150);
-ok(await page.locator('#cats .cat[data-cat="lsk"]').evaluate(el => el.open), 'категория настроек не сворачивается после изменения');
+await page.waitForTimeout(220);
+ok(await page.locator('#layoutCellSettings .flex-cell-menu').isVisible(), 'параметры выделенного контента остаются открыты');
 ok((await page.evaluate(() => JSON.parse(localStorage.getItem('bv.drawfmt.editor.workspace.v2') || '{}').layout?.lsk?.textSize)) === 3.1, 'высота текста ЛСК сохранена отдельно');
 if (layoutApiAvailable) {
   await page.waitForFunction(async () => {
@@ -258,6 +266,37 @@ ok(!(await page.locator('#paper svg').evaluate(el => el.textContent)).includes('
 await hiddenBox.check();
 await viewSelect.selectOption('default');
 await page.waitForTimeout(650);
+
+// 3b. у каждой ячейки — свои параметры вида
+const overviewView = page.locator('#paper .flex-hit-cell[data-cell-id="overview-view"]');
+await overviewView.click();
+await page.waitForTimeout(200);
+await page.locator('#layoutCellSettings .flex-cell-menu button[title^="Разделить горизонтально"]').click();
+await page.waitForTimeout(450);
+await page.locator('#layoutCellSettings .flex-content-select').selectOption('view2');
+await page.waitForTimeout(550);
+const cellViewSettings = page.locator('#layoutCellSettings');
+ok((await cellViewSettings.innerText()).includes('Вид изделия'), 'в параметрах ячейки есть настройки «Вид изделия»');
+ok(await cellViewSettings.locator('[data-cell-view="view"]').count() === 1, 'у ячейки есть собственный выбор ракурса');
+await cellViewSettings.locator('[data-cell-view="view"]').selectOption('front');
+await page.waitForTimeout(900);
+const perCell = await page.evaluate(() => {
+  const saved = JSON.parse(localStorage.getItem('bv.drawfmt.editor.workspace.v2') || '{}');
+  const tree = saved.layout?.templates?.overview;
+  const leaves = [];
+  const walk = n => { if (Array.isArray(n?.children)) n.children.forEach(walk); else if (n) leaves.push(n); };
+  walk(tree);
+  const v1 = leaves.find(n => n.content === 'view');
+  const v2 = leaves.find(n => n.content === 'view2');
+  return {
+    global: saved.title?.view,
+    v1: v1?.view?.view ?? null,
+    v2: v2?.view?.view ?? null,
+    labels: [...document.querySelectorAll('#paper .flex-cell-label')].map(el => el.textContent)
+  };
+});
+ok(perCell.v2 === 'front' && perCell.v1 !== 'front', 'ракурс сохраняется только у выбранной ячейки');
+ok(perCell.labels.includes('Общий вид') && perCell.labels.includes('Вид модели 2'), 'на листе одновременно живут две ячейки вида');
 // 9. таблица отличий удалена; изменения подсвечиваются в самих настройках.
 ok(await page.locator('#diff').isHidden(), 'таблица отличий не отображается');
 const changedRows = await page.locator('#cats .row.is-changed').count();

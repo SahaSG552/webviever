@@ -14,7 +14,8 @@ import { fmtNum, sheetSize } from './format.js';
 import { drawFrame, drawHeader, frameRect } from './sheets.js';
 import { drawTable, tableExtent } from './spec.js';
 import { applyLayoutTemplate } from './layout.js';
-import { wireView, layoutCallouts, layoutCalloutsLocal, subtreeBox, drawWireSegments, drawWireOps, drawWireDims } from './wire.js';
+import { layoutCallouts, layoutCalloutsLocal, subtreeBox, drawWireSegments, drawWireOps, drawWireDims } from './wire.js';
+import { modelViewCells, drawModelView, modelViewNote } from './model-view.js';
 
 /** Габарит в виде строки «Ш×В×Г» (мм). */
 function sizeText(box, format) {
@@ -137,11 +138,13 @@ function blockItems(wire, blocks) {
  *                       'local' — номер у детали (для позиций)}
  */
 function drawWire(scene, wire, format, items, area, opts = {}) {
-  // видимые рёбра — чёрные, скрытые — светло-серые сплошные
-  drawWireSegments(scene, wire.segments, format, { hidden: format.title.hiddenLines !== false });
-  // операции (отверстия, пазы) и размеры 3D — поверх каркаса
-  if (opts.ops !== false) drawWireOps(scene, wire.opPolys, format);
-  if (opts.dims !== false) drawWireDims(scene, wire.dimPolys, format);
+  if (!opts.preDrawn) {
+    // видимые рёбра — чёрные, скрытые — светло-серые сплошные
+    drawWireSegments(scene, wire.segments, format, { hidden: opts.hidden !== false });
+    // операции (отверстия, пазы) и размеры 3D — поверх каркаса
+    if (opts.ops !== false) drawWireOps(scene, wire.opPolys, format);
+    if (opts.dims !== false) drawWireDims(scene, wire.dimPolys, format);
+  }
   const co = opts.mode === 'ring'
     ? layoutCallouts(items, wire.rect, area, { pad: 4.5, step: 6.0 })
     : layoutCalloutsLocal(items, wire.rect, area, { r: opts.r || 1.9 });
@@ -207,47 +210,48 @@ export function buildOverviewSheet(doc, format, opts = {}) {
     { title: 'Дет.', w: 10 }
   ];
   const tableW = Math.min(tableNeedW(cols, rows, format), f.w * 0.42);
-  const viewArea = {
-    x: f.x + 2, y,
-    w: f.w - 4 - tableW - 4,
-    h: f.h - headerH - (y - f.y) - tbH - 4
+  const tableX = f.x + f.w - tableW - 2;
+  const tableExtentValue = tableExtent(cols, rows, tableW, format);
+  const tableSource = { x: tableX, y, w: tableExtentValue.w, h: tableExtentValue.h };
+  const contentBox = { x: f.x + 2, y: f.y + 2, w: f.w - 4, h: Math.max(4, f.h - 4) };
+  const intrinsic = {
+    header: { w: 0, h: headerH },
+    footer: { w: 0, h: tbH },
+    blocks: { w: tableSource.w, h: tableSource.h }
   };
 
-  // каркас изделия
-  const viewStart = scene.length;
-  const wire = opts.model ? wireView(opts.model, viewArea, {
-    azimuth: opts.azimuth ?? format.title.azimuth, elevation: opts.elevation ?? format.title.elevation,
-    orientation: format.title.view, projection: format.title.projection, fov: format.title.fov,
-    autoView: format.title.autoView, fitMode: format.title.fitMode, stretch: format.title.stretch,
-    margin: 7, brepMeshes: opts.brepMeshes
-  }) : null;
-  if (wire && wire.segments.length) {
-    const items = blockItems(wire, blocks);
-    drawWire(scene, wire, format, items, viewArea, { mode: 'local', r: 2.2 });
-    const hiddenNote = format.title.hiddenLines === false
-      ? 'без невидимых рёбер'
-      : 'невидимые рёбра — светло-серым';
-    scene.push(text(viewArea.x, viewArea.y + viewArea.h + format.text.size * 1.2,
-      `Каркасный вид изделия; ${hiddenNote}; номера блоков — по таблице`, {
-        size: format.text.table, color: '#666', italic: true
-      }));
+  // Каждый вид — своя ячейка: объёмный и фронтальный не делят масштаб.
+  const ranges = [];
+  const views = modelViewCells(format, 'overview', intrinsic, contentBox);
+  for (const { node, cfg, cell } of views) {
+    if (!cell) continue;
+    const viewStart = scene.length;
+    const { wire } = drawModelView(scene, opts.model, cell, format, node, {
+      cfg, brepMeshes: opts.brepMeshes
+    });
+    if (wire && wire.segments.length) {
+      const items = blockItems(wire, blocks);
+      drawWire(scene, wire, format, items, cell, { mode: 'local', r: 2.2, preDrawn: true });
+      if (views.length === 1) {
+        scene.push(text(cell.x, cell.y + cell.h + format.text.size * 1.2,
+          `${modelViewNote(cfg, 'изделия')}; номера блоков — по таблице`, {
+            size: format.text.table, color: '#666', italic: true
+          }));
+      }
+    }
+    ranges.push({ content: node.content, start: viewStart, end: scene.length, source: cell });
   }
 
-  const viewEnd = scene.length;
   // таблица блоков
-  const tableX = f.x + f.w - tableW - 2;
-  const tableY = y;
   const tableStart = scene.length;
-  const extent = tableExtent(cols, rows, tableW, format);
-  const tableH = drawTable(scene, tableX, tableY, tableW, cols, rows, format);
+  const tableH = drawTable(scene, tableX, y, tableW, cols, rows, format);
   const tableEnd = scene.length;
   // Шапка — отдельная ячейка flex-дерева, поэтому контент листа занимает
   // всю внутреннюю рамку; вычитать её здесь нельзя (иначе двойной отступ).
-  const boxes = { content: { x: f.x + 2, y: f.y + 2, w: f.w - 4, h: Math.max(4, f.h - 4) } };
-  applyLayoutTemplate(scene, boxes, 'overview', format, [
-    { content: 'view', start: viewStart, end: viewEnd, source: viewArea },
-    { content: 'blocks', start: tableStart, end: tableEnd, source: { x: tableX, y: tableY, w: extent.w, h: tableH } }
-  ], boxes.content);
+  const boxes = { content: contentBox };
+  ranges.push({ content: 'blocks', start: tableStart, end: tableEnd,
+    source: { x: tableX, y, w: tableExtentValue.w, h: tableH } });
+  applyLayoutTemplate(scene, boxes, 'overview', format, ranges, boxes.content);
 
   return [{
     kind: 'overview',
@@ -303,55 +307,55 @@ export function buildBlockSheet(doc, format, opts = {}) {
     const y = f.y + headerH + 2;
 
     const tableW = Math.min(tableNeedW(cols, partRows.map(r => r.cells), format), f.w * 0.42);
-    const viewArea = {
-      x: f.x + 2, y,
-      w: f.w - 4 - tableW - 4,
-      h: f.h - headerH - (y - f.y) - tbH - 4
+    const tableX = f.x + f.w - tableW - 2;
+    const tableRows = chunk.map(r => r.cells);
+    const tableExtentValue = tableExtent(cols, tableRows, tableW, format);
+    const tableSource = { x: tableX, y, w: tableExtentValue.w, h: tableExtentValue.h };
+    const contentBox = { x: f.x + 2, y: f.y + 2, w: f.w - 4, h: Math.max(4, f.h - 4) };
+    const intrinsic = {
+      header: { w: 0, h: headerH },
+      footer: { w: 0, h: tbH },
+      positions: { w: tableSource.w, h: tableSource.h }
     };
 
-    // каркас блока + выноски позиций (только на первом листе)
-    const viewStart = scene.length;
-    if (ci === 0 && opts.model) {
-      const wire = wireView(opts.model, viewArea, {
-        azimuth: opts.azimuth ?? format.title.azimuth, elevation: opts.elevation ?? format.title.elevation,
-        orientation: format.title.view, projection: format.title.projection, fov: format.title.fov,
-        autoView: format.title.autoView, fitMode: format.title.fitMode, stretch: format.title.stretch,
-        margin: 7, subtree: block.node, brepMeshes: opts.brepMeshes
-      });
-      if (wire && wire.segments.length) {
-        const byUid = new Map(doc.parts.map(p => [String(p.node.uid), p.pos]));
-        const items = [];
-        for (const l of wire.labels) {
-          const pos = byUid.get(String(l.node.uid));
-          if (pos != null) items.push({ pos, center: l.center, box: l.box, pts: l.pts });
+    // Каждый вид блока — отдельная ячейка со своим ракурсом.
+    const ranges = [];
+    if (ci === 0) {
+      const views = modelViewCells(format, 'assembly', intrinsic, contentBox);
+      for (const { node, cfg, cell } of views) {
+        if (!cell) continue;
+        const viewStart = scene.length;
+        const { wire } = drawModelView(scene, opts.model, cell, format, node, {
+          cfg, subtree: block.node, brepMeshes: opts.brepMeshes
+        });
+        if (wire && wire.segments.length) {
+          const byUid = new Map(doc.parts.map(p => [String(p.node.uid), p.pos]));
+          const items = [];
+          for (const l of wire.labels) {
+            const pos = byUid.get(String(l.node.uid));
+            if (pos != null) items.push({ pos, center: l.center, box: l.box, pts: l.pts });
+          }
+          drawWire(scene, wire, format, items, cell, { r: 1.9, preDrawn: true });
+          if (views.length === 1) {
+            scene.push(text(cell.x, cell.y + cell.h + format.text.size * 1.2,
+              modelViewNote(cfg, 'блока'), {
+                size: format.text.table, color: '#666', italic: true
+              }));
+          }
         }
-        drawWire(scene, wire, format, items, viewArea, { r: 1.9 });
-        const hiddenNote = format.title.hiddenLines === false
-          ? 'без невидимых рёбер'
-          : 'невидимые рёбра — светло-серым';
-        scene.push(text(viewArea.x, viewArea.y + viewArea.h + format.text.size * 1.2,
-          `Каркас блока; ${hiddenNote}`, {
-            size: format.text.table, color: '#666', italic: true
-          }));
+        ranges.push({ content: node.content, start: viewStart, end: scene.length, source: cell });
       }
     }
 
-    const viewEnd = scene.length;
     // таблица деталей блока
-    const tableX = f.x + f.w - tableW - 2;
-    const tableSourceY = y;
     const tableStart = scene.length;
-    const tableRows = chunk.map(r => r.cells);
-    const extent = tableExtent(cols, tableRows, tableW, format);
-    const tableH = drawTable(scene, tableX, tableSourceY, tableW, cols, tableRows, format);
+    const tableH = drawTable(scene, tableX, y, tableW, cols, tableRows, format);
     const tableEnd = scene.length;
     // Шапка — отдельная ячейка flex-дерева: контент занимает всю рамку.
-    const boxes = { content: { x: f.x + 2, y: f.y + 2, w: f.w - 4, h: Math.max(4, f.h - 4) } };
-    const ranges = [
-      { content: 'view', start: viewStart, end: viewEnd, source: viewArea },
-      { content: 'positions', start: tableStart, end: tableEnd, source: { x: tableX, y: tableSourceY, w: extent.w, h: tableH },
-        visible: format.layout?.templates?.assembly?.positionsVisible !== false }
-    ];
+    const boxes = { content: contentBox };
+    ranges.push({ content: 'positions', start: tableStart, end: tableEnd,
+      source: { x: tableX, y, w: tableExtentValue.w, h: tableH },
+      visible: format.layout?.templates?.assembly?.positionsVisible !== false });
     applyLayoutTemplate(scene, boxes, 'assembly', format, ranges, boxes.content);
 
     // штамп на схеме сборки не нужен (информация — в шапке и таблице деталей)

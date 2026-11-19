@@ -8,9 +8,21 @@ export const LAYOUT_CONTENTS = {
     ['ops', 'Таблица отверстий'], ['grooves', 'Таблица пазов'], ['footer', 'Штамп детали'],
     ['scene', 'Свободная область']
   ],
-  overview: [['header', 'Шапка листа'], ['view', 'Общий вид'], ['blocks', 'Таблица блоков'], ['footer', 'Штамп'], ['scene', 'Свободная область']],
-  assembly: [['header', 'Шапка листа'], ['view', 'Вид модели блока'], ['positions', 'Таблица позиций'], ['footer', 'Штамп'], ['scene', 'Свободная область']],
-  title: [['header', 'Шапка листа'], ['view', 'Вид модели изделия'], ['positions', 'Таблица позиций'], ['footer', 'Штамп'], ['scene', 'Свободная область']],
+  overview: [
+    ['header', 'Шапка листа'], ['view', 'Общий вид'],
+    ['view2', 'Вид модели 2'], ['view3', 'Вид модели 3'], ['view4', 'Вид модели 4'],
+    ['blocks', 'Таблица блоков'], ['footer', 'Штамп'], ['scene', 'Свободная область']
+  ],
+  assembly: [
+    ['header', 'Шапка листа'], ['view', 'Вид модели блока'],
+    ['view2', 'Вид модели 2'], ['view3', 'Вид модели 3'], ['view4', 'Вид модели 4'],
+    ['positions', 'Таблица позиций'], ['footer', 'Штамп'], ['scene', 'Свободная область']
+  ],
+  title: [
+    ['header', 'Шапка листа'], ['view', 'Вид модели изделия'],
+    ['view2', 'Вид модели 2'], ['view3', 'Вид модели 3'], ['view4', 'Вид модели 4'],
+    ['positions', 'Таблица позиций'], ['footer', 'Штамп'], ['scene', 'Свободная область']
+  ],
   spec: [['header', 'Шапка листа'], ['spec', 'Спецификация'], ['footer', 'Штамп'], ['scene', 'Свободная область']]
 };
 
@@ -92,6 +104,8 @@ export function pruneLayoutTree(tree, intrinsic) {
   if (!Array.isArray(tree?.children)) {
     const content = tree?.content;
     if (content == null || ['header', 'footer', 'view', 'scene'].includes(content)) return tree;
+    // Дополнительные виды модели всегда остаются в раскладке, как и первый.
+    if (/^view[2-9]\d*$/.test(String(content))) return tree;
     const size = intrinsic[content];
     return size && (size.w > 0 || size.h > 0) ? tree : null;
   }
@@ -220,6 +234,22 @@ export function fitSceneRange(scene, start, end, source, rawCell) {
       if (item[key]) item[key] = { ...item[key], x: item[key].x * fx + dx, y: item[key].y * fy + dy };
     }
   }
+}
+
+/** Контент модели: первый вид и дополнительные view2…view4. */
+export function isModelViewContent(kind, content) {
+  if (!['overview', 'assembly', 'title'].includes(kind)) return false;
+  const value = String(content || '');
+  return value === 'view' || /^view[2-9]\d*$/.test(value);
+}
+
+/** Ячейки flex-дерева без изменения сцены — для раскладки нескольких видов. */
+export function layoutCellsFor(kind, format, intrinsic, area) {
+  const fallback = DEFAULT_LAYOUT_TEMPLATES[kind];
+  if (!fallback) return {};
+  const tree = layoutTreeFor(format, kind);
+  const visible = pruneLayoutTree(tree, intrinsic) || normalizeLayoutTree(fallback, fallback);
+  return layoutFlexTree(visible, area, intrinsic);
 }
 
 export function applyLayoutTemplate(scene, boxes, kind, format, ranges, area) {

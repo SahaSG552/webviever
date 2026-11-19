@@ -20,7 +20,8 @@ import {
   buildDrawing, drawingFileName, renderSvg, DEFAULT_FORMAT, mergeFormat, PAPER, resizeAnchoredBox,
   collectDrawing, buildDetailSheets, OPS_COLS, EDGE_COLS, GROOVE_COLS
 } from './index.js';
-import { LAYOUT_CONTENTS, findLayoutNode, layoutTreeFor, updateLayoutNode, removeLayoutNode, splitLayoutNode, setLayoutContent } from './layout.js';
+import { LAYOUT_CONTENTS, findLayoutNode, layoutTreeFor, updateLayoutNode, removeLayoutNode, splitLayoutNode, setLayoutContent, isModelViewContent } from './layout.js';
+import { modelViewConfig } from './model-view.js';
 import { parseBazisXml } from '../parse.js';
 import { isB3d } from '../b3d/readb3d.js';
 import { readB3dSmart } from '../b3d/readb3d-async.js';
@@ -193,104 +194,7 @@ const CATS = [
       num('margin.l', 'Поле слева, мм', 0, 40, 1),
       num('margin.r', 'Поле справа, мм', 0, 40, 1),
       num('margin.t', 'Поле сверху, мм', 0, 40, 1),
-      num('margin.b', 'Поле снизу, мм', 0, 40, 1),
-      num('header.height', 'Высота шапки, мм', 0, 30, 0.5)
-    ]
-  },
-  {
-    id: 'view', title: 'Вид детали', items: [
-      chk('detail.grain', 'Направление текстуры'),
-      chk('detail.blankView', 'Заготовка рядом'),
-      chk('detail.backView', 'Обратная сторона'),
-      chk('detail.twoSided', 'Обе стороны на листе'),
-      num('detail.gutter', 'Отступ от края, мм', 0, 30, 1),
-      num('detail.sideGap', 'Зазор между сторонами, мм', 0, 40, 0.5),
-      sel('detail.scaleMode', 'Масштаб вида', () => [['auto', 'Авто (вписать)'], ['step5', 'Кратно 5'], ['custom', 'Ввод знаменателя']]),
-      num('detail.scaleDenominator', 'Знаменатель масштаба (1:N)', 1, 1000, 1),
-      chk('detail.positions', 'Номера позиций')
-    ]
-  },
-  {
-    id: 'dimensions', title: 'Размеры и размерные цепочки', items: [
-      chk('detail.dims', 'Размерные цепочки'),
-      num('detail.dimPadTop', 'Поле сверху от цепочек, мм', 0, 12, 0.1),
-      num('detail.dimPadBottom', 'Поле снизу от цепочек, мм', 0, 12, 0.1),
-      num('detail.dimPadLeft', 'Поле слева от цепочек, мм', 0, 12, 0.1),
-      num('detail.dimPadRight', 'Поле справа от цепочек, мм', 0, 12, 0.1),
-      num('detail.dimTextGap', 'Зазор текста до линии размера, мм', 0, 10, 0.1),
-      num('detail.dimFirstGap', 'От детали до первой цепи, мм', 0, 30, 0.1),
-      num('detail.dimChainGap', 'Минимальный шаг цепочек, мм', 0, 20, 0.1)
-    ]
-  },
-  {
-    id: 'ops', title: 'Таблица операций', items: [
-      chk('detail.holeTable', 'Показывать таблицу'),
-      cols('layout.tables.ops.columns', 'Колонки', OPS_COLS),
-      sel('layout.tables.ops.sort', 'Сортировка строк', () => [
-        ['index', 'по номеру'], ['x', 'по X'], ['y', 'по Y'], ['d', 'по диаметру']
-      ]),
-      chk('layout.tables.ops.ascending', 'По возрастанию')
-    ]
-  },
-  {
-    id: 'edges', title: 'Таблица кромок', items: [
-      chk('detail.edges', 'Показывать таблицу'),
-      cols('layout.tables.edges.columns', 'Колонки', EDGE_COLS),
-      sel('layout.tables.edges.sort', 'Сортировка строк', () => [
-        ['index', 'по номеру'], ['len', 'по длине'], ['t', 'по толщине']
-      ]),
-      chk('layout.tables.edges.ascending', 'По возрастанию')
-    ]
-  },
-  {
-    id: 'spec', title: 'Спецификация', items: [
-      sel('spec.groupBy', 'Группировка панелей', () => [
-        ['none', 'без группировки'], ['material', 'по материалу']
-      ])
-    ]
-  },
-  {
-    id: 'grooves', title: 'Таблица пазов', items: [
-      chk('detail.grooves', 'Показывать таблицу'),
-      cols('layout.tables.grooves.columns', 'Колонки', GROOVE_COLS)
-    ]
-  },
-  {
-    id: 'lsk', title: 'Знак ЛСК', items: [
-      sel('layout.lsk.anchor', 'Привязка', () => [['ops', 'у таблицы операций'], ['view', 'у вида']]),
-      sel('layout.lsk.corner', 'Угол', () => [
-        ['bl', 'слева снизу'], ['br', 'справа снизу'], ['tl', 'слева сверху'], ['tr', 'справа сверху']
-      ]),
-      num('layout.lsk.offset', 'Отступ центра от угла наружу, мм', 0, 40, 0.1),
-      num('layout.lsk.arm', 'Длина луча оси, мм (0 — по кеглю)', 0, 30, 0.1),
-      num('layout.lsk.circle', 'Радиус кружка, мм', 0, 5, 0.05),
-      num('layout.lsk.textSize', 'Высота текста ЛСК, мм', 0.5, 8, 0.1),
-      chk('layout.lsk.labels', 'Подписи X / Y / ЛСК (в БАЗИС нет)')
-    ]
-  },
-  {
-    id: 'callout', title: 'Выноски кромок', items: [
-      sel('layout.callout.mode', 'Размещение', () => [
-        ['outside', 'сразу за габаритом детали'],
-        ['far', 'за полем размеров (дальше)'],
-        ['inside', 'внутри детали']
-      ]),
-      num('layout.callout.distance', 'Доп. отступ, мм', 0, 40, 0.5),
-      num('layout.callout.radius', 'Радиус кружка, мм', 0.6, 4, 0.1)
-    ]
-  },
-  {
-    id: 'title', title: 'Штамп', items: [
-      chk('titleBlock.enabled', 'Показывать штамп'),
-      num('titleBlock.height', 'Высота штампа, мм', 5, 60, 1),
-      num('titleBlock.width', 'Ширина штампа (угол), мм', 40, 200, 1),
-      chk('titleBlock.logo', 'Блок «логотип»'),
-      txt('titleBlock.logoText', 'Текст логотипа'),
-      { t: 'list', path: 'titleBlock.fields', label: 'Поля штампа', options: [
-        ['pos', 'Поз'], ['partNo', 'Обозначение'], ['name', 'Наименование'],
-        ['size', 'Размер'], ['thickness', 'Толщина'], ['qty', 'Кол-во'],
-        ['material', 'Материал'], ['scale', 'Масштаб']
-      ] }
+      num('margin.b', 'Поле снизу, мм', 0, 40, 1)
     ]
   },
   {
@@ -310,7 +214,8 @@ const CATS = [
     ]
   },
   {
-    id: 'perspective', title: 'Вид модели', items: [
+    id: 'perspective', title: 'Вид модели (общие)', items: [
+      { t: 'hint', text: 'Это значения по умолчанию. Ракурс, проекция и видимость каждой ячейки настраиваются в её параметрах контента.' },
       chk('title.perspective', 'Показывать вид модели'),
       sel('title.view', 'Ракурс', () => [
         ['default', '3/4 (объёмный)'],
@@ -678,6 +583,34 @@ function updateSheetNav() {
     ? `Лист ${state.sheetIndex + 1}/${state.sheets.length}${sh?.kind === 'detail' ? ` · Поз ${sh.parts?.[0]?.pos || '—'}` : ''} · сборка ${state.buildMs || 0} мс`
     : 'нет листов';
   document.getElementById('sheetKind').textContent = sh ? `(${sh.kind})` : '';
+}
+
+const previewHighlight = new Map();
+
+/** Подсветка связанных элементов без перерисовки панели параметров. */
+function clearPreviewHighlight() {
+  for (const [el, attrs] of previewHighlight) {
+    if (attrs.stroke != null) el.setAttribute('stroke', attrs.stroke);
+    if (attrs.fill != null) el.setAttribute('fill', attrs.fill);
+  }
+  previewHighlight.clear();
+}
+
+function applyPreviewHighlight(path) {
+  clearPreviewHighlight();
+  const paper = document.getElementById('paper');
+  if (!paper || !path) return;
+  let selector = '';
+  let color = token('--bv-accent');
+  if (path.startsWith('detail.dim')) selector = '[data-tag="dimension"]';
+  else if (path === 'line.contour') { selector = '[data-tag="contour"]'; color = token('--bv-ok'); }
+  if (!selector) return;
+  for (const el of paper.querySelectorAll(selector)) {
+    const attrs = { stroke: el.getAttribute('stroke'), fill: el.getAttribute('fill') };
+    previewHighlight.set(el, attrs);
+    if (el.tagName.toLowerCase() === 'text') el.setAttribute('fill', color);
+    else el.setAttribute('stroke', color);
+  }
 }
 
 function renderPreview() {
@@ -1125,12 +1058,13 @@ function renderLayoutCellSettings(host) {
 
 function renderSpecificContentSettings(host, node) {
   const content = node.content;
+  const kind = state.sheet?.kind;
   const section = title => {
     const fieldset = document.createElement('fieldset'); fieldset.className = 'specific-content-settings';
     const legend = document.createElement('legend'); legend.textContent = title; fieldset.appendChild(legend); host.appendChild(fieldset);
     return fieldset;
   };
-  const add = (parent, path, label, type = 'checkbox', options = []) => {
+  const add = (parent, path, label, type = 'checkbox', options = [], min = 0, step = 0.5) => {
     const row = document.createElement('label'); row.className = 'layout-setting specific-content-setting';
     const caption = document.createElement('span'); caption.textContent = label; row.appendChild(caption);
     let input;
@@ -1140,8 +1074,8 @@ function renderSpecificContentSettings(host, node) {
       input.value = getPath(state.fmt, path) ?? options[0]?.[0] ?? '';
       input.onchange = () => { setPath(state.fmt, path, input.value); changed(path); };
     } else if (type === 'number') {
-      input = document.createElement('input'); input.type = 'number'; input.min = '0'; input.step = '0.5'; input.value = String(getPath(state.fmt, path) ?? 0);
-      input.onchange = () => { setPath(state.fmt, path, Math.max(0, Number(input.value) || 0)); changed(path); };
+      input = document.createElement('input'); input.type = 'number'; input.min = String(min); input.step = String(step); input.value = String(getPath(state.fmt, path) ?? 0);
+      input.onchange = () => { setPath(state.fmt, path, Math.max(min, Number(input.value) || 0)); changed(path); };
     } else if (type === 'text') {
       input = document.createElement('input'); input.type = 'text'; input.value = getPath(state.fmt, path) || '';
       input.onchange = () => { setPath(state.fmt, path, input.value); changed(path); };
@@ -1149,7 +1083,10 @@ function renderSpecificContentSettings(host, node) {
       input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!getPath(state.fmt, path);
       input.onchange = () => { setPath(state.fmt, path, input.checked); changed(path); };
     }
-    input.dataset.contentSetting = path; row.appendChild(input); parent.appendChild(row);
+    input.dataset.contentSetting = path;
+    input.onfocus = () => { state.previewPath = path; applyPreviewHighlight(path); };
+    input.onblur = () => { state.previewPath = ''; clearPreviewHighlight(); };
+    row.appendChild(input); parent.appendChild(row);
   };
   const addHeaderField = (parent, key, label) => {
     const row = document.createElement('label'); row.className = 'layout-setting specific-content-setting';
@@ -1165,6 +1102,64 @@ function renderSpecificContentSettings(host, node) {
     };
     row.appendChild(input); parent.appendChild(row);
   };
+  const addColumns = (parent, path, label, map) => {
+    const row = renderItem({ t: 'columns', path, label, map });
+    if (row) parent.appendChild(row);
+  };
+  const addList = (parent, path, label, options) => {
+    const row = renderItem({ t: 'list', path, label, options });
+    if (row) parent.appendChild(row);
+  };
+
+  // ── вид модели: у каждой ячейки свои параметры ──────────────────────
+  if (isModelViewContent(kind, content)) {
+    const group = section('Вид изделия');
+    const local = node.view && typeof node.view === 'object' ? node.view : {};
+    const cfg = modelViewConfig(state.fmt, node);
+    const setView = (key, value) => updateSelectedLayoutNode({ view: { ...local, [key]: value } });
+    const addView = (label, key, type = 'checkbox', options = [], min = 0, step = 1) => {
+      const row = document.createElement('label'); row.className = 'layout-setting specific-content-setting view-cell-setting';
+      const caption = document.createElement('span'); caption.textContent = label; row.appendChild(caption);
+      let input;
+      if (type === 'select') {
+        input = document.createElement('select');
+        for (const [value, text] of options) { const option = document.createElement('option'); option.value = value; option.textContent = text; input.appendChild(option); }
+        input.value = cfg[key];
+        input.onchange = () => setView(key, input.value);
+      } else if (type === 'number') {
+        input = document.createElement('input'); input.type = 'number'; input.min = String(min); input.step = String(step); input.value = String(cfg[key]);
+        input.onchange = () => setView(key, Math.max(min, Number(input.value) || 0));
+      } else {
+        input = document.createElement('input'); input.type = 'checkbox'; input.checked = cfg[key] !== false;
+        input.onchange = () => setView(key, input.checked);
+      }
+      input.dataset.cellView = key;
+      input.onfocus = () => { state.previewPath = `title.${key}`; applyPreviewHighlight(state.previewPath); };
+      input.onblur = () => { state.previewPath = ''; clearPreviewHighlight(); };
+      row.appendChild(input); group.appendChild(row);
+    };
+    addView('Ракурс', 'view', 'select', [
+      ['default', '3/4 (объёмный)'], ['front', 'Спереди (орто)'], ['back', 'Сзади (орто)'],
+      ['left', 'Слева (орто)'], ['right', 'Справа (орто)']
+    ]);
+    addView('Проекция 3/4', 'projection', 'select', [['perspective', 'Перспектива'], ['axonometric', 'Аксонометрия']]);
+    addView('Невидимые линии', 'hiddenLines');
+    addView('Вписывание', 'fitMode', 'select', [['contain', 'Сохранять пропорции'], ['cover', 'Заполнять (обрезка)']]);
+    addView('Коррекция ширины', 'stretch', 'number', [], 0.5, 0.05);
+    addView('Автоподбор 3/4', 'autoView');
+    addView('Азимут 3/4, градусы', 'azimuth', 'number', [], -180, 1);
+    addView('Наклон 3/4, градусы', 'elevation', 'number', [], 0, 1);
+    addView('Угол перспективы (FOV) 3/4', 'fov', 'number', [], 10, 1);
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.innerHTML = icon('refresh', { size: 13 }) + '<span>Как в общих настройках</span>';
+    reset.title = 'Убрать индивидуальные настройки этого вида';
+    reset.onclick = () => updateSelectedLayoutNode({ view: null });
+    const resetRow = document.createElement('label'); resetRow.className = 'layout-setting view-cell-setting';
+    resetRow.append(document.createTextNode('Сбросить вид ячейки'), reset);
+    group.appendChild(resetRow);
+  }
+
   if (content === 'header') {
     const group = section('Наполнение шапки');
     add(group, 'header.dateOverride', 'Дата печати', 'text');
@@ -1172,31 +1167,96 @@ function renderSpecificContentSettings(host, node) {
     for (const [key, label] of [['order', 'Заказ'], ['title', 'Название чертежа'], ['date', 'Дата'], ['product', 'Изделие'], ['article', 'Артикул'], ['material', 'Материал'], ['sheet', 'Номер листа'], ['total', 'Всего листов']]) addHeaderField(group, key, label);
     add(group, 'header.enabled', 'Показывать шапку');
   }
-  if (content === 'positions' && state.sheet?.kind === 'title') {
-    const group = section('Таблица позиций');
-    add(group, 'title.positions', 'Показывать таблицу позиций');
+
+  // ── чертёж детали: всё, что относится к виду и его оформлению ───────
+  if (kind === 'detail' && content === 'view') {
+    const viewGroup = section('Вид детали');
+    add(viewGroup, 'detail.grain', 'Направление текстуры');
+    add(viewGroup, 'detail.blankView', 'Заготовка рядом');
+    add(viewGroup, 'detail.backView', 'Обратная сторона');
+    add(viewGroup, 'detail.twoSided', 'Обе стороны на листе');
+    add(viewGroup, 'detail.gutter', 'Отступ от края, мм', 'number', [], 0, 1);
+    add(viewGroup, 'detail.sideGap', 'Зазор между сторонами, мм', 'number', [], 0, 0.5);
+    add(viewGroup, 'detail.scaleMode', 'Масштаб вида', 'select', [['auto', 'Авто (вписать)'], ['step5', 'Кратно 5'], ['custom', 'Ввод знаменателя']]);
+    add(viewGroup, 'detail.scaleDenominator', 'Знаменатель масштаба (1:N)', 'number', [], 1, 1);
+    add(viewGroup, 'detail.positions', 'Номера позиций');
+
+    const dimGroup = section('Размеры и размерные цепочки');
+    add(dimGroup, 'detail.dims', 'Размерные цепочки');
+    add(dimGroup, 'detail.dimPadTop', 'Поле сверху от цепочек, мм', 'number', [], 0, 0.1);
+    add(dimGroup, 'detail.dimPadBottom', 'Поле снизу от цепочек, мм', 'number', [], 0, 0.1);
+    add(dimGroup, 'detail.dimPadLeft', 'Поле слева от цепочек, мм', 'number', [], 0, 0.1);
+    add(dimGroup, 'detail.dimPadRight', 'Поле справа от цепочек, мм', 'number', [], 0, 0.1);
+    add(dimGroup, 'detail.dimTextGap', 'Зазор текста до линии размера, мм', 'number', [], 0, 0.1);
+    add(dimGroup, 'detail.dimFirstGap', 'От детали до первой цепи, мм', 'number', [], 0, 0.1);
+    add(dimGroup, 'detail.dimChainGap', 'Минимальный шаг цепочек, мм', 'number', [], 0, 0.1);
+
+    const lskGroup = section('Знак ЛСК');
+    add(lskGroup, 'layout.lsk.anchor', 'Привязка', 'select', [['ops', 'у таблицы операций'], ['view', 'у вида']]);
+    add(lskGroup, 'layout.lsk.corner', 'Угол', 'select', [['bl', 'слева снизу'], ['br', 'справа снизу'], ['tl', 'слева сверху'], ['tr', 'справа сверху']]);
+    add(lskGroup, 'layout.lsk.offset', 'Отступ центра от угла наружу, мм', 'number', [], 0, 0.1);
+    add(lskGroup, 'layout.lsk.arm', 'Длина луча оси, мм (0 — по кеглю)', 'number', [], 0, 0.1);
+    add(lskGroup, 'layout.lsk.circle', 'Радиус кружка, мм', 'number', [], 0, 0.05);
+    add(lskGroup, 'layout.lsk.textSize', 'Высота текста ЛСК, мм', 'number', [], 0.5, 0.1);
+    add(lskGroup, 'layout.lsk.labels', 'Подписи X / Y / ЛСК (в БАЗИС нет)');
   }
-  if (content === 'positions' && state.sheet?.kind === 'assembly') {
-    const group = section('Таблица позиций');
-    add(group, 'layout.templates.assembly.positionsVisible', 'Показывать таблицу позиций');
+
+  // ── таблицы: их показ, колонки и сортировка ────────────────────────
+  if (content === 'ops') {
+    const group = section('Таблица операций');
+    add(group, 'detail.holeTable', 'Показывать таблицу');
+    addColumns(group, 'layout.tables.ops.columns', 'Колонки', OPS_COLS);
+    add(group, 'layout.tables.ops.sort', 'Сортировка строк', 'select', [
+      ['index', 'по номеру'], ['x', 'по X'], ['y', 'по Y'], ['d', 'по диаметру']
+    ]);
+    add(group, 'layout.tables.ops.ascending', 'По возрастанию');
   }
-  // Вид модели настраивается в категории «Вид модели»: здесь дублировать
-  // его не нужно, иначе параметры ячейки выглядят как хозяева глобальных
-  // настроек.
+  if (content === 'edges') {
+    const group = section('Таблица кромок');
+    add(group, 'detail.edges', 'Показывать таблицу');
+    addColumns(group, 'layout.tables.edges.columns', 'Колонки', EDGE_COLS);
+    add(group, 'layout.tables.edges.sort', 'Сортировка строк', 'select', [
+      ['index', 'по номеру'], ['len', 'по длине'], ['t', 'по толщине']
+    ]);
+    add(group, 'layout.tables.edges.ascending', 'По возрастанию');
+    const callout = section('Выноски кромок');
+    add(callout, 'layout.callout.mode', 'Размещение', 'select', [
+      ['outside', 'сразу за габаритом детали'], ['far', 'за полем размеров (дальше)'], ['inside', 'внутри детали']
+    ]);
+    add(callout, 'layout.callout.distance', 'Доп. отступ, мм', 'number', [], 0, 0.5);
+    add(callout, 'layout.callout.radius', 'Радиус кружка, мм', 'number', [], 0.6, 0.1);
+  }
+  if (content === 'grooves') {
+    const group = section('Таблица пазов');
+    add(group, 'detail.grooves', 'Показывать таблицу');
+    addColumns(group, 'layout.tables.grooves.columns', 'Колонки', GROOVE_COLS);
+  }
   if (content === 'spec') {
     const group = section('Содержимое спецификации');
     add(group, 'spec.panels', 'Панели'); add(group, 'spec.profiles', 'Профили'); add(group, 'spec.hardware', 'Фурнитура');
     add(group, 'spec.groupBy', 'Группировка', 'select', [['none', 'Без группировки'], ['material', 'По материалу']]);
   }
-  if (content === 'ops' || content === 'grooves' || content === 'edges') {
-    const group = section('Содержимое таблицы');
-    const path = content === 'ops' ? 'detail.holeTable' : content === 'grooves' ? 'detail.grooves' : 'detail.edges';
-    add(group, path, 'Показывать таблицу');
+  if (content === 'positions' && kind === 'title') {
+    const group = section('Таблица позиций');
+    add(group, 'title.positions', 'Показывать таблицу позиций');
   }
+  if (content === 'positions' && kind === 'assembly') {
+    const group = section('Таблица позиций');
+    add(group, 'layout.templates.assembly.positionsVisible', 'Показывать таблицу позиций');
+  }
+
   if (content === 'footer') {
     const group = section('Штамп');
-    add(group, 'titleBlock.enabled', 'Показывать штамп'); add(group, 'titleBlock.logo', 'Показывать логотип');
+    add(group, 'titleBlock.enabled', 'Показывать штамп');
+    add(group, 'titleBlock.height', 'Высота штампа, мм', 'number', [], 5, 1);
+    add(group, 'titleBlock.width', 'Ширина штампа (угол), мм', 'number', [], 40, 1);
+    add(group, 'titleBlock.logo', 'Показывать логотип');
     add(group, 'titleBlock.logoText', 'Текст логотипа', 'text');
+    addList(group, 'titleBlock.fields', 'Поля штампа', [
+      ['pos', 'Поз'], ['partNo', 'Обозначение'], ['name', 'Наименование'],
+      ['size', 'Размер'], ['thickness', 'Толщина'], ['qty', 'Кол-во'],
+      ['material', 'Материал'], ['scale', 'Масштаб']
+    ]);
   }
 }
 

@@ -28,7 +28,7 @@
 // восстановление доступа, выгрузка zip, запрос ребра (GetEdge), запрос папки
 // из скрипта (system.requestFolder).
 
-import { setPanelVisible, isPanelVisible } from '../panels.js';
+import { setPanelVisible, isPanelVisible } from '../panels/index.js';
 import { icon } from '../ui/design/icons.js';
 import { decodeScriptBytes } from './encoding.js';
 import { pickPrompt } from '../edgepick.js';

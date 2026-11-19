@@ -1,0 +1,206 @@
+/* dockview.css — тема v2 через токены вьювера.
+   Стили dockview подключает src/panels/dockview.js; здесь только наши
+   переменные/обёртки, чтобы панели читались как прежние .panel. */
+
+#dockview.bv-dockview {
+  --dv-group-view-background-color: var(--bv-bg-panel);
+  --dv-tabs-and-actions-container-background-color: var(--bv-bg-header);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bv-bg-panel);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--bv-bg-header);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bv-bg-header);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--bv-bg-header);
+  --dv-activegroup-visiblepanel-tab-color: var(--bv-ink);
+  --dv-activegroup-hiddenpanel-tab-color: var(--bv-ink-2);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--bv-ink-2);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--bv-ink-3);
+  --dv-tab-divider-color: var(--bv-line);
+  --dv-separator-border: var(--bv-line);
+  --dv-active-sash-color: var(--bv-accent);
+  --dv-sash-color: transparent;
+  --dv-active-sash-transition-duration: var(--bv-dur-2);
+  --dv-icon-hover-background-color: var(--bv-bg-hover);
+  --dv-tabs-and-actions-container-height: var(--bv-head-h);
+  --dv-tabs-and-actions-container-font-size: var(--bv-fs-md);
+  --dv-tab-font-size: var(--bv-fs-md);
+  --dv-tab-margin: 0;
+  --dv-tab-margin-block: 0;
+  --dv-tab-margin-inline: 0;
+  --dv-tab-border-radius: var(--bv-r-xs);
+  --dv-border-radius: var(--bv-r-md);
+  --dv-sash-border-radius: 0;
+  --dv-dropdown-border-radius: var(--bv-r-sm);
+  --dv-spacing-padding: 0px;
+  --dv-floating-box-shadow: var(--bv-shadow-3);
+  --dv-floating-border: 1px solid var(--bv-line);
+  --dv-floating-group-border: 1px solid var(--bv-line);
+  --dv-floating-titlebar-background-color: var(--bv-bg-header);
+  --dv-floating-titlebar-border-bottom: 1px solid var(--bv-line);
+  --dv-group-view-border: 1px solid var(--bv-line);
+  --dv-scrollbar-background-color: var(--bv-ink-4);
+
+  position: fixed;
+  z-index: 9;
+  pointer-events: none;
+  background: transparent;
+  box-sizing: border-box;
+}
+
+#dockview .dv-dockview {
+  pointer-events: none;
+  background: transparent;
+}
+
+#dockview .dv-groupview {
+  pointer-events: auto;
+  background: var(--bv-bg-panel);
+  border: 1px solid var(--bv-line);
+  border-radius: var(--bv-r-md);
+  overflow: hidden;
+}
+
+#dockview .dv-tabs-and-actions-container {
+  border-bottom: 1px solid var(--bv-line);
+  background: var(--bv-bg-header);
+}
+
+#dockview .dv-tab {
+  border-radius: var(--bv-r-xs);
+  margin: 2px 1px;
+  border: none !important;
+  height: calc(var(--bv-head-h) - 4px);
+}
+
+#dockview .dv-tab.dv-active-tab {
+  background: var(--bv-bg-panel);
+  color: var(--bv-ink);
+}
+
+#dockview .dv-tab:not(.dv-active-tab):hover {
+  background: var(--bv-bg-hover);
+}
+
+.bv-dv-tab {
+  display: flex;
+  align-items: center;
+  gap: var(--bv-sp-3);
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px 0 4px;
+  color: inherit;
+  font: 500 var(--bv-fs-md)/1 var(--bv-font-ui);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bv-dv-tab .picon {
+  display: flex;
+  flex: none;
+  color: var(--bv-ink-2);
+}
+
+.bv-dv-tab .picon .bv-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.bv-dv-tab .ptitle {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.bv-dv-tab .pbadge {
+  margin-left: auto;
+  color: var(--bv-ink-3);
+  font: 400 var(--bv-fs-sm)/1 var(--bv-font-mono);
+}
+
+.bv-dv-tab .pbadge:empty { display: none; }
+
+.bv-dv-tab .bv-dv-close {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  border-radius: var(--bv-r-xs);
+  background: transparent;
+  color: var(--bv-ink-3);
+  cursor: pointer;
+}
+.bv-dv-tab .bv-dv-close:hover { background: var(--bv-bg-active); color: var(--bv-ink); }
+.bv-dv-tab .bv-dv-close .bv-icon { width: 11px; height: 11px; }
+
+#dockview .dv-content-container {
+  background: var(--bv-bg-panel);
+}
+
+#dockview .bv-dv-host,
+#dockview .bv-dv-host > .bv-dv-body {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+#dockview .bv-dv-body {
+  position: relative;
+  overflow: auto;
+  box-sizing: border-box;
+}
+
+/* Центральная группа — «дырка» в доке: сквозь неё виден WebGL-канвас. */
+#dockview .bv-canvas-group,
+#dockview .bv-canvas-group .dv-groupview,
+#dockview .bv-canvas-group .dv-content-container,
+#dockview .bv-canvas-group .bv-dv-canvas {
+  background: transparent !important;
+  border: none !important;
+  pointer-events: none !important;
+}
+
+#dockview .bv-dv-canvas {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+#dockview .dv-sash {
+  pointer-events: auto;
+}
+
+#dockview .dv-sash:hover,
+#dockview .dv-sash:active {
+  background: var(--bv-accent);
+}
+
+#dockview .dv-resize-container {
+  pointer-events: auto;
+}
+
+#dockview .dv-floating {
+  border-radius: var(--bv-r-md);
+  overflow: hidden;
+}
+
+#dockview .dv-floating .dv-groupview {
+  border: 1px solid var(--bv-line);
+  box-shadow: var(--bv-shadow-3);
+}
+
+#dockview .dv-floating-titlebar {
+  background: var(--bv-bg-header);
+  border-bottom: 1px solid var(--bv-line);
+}
+
+/* Компактный режим: та же плотность, что у старого .panel. */
+:root[data-density="compact"] #dockview.bv-dockview {
+  --dv-tabs-and-actions-container-height: 26px;
+}
+:root[data-density="compact"] .bv-dv-tab { gap: var(--bv-sp-2); }
+:root[data-density="compact"] #dockview .bv-dv-tab .picon .bv-icon { width: 14px; height: 14px; }

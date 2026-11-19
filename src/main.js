@@ -23,13 +23,13 @@ import { initMcpApi } from './app/mcp-api.js';
 import { openFurnitureModal } from './furn/ui.js';
 import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { createHistory } from './history.js';
-import { mountPanels, addPanel, resetLayout, chromeInsets, setPanelVisible } from './panels.js';
+import { mountPanels, addPanel, resetLayout, chromeInsets, setPanelVisible, panelInsets } from './panels/index.js';
 import { icon } from './ui/design/icons.js';
 import { initTheme, token } from './ui/design/theme.js';
 import { initDensity } from './ui/design/density.js';
 import { progressBegin, progressSet } from './ui/design/progress.js';
 import { initTooltips } from './ui/design/tooltip.js';
-import { onLayout } from './panels.js';
+import { onLayout } from './panels/index.js';
 import { mountViewsToolbar, mountFileToolbar, mountEditToolbar, toolbarLayout, mountToolbarsDone } from './toolbar.js';
 import { serializeModel, cp1251 } from './modelxml.js';
 import { snapSave, snapLoad, snapDrop } from './modeldb.js';
@@ -421,9 +421,9 @@ function updateChrome() {
     dockR.style.bottom = (26 + L.bottom) + 'px';
   }
   const vc = document.getElementById('vcube');
-  if (vc && dockR) {
-    const hasR = dockR.querySelectorAll('.panel').length > 0;
-    vc.style.right = (14 + (hasR ? dockR.offsetWidth : 0) + L.right) + 'px';
+  if (vc) {
+    const pin = panelInsets();
+    vc.style.right = (14 + pin.right + L.right) + 'px';
   }
   const ns = document.getElementById('navstack');
   if (ns && vc) ns.style.right = vc.style.right;
@@ -487,15 +487,19 @@ scriptsRt.camera.setProvider((name) => setView(activeCam, controls, name));
 // выбранная папка скриптов, избранное (быстрый запуск), параметры доступа.
 const scriptsSettings = createScriptSettings({ storage: (() => { try { return localStorage; } catch (e) { return null; } })() });
 const scriptsDirectoryStore = createDirectoryStore(window.indexedDB);
+// Панель скриптов создаётся ниже; быстрый запуск обращается к ней только
+// по клику, но первый render уже спрашивает isRunning — поэтому объявляем
+// переменную заранее, иначе TDZ при создании панели.
+let scriptsPanel = null;
 // Панель быстрого запуска: избранные скрипты (значок, имя, порядок, запуск).
 const scriptsFavorites = createFavoritesPanel({
   document,
   settings: scriptsSettings,
-  onRun: (path) => { scriptsPanel.runScript(path); },
-  onStop: (path) => { scriptsPanel.stopScript(path); },
-  isRunning: (path) => scriptsPanel.isRunning(path),
+  onRun: (path) => { if (scriptsPanel) scriptsPanel.runScript(path); },
+  onStop: (path) => { if (scriptsPanel) scriptsPanel.stopScript(path); },
+  isRunning: (path) => !!(scriptsPanel && scriptsPanel.isRunning(path)),
 });
-const scriptsPanel = mountScriptPanel({
+scriptsPanel = mountScriptPanel({
   runtime: scriptsRt,
   document,
   settings: scriptsSettings,

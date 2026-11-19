@@ -58,7 +58,7 @@
 
 **UI:** цвета/метрики — только из `src/ui/design/tokens.css`; иконки — из `src/ui/design/icons.js` (сетка 24, один вес, вторичное — прозрачностью); шапка панели и тулбары берут знак из `PANEL_ICONS`/`ICON_DRAWINGS`; темы `dark`/`light` — через `data-theme` и `theme.js`, без литералов и `prefers-color-scheme` для хрома (§ui-design).
 
-**Панели:** новая панель — только через `mountPanels()`/`addPanel()`; меню ПКМ строится из `panelMenuEntries()` (registry), отдельный список не заводить. Иконки в кнопках полос — верхний ряд, стрелки выпадающих списков — нижний; см. §panels-layout.
+**Панели:** новая панель — только через `mountPanels()`/`addPanel()`; меню ПКМ строится из `panelMenuEntries()` (registry), отдельный список не заводить. Движок v2 на dockview включается `?layout=dockview` через адаптер `src/panels/index.js`; дефолт пока v1. Иконки в кнопках полос — верхний ряд, стрелки выпадающих списков — нижний; см. §panels-layout.
 
 **Отверстия:** атрибут `fast` (UID крепежа) не теряется при сериализации model.xml.
 

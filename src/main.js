@@ -105,6 +105,9 @@ controls.zoomToCursor = true;
 let orthoCam = null;
 let activeCam = camera;
 let sketchMode = null;
+/* Материалы панели в 2D-режиме: призрачные копии, которые нужно
+   восстанавливать после applyViewMode/BREP (иначе панель снова плотная). */
+let sketchGhostState = null;
 let viewMode = 'shade';
 let orthoHalf = 2000;
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: 0.55 });
@@ -296,6 +299,28 @@ function applyViewMode() {
     if (o.isMesh) refreshEdges(o);
   });
   xrayFacets.invalidate();
+  syncSketchGhost();
+}
+
+/** Вернуть панели «призрачные» свойства после смены режима/пересборки. */
+function syncSketchGhost() {
+  const st = sketchGhostState;
+  if (!st) return;
+  for (const rec of st.items) {
+    const { o, ghost } = rec;
+    if (!o || !ghost) continue;
+    if (o.material !== ghost) o.material = ghost;
+    const mats = Array.isArray(ghost) ? ghost : [ghost];
+    for (const m of mats) {
+      if (!m) continue;
+      m.transparent = true;
+      m.opacity = o.isMesh ? 0.04 : 0.12;
+      m.depthWrite = false;
+      if (m.emissive) m.emissive.setRGB(0, 0, 0);
+      if (m.emissiveIntensity != null) m.emissiveIntensity = 0;
+      m.needsUpdate = true;
+    }
+  }
 }
 
 document.querySelectorAll('#vbar [data-view]').forEach(b => {
@@ -1908,6 +1933,7 @@ function localBoxOfObject(o) {
  */
 function updateElasticHandles(n) {
   opGumball = null;                            // узловой манипулятор — не операционный
+  if (sketchMode) { elasticHandles.hide(); return; }
   if (!n || n.uid === undefined || n.uid === null) { elasticHandles.hide(); return; }
   if (!gumballState.on) { elasticHandles.hide(); return; }
   const box = worldBoxOf(n);
@@ -1957,6 +1983,7 @@ function updateElasticHandles(n) {
  * Несколько выделенных узлов / узел вне модели ⇒ манипулятор скрывается.
  */
 function refreshElasticHandles() {
+  if (sketchMode) { opGumball = null; elasticHandles.hide(); return; }
   // Выделение берём из ДЕРЕВА (uid'ы): в window.__picked для блока лежат меши
   // всех его панелей, и по нему «выделено» столько узлов, что манипулятор
   // после отката прятался.
@@ -1987,7 +2014,7 @@ let opGumball = null;
  * дельта переводится обратным поворотом панели в её ЛСК (handleHoleMove).
  */
 function updateElasticHandlesForHole(n, s) {
-  if (!gumballState.on) { opGumball = null; elasticHandles.hide(); return; }
+  if (sketchMode || !gumballState.on) { opGumball = null; elasticHandles.hide(); return; }
   const h = (n.panel.holes || [])[s.i];
   if (!h) { opGumball = null; elasticHandles.hide(); return; }
   const frame = modelWorldFrame(currentModel.root, n.uid);
@@ -2016,7 +2043,7 @@ function updateElasticHandlesForHole(n, s) {
  * стрелка переноса, но из центра bbox выделения (не панели).
  */
 function updateElasticHandlesForHolesOp(n, ops) {
-  if (!gumballState.on) { opGumball = null; elasticHandles.hide(); return; }
+  if (sketchMode || !gumballState.on) { opGumball = null; elasticHandles.hide(); return; }
   const holes = n.panel.holes || [];
   const idxs = ops.map(s => s.i).filter(i => holes[i]);
   if (!idxs.length) { opGumball = null; elasticHandles.hide(); return; }
@@ -2114,7 +2141,7 @@ function duplicateSelectedHole() {
  * выделения блока).
  */
 function updateElasticHandlesMulti(sel) {
-  if (!gumballState.on) { elasticHandles.hide(); return; }
+  if (sketchMode || !gumballState.on) { elasticHandles.hide(); return; }
   const nodes = sel.map(findNode).filter(n => n && n.uid !== undefined && n.uid !== null);
   if (!nodes.length) { elasticHandles.hide(); return; }
   const min = [Infinity, Infinity, Infinity];
@@ -2690,6 +2717,9 @@ function openSketchFor(n, fname) {
   if (!n || !n.panel || sketchMode) return;
   const face = fname === 'bottom' ? 'bottom' : 'top';
   const root = currentModel && currentModel.root;
+  /* В 2D-режиме не нужно 3D-выделение: его материал и манипулятор
+     перекрывали бы чертёж. Снимаем выбор до «призрака» панели. */
+  if (getSelected().length) selectByUids([]);
 
   /* 1. КАМЕРА: ортографическая. Тип камеры и вид запоминаем — вернём при выходе. */
   const wasPerspective = !activeCam.isOrthographicCamera;
@@ -2721,13 +2751,48 @@ function openSketchFor(n, fname) {
   activeCam.lookAt(fc.target);
   controls.update();
 
-  /* 3. ИЗОЛЯЦИЯ ДЕТАЛИ: остальные меши скрыты (как в режиме чертежа 3D). */
+  /* 3. ИЗОЛЯЦИЯ ДЕТАЛИ: только панель. Остальные объекты (меши, рёбра,
+     вспомогательные линии) скрыты; сама панель — почти призрак, чтобы
+     чертёж читался на её месте, а не поверх плотной заливки. */
   const hidden = [];
+  const ghostMats = [];
   const tuid = String(n.uid);
   modelGroup.traverse(o => {
     const uid = o.userData.node && String(o.userData.node.uid);
-    if (o.isMesh && uid && uid !== tuid && o.visible) { o.visible = false; hidden.push(o); }
+    if (!uid) return;
+    if (uid !== tuid) {
+      if (o.visible && (o.isMesh || o.isLine || o.isPoints || o.isSprite)) {
+        o.visible = false;
+        hidden.push(o);
+      }
+      return;
+    }
+    if (!(o.isMesh || o.isLine) || !o.material) return;
+    const paint = m => {
+      if (!m) return m;
+      const g = m.clone();
+      g.transparent = true;
+      g.opacity = o.isMesh ? 0.04 : 0.12;
+      g.depthWrite = false;
+      if (g.emissive) g.emissive.setRGB(0, 0, 0);
+      if (g.emissiveIntensity != null) g.emissiveIntensity = 0;
+      g.needsUpdate = true;
+      return g;
+    };
+    const orig = o.material;
+    const ghost = Array.isArray(orig) ? orig.map(paint) : paint(orig);
+    o.material = ghost;
+    ghostMats.push({ o, orig, ghost });
   });
+  sketchGhostState = { uid: tuid, items: ghostMats };
+  /* Манипулятор и маркеры обработок — не часть детали: в 2D-режиме они
+     перекрывали бы чертёж и перехватывали мышь. */
+  opGumball = null;
+  elasticHandles.hide();
+  let overlayWasVisible = false;
+  if (opOverlay) { overlayWasVisible = opOverlay.visible; opOverlay.visible = false; }
+  let edgePickWasVisible = false;
+  if (edgePickLine) { edgePickWasVisible = edgePickLine.visible; edgePickLine.visible = false; }
 
   /* 4. МОСТ УПРАВЛЕНИЯ КАДРОМ: им пользуется 2D-редактор (вписывание, зум,
      панорама, разворот на противоположную грань). Владелец камеры — 3D. */
@@ -2818,6 +2883,19 @@ function openSketchFor(n, fname) {
     toast: msg => { const h = document.getElementById('stHint'); if (h) h.textContent = msg; },
     onDispose: () => {
       hidden.forEach(o => { o.visible = true; });
+      const drop = g => {
+        if (!g) return;
+        if (Array.isArray(g)) g.forEach(x => x && x.dispose && x.dispose());
+        else if (g.dispose) g.dispose();
+      };
+      ghostMats.forEach(({ o, orig, ghost }) => {
+        if (o.userData.origMat === ghost) delete o.userData.origMat;
+        o.material = orig;
+        drop(ghost);
+      });
+      if (sketchGhostState && sketchGhostState.items === ghostMats) sketchGhostState = null;
+      if (opOverlay) opOverlay.visible = overlayWasVisible;
+      if (edgePickLine) edgePickLine.visible = edgePickWasVisible;
       /* 5. ВЫХОД: вернуть вид и ТИП камеры (перспектива ↔ орто). */
       if (wasPerspective) {
         activeCam = camera;
@@ -2839,6 +2917,8 @@ function openSketchFor(n, fname) {
       controls.enabled = true;
       controls.update();
       sketchMode = null;
+      /* Манипулятор возвращаем только после выхода из 2D-режима. */
+      refreshElasticHandles();
     }
   });
 }
@@ -3848,6 +3928,7 @@ function pickHoleAt(n, ray) {
 
 // выделить набор операций узла: одна группа-оверлей, у каждого объекта — своя видимость по стороне камеры
 function markOps(n, ops) {
+  if (sketchMode) return;
   if (opOverlay) {
     if (opOverlay.parent) opOverlay.parent.remove(opOverlay);
     const drop = o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); };
@@ -4222,7 +4303,10 @@ function loadModel(model, name) {
   fitView();
   // текстуры материалов (БД материалов → карта public/materials-tex.json):
   // подмена заливки панелей; фолбэк — цвет материала
-  applyMaterialTextures(modelGroup).then(n => { if (n) setStats(`текстур материалов: ${n}`); }).catch(() => {});
+  applyMaterialTextures(modelGroup).then(n => {
+    if (n) setStats(`текстур материалов: ${n}`);
+    syncSketchGhost();
+  }).catch(() => {});
   const dispName = (name || model.file || '').split('\\').pop();
   const modelEl = document.getElementById('modelname');
   if (modelEl) modelEl.textContent = '· ' + dispName;

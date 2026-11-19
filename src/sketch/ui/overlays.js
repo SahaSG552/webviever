@@ -18,23 +18,33 @@ export const OVERLAY_COLORS = {
   get ink() { return tok('--rcad-ink', '#e8eef6'); },
   get sub() { return tok('--rcad-ink-3', '#73849a'); },
   get accent() { return tok('--bv-accent', '#4a90d9'); },
-  get dim() { return tok('--bv-ok', '#4a9e6f'); },
+  get dim() { return tok('--rcad-dim', '#9aa3b0'); },
   get conflict() { return tok('--bv-danger', '#e2574c'); },
   get preview() { return tok('--bv-accent', '#4a90d9'); },
   get fixed() { return tok('--bv-danger', '#e2574c'); },
   get free() { return tok('--bv-ok', '#4a9e6f'); }
 };
 
-/** Подложка под текст размера, чтобы он читался поверх линий. */
-function label(ctx, text, x, y, { color, font = '12px ui-monospace, SFMono-Regular, Menlo, monospace' }) {
+/** Шрифт размерных надписей — технический, но без жирности и «плашек». */
+function monoFont(size = 10, weight = 400) {
+  return weight + ' ' + size + 'px ' + tok('--rcad-font-mono', 'ui-monospace, monospace');
+}
+
+/** Косая засечка Plotter на конце размерной линии (вместо залитой стрелки). */
+function slashTick(ctx, x, y, ux, uy, half = 3.3) {
+  const sx = (ux - uy) * Math.SQRT1_2, sy = (ux + uy) * Math.SQRT1_2;
+  ctx.beginPath();
+  ctx.moveTo(x - sx * half, y - sy * half);
+  ctx.lineTo(x + sx * half, y + sy * half);
+  ctx.stroke();
+}
+
+/** Надпись размера прямо на линии: без подложки, только вторичные чернила. */
+function label(ctx, text, x, y, { color, font = monoFont(10) }) {
   ctx.save();
   ctx.font = font;
-  const w = ctx.measureText(text).width;
   ctx.setLineDash([]);
-  ctx.globalAlpha = 0.85;
-  ctx.fillStyle = tok('--rcad-canvas', '#10141a');
-  ctx.fillRect(x - 3, y - 11, w + 6, 15);
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = 0.78;
   ctx.fillStyle = color;
   ctx.fillText(text, x, y);
   ctx.restore();
@@ -75,13 +85,13 @@ export function drawDimensions(ctx, sk, project, opts = {}) {
     // тонкая засечка на линии размера — без диагонали, иначе читается как «запрещено»
     ctx.setLineDash([]);
     ctx.strokeStyle = isSel ? OVERLAY_COLORS.accent : color;
-    ctx.globalAlpha = 0.55;
+    ctx.globalAlpha = isSel ? 0.95 : 0.48;
     ctx.beginPath();
-    ctx.moveTo(s.x - 2.5, s.y - 2.5);
-    ctx.lineTo(s.x + 2.5, s.y + 2.5);
+    ctx.moveTo(s.x - 2.4, s.y - 2.4);
+    ctx.lineTo(s.x + 2.4, s.y + 2.4);
     ctx.stroke();
     ctx.globalAlpha = 1;
-    label(ctx, text, s.x + 6, s.y - 3, { color: isSel ? OVERLAY_COLORS.accent : color });
+    label(ctx, text, s.x + 5, s.y - 2, { color: isSel ? OVERLAY_COLORS.accent : color });
     if (active === d.id) {
       ctx.strokeStyle = OVERLAY_COLORS.accent;
       ctx.setLineDash([2, 2]);
@@ -101,7 +111,7 @@ export function drawDimensions(ctx, sk, project, opts = {}) {
  * Текст вертикальных размеров повёрнут на 90° — как на чертежах БАЗИС.
  */
 export function drawAutoDims(ctx, dims, project, opts = {}) {
-  const { color = OVERLAY_COLORS.dim, selected = new Set(), arrow = 7 } = opts;
+  const { color = OVERLAY_COLORS.dim, selected = new Set() } = opts;
   ctx.save();
   ctx.lineWidth = 1;
   ctx.setLineDash([]);
@@ -122,7 +132,7 @@ export function drawAutoDims(ctx, dims, project, opts = {}) {
     if (!isFinite(pa.x) || !isFinite(pb.x)) continue;
 
     // выносные линии: от измеряемой точки к размерной линии
-    ctx.globalAlpha = 0.75;
+    ctx.globalAlpha = isSel ? 0.8 : 0.34;
     ctx.beginPath();
     ctx.moveTo(a.x, a.y); ctx.lineTo(pa.x, pa.y);
     ctx.moveTo(b.x, b.y); ctx.lineTo(pb.x, pb.y);
@@ -130,38 +140,28 @@ export function drawAutoDims(ctx, dims, project, opts = {}) {
     ctx.globalAlpha = 1;
 
     // размерная линия
+    ctx.globalAlpha = isSel ? 1 : 0.62;
     ctx.beginPath();
     ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y);
     ctx.stroke();
 
-    // стрелки — наружу, как на чертеже
+    // засечки Plotter — косые, без залитых стрелок
     const dx = pb.x - pa.x, dy = pb.y - pa.y;
     const len = Math.hypot(dx, dy) || 1;
     const ux = dx / len, uy = dy / len;
-    const tri = (px, py, sx, sy) => {
-      const w = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.lineTo(px + sx * arrow + sy * w, py + sy * arrow - sx * w);
-      ctx.lineTo(px + sx * arrow - sy * w, py + sy * arrow + sx * w);
-      ctx.closePath();
-      ctx.fill();
-    };
-    tri(pa.x, pa.y, -ux, -uy);
-    tri(pb.x, pb.y, ux, uy);
+    ctx.lineWidth = 1;
+    slashTick(ctx, pa.x, pa.y, ux, uy);
+    slashTick(ctx, pb.x, pb.y, ux, uy);
 
     // текст значения
     const text = d.text != null ? String(d.text) : '';
     const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2;
-    ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.font = monoFont(10);
     const tw = ctx.measureText(text).width;
     ctx.save();
     if (horiz) {
-      const ty = d.side === 'bottom' ? my + gap + 9 : my - gap;
-      ctx.globalAlpha = 0.78;
-      ctx.fillStyle = 'rgba(16, 20, 26, 0.78)';
-      ctx.fillRect(mx - tw / 2 - 3, ty - 10, tw + 6, 15);
-      ctx.globalAlpha = 1;
+      const ty = d.side === 'bottom' ? my + gap + 10 : my - gap;
+      ctx.globalAlpha = isSel ? 1 : 0.78;
       ctx.fillStyle = col;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'alphabetic';
@@ -171,10 +171,7 @@ export function drawAutoDims(ctx, dims, project, opts = {}) {
       const tx = d.side === 'left' ? mx - gap : mx + gap;
       ctx.translate(tx, my);
       ctx.rotate(-Math.PI / 2);
-      ctx.globalAlpha = 0.78;
-      ctx.fillStyle = 'rgba(16, 20, 26, 0.78)';
-      ctx.fillRect(-tw / 2 - 3, -11, tw + 6, 15);
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = isSel ? 1 : 0.78;
       ctx.fillStyle = col;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'alphabetic';
@@ -194,7 +191,7 @@ export function drawAutoDims(ctx, dims, project, opts = {}) {
  * размеров не накладываются: занятые прямоугольники учитываются.
  */
 export function drawParamDims(ctx, sk, project, opts = {}) {
-  const { color = OVERLAY_COLORS.dim, selected = new Set(), active = null, font = '12px ui-monospace, SFMono-Regular, Menlo, monospace' } = opts;
+  const { color = OVERLAY_COLORS.dim, selected = new Set(), active = null, font = monoFont(10) } = opts;
   const P = id => (sk.points || []).find(p => p.id === id);
   const E = id => (sk.entities || []).find(e => e.id === id);
   const taken = [];
@@ -211,7 +208,7 @@ export function drawParamDims(ctx, sk, project, opts = {}) {
     const col = isSel ? OVERLAY_COLORS.accent : color;
     ctx.strokeStyle = col;
     ctx.fillStyle = col;
-    ctx.globalAlpha = isSel ? 1 : 0.85;
+    ctx.globalAlpha = isSel ? 1 : 0.82;
 
     if (d.type === 'linear' || d.type === 'aligned') {
       const a = P(d.p1), b = P(d.p2);
@@ -234,12 +231,12 @@ export function drawParamDims(ctx, sk, project, opts = {}) {
         ea = project(a); eb = project(b);
       }
       // выносные линии
-      ctx.globalAlpha = isSel ? 0.9 : 0.55;
+      ctx.globalAlpha = isSel ? 0.85 : 0.34;
       ctx.beginPath();
       ctx.moveTo(ea.x, ea.y); ctx.lineTo(pa.x, pa.y);
       ctx.moveTo(eb.x, eb.y); ctx.lineTo(pb.x, pb.y);
       ctx.stroke();
-      ctx.globalAlpha = isSel ? 1 : 0.85;
+      ctx.globalAlpha = isSel ? 1 : 0.62;
 
       const text = dimLabelOf(d);
       const tw = ctx.measureText(text).width;
@@ -248,7 +245,6 @@ export function drawParamDims(ctx, sk, project, opts = {}) {
       const fits = gap >= tw + 10;
 
       // размерная линия (с разрывом под текстом, если текст не влезает)
-      const arrow = 7;
       if (fits) {
         ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
       } else {
@@ -261,25 +257,17 @@ export function drawParamDims(ctx, sk, project, opts = {}) {
         ctx.moveTo(mx + sx * half, my + sy * half); ctx.lineTo(pb.x, pb.y);
         ctx.stroke();
       }
-      // стрелки
+      // засечки Plotter — косые, без залитых стрелок
       const dx = pb.x - pa.x, dy = pb.y - pa.y, l = Math.hypot(dx, dy) || 1;
       const ux = dx / l, uy = dy / l;
-      const tri = (px, py, sx, sy) => {
-        const w = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px + sx * arrow + sy * w, py + sy * arrow - sx * w);
-        ctx.lineTo(px + sx * arrow - sy * w, py + sy * arrow + sx * w);
-        ctx.closePath();
-        ctx.fill();
-      };
-      tri(pa.x, pa.y, -ux, -uy);
-      tri(pb.x, pb.y, ux, uy);
+      ctx.lineWidth = 1;
+      slashTick(ctx, pa.x, pa.y, ux, uy);
+      slashTick(ctx, pb.x, pb.y, ux, uy);
 
       // надпись — по центру, при нехватке места выносится над линией
       const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2;
       let tx = mx, ty = my - 5;
-      if (!fits) ty = my - 12;
+      if (!fits) ty = my - 13;
       if (!horiz) { tx = mx + 5; ty = my; }
       const rect = { x: tx - tw / 2 - 3, y: ty - 11, w: tw + 6, h: 15 };
       let tries = 0;
@@ -288,9 +276,6 @@ export function drawParamDims(ctx, sk, project, opts = {}) {
       ctx.save();
       if (!horiz) { ctx.translate(tx, ty); ctx.rotate(-Math.PI / 2); ctx.translate(-tx, -ty); }
       ctx.globalAlpha = 0.82;
-      ctx.fillStyle = 'rgba(16, 20, 26, 0.82)';
-      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
-      ctx.globalAlpha = 1;
       ctx.fillStyle = col;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'alphabetic';
@@ -326,15 +311,15 @@ export function drawParamDims(ctx, sk, project, opts = {}) {
         ctx.moveTo(ep.x, ep.y); ctx.lineTo(ap.x, ap.y);
       }
       ctx.stroke();
+      const dirx = ap.x - cc.x, diry = ap.y - cc.y;
+      const dl = Math.hypot(dirx, diry) || 1;
+      ctx.globalAlpha = isSel ? 1 : 0.62;
+      slashTick(ctx, ap.x, ap.y, dirx / dl, diry / dl, 2.8);
       ctx.globalAlpha = isSel ? 1 : 0.85;
       const text = dimLabelOf(d);
       const tw = ctx.measureText(text).width;
       const rect = { x: ap.x + 4, y: ap.y - 12, w: tw + 6, h: 15 };
       taken.push(rect);
-      ctx.globalAlpha = 0.82;
-      ctx.fillStyle = 'rgba(16, 20, 26, 0.82)';
-      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
-      ctx.globalAlpha = 1;
       ctx.fillStyle = col;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
@@ -351,10 +336,6 @@ export function drawParamDims(ctx, sk, project, opts = {}) {
       const tw = ctx.measureText(text).width;
       const rect = { x: ap.x - tw / 2 - 3, y: ap.y - 14, w: tw + 6, h: 15 };
       taken.push(rect);
-      ctx.globalAlpha = 0.82;
-      ctx.fillStyle = 'rgba(16, 20, 26, 0.82)';
-      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
-      ctx.globalAlpha = 1;
       ctx.fillStyle = col;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'alphabetic';
@@ -375,10 +356,10 @@ export function drawPolarGuide(ctx, project, base, ang, len, opts = {}) {
   const a = project(base);
   const b = project({ x: base.x + Math.cos(ang) * len, y: base.y + Math.sin(ang) * len });
   ctx.save();
-  ctx.setLineDash([6, 4]);
-  ctx.lineWidth = 1.2;
+  ctx.setLineDash([5, 4]);
+  ctx.lineWidth = 1;
   ctx.strokeStyle = color;
-  ctx.globalAlpha = 0.9;
+  ctx.globalAlpha = 0.52;
   ctx.beginPath();
   ctx.moveTo(a.x, a.y);
   ctx.lineTo(b.x, b.y);
@@ -386,14 +367,12 @@ export function drawPolarGuide(ctx, project, base, ang, len, opts = {}) {
   ctx.setLineDash([]);
   ctx.globalAlpha = 1;
   if (label) {
-    ctx.font = '500 10px ' + getComputedStyle(document.documentElement).getPropertyValue('--rcad-font-mono');
-    const w = ctx.measureText(label).width;
-    ctx.fillStyle = 'rgba(16, 20, 26, 0.82)';
-    ctx.fillRect(b.x + 6, b.y - 19, w + 8, 14);
+    ctx.font = monoFont(10);
     ctx.fillStyle = color;
+    ctx.globalAlpha = 0.78;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, b.x + 10, b.y - 12);
+    ctx.fillText(label, b.x + 8, b.y - 12);
   }
   ctx.restore();
 }
@@ -409,8 +388,8 @@ export function drawSplitPreview(ctx, project, opts = {}) {
   ctx.setLineDash([]);
   if (deleted && deleted.length > 1) {
     ctx.strokeStyle = OVERLAY_COLORS.conflict;
-    ctx.lineWidth = 3;
-    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 1.4;
+    ctx.globalAlpha = 0.72;
     ctx.beginPath();
     const a = project(deleted[0]);
     ctx.moveTo(a.x, a.y);
@@ -421,7 +400,7 @@ export function drawSplitPreview(ctx, project, opts = {}) {
   for (const arc of arcs) {
     if (!arc.pts || arc.pts.length < 2) continue;
     ctx.strokeStyle = arc.hot ? OVERLAY_COLORS.fixed : OVERLAY_COLORS.sub;
-    ctx.lineWidth = arc.hot ? 2.2 : 1.3;
+    ctx.lineWidth = arc.hot ? 1.4 : 1;
     ctx.setLineDash(arc.hot ? [] : [5, 4]);
     ctx.beginPath();
     const a = project(arc.pts[0]);
@@ -434,7 +413,7 @@ export function drawSplitPreview(ctx, project, opts = {}) {
     if (!m) continue;
     const s = project(m);
     ctx.strokeStyle = OVERLAY_COLORS.accent;
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(s.x - 5, s.y - 5); ctx.lineTo(s.x + 5, s.y + 5);
     ctx.moveTo(s.x + 5, s.y - 5); ctx.lineTo(s.x - 5, s.y + 5);
@@ -451,30 +430,27 @@ export function drawSplitPreview(ctx, project, opts = {}) {
   const s = project(snap);
   ctx.save();
   ctx.setLineDash([]);
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1;
   ctx.strokeStyle = color;
+  ctx.globalAlpha = 0.82;
   ctx.beginPath();
-  ctx.arc(s.x, s.y, 5.5, 0, Math.PI * 2);
+  ctx.arc(s.x, s.y, 3.6, 0, Math.PI * 2);
   ctx.stroke();
   if (snap.kind === 'point' || snap.kind === 'isec' || snap.kind === 'intersect' || snap.kind === 'endpoint') {
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.arc(s.x, s.y, 1.6, 0, Math.PI * 2);
+    ctx.arc(s.x, s.y, 1.2, 0, Math.PI * 2);
     ctx.fill();
   }
   // «пилюля» с типом привязки и координатами — как у БАЗИС
   if (label) {
     const txt = label + (snap.x != null ? '  ' + snap.x.toFixed(1) + ';' + snap.y.toFixed(1) : '');
-    ctx.font = '500 10px ' + getComputedStyle(document.documentElement).getPropertyValue('--rcad-font-mono');
-    const w = ctx.measureText(txt).width;
-    ctx.globalAlpha = 0.9;
-    ctx.fillStyle = 'rgba(16, 20, 26, 0.82)';
-    ctx.fillRect(s.x + 9, s.y - 16, w + 10, 15);
-    ctx.globalAlpha = 1;
+    ctx.font = monoFont(10);
+    ctx.globalAlpha = 0.76;
     ctx.fillStyle = color;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(txt, s.x + 14, s.y - 8);
+    ctx.fillText(txt, s.x + 8, s.y - 8);
   }
   ctx.restore();
 }
@@ -487,9 +463,10 @@ export function drawSplitPreview(ctx, project, opts = {}) {
 export function drawSnapGuides(ctx, project, guides) {
   if (!guides || !guides.length) return;
   ctx.save();
-  ctx.setLineDash([5, 4]);
-  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.lineWidth = 0.9;
   ctx.strokeStyle = OVERLAY_COLORS.sub;
+  ctx.globalAlpha = 0.46;
   for (const g of guides) {
     if (!g || !g[0] || !g[1]) continue;
     const a = project({ x: g[0][0], y: g[0][1] });
@@ -501,7 +478,7 @@ export function drawSnapGuides(ctx, project, guides) {
     // маркер якоря — кольцо у выровненной точки
     ctx.setLineDash([]);
     ctx.beginPath();
-    ctx.arc(a.x, a.y, 4, 0, Math.PI * 2);
+    ctx.arc(a.x, a.y, 3, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([5, 4]);
   }
@@ -548,8 +525,9 @@ function radiusPx(project, c, r) {
 export function drawModGhost(ctx, project, ghost) {
   if (!ghost || !ghost.length) return;
   ctx.save();
-  ctx.setLineDash([]);
-  ctx.lineWidth = 2.5;
+  ctx.setLineDash([5, 4]);
+  ctx.lineWidth = 1.1;
+  ctx.globalAlpha = 0.62;
   ctx.strokeStyle = OVERLAY_COLORS.preview;
   ctx.fillStyle = OVERLAY_COLORS.preview;
   for (const g of ghost) {
@@ -596,8 +574,9 @@ export function drawTrimGhost(ctx, project, parts) {
   if (!parts || !parts.length) return;
   ctx.save();
   ctx.strokeStyle = OVERLAY_COLORS.conflict;
-  ctx.lineWidth = 3;
-  ctx.setLineDash([7, 4]);
+  ctx.lineWidth = 1.4;
+  ctx.globalAlpha = 0.72;
+  ctx.setLineDash([6, 4]);
   for (const pts of parts) {
     if (!pts || pts.length < 2) continue;
     ctx.beginPath();
@@ -620,8 +599,9 @@ export function drawExtendGhost(ctx, project, ghost) {
   if (!ghost || !ghost.ext || ghost.ext.length < 2) return;
   ctx.save();
   ctx.strokeStyle = OVERLAY_COLORS.accent;
-  ctx.lineWidth = 2.5;
-  ctx.setLineDash([6, 4]);
+  ctx.lineWidth = 1.1;
+  ctx.globalAlpha = 0.62;
+  ctx.setLineDash([5, 4]);
   ctx.beginPath();
   const a = project(ghost.ext[0]), b = project(ghost.ext[1]);
   ctx.moveTo(a.x, a.y);
@@ -653,7 +633,7 @@ export function drawSegmentMarkers(ctx, project, sk, opts = {}) {
   };
   ctx.save();
   ctx.setLineDash([]);
-  ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.font = monoFont(9);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const e of ents) {
@@ -665,16 +645,14 @@ export function drawSegmentMarkers(ctx, project, sk, opts = {}) {
     // кольцо середины (ручка середины отрезка)
     ctx.strokeStyle = selected.has(e.id) ? OVERLAY_COLORS.accent : OVERLAY_COLORS.sub;
     ctx.lineWidth = 1;
-    ctx.globalAlpha = selected.has(e.id) ? 0.95 : 0.6;
+    ctx.globalAlpha = selected.has(e.id) ? 0.9 : 0.4;
     ctx.beginPath();
-    ctx.arc(m.x, m.y, 8, 0, Math.PI * 2);
+    ctx.arc(m.x, m.y, 5, 0, Math.PI * 2);
     ctx.stroke();
     // буква оси — только у отрезка, который виден целиком (не режем краем)
     const ax = axisOf(e);
     if (ax) {
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = 'rgba(16, 20, 26, 0.78)';
-      ctx.fillRect(m.x - 5, m.y - 7, 10, 14);
+      ctx.globalAlpha = 0.72;
       ctx.fillStyle = selected.has(e.id) ? OVERLAY_COLORS.accent : OVERLAY_COLORS.sub;
       ctx.fillText(ax, m.x, m.y);
     }
@@ -692,11 +670,11 @@ export function drawSegmentMarkers(ctx, project, sk, opts = {}) {
 export function drawToolBadge(ctx, at, text) {
   if (!at || !text) return;
   ctx.save();
-  ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.font = '500 10px ' + tok('--rcad-font-ui', 'sans-serif');
   const w = ctx.measureText(text).width;
   const x = at.x + 14, y = at.y - 30;
-  ctx.globalAlpha = 0.92;
-  ctx.fillStyle = 'rgba(16, 20, 26, 0.85)';
+  ctx.globalAlpha = 0.86;
+  ctx.fillStyle = tok('--rcad-canvas', '#10141a');
   ctx.strokeStyle = OVERLAY_COLORS.sub;
   ctx.lineWidth = 1;
   const rr = (px, py, w2, h2, r) => {
@@ -755,28 +733,33 @@ export function drawSketchOverlays(ctx, o = {}) {
     const theme = o.theme || {};
     ctx.save();
     ctx.setLineDash(crossing ? [4, 4] : []);
-    ctx.strokeStyle = theme.preview || '#7fd1ff';
-    ctx.fillStyle = 'rgba(127, 209, 255, 0.06)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = theme.preview || OVERLAY_COLORS.accent;
+    ctx.fillStyle = theme.preview || OVERLAY_COLORS.accent;
+    ctx.globalAlpha = 0.08;
+    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
     ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.stroke();
     ctx.restore();
   }
 
-  /* окно «резиновой нити» — розовым (как в БАЗИС) */
+  /* окно «резиновой нити» — тем же акцентом, что и остальная геометрия */
   if (state.rubber && state.rubber.live) {
     const L = state.rubber.live;
     const a = project({ x: L.x0, y: L.y0 }), b = project({ x: L.x1, y: L.y1 });
     ctx.save();
+    const theme = o.theme || {};
     ctx.setLineDash([]);
-    ctx.strokeStyle = '#e06aa8';
-    ctx.fillStyle = 'rgba(224, 106, 168, 0.10)';
-    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = theme.preview || OVERLAY_COLORS.accent;
+    ctx.fillStyle = theme.preview || OVERLAY_COLORS.accent;
+    ctx.globalAlpha = 0.1;
+    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
     ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.stroke();
     ctx.restore();
   }

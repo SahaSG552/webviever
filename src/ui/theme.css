@@ -18,6 +18,25 @@
   --rcad-accent: var(--bv-accent);
   --rcad-accent-soft: color-mix(in srgb, var(--bv-accent) 22%, var(--bv-bg-panel));
 
+  /* --- чертёжная грамматика (Plotter): одна толщина, тон вторичного --- */
+  --rcad-stroke: 1.35px;          /* геометрия */
+  --rcad-stroke-quiet: 0.9px;     /* скрытое, чужая сторона */
+  --rcad-stroke-active: 1.6px;    /* выбранное / фантом */
+  --rcad-stroke-edge: 2.4px;      /* облицованная кромка */
+  --rcad-grid: rgba(140, 160, 190, 0.14);
+  --rcad-dim: var(--rcad-ink-2);
+  --rcad-node: var(--rcad-ink-2);
+
+  /* --- операции: приглушённые тона, читаются на обоих холстах --- */
+  --rcad-op-groove: #b98245;
+  --rcad-op-pocket: #8c78c0;
+  --rcad-op-mill: #ad6a9d;
+  --rcad-op-drill: #4f8fbf;
+  --rcad-op-drill-dim: #6f8299;
+  --rcad-op-end: #b39a55;
+  --rcad-op-edge: #5d9b84;
+  --rcad-op-aux: #8b83b8;
+
   /* --- служебные --- */
   --rcad-border: var(--bv-line);
   --rcad-border-strong: var(--bv-line-strong);
@@ -1179,4 +1198,17 @@ body.sk2d .rcad-panel-row > span:first-child { color: var(--rcad-ink-3); }
   border: 1px solid var(--rcad-border);
   border-radius: 4px;
   background: var(--rcad-canvas);
+}
+
+/* Светлая тема: операции темнее, сетка заметнее — те же роли, другой тон. */
+:root[data-theme="light"] {
+  --rcad-grid: rgba(70, 90, 120, 0.16);
+  --rcad-op-groove: #8a5a1f;
+  --rcad-op-pocket: #5f4d99;
+  --rcad-op-mill: #8a4279;
+  --rcad-op-drill: #2b6a9a;
+  --rcad-op-drill-dim: #4e647c;
+  --rcad-op-end: #806a25;
+  --rcad-op-edge: #2f6e57;
+  --rcad-op-aux: #665d96;
 }

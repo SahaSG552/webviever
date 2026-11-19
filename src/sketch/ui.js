@@ -482,6 +482,9 @@ export function openSketchMode(node, deps) {
     canvas: '#10141a', panel: '#20242b',
     edge: '#5ec9a8',  // облицованная кромка
     aux: '#8f7ad8',   // вспомогательные построения
+    dim: '#9aa3b0',   // размеры — вторичные чернила, не отдельный цвет
+    node: '#9aa3b0',  // узловые точки
+    grid: 'rgba(140, 160, 190, 0.14)',
     /* цвета по видам сущностей (общая таблица — src/sketch/colors.js) */
     ...ENTITY_COLORS
   };
@@ -500,6 +503,18 @@ export function openSketchMode(node, deps) {
     if (accent) { THEME.select = accent; THEME.preview = accent; }
     if (danger) THEME.fixed = danger;
     if (ok) { THEME.free = ok; THEME.edge = ok; }
+    const by = (name, key) => { const v = g(name); if (v) THEME[key] = v; };
+    by('--rcad-dim', 'dim');
+    by('--rcad-node', 'node');
+    by('--rcad-grid', 'grid');
+    by('--rcad-op-groove', 'groove');
+    by('--rcad-op-pocket', 'pocket');
+    by('--rcad-op-mill', 'mill');
+    by('--rcad-op-drill', 'drill');
+    by('--rcad-op-drill-dim', 'drillDim');
+    by('--rcad-op-end', 'end');
+    by('--rcad-op-edge', 'edge');
+    by('--rcad-op-aux', 'aux');
   }
 
   // Правило: видимая на текущей стороне операция — редактируема, невидимая (пунктир) — нет.
@@ -2256,9 +2271,9 @@ export function openSketchMode(node, deps) {
     const rect = endHoleRect({ x: c.x, y: c.y }, e.meta.dir || { x: 1, y: 0 }, e.meta.depth || 0, e.r);
     const sel = state.sel.has(e.id);
     const pts = rect.corners.map(project);
-    ctx.setLineDash(sel ? [10, 4] : [5, 3]);
+    ctx.setLineDash(sel ? [9, 5] : [5, 3]);
     ctx.strokeStyle = sel ? THEME.select : THEME.end;
-    ctx.lineWidth = sel ? 2.4 : 1.6;
+    ctx.lineWidth = sel ? 1.6 : 1.2;
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
@@ -2289,7 +2304,8 @@ export function openSketchMode(node, deps) {
     ctx.save();
     ctx.setLineDash([]);
     ctx.strokeStyle = THEME.edge;
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 2.4;
+    ctx.globalAlpha = 0.78;
     ctx.lineCap = 'round';
     for (const g of geom) {
       const pts = elemPoints(g).map(project);
@@ -2307,14 +2323,35 @@ export function openSketchMode(node, deps) {
    * семантические точки (концы, центр) — квадраты, средняя точка и радиальные
    * ручки — кружки. Точка под курсором подсвечивается (FluidCAD: `vertex-picking`).
    */
+  /** Слот (линии + дуги) → ломаные для фантома-пунктира. */
+  function slotPreviewPolys(g) {
+    if (!g) return [];
+    const out = [];
+    for (const l of g.lines || []) out.push([l.a, l.b]);
+    for (const a of g.arcs || []) {
+      const pts = [];
+      let a1 = Math.atan2(a.a.y - a.c.y, a.a.x - a.c.x);
+      let a2 = Math.atan2(a.b.y - a.c.y, a.b.x - a.c.x);
+      if (a.dir) { while (a2 <= a1) a2 += Math.PI * 2; }
+      else { while (a2 >= a1) a2 -= Math.PI * 2; }
+      for (let i = 0; i <= 24; i++) {
+        const t = a1 + (a2 - a1) * i / 24;
+        pts.push({ x: a.c.x + Math.cos(t) * a.r, y: a.c.y + Math.sin(t) * a.r });
+      }
+      out.push(pts);
+    }
+    return out;
+  }
+
   /** Фантом результата операции (БАЗИС «фантом»; solidcraft — зелёное превью). */
   function drawPreviewPolys() {
     const polys = state.previewPolys;
     if (!polys || !polys.length) return;
     ctx.save();
-    ctx.setLineDash([7, 5]);
+    ctx.setLineDash([5, 4]);
     ctx.strokeStyle = THEME.preview;
-    ctx.lineWidth = 1.6;
+    ctx.globalAlpha = 0.62;
+    ctx.lineWidth = 1.1;
     for (const poly of polys) {
       ctx.beginPath();
       let started = false;
@@ -2344,15 +2381,21 @@ export function openSketchMode(node, deps) {
       const on = !!(hov && hov.entityId === g.entityId && hov.key === g.key)
         || !!(ne && ne.sel.has(gripId(g)));
       const col = on ? THEME.preview : THEME.select;
+      /* Plotter: узлы — полые, тонкая обводка; заливка только у активной ручки. */
       if (g.kind === 'end' || g.kind === 'center' || g.kind === 'apex') {
-        const r = on ? 4.5 : 3.5;
-        ctx.fillStyle = col;
+        const r = on ? 3.2 : 2.6;
+        ctx.fillStyle = THEME.canvas;
+        ctx.globalAlpha = on ? 0.95 : 0.75;
         ctx.fillRect(s.x - r, s.y - r, r * 2, r * 2);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = on ? 1.4 : 1;
+        ctx.strokeRect(s.x - r, s.y - r, r * 2, r * 2);
       } else {
         ctx.beginPath();
-        ctx.arc(s.x, s.y, on ? 4 : 3, 0, Math.PI * 2);
+        ctx.arc(s.x, s.y, on ? 3.4 : 2.6, 0, Math.PI * 2);
         ctx.strokeStyle = col;
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = on ? 1.4 : 1;
         ctx.stroke();
       }
       /* Подпись радиуса у дуги: ручка середины дуги — это ручка РАДИУСА
@@ -2370,17 +2413,15 @@ export function openSketchMode(node, deps) {
             /* подпись — с внешней стороны дуги (от центра) */
             const ux = px > 0 ? (s.x - cs.x) / px : 1, uy = px > 0 ? (s.y - cs.y) / px : 0;
             const lx = s.x + ux * 14 - 2, ly = s.y + uy * 14 + 4;
-            ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.font = '400 10px ' + (typeof getComputedStyle === 'function'
+              ? getComputedStyle(document.documentElement).getPropertyValue('--rcad-font-ui').trim() : 'sans-serif');
             const txt = 'R' + rr.toFixed(1);
-            const tw = ctx.measureText(txt).width;
             ctx.setLineDash([]);
             ctx.save();
-            ctx.globalAlpha = 0.85;
-            ctx.fillStyle = THEME.canvas;
-            ctx.fillRect(lx - 3, ly - 11, tw + 6, 15);
-            ctx.restore();
+            ctx.globalAlpha = 0.72;
             ctx.fillStyle = col;
             ctx.fillText(txt, lx, ly);
+            ctx.restore();
           }
         }
       }
@@ -2405,12 +2446,12 @@ export function openSketchMode(node, deps) {
 
   function gridPattern(cellPx) {
     const dpr = devicePixelRatio || 1;
-    const key = cellPx.toFixed(3) + '@' + dpr;
+    const key = cellPx.toFixed(3) + '@' + dpr + '@' + THEME.grid;
     if (gridPat && gridPatKey === key) return gridPat;
     const t = document.createElement('canvas');
     t.width = GRID_TILE; t.height = GRID_TILE;
     const c = t.getContext('2d');
-    c.strokeStyle = 'rgba(140, 160, 190, 0.16)';
+    c.strokeStyle = THEME.grid;
     /* толщина плитки подгоняется так, чтобы после масштаба узора линия была
        ровно в один пиксель устройства */
     c.lineWidth = Math.max(0.05, GRID_TILE / (cellPx * dpr));
@@ -2475,13 +2516,14 @@ export function openSketchMode(node, deps) {
     const solid = isSolid(e);
     const center = !!(e && e.meta && e.meta.centerline);
     let dash, color, alpha;
-    if (o.picked) { dash = [8, 4]; color = THEME.preview; alpha = 1; }
-    else if (o.selected) { dash = [10, 4]; color = THEME.select; alpha = 1; }
-    else if (center) { dash = [12, 4, 3, 4]; color = solid ? colorOfEntity(e) : THEME.sub; alpha = solid ? 1 : 0.32; }
+    if (o.picked) { dash = [7, 5]; color = THEME.preview; alpha = 1; }
+    else if (o.selected) { dash = [9, 5]; color = THEME.select; alpha = 1; }
+    else if (center) { dash = [11, 4, 2, 4]; color = solid ? colorOfEntity(e) : THEME.sub; alpha = solid ? 0.86 : 0.30; }
     else if (solid) { dash = []; color = colorOfEntity(e); alpha = 1; }
-    else { dash = [2, 3]; color = THEME.sub; alpha = 0.32; }
-    if (o.hovered) color = THEME.preview;
-    const width = o.hovered ? 3 : (solid ? 2.2 : 1);
+    else { dash = [2, 3]; color = THEME.sub; alpha = 0.30; }
+    if (o.hovered) { color = THEME.preview; alpha = 1; }
+    /* Plotter: толщина одна; иерархия — тоном и штрихом, не весом линии. */
+    const width = o.hovered || o.selected || o.picked ? 1.6 : (solid ? 1.35 : 0.9);
     return { width, dash, color, alpha };
   }
 
@@ -2500,12 +2542,14 @@ export function openSketchMode(node, deps) {
     /* Лицо панели «бумагой» НЕ заливаем: в режиме поворота проекции под
        чертежом видна сама 3D-деталь — заливка её бы закрыла. */
     ctx.lineWidth = 2;
-    const dash = [6, 4];
     const order = [...sk.entities].sort((a, b) => Number(isSolid(a)) - Number(isSolid(b)));
     /* ЕДИНИЦЫ ВЫДЕЛЕНИЯ (итерация 44): считаются ОДИН раз на кадр — иначе
        10 500 сущностей × 63 мс на кадр. Кэш сбрасывается в начале кадра. */
     unitsCache().invalidate();
     const selUnits = unitsCache().get();
+    // Кромка — под контуром: тонкая чернильная линия контура остаётся видимой,
+    // а цвет кромки читается как узкий пояс снаружи.
+    if (state.showEdges) drawEdges();
     for (const e of order) {
       // торцевое отверстие — проекция сверла на грань: прямоугольник Ø × глубина
       if (e.meta && e.meta.role === 'hole' && e.meta.kind === 'end' && e.type === 'circle') {
@@ -2521,12 +2565,14 @@ export function openSketchMode(node, deps) {
         const wbox = { x0: bb.x0 - pad, y0: bb.y0 - pad, x1: bb.x1 + pad, y1: bb.y1 + pad };
         const lp = xLinePoints(sk, e, wbox).map(project);
         ctx.setLineDash([3, 5]);
-        ctx.lineWidth = 1.1;
+        ctx.lineWidth = 0.9;
+        ctx.globalAlpha = 0.7;
         ctx.strokeStyle = isSelected(e, selUnits) ? THEME.select : THEME.aux;
         ctx.beginPath();
         ctx.moveTo(lp[0].x, lp[0].y);
         ctx.lineTo(lp[1].x, lp[1].y);
         ctx.stroke();
+        ctx.globalAlpha = 1;
         ctx.setLineDash([]);
         continue;
       }
@@ -2547,24 +2593,26 @@ export function openSketchMode(node, deps) {
       if (st.alpha !== 1) ctx.globalAlpha = 1;
       if (e.type === 'arc' || e.type === 'circle') {
         const c = project(M.pointOf(sk, e.c));
+        const pr = e.type === 'circle' && e.r
+          ? Math.hypot(project({ x: M.pointOf(sk, e.c).x + e.r, y: M.pointOf(sk, e.c).y }).x - c.x,
+            project({ x: M.pointOf(sk, e.c).x + e.r, y: M.pointOf(sk, e.c).y }).y - c.y)
+          : 0;
         ctx.setLineDash([]);
-        ctx.fillStyle = THEME.preview;
-        ctx.fillRect(c.x - 1.5, c.y - 1.5, 3, 3);
-        // Отверстие: опознавательный крест в центре — иначе на мелком масштабе
-        // сверление Ø5–Ø8 не отличить от точки (как в БАЗИС и ClassCAD).
-        if (e.meta && e.meta.role === 'hole') {
-          const k = 4;
+        // На мелком масштабе центр не рисуем: крест шире самого отверстия
+        // и превращает чертёж в частокол плюсов.
+        if (pr >= 3 || e.type === 'arc') {
           ctx.strokeStyle = isSelected(e, selUnits) ? THEME.select : THEME.sub;
-          ctx.lineWidth = isSelected(e, selUnits) ? 1.6 : 1;
+          ctx.globalAlpha = 0.5;
+          ctx.lineWidth = 0.9;
+          const k = e.meta && e.meta.role === 'hole' ? 4 : 2.2;
           ctx.beginPath();
           ctx.moveTo(c.x - k, c.y); ctx.lineTo(c.x + k, c.y);
           ctx.moveTo(c.x, c.y - k); ctx.lineTo(c.x, c.y + k);
           ctx.stroke();
+          ctx.globalAlpha = 1;
         }
       }
     }
-    // облицованные кромки: грань с кромкой выделяется (как в БАЗИС — облицованная кромка)
-    if (state.showEdges) drawEdges();
     // точки показываем только у видимых (редактируемых) сущностей; свободные — всегда
     const owned = new Set(), solidIds = new Set(), opIds = new Set();
     for (const e of sk.entities) for (const id of M.entityPoints(e)) owned.add(id);
@@ -2578,30 +2626,36 @@ export function openSketchMode(node, deps) {
       if (owned.has(p.id) && !solidIds.has(p.id)) continue;
       const s = project(p);
       ctx.setLineDash([]);
-      ctx.fillStyle = p.fixed ? THEME.fixed : THEME.free;
+      ctx.globalAlpha = p.fixed ? 0.9 : 0.42;
+      ctx.fillStyle = p.fixed ? THEME.fixed : THEME.node;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, p.fixed ? 3 : 2.2, 0, 2 * Math.PI);
+      ctx.arc(s.x, s.y, p.fixed ? 2 : 1.35, 0, 2 * Math.PI);
       ctx.fill();
+      ctx.globalAlpha = 1;
     }
     // узловые точки (grips) выделенных элементов — их можно брать и тянуть
     drawGrips();
     drawPreviewPolys();   // фантом операции (смещение, сопряжение)
     if (state.preview && state.preview.length > 1 && state.preview[0] && state.preview[state.preview.length - 1]) {
       const pts = state.preview.map(project);
-      ctx.setLineDash(dash);
+      ctx.setLineDash([5, 4]);
       ctx.strokeStyle = THEME.preview;
+      ctx.globalAlpha = 0.62;
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
     // предпросмотр фигуры: окружность / эллипс / дуга — пунктиром
     if (state.previewShape) {
       const ps = state.previewShape;
       ctx.save();
-      ctx.setLineDash(dash);
+      ctx.setLineDash([5, 4]);
       ctx.strokeStyle = THEME.preview;
-      ctx.lineWidth = 1.2;
+      ctx.globalAlpha = 0.62;
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
       if (ps.kind === 'circle' || ps.kind === 'ellipse') {
         const c = project(ps.c);
@@ -2619,6 +2673,7 @@ export function openSketchMode(node, deps) {
         ctx.arc(c.x, c.y, Math.max(0.5, r), -a0, -a1, !ps.ccw);
       }
       ctx.stroke();
+      ctx.globalAlpha = 1;
       ctx.restore();
     }
     drawSketchOverlays(ctx, {
@@ -4038,7 +4093,7 @@ export function openSketchMode(node, deps) {
     const r = Math.hypot(p2.x - p1.x, p2.y - p1.y) / 2;
     if (r < 0.05) { fail('Точки совпадают'); return; }
     M.addCircle(sk, usePoint(c), r, curveMeta());
-    state.tmp = []; state.preview = null; cmd.param(null);
+    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
     cmd.set(0, 'Укажите центр окружности');
     solveNow(); draw();
     toast('Окружность построена: D' + (r * 2).toFixed(2), 'ok');
@@ -4049,7 +4104,7 @@ export function openSketchMode(node, deps) {
     const cc = circumcircle3(p1, p2, p3);
     if (!cc) { fail('Точки лежат на одной прямой'); return; }
     M.addCircle(sk, usePoint({ x: cc.x, y: cc.y }), cc.r);
-    state.tmp = []; state.preview = null; cmd.param(null);
+    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
     cmd.set(0, 'Укажите центр окружности');
     solveNow(); draw();
     toast('Окружность построена: R' + cc.r.toFixed(2), 'ok');
@@ -4147,7 +4202,7 @@ export function openSketchMode(node, deps) {
     M.addConstraint(sk, { type: 'parallel', refs: [M.E(ls[0]), M.E(ls[2])] });
     M.addConstraint(sk, { type: 'parallel', refs: [M.E(ls[1]), M.E(ls[3])] });
     M.addConstraint(sk, { type: 'perpendicular', refs: [M.E(ls[0]), M.E(ls[1])] });
-    state.tmp = []; state.preview = null; cmd.param(null);
+    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
     cmd.set(0, 'Укажите угол прямоугольника');
     solveNow(); draw();
     toast('Прямоугольник построен', 'ok');
@@ -4175,7 +4230,7 @@ export function openSketchMode(node, deps) {
       M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(ls[i]), M.E(arc)] });
       M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(ls[(i + 3) % 4]), M.E(arc)] });
     }
-    state.tmp = []; state.preview = null; cmd.param(null);
+    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
     cmd.set(0, 'Укажите угол прямоугольника');
     solveNow(); draw();
     toast('Скруглённый прямоугольник построен: R' + g.r.toFixed(2), 'ok');
@@ -4201,7 +4256,7 @@ export function openSketchMode(node, deps) {
         M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(l), M.E(a)] });
       }
     }
-    state.tmp = []; state.preview = null; cmd.param(null);
+    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
     cmd.set(0, 'Укажите точку');
     solveNow(); draw();
     toast('Слот построен', 'ok');
@@ -4212,7 +4267,7 @@ export function openSketchMode(node, deps) {
     if (!pts || pts.length < 3) { fail('Многоугольник не строится'); return; }
     const ids = pts.map(q => usePoint(q));
     for (let i = 0; i < ids.length; i++) M.addLine(sk, ids[i], ids[(i + 1) % ids.length]);
-    state.tmp = []; state.preview = null; cmd.param(null);
+    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
     cmd.set(0, 'Укажите центр многоугольника');
     solveNow(); draw();
     toast('Многоугольник построен: ' + pts.length + ' сторон', 'ok');
@@ -4226,7 +4281,7 @@ export function openSketchMode(node, deps) {
     for (const l of lines) {
       M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(l.lineId), M.E(cid)] });
     }
-    state.tmp = []; state.preview = null; cmd.param(null);
+    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
     cmd.set(0, 'Укажите центр окружности');
     solveNow(); draw();
     toast('Окружность построена: R' + c.r.toFixed(2), 'ok');
@@ -4238,7 +4293,7 @@ export function openSketchMode(node, deps) {
     for (const l of lines) {
       M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(l.lineId), M.E(cid)] });
     }
-    state.tmp = []; state.tan3 = null; state.preview = null; cmd.param(null);
+    state.tmp = []; state.tan3 = null; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
     cmd.set(0, 'Укажите центр окружности');
     solveNow(); draw();
     toast('Окружность построена: R' + c.r.toFixed(2), 'ok');
@@ -4254,7 +4309,7 @@ export function openSketchMode(node, deps) {
     const aid = M.addArc(sk, usePoint({ x: g.c.x, y: g.c.y }), usePoint(g.a), usePoint(g.b), g.r, g.dir,
       M.arcMeta(curveMeta(), apex));
     M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(line.lineId), M.E(aid)] });
-    state.tmp = []; state.preview = null; cmd.param(null);
+    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
     cmd.set(0, 'Укажите начало дуги');
     solveNow(); draw();
     toast('Дуга построена: R' + g.r.toFixed(2), 'ok');
@@ -5663,33 +5718,105 @@ export function openSketchMode(node, deps) {
         : null;
     } else if (state.tmp.length) {
       const a = state.tmp[state.tmp.length - 1];
-      state.preview = [a, { x: s.x, y: s.y }];
-      if ((state.tool === 'rect') && state.tmp.length === 1) {
-        const b = { x: s.x, y: s.y };
+      const cur = { x: s.x, y: s.y };
+      const T = state.tool, V = state.variant || '';
+      state.preview = [a, cur];
+      state.previewShape = null;
+      state.previewPolys = null;
+
+      /* --- ghost-превью до клика: видно будущий результат, а не только линию --- */
+      if (T === 'circle' && V === 'circle3pt') {
+        if (state.tmp.length >= 2) {
+          const cc = circumcircle3(state.tmp[0], state.tmp[1], cur);
+          if (cc) { state.previewShape = { kind: 'circle', c: { x: cc.x, y: cc.y }, r: cc.r }; state.preview = null; }
+          else state.preview = [state.tmp[0], state.tmp[1], cur];
+        }
+      } else if (T === 'circle' && V === 'circle2pt') {
+        const c = { x: (state.tmp[0].x + cur.x) / 2, y: (state.tmp[0].y + cur.y) / 2 };
+        const r = Math.hypot(cur.x - state.tmp[0].x, cur.y - state.tmp[0].y) / 2;
+        if (r > 0.05) { state.previewShape = { kind: 'circle', c, r }; state.preview = null; }
+      } else if (T === 'arc' && V === 'arc3pt') {
+        if (state.tmp.length >= 2) {
+          const g = arcThrough3(state.tmp[0], state.tmp[1], cur);
+          if (g) {
+            state.previewShape = {
+              kind: 'arc', c: { x: g.c.x, y: g.c.y }, r: g.r,
+              a1: state.tmp[0], a2: cur, ccw: g.dir
+            };
+            state.preview = null;
+          } else state.preview = [state.tmp[0], state.tmp[1], cur];
+        } else state.preview = [state.tmp[0], cur];
+      } else if (T === 'rect' && V === 'rect3pt') {
+        if (state.tmp.length >= 2) {
+          const g = FAM.rectThreePoint(state.tmp[0], state.tmp[1], cur);
+          if (g) state.preview = g.pts.concat([g.pts[0]]);
+          else state.preview = [state.tmp[0], state.tmp[1], cur];
+        } else state.preview = [state.tmp[0], cur];
+      } else if (T === 'rect' && (state.tmp.length === 1 || (V === 'rectRounded' && state.tmp.length >= 2))) {
+        const b = state.tmp.length >= 2 ? state.tmp[1] : cur;
         state.preview = [{ x: a.x, y: a.y }, { x: b.x, y: a.y }, { x: b.x, y: b.y }, { x: a.x, y: b.y }, { x: a.x, y: a.y }];
+      } else if (T === 'slot') {
+        if (V === 'slotArc3pt') {
+          if (state.tmp.length >= 3 && state.arcSlot) {
+            const g = state.arcSlot;
+            state.previewPolys = slotPreviewPolys(FAM.slotArc(g.centre, g.r, g.a1, g.a2, 10, g.dir));
+            state.preview = null;
+          } else if (state.tmp.length >= 2) {
+            const g = FAM.arcThrough3(state.tmp[0], state.tmp[1], cur);
+            if (g) {
+              state.previewShape = { kind: 'arc', c: { x: g.centre.x, y: g.centre.y }, r: g.r, a1: state.tmp[0], a2: cur, ccw: g.dir };
+              state.preview = null;
+            } else state.preview = [state.tmp[0], state.tmp[1], cur];
+          }
+        } else if (V === 'slotArcCenter') {
+          if (state.tmp.length >= 2) {
+            const c = state.tmp[0], st = state.tmp[1];
+            const r = Math.hypot(st.x - c.x, st.y - c.y);
+            const a1 = Math.atan2(st.y - c.y, st.x - c.x);
+            state.previewPolys = slotPreviewPolys(FAM.slotArc(c, r, a1, a1 + Math.PI / 2, 10, true));
+            state.preview = null;
+          }
+        } else {
+          const g = V === 'slotOverall' ? FAM.slotOverall(state.tmp[0], cur, 10)
+            : V === 'slotCenterPoint' ? FAM.slotCenterPoint(state.tmp[0], cur, 10)
+              : FAM.slotStadium(state.tmp[0], cur, 10);
+          if (g) { state.previewPolys = slotPreviewPolys(g); state.preview = null; }
+        }
+      } else if (T === 'polygon') {
+        const PV = state.variant || 'polyInscribed';
+        if (PV === 'polyEdge' && state.tmp.length >= 2) {
+          const pts = FAM.polygonPoints('edge', { p0: state.tmp[0], p1: state.tmp[1], sides: 6 });
+          if (pts) state.preview = pts.concat([pts[0]]);
+        } else if (PV !== 'polyEdge') {
+          const rr = Math.hypot(cur.x - state.tmp[0].x, cur.y - state.tmp[0].y);
+          const pts = FAM.polygonPoints(PV === 'polyCircumscribed' ? 'circumscribed' : 'inscribed',
+            { center: state.tmp[0], radius: rr, sides: 6 });
+          if (pts) { state.preview = pts.concat([pts[0]]); state.previewShape = null; }
+        }
+      } else if (T === 'polyline' || T === 'spline') {
+        state.preview = state.tmp.concat([cur]);
       }
+
       // предпросмотр фигуры: окружность / эллипс / дуга
-      if (state.tool === 'circle' && state.tmp.length === 1) {
+      if (T === 'circle' && V !== 'circle2pt' && V !== 'circle3pt' && state.tmp.length === 1) {
         const r = Math.hypot(s.x - a.x, s.y - a.y);
         state.previewShape = r > 0.05 ? { kind: 'circle', c: { x: a.x, y: a.y }, r } : null;
         cmd.paramValue(r > 0.05 ? r.toFixed(2) : '');
-      } else if (state.tool === 'ellipse' && state.tmp.length === 1) {
+      } else if (T === 'ellipse' && state.tmp.length === 1) {
         const rx = Math.abs(s.x - a.x), ry = Math.abs(s.y - a.y);
         state.previewShape = (rx > 0.5 && ry > 0.5) ? { kind: 'ellipse', c: { x: a.x, y: a.y }, rx, ry } : null;
         cmd.paramValue(rx > 0.5 && ry > 0.5 ? `${rx.toFixed(1)}×${ry.toFixed(1)}` : '');
-      } else if (state.tool === 'arc' && state.tmp.length === 1) {
+      } else if (T === 'arc' && V !== 'arc3pt' && state.tmp.length === 1) {
         const r = state.arcRadius || Math.hypot(s.x - a.x, s.y - a.y);
         const c = arcCenterAt(a, { x: s.x, y: s.y }, r);
         state.previewShape = c
           ? { kind: 'arc', c: { x: c.x, y: c.y }, r, a1: { x: a.x, y: a.y }, a2: { x: s.x, y: s.y }, ccw: true }
           : null;
         cmd.paramValue(r > 0.05 ? r.toFixed(2) : '');
-      } else if (state.tool === 'line' && state.tmp.length === 1) {
+      } else if (T === 'line' && state.tmp.length === 1) {
         cmd.paramValue(usDist(a, { x: s.x, y: s.y }).toFixed(2));
-      } else {
-        state.previewShape = null;
       }
-    } else state.preview = null;
+    } else { state.preview = null; state.previewShape = null; state.previewPolys = null; }
     draw();
   }
 
@@ -6107,6 +6234,8 @@ export function openSketchMode(node, deps) {
   }
 
   const onResize = () => { resize(); draw(); };
+  const onTheme = () => { readTheme(); gridPatKey = ''; draw(); };
+  window.addEventListener('bv-theme', onTheme);
   addEventListener('resize', onResize);
   // панели открыли/скрыли → зона чертежа изменилась (пересчитываем)
   const offLayout = onLayout(() => { resize(); draw(); });
@@ -6309,6 +6438,7 @@ export function openSketchMode(node, deps) {
     }
     state.tmp = [];
     state.preview = null;
+    state.previewPolys = null;
     state.pick = null;          // первый контур булевой операции — с новым инструментом сбрасывается
     state.rubber = null;        // состояние «резиновой нити»
     state.fillet = { ids: [], side: 'in', mode: 'both', which: 'a' };// сопряжение: элементы + сторона/режим
@@ -7712,6 +7842,7 @@ export function openSketchMode(node, deps) {
   function dispose() {
     closeCtxMenu();                       // открытое контекстное меню не должно пережить редактор
     removeEventListener('resize', onResize);
+    window.removeEventListener('bv-theme', onTheme);
     if (offLayout) offLayout();
     deps.renderer.domElement.removeEventListener('pointerdown', down);
     deps.renderer.domElement.removeEventListener('pointermove', move);

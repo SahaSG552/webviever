@@ -36,6 +36,12 @@ const CSS = `
   padding:0;background:transparent;border:0;border-radius:var(--bv-r-xs);color:var(--bv-ink-3);cursor:pointer;line-height:1}
 .bv-draw h3 button:hover{background:var(--bv-bg-hover);color:var(--bv-ink)}
 .bv-draw .body{padding:8px;display:flex;flex-direction:column;gap:6px;overflow:auto}
+.bv-draw .section-label{color:var(--bv-ink-3);font-size:var(--bv-fs-xs);font-weight:500;letter-spacing:.04em;text-transform:uppercase;padding:0 2px}
+.bv-draw .params{display:flex;flex-direction:column;gap:6px}
+.bv-draw .param-group{margin:0;padding:5px 8px 7px;border:1px solid var(--bv-line);border-radius:var(--bv-r-sm);background:var(--bv-bg-raised);min-width:0}
+.bv-draw .param-group legend{padding:0 4px;color:var(--bv-ink-2);font-size:var(--bv-fs-sm);font-weight:500}
+.bv-draw .param-group .row{min-height:24px}
+.bv-draw .param-group .row + .row{margin-top:2px}
 .bv-draw .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:26px}
 .bv-draw label{display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap;font-size:var(--bv-fs-sm);color:var(--bv-ink-2)}
 .bv-draw select,.bv-draw input[type=number]{height:26px;background:var(--bv-bg-control);color:var(--bv-ink);border:1px solid var(--bv-line-input);
@@ -54,7 +60,8 @@ const CSS = `
 .bv-draw .stat{color:var(--bv-ink-3);font-size:var(--bv-fs-sm)}
 .bv-draw .prev{flex:1;min-height:220px;overflow:auto;background:var(--bv-paper);border:1px solid var(--bv-paper-line);border-radius:var(--bv-r-sm);padding:6px}
 .bv-draw .prev svg{width:100%;height:auto;display:block}
-.bv-draw .nav{display:flex;align-items:center;gap:6px;justify-content:center}
+.bv-draw .nav{display:grid;grid-template-columns:26px minmax(0,1fr) 26px;align-items:center;gap:6px}
+.bv-draw .nav [data-a=page]{min-width:0;overflow:hidden;text-align:center;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .bv-draw .nav button{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-sm);background:var(--bv-bg-control);color:var(--bv-ink-2);cursor:pointer}
 .bv-draw .nav button:hover{background:var(--bv-bg-hover);color:var(--bv-ink)}
 .bv-draw .nav button .bv-icon{width:14px;height:14px}
@@ -130,48 +137,61 @@ export function openDrawings(opts) {
   wrap.innerHTML = `
     <h3>${icon('dimension', { size: 15 })}<span>Выгрузка чертежей</span><button data-a="close" title="Закрыть" aria-label="Закрыть">${icon('close', { size: 14 })}</button></h3>
     <div class="body">
-      <div class="row">
-        <label>Бумага <select data-k="paper">
-          ${Object.keys(PAPER).map(k => `<option value="${k}"${k === fmt.paper ? ' selected' : ''}>${k}</option>`).join('')}
-        </select></label>
-        <label><input type="checkbox" data-k="orientation" ${fmt.orientation === 'landscape' ? 'checked' : ''}> альбомная</label>
-        <label><input type="checkbox" data-k="detail.twoSided" ${fmt.detail.twoSided ? 'checked' : ''}> обе стороны на листе</label>
-        <label>Отступ <input type="number" min="2" max="20" step="1" data-k="detail.gutter" value="${fmt.detail.gutter}"></label>
+      <div class="section-label">Параметры чертежа</div>
+      <div class="params">
+        <fieldset class="param-group">
+          <legend>Лист</legend>
+          <div class="row">
+            <label>Бумага <select data-k="paper">
+              ${Object.keys(PAPER).map(k => `<option value="${k}"${k === fmt.paper ? ' selected' : ''}>${k}</option>`).join('')}
+            </select></label>
+            <label><input type="checkbox" data-k="orientation" ${fmt.orientation === 'landscape' ? 'checked' : ''}> альбомная</label>
+            <label><input type="checkbox" data-k="detail.twoSided" ${fmt.detail.twoSided ? 'checked' : ''}> обе стороны на листе</label>
+            <label>Отступ <input type="number" min="2" max="20" step="1" data-k="detail.gutter" value="${fmt.detail.gutter}"></label>
+          </div>
+        </fieldset>
+        <fieldset class="param-group">
+          <legend>Состав комплекта</legend>
+          <div class="row">
+            <label><input type="checkbox" data-k="title.enabled" ${fmt.title.enabled ? 'checked' : ''}> титульный лист</label>
+            <label><input type="checkbox" data-k="spec.enabled" ${fmt.spec.enabled ? 'checked' : ''}> спецификация</label>
+            <label><input type="checkbox" data-k="title.blocks" ${fmt.title.blocks ? 'checked' : ''}> схемы сборок блоков</label>
+            <label>Уровень блоков <select data-k="title.blockDepth">
+              <option value="auto"${String(fmt.title.blockDepth) === 'auto' ? ' selected' : ''}>авто</option>
+              <option value="1"${String(fmt.title.blockDepth) === '1' ? ' selected' : ''}>1</option>
+              <option value="2"${String(fmt.title.blockDepth) === '2' ? ' selected' : ''}>2</option>
+              <option value="3"${String(fmt.title.blockDepth) === '3' ? ' selected' : ''}>3</option>
+            </select></label>
+          </div>
+          <div class="row">
+            <label>Титульный лист <select data-k="title.mode">
+              <option value="blocks"${fmt.title.mode !== 'single' ? ' selected' : ''}>общий вид + сборки</option>
+              <option value="single"${fmt.title.mode === 'single' ? ' selected' : ''}>один лист</option>
+            </select></label>
+            <label><input type="checkbox" data-k="spec.blocks" ${fmt.spec.blocks !== false ? 'checked' : ''}> спецификация по блокам</label>
+            <label><input type="checkbox" data-k="profiles.enabled" ${fmt.profiles && fmt.profiles.enabled ? 'checked' : ''}> чертежи профилей</label>
+          </div>
+        </fieldset>
+        <fieldset class="param-group">
+          <legend>Оформление и таблицы</legend>
+          <div class="row">
+            <label><input type="checkbox" data-k="detail.dims" ${fmt.detail.dims ? 'checked' : ''}> размеры</label>
+            <label><input type="checkbox" data-k="detail.holeTable" ${fmt.detail.holeTable ? 'checked' : ''}> таблица сверления</label>
+            <label><input type="checkbox" data-k="title.positions" ${fmt.title.positions ? 'checked' : ''}> позиции на титуле</label>
+            <label>Выноски <select data-k="title.callouts">
+              <option value="local"${fmt.title.callouts === 'local' ? ' selected' : ''}>у детали</option>
+              <option value="ring"${fmt.title.callouts === 'ring' ? ' selected' : ''}>по кольцу</option>
+            </select></label>
+          </div>
+          <div class="row">
+            <label><input type="checkbox" data-k="detail.blankView" ${fmt.detail.blankView ? 'checked' : ''}> заготовка</label>
+            <label><input type="checkbox" data-k="detail.grooves" ${fmt.detail.grooves ? 'checked' : ''}> пазы</label>
+            <label><input type="checkbox" data-k="detail.edges" ${fmt.detail.edges ? 'checked' : ''}> кромки</label>
+            <label><input type="checkbox" data-k="detail.grain" ${fmt.detail.grain ? 'checked' : ''}> текстура</label>
+          </div>
+        </fieldset>
       </div>
-      <div class="row">
-        <label><input type="checkbox" data-k="title.enabled" ${fmt.title.enabled ? 'checked' : ''}> титульный лист</label>
-        <label><input type="checkbox" data-k="spec.enabled" ${fmt.spec.enabled ? 'checked' : ''}> спецификация</label>
-        <label><input type="checkbox" data-k="detail.dims" ${fmt.detail.dims ? 'checked' : ''}> размеры</label>
-        <label><input type="checkbox" data-k="detail.holeTable" ${fmt.detail.holeTable ? 'checked' : ''}> таблица сверления</label>
-      </div>
-      <div class="row">
-        <label><input type="checkbox" data-k="title.positions" ${fmt.title.positions ? 'checked' : ''}> позиции на титуле</label>
-        <label>Выноски <select data-k="title.callouts">
-          <option value="local"${fmt.title.callouts === 'local' ? ' selected' : ''}>у детали</option>
-          <option value="ring"${fmt.title.callouts === 'ring' ? ' selected' : ''}>по кольцу</option>
-        </select></label>
-        <label><input type="checkbox" data-k="detail.blankView" ${fmt.detail.blankView ? 'checked' : ''}> заготовка</label>
-        <label><input type="checkbox" data-k="detail.grooves" ${fmt.detail.grooves ? 'checked' : ''}> пазы</label>
-      </div>
-      <div class="row">
-        <label><input type="checkbox" data-k="title.blocks" ${fmt.title.blocks ? 'checked' : ''}> схемы сборок блоков</label>
-        <label>Уровень блоков <select data-k="title.blockDepth">
-          <option value="auto"${String(fmt.title.blockDepth) === 'auto' ? ' selected' : ''}>авто</option>
-          <option value="1"${String(fmt.title.blockDepth) === '1' ? ' selected' : ''}>1</option>
-          <option value="2"${String(fmt.title.blockDepth) === '2' ? ' selected' : ''}>2</option>
-          <option value="3"${String(fmt.title.blockDepth) === '3' ? ' selected' : ''}>3</option>
-        </select></label>
-        <label>Титульный лист <select data-k="title.mode">
-          <option value="blocks"${fmt.title.mode !== 'single' ? ' selected' : ''}>общий вид + сборки</option>
-          <option value="single"${fmt.title.mode === 'single' ? ' selected' : ''}>один лист</option>
-        </select></label>
-        <label><input type="checkbox" data-k="detail.edges" ${fmt.detail.edges ? 'checked' : ''}> кромки</label>
-      </div>
-      <div class="row">
-        <label><input type="checkbox" data-k="detail.grain" ${fmt.detail.grain ? 'checked' : ''}> текстура</label>
-        <label><input type="checkbox" data-k="spec.blocks" ${fmt.spec.blocks !== false ? 'checked' : ''}> спецификация по блокам</label>
-        <label><input type="checkbox" data-k="profiles.enabled" ${fmt.profiles && fmt.profiles.enabled ? 'checked' : ''}> чертежи профилей</label>
-      </div>
+      <div class="section-label">Сохранение</div>
       <div class="acts">
         <button data-a="pdf" class="primary">${icon('download', { size: 13 })}Сохранить PDF</button>
         <button data-a="svg">${icon('exp', { size: 13 })}Сохранить SVG</button>
@@ -180,7 +200,7 @@ export function openDrawings(opts) {
         <button data-a="rebuild">${icon('refresh', { size: 13 })}Пересобрать</button>
       </div>
       <div class="stat" data-a="stat"></div>
-      <div class="nav"><button data-a="prev" aria-label="Предыдущая страница">${icon('chevronLeft', { size: 14 })}</button><span data-a="page"></span><button data-a="next" aria-label="Следующая страница">${icon('chevronRight', { size: 14 })}</button></div>
+      <div class="nav"><button data-a="prev" aria-label="Предыдущая страница">${icon('chevronLeft', { size: 14 })}</button><span data-a="page" aria-live="polite"></span><button data-a="next" aria-label="Следующая страница">${icon('chevronRight', { size: 14 })}</button></div>
       <div class="prev" data-a="preview"></div>
     </div>`;
 
@@ -273,7 +293,9 @@ export function openDrawings(opts) {
     cur = (cur + doc.sheets.length) % doc.sheets.length;
     const sh = doc.sheets[cur];
     prevBox.innerHTML = renderSvg(sh, { font: fmt.text.font });
-    pageLabel.textContent = `Лист ${cur + 1} из ${doc.sheets.length} · ${sh.name}`;
+    const pageText = `Лист ${cur + 1}/${doc.sheets.length} · ${sh.name}`;
+    pageLabel.textContent = pageText;
+    pageLabel.title = pageText;
   }
 
   wrap.querySelector('h3 button').onclick = () => wrap.remove();

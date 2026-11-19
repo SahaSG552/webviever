@@ -584,6 +584,21 @@ section.preview {
   color: var(--bv-ink-2);
   white-space: nowrap;
 }
+.sheet-nav {
+  display: grid;
+  grid-template-columns: var(--bv-control-h) clamp(170px, 22vw, 250px) var(--bv-control-h);
+  align-items: center;
+  gap: var(--bv-sp-1);
+  flex: none;
+}
+.sheetbar .sheet-nav .stat {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
 .sheetbar .de-btn { flex: none; }
 .sheetbar select,
 .sheetbar input[type=number] { height: 26px; }

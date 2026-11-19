@@ -51,9 +51,11 @@ try { if (localStorage.getItem('bv.compact') === '1') document.documentElement.d
   </aside>
   <section class="preview">
     <div class="sheetbar">
-      <button id="prev" class="de-btn icon" data-icon="chevronLeft" title="Предыдущий лист" aria-label="Предыдущий лист"></button>
-      <span id="page" class="stat">—</span>
-      <button id="next" class="de-btn icon" data-icon="chevronRight" title="Следующий лист" aria-label="Следующий лист"></button>
+      <div class="sheet-nav" role="group" aria-label="Навигация по листам">
+        <button id="prev" class="de-btn icon" data-icon="chevronLeft" title="Предыдущий лист" aria-label="Предыдущий лист"></button>
+        <span id="page" class="stat" aria-live="polite">—</span>
+        <button id="next" class="de-btn icon" data-icon="chevronRight" title="Следующий лист" aria-label="Следующий лист"></button>
+      </div>
       <span class="de-sep" aria-hidden="true"></span>
       <label class="stat">деталь № <input type="number" id="detailIndex" min="1" step="1" value="1"></label>
       <span id="sheetKind" class="stat"></span>

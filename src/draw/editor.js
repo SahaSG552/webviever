@@ -568,9 +568,12 @@ function updateSheetNav() {
   const idx = document.getElementById('detailIndex');
   const detailNo = sh?.kind === 'detail' ? details.findIndex(s => s === sh) + 1 : 0;
   idx.value = String(detailNo || state.partIndex + 1 || 1);
-  document.getElementById('page').textContent = state.sheets.length
-    ? `Лист ${state.sheetIndex + 1}/${state.sheets.length}${sh?.kind === 'detail' ? ` · Поз ${sh.parts?.[0]?.pos || '—'}` : ''} · сборка ${state.buildMs || 0} мс`
+  const pageText = state.sheets.length
+    ? `Лист ${state.sheetIndex + 1}/${state.sheets.length}${sh?.kind === 'detail' ? ` · Поз ${sh.parts?.[0]?.pos || '—'}` : ''}`
     : 'нет листов';
+  const pageEl = document.getElementById('page');
+  pageEl.textContent = pageText;
+  pageEl.title = state.sheets.length ? `${pageText} · сборка ${state.buildMs || 0} мс` : pageText;
   document.getElementById('sheetKind').textContent = sh ? `(${sh.kind})` : '';
 }
 

@@ -59,13 +59,30 @@ const info = await page.evaluate(() => {
     stat: p.querySelector('[data-a=stat]').textContent,
     page: p.querySelector('[data-a=page]').textContent,
     svg: !!p.querySelector('.prev svg'),
-    shapes: p.querySelectorAll('.prev svg *').length
+    shapes: p.querySelectorAll('.prev svg *').length,
+    groups: [...p.querySelectorAll('fieldset legend')].map(el => el.textContent)
   };
 });
 console.log('· панель:', JSON.stringify(info));
 if (!info.svg) fail('предпросмотр пуст');
 if (info.shapes < 50) fail('в предпросмотре мало элементов: ' + info.shapes);
-if (!/Лист \d+ из \d+/.test(info.page)) fail('нет счётчика листов: ' + info.page);
+if (!/Лист \d+\/\d+/.test(info.page)) fail('нет счётчика листов: ' + info.page);
+if (!['Лист', 'Состав комплекта', 'Оформление и таблицы'].every(g => info.groups.includes(g))) {
+  fail('настройки чертежа не сгруппированы: ' + info.groups.join(', '));
+}
+
+const navX = [];
+for (let i = 0; i < 3; i++) {
+  const box = await page.locator('#bv-draw [data-a=next]').boundingBox();
+  navX.push(box.x);
+  await page.evaluate(() => document.querySelector('#bv-draw [data-a=next]').click());
+  await page.waitForTimeout(180);
+}
+if (new Set(navX.map(x => x.toFixed(1))).size !== 1) fail('кнопка «следующий лист» смещается при смене подписи');
+for (let i = 0; i < 3; i++) {
+  await page.evaluate(() => document.querySelector('#bv-draw [data-a=prev]').click());
+  await page.waitForTimeout(150);
+}
 
 await page.screenshot({ path: join(OUT, 'panel.png') });
 console.log('· скриншот:', join(OUT, 'panel.png'));

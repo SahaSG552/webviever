@@ -73,6 +73,18 @@ await page.waitForTimeout(2500);
 const pageText = await page.locator('#page').innerText();
 ok(/Поз/.test(pageText), 'модель загрузилась: ' + pageText);
 
+// 2b. кнопки листания не смещаются при смене подписи листа
+{
+  const navX = [];
+  for (let i = 0; i < 3; i++) {
+    navX.push((await page.locator('#next').boundingBox()).x);
+    await page.locator('#next').click();
+    await page.waitForTimeout(120);
+  }
+  ok(new Set(navX.map(x => x.toFixed(1))).size === 1, 'кнопка «следующий лист» остаётся на месте при листании');
+  for (let i = 0; i < 3; i++) { await page.locator('#prev').click(); await page.waitForTimeout(100); }
+}
+
 // 3. предпросмотр есть
 ok(await page.locator('#paper svg').count() > 0, 'лист отрисован в предпросмотре');
 const boxes = await page.locator('#paper .ov .box').count();

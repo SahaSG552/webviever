@@ -3,53 +3,9 @@
 // dropdown-кнопки (режимы рендера, экспорт), ПКМ по хедеру — чеклист панелей.
 // Файл: создать/открыть/сохранить/импорт(плейсхолдер)/экспорт/недавние/закрыть.
 import { setPanelVisible, isPanelVisible, resetLayout } from './panels.js';
+import { ICON_DRAWINGS, icon } from './ui/design/icons.js';
 
-const SW = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">';
-const ICONS = {
-  front: SW + '<rect x="6" y="6" width="12" height="12" rx="1"/></svg>',
-  back: SW + '<rect x="6" y="6" width="12" height="12" rx="1" stroke-dasharray="3.5 2.5"/></svg>',
-  left: SW + '<rect x="6" y="6" width="12" height="12" rx="1"/><line x1="6" y1="5" x2="6" y2="19" stroke-width="3.5"/></svg>',
-  right: SW + '<rect x="6" y="6" width="12" height="12" rx="1"/><line x1="18" y1="5" x2="18" y2="19" stroke-width="3.5"/></svg>',
-  top: SW + '<rect x="6" y="6" width="12" height="12" rx="1"/><line x1="5" y1="6" x2="19" y2="6" stroke-width="3.5"/></svg>',
-  bottom: SW + '<rect x="6" y="6" width="12" height="12" rx="1"/><line x1="5" y1="18" x2="19" y2="18" stroke-width="3.5"/></svg>',
-  iso: SW + '<path d="M12 3.5 20 8v8l-8 4.5-8-4.5V8z"/><path d="M4 8l8 4 8-4M12 12v8.5"/></svg>',
-  persp: SW + '<path d="M7 4h10l4 16H3z"/><path d="M12 4v16"/></svg>',
-  shade: SW + '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" stroke="none"/></svg>',
-  edges: SW + '<rect x="4" y="4" width="16" height="16" rx="1"/><rect x="9" y="9" width="6" height="6"/></svg>',
-  wire: SW + '<rect x="5" y="5" width="14" height="14" rx="1"/><path d="M5 5l14 14M19 5L5 19"/></svg>',
-  xray: SW + '<rect x="3" y="7" width="12" height="12" rx="1"/><rect x="9" y="5" width="12" height="12" rx="1" stroke-dasharray="3 2.5"/></svg>',
-  section: SW + '<rect x="5" y="4" width="14" height="16" rx="1"/><path d="M12 4v16"/><rect x="5" y="4" width="7" height="16" fill="currentColor" fill-opacity="0.3" stroke="none"/></svg>',
-  draft: SW + '<path d="M3 15h18M6 15V9M9 15v-4M12 15V6M15 15v-4M18 15V9"/></svg>',
-  draftOn: SW + '<path d="M3 15h18M6 15V9M9 15v-4M12 15V6M15 15v-4M18 15V9"/><path d="M2 21l4-4M6 21l4-4" stroke="currentColor"/></svg>',
-  new: SW + '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>',
-  open: SW + '<path d="M3 7V5a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
-  save: SW + '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>',
-  imp: SW + '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/></svg>',
-  exp: SW + '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 8l5-5 5 5M12 3v12"/></svg>',
-  recent: SW + '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>',
-  close: SW + '<path d="M18 6 6 18M6 6l12 12"/></svg>',
-  panel: SW + '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg>',
-  help: SW + '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 .2c0 1.8-2.5 2-2.5 3.8"/><circle cx="12" cy="17.5" r="0.5" fill="currentColor"/></svg>',
-  fit: SW + '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>',
-  zoomsel: SW + '<circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
-  back: SW + '<path d="M19 10H8l4-4M8 6l-4 4 4 4"/><path d="M9 20h8a2 2 0 0 0 2-2v-4"/></svg>',
-  fwd: SW + '<path d="M5 10h11l-4-4M16 6l4 4-4 4"/><path d="M15 20H7a2 2 0 1-2-2v-4"/></svg>',
-  // правка модели: материал / кромка / фурнитура / паз
-  mat: SW + '<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 10h18"/><path d="M3 15h18" stroke-dasharray="3 2"/></svg>',
-  edge: SW + '<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 5v14" stroke-width="3.5"/></svg>',
-  furn: SW + '<circle cx="7" cy="12" r="3.2"/><path d="M10.2 12H20"/><path d="M16 9l4 3-4 3"/></svg>',
-  cut: SW + '<rect x="3" y="6" width="18" height="12" rx="1"/><rect x="8" y="11" width="8" height="2.4" rx="1" fill="currentColor" stroke="none"/></svg>',
-  edit: SW + '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/>',
-  // построение в 3D: размер / параллельная / перпендикуляр / угол / биссектриса
-  dim3d: SW + '<path d="M4 8v8M20 8v8"/><path d="M4 12h16"/><path d="M7.5 9.5L4 12l3.5 2.5M16.5 9.5L20 12l-3.5 2.5"/></svg>',
-  parallel: SW + '<path d="M5 19L14 5"/><path d="M11 19L20 5"/></svg>',
-  perp: SW + '<path d="M4 19h16"/><path d="M12 19V5"/><path d="M9 16h6"/></svg>',
-  angle: SW + '<path d="M4 19h16"/><path d="M4 19L17 6"/><path d="M9.5 19a6 6 0 0 0 2.2-4.4"/></svg>',
-  bisect: SW + '<path d="M4 19L19 5"/><path d="M4 19h15"/><path d="M4 19L13.5 12"/></svg>',
-  // манипулятор (gumball): оси-стрелки из точки
-  move: SW + '<circle cx="12" cy="12" r="2.2"/><path d="M12 12L20 6M12 12l8 6M12 12L4 6M12 12l-8 6"/><path d="M18.5 4.5L21 6l-2.5 1.5M5.5 4.5L3 6l2.5 1.5M18.5 17.5L21 18l-2.5 1.5M5.5 17.5L3 18l2.5 1.5"/></svg>',
-  moveOn: SW + '<circle cx="12" cy="12" r="2.6" fill="currentColor"/><path d="M12 12L20 6M12 12l8 6M12 12L4 6M12 12l-8 6"/><path d="M18.5 4.5L21 6l-2.5 1.5M5.5 4.5L3 6l2.5 1.5M18.5 17.5L21 18l-2.5 1.5M5.5 17.5L3 18l2.5 1.5"/></svg>'
-};
+const ICONS = Object.fromEntries(Object.keys(ICON_DRAWINGS).map(k => [k, icon(k)]));
 
 const TITLES = { shade: 'Заливка', edges: 'С гранями', wire: 'Каркас', xray: 'Рентген' };
 
@@ -287,7 +243,7 @@ function makeToolbar(cfg) {
       // split: основной клик — первый item / меню, стрелка — меню
       const main = document.createElement('span');
       const arr = document.createElement('span');
-      arr.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="width:9px;height:9px;display:block"><path d="M6 9l6 6 6-6"/></svg>';
+      arr.innerHTML = icon('chevronDown', { size: 9 });
       const paint = () => { main.innerHTML = ICONS[b.cur ? b.cur() : (typeof b.items === 'function' ? b.icon : b.items[0].icon)]; };
       paint();
       btn.appendChild(main); btn.appendChild(arr);
@@ -303,7 +259,7 @@ function makeToolbar(cfg) {
         if (vert) { m.style.left = (r.right + 6) + 'px'; m.style.top = Math.max(46, Math.min(r.top, innerHeight - 40 - list.length * 30)) + 'px'; }
         else { m.style.left = Math.max(4, Math.min(r.left - 40, innerWidth - 220)) + 'px'; m.style.top = (r.bottom + 4) + 'px'; }
         for (const it of list) {
-          if (it.sep) { const s = document.createElement('div'); s.style.cssText = 'height:1px;background:#2a2e36;margin:3px 8px'; m.appendChild(s); continue; }
+          if (it.sep) { const s = document.createElement('div'); s.className = 'tmenu-sep'; m.appendChild(s); continue; }
           const d = document.createElement('div');
           d.className = 'tmenu-item';
           d.style.display = 'flex';
@@ -320,7 +276,7 @@ function makeToolbar(cfg) {
             x.addEventListener('click', e3 => { e3.stopPropagation(); hideMenu(); it.del.onClick(); paint(); });
             d.appendChild(x);
           }
-          if (it.disabled) { d.style.color = '#5a6270'; d.style.cursor = 'default'; }
+          if (it.disabled) { d.classList.add('is-disabled'); }
           else d.addEventListener('click', e2 => { e2.stopPropagation(); hideMenu(); it.onClick(); paint(); });
           m.appendChild(d);
         }
@@ -391,8 +347,7 @@ function addOverflowNav(el, body, scrollwrap) {
     const b = document.createElement('button');
     b.className = 'tb-nav ' + cls;
     b.title = title;
-    b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M14 6l-6 6 6 6"/></svg>';
-    if (cls === 'next') b.querySelector('svg path').setAttribute('d', 'M10 6l6 6-6 6');
+    b.innerHTML = icon(cls === 'prev' ? 'chevronLeft' : 'chevronRight', { size: 12 });
     b.addEventListener('click', e => {
       e.stopPropagation();
       if (isH()) body.scrollBy({ left: cls === 'prev' ? -160 : 160, behavior: 'smooth' });
@@ -685,7 +640,7 @@ export function mountViewsToolbar() {
     ls: 'bv.toolbar', side: 'left', title: 'Виды', icon: 'iso',
     buttons: [
       { icon: 'front', title: 'Спереди', onClick: () => setViewBtn('[data-view="front"]').click() },
-      { icon: 'back', title: 'Сзади', onClick: () => setViewBtn('[data-view="back"]').click() },
+      { icon: 'viewBack', title: 'Сзади', onClick: () => setViewBtn('[data-view="back"]').click() },
       { icon: 'left', title: 'Слева', onClick: () => setViewBtn('[data-view="left"]').click() },
       { icon: 'right', title: 'Справа', onClick: () => setViewBtn('[data-view="right"]').click() },
       { icon: 'top', title: 'Сверху', onClick: () => setViewBtn('[data-view="top"]').click() },

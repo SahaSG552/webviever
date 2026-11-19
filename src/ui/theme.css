@@ -1,4 +1,5 @@
-/* Дизайн-система «paper and ink with one red» — по мотивам грамматики rcad.
+/* Палитра 2D-редактора. Общая система — src/ui/design/tokens.css:
+   акцент и шрифты берутся оттуда, чтобы 2D и 3D читались как один продукт.
    Токены живут на :root, тема переключается через [data-theme] или prefers-color-scheme. */
 
 :root {
@@ -12,9 +13,9 @@
   --rcad-panel: #ffffff;
   --rcad-canvas: #e9ebef;
 
-  /* --- акцент: один красный --- */
-  --rcad-accent: #e7000b;
-  --rcad-accent-soft: #ff5a60;
+  /* --- акцент: один на всё приложение (см. tokens.css) --- */
+  --rcad-accent: var(--bv-accent, #4a90d9);
+  --rcad-accent-soft: color-mix(in srgb, var(--rcad-accent) 62%, #fff);
 
   /* --- служебные --- */
   --rcad-border: #d3d7de;
@@ -30,8 +31,8 @@
   --rcad-btn: 30px;
 
   /* --- шрифты --- */
-  --rcad-font-ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --rcad-font-mono: "JetBrains Mono", "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --rcad-font-ui: var(--bv-font-ui, "Roboto", "Segoe UI", system-ui, sans-serif);
+  --rcad-font-mono: var(--bv-font-mono, "JetBrains Mono", Consolas, monospace);
 
   --rcad-fg: var(--rcad-ink);
   --rcad-fg-dim: var(--rcad-ink-2);
@@ -51,8 +52,8 @@
   --rcad-panel: #20242b;
   --rcad-canvas: #10141a;
 
-  --rcad-accent: #ff4d52;
-  --rcad-accent-soft: #ff8a8e;
+  --rcad-accent: var(--bv-accent, #4a90d9);
+  --rcad-accent-soft: color-mix(in srgb, var(--rcad-accent) 62%, #fff);
 
   --rcad-border: #333c48;
   --rcad-border-strong: #4a5260;
@@ -71,8 +72,8 @@
     --rcad-panel: #ffffff;
     --rcad-canvas: #e9ebef;
 
-    --rcad-accent: #e7000b;
-    --rcad-accent-soft: #ff5a60;
+    --rcad-accent: var(--bv-accent, #4a90d9);
+    --rcad-accent-soft: color-mix(in srgb, var(--rcad-accent) 62%, #fff);
 
     --rcad-border: #d3d7de;
     --rcad-border-strong: #b4bac4;

@@ -55,7 +55,7 @@ const CSS = `
 .bv-furn-node{padding:4px 7px;border-radius:5px;cursor:pointer;white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis;color:var(--rcad-fg-dim,#9aa4b2)}
 .bv-furn-node:hover{background:var(--rcad-canvas,#10141a);color:var(--rcad-ink,#e8eef6)}
-.bv-furn-node.sel{background:#2c4a66;color:#fff}
+.bv-furn-node.sel{background:var(--bv-accent-weak, #2c4a66);color:var(--bv-ink, #fff)}
 .bv-furn-node .bv-furn-cnt{opacity:.6;margin-left:5px}
 .bv-furn-tools{padding:8px;border-bottom:1px solid var(--rcad-border,#333c48)}
 .bv-furn-tools input,.bv-furn-tools select,.bv-furn-right input,.bv-furn-right select{
@@ -65,7 +65,7 @@ const CSS = `
 .bv-furn-list{flex:1;overflow:auto;padding:4px 6px}
 .bv-furn-row{padding:5px 8px;border-radius:6px;cursor:pointer}
 .bv-furn-row:hover{background:var(--rcad-canvas,#10141a)}
-.bv-furn-row.sel{background:#2c4a66}
+.bv-furn-row.sel{background:var(--bv-accent-weak, #2c4a66)}
 .bv-furn-row .bv-furn-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bv-furn-row .bv-furn-a{color:var(--rcad-fg-dim,#9aa4b2);font-size:11px;overflow:hidden;
   text-overflow:ellipsis;white-space:nowrap}
@@ -86,15 +86,15 @@ const CSS = `
 .bv-furn-tbl th,.bv-furn-tbl td{padding:3px 8px;text-align:right;font-weight:400;
   border-bottom:1px solid var(--rcad-border,#333c48)}
 .bv-furn-tbl th{position:sticky;top:0;background:var(--rcad-panel,#20242b);color:var(--rcad-fg-dim,#9aa4b2);font-size:10px}
-.bv-furn-tbl tr.cur{background:#2c4a66;color:#fff}
+.bv-furn-tbl tr.cur{background:var(--bv-accent-weak, #2c4a66);color:var(--bv-ink, #fff)}
 .bv-furn-note{font-size:11px;color:var(--rcad-fg-dim,#9aa4b2);margin-top:6px;line-height:1.5}
 .bv-furn-foot{display:flex;align-items:center;gap:10px;padding:9px 14px;
   border-top:1px solid var(--rcad-border,#333c48)}
 .bv-furn-status{flex:1;color:var(--rcad-fg-dim,#9aa4b2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bv-furn-foot button{background:var(--rcad-canvas,#10141a);color:inherit;
   border:1px solid var(--rcad-border,#333c48);border-radius:6px;padding:6px 16px;cursor:pointer;font:inherit}
-.bv-furn-foot button:hover{border-color:var(--rcad-accent,#ff4d52)}
-.bv-furn-foot button.primary{background:var(--rcad-accent,#ff4d52);border-color:transparent;color:#fff}
+.bv-furn-foot button:hover{border-color:var(--rcad-accent,var(--bv-accent, #4a90d9))}
+.bv-furn-foot button.primary{background:var(--rcad-accent,var(--bv-accent, #4a90d9));border-color:transparent;color:#fff}
 .bv-furn-foot button:disabled{opacity:.4;cursor:default}
 `;
 

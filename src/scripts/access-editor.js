@@ -11,19 +11,19 @@
 
 const CSS = `
 .bv-scr-acc{position:fixed;inset:0;background:rgba(10,12,16,.55);display:flex;align-items:center;justify-content:center;z-index:1200}
-.bv-scr-acc-box{background:#1b1e24;border:1px solid #333945;border-radius:8px;color:#dfe3e8;font:12px system-ui,sans-serif;padding:10px 12px;min-width:460px;max-width:640px;max-height:70vh;overflow:auto}
+.bv-scr-acc-box{background:#1b1e24;border:1px solid var(--bv-line-input, #333945);border-radius:8px;color:var(--bv-ink, #dfe3e8);font:12px var(--bv-font-ui, system-ui, sans-serif);padding:10px 12px;min-width:460px;max-width:640px;max-height:70vh;overflow:auto}
 .bv-scr-acc-title{font-weight:600;margin-bottom:6px}
-.bv-scr-acc-hint{color:#8b93a1;margin-bottom:8px}
+.bv-scr-acc-hint{color:var(--bv-ink-2, #8b93a1);margin-bottom:8px}
 .bv-scr-acc-row{display:flex;align-items:center;gap:8px;padding:2px 0}
 .bv-scr-acc-row b{flex:1 1 auto;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bv-scr-acc-row button{background:#2c313a;color:#dfe3e8;border:1px solid #3a4150;border-radius:6px;padding:3px 8px;font:inherit;cursor:pointer}
-.bv-scr-acc-row button:hover{background:#384049}
+.bv-scr-acc-row button{background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);border-radius:var(--bv-r-sm, 6px);padding:3px 8px;font:inherit;cursor:pointer}
+.bv-scr-acc-row button:hover{background:var(--bv-bg-hover, #384049)}
 .bv-scr-acc-tools{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
-.bv-scr-acc-empty{color:#8b93a1;padding:4px 0}
-.bv-scr-acc-err{color:#ff9d92;min-height:16px;padding:2px 0}
+.bv-scr-acc-empty{color:var(--bv-ink-2, #8b93a1);padding:4px 0}
+.bv-scr-acc-err{color:var(--bv-danger, #ff9d92);min-height:16px;padding:2px 0}
 .bv-scr-acc-sug{margin-bottom:8px}
-.bv-scr-acc-sug button{display:inline-block;margin:2px 4px 2px 0;background:#2c313a;color:#8fd8ff;border:1px dashed #3a4150;border-radius:6px;padding:2px 7px;font:11px ui-monospace,monospace;cursor:pointer;word-break:break-all}
-.bv-scr-acc-sug button:hover{background:#384049;border-color:#4a5568}
+.bv-scr-acc-sug button{display:inline-block;margin:2px 4px 2px 0;background:var(--bv-bg-control, #2c313a);color:var(--bv-accent-quiet, #8fd8ff);border:1px dashed var(--bv-line-strong, #3a4150);border-radius:var(--bv-r-sm, 6px);padding:2px 7px;font:11px ui-monospace,monospace;cursor:pointer;word-break:break-all}
+.bv-scr-acc-sug button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong, #4a5568)}
 `;
 
 /**
@@ -66,7 +66,7 @@ export function createAccessEditor(opts = {}) {
   const pathInput = doc.createElement('input');
   pathInput.type = 'text';
   pathInput.placeholder = 'путь папки (E:\\…\\bazis_import)';
-  pathInput.style.cssText = 'flex:1 1 auto;background:#23262d;color:#dfe3e8;border:1px solid #333945;border-radius:6px;padding:3px 7px;font:inherit';
+  pathInput.style.cssText = 'flex:1 1 auto;background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit';
   const addBtn = el('button', null, 'Выбрать папку…');
   addRow.append(pathInput, addBtn);
   const tools = el('div', 'bv-scr-acc-tools');

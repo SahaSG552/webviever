@@ -1,3 +1,4 @@
+import { icon } from './ui/design/icons.js';
 // tree.js — «Структура модели» как в БАЗИС (3.1)
 // Колонки: Элемент|Поз.|Обозн.|Видим.|Цвет|Сб.ед.|Смета|Раскрой|ЧПУ|Докум.|Польз.
 // Отступ вложенности — внутри ячейки Элемент (сетка не съезжает).
@@ -108,19 +109,19 @@ export function renderTree(root, container, api, keepOpen) {
   tools.style.flexWrap = 'wrap';    // кнопок стало больше — пусть переносятся, а не режутся
   tools.innerHTML =
     '<input id="tsearch" placeholder="Поиск..."/>' +
-    '<button id="texpand" title="Развернуть всё">+</button>' +
-    '<button id="tcollapse" title="Свернуть всё">−</button>' +
-    '<button id="tseldeep" title="Выделение: блок целиком (вкл) или отдельные элементы">▣</button>' +
-    '<button id="tcols" title="Видимость колонок">☰</button>' +
-    '<button id="tnewblock" style="padding:4px 5px" title="Создать блок из выделенного">⊞</button>' +
-    '<button id="texplode" style="padding:4px 5px" title="Разрушить выделенный блок">⊟</button>' +
-    '<button id="tsort" style="padding:4px 5px" title="Сортировка элементов">⇅</button>' +
-    '<button id="tnest" style="padding:4px 5px" title="Вложение / извлечение из вложенности">⇄</button>';
+    '<button id="texpand" title="Развернуть всё">' + icon('expandAll') + '</button>' +
+    '<button id="tcollapse" title="Свернуть всё">' + icon('collapseAll') + '</button>' +
+    '<button id="tseldeep" title="Выделение: блок целиком (вкл) или отдельные элементы">' + icon('selectBlock') + '</button>' +
+    '<button id="tcols" title="Видимость колонок">' + icon('columns') + '</button>' +
+    '<button id="tnewblock" title="Создать блок из выделенного">' + icon('blockNew') + '</button>' +
+    '<button id="texplode" title="Разрушить выделенный блок">' + icon('blockExplode') + '</button>' +
+    '<button id="tsort" title="Сортировка элементов">' + icon('sort') + '</button>' +
+    '<button id="tnest" title="Вложение / извлечение из вложенности">' + icon('nest') + '</button>';
   container.appendChild(tools);
   const deepBtn = tools.querySelector('#tseldeep');
   const paintDeep = () => {
     const deep = localStorage.getItem('bv.selDeep') !== '0';
-    deepBtn.textContent = deep ? '▣' : '□';
+    deepBtn.innerHTML = icon(deep ? 'selectBlock' : 'selectItem');
     deepBtn.classList.toggle('on', deep);
     deepBtn.title = deep ? 'Выделение: блок целиком. Клик — выделять отдельные элементы' : 'Выделение: отдельные элементы. Клик — выделять блок целиком';
   };
@@ -299,7 +300,7 @@ function doUnparent(api) {
 function paintPickMode() {
   if (!pickBtn) return;
   pickBtn.classList.toggle('on', pickTarget);
-  pickBtn.textContent = pickTarget ? '⇄?' : '⇄';
+  pickBtn.innerHTML = icon(pickTarget ? 'nestPick' : 'nest');
   pickBtn.title = pickTarget
     ? 'Выберите узел-приёмник (Esc — отмена)'
     : 'Вложение / извлечение из вложенности';

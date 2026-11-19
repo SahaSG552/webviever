@@ -1,3 +1,5 @@
+import { icon, panelIconName } from './ui/design/icons.js';
+
 // panels.js — стыкуемые/свободные панели как в БАЗИС:
 // колонки слева/справа, вертикальный стек, флоат, сворот кликом по заголовку,
 // общая ширина колонки, вертикальные сплиттеры, всё в localStorage.
@@ -160,7 +162,7 @@ function addCloseBtn(head, id) {
   b.className = 'pclose';
   b.type = 'button';
   b.title = 'Скрыть панель';
-  b.textContent = '×';
+  b.innerHTML = icon('close', { size: 12 });
   b.addEventListener('pointerdown', e => e.stopPropagation());   // не тянуть панель за кнопку
   b.addEventListener('click', e => { e.stopPropagation(); setPanelVisible(id, false); });
   head.appendChild(b);
@@ -251,9 +253,12 @@ export function mountPanels(list) {
     const wrap = document.createElement('div');
     wrap.className = 'panel'; wrap.dataset.pid = p.id;
     const head = document.createElement('div'); head.className = 'phead';
-    const t = document.createElement('span'); t.textContent = p.title;
+    const ic = document.createElement('span'); ic.className = 'picon';
+    ic.innerHTML = icon(p.icon || panelIconName(p.id));
+    const t = document.createElement('span'); t.className = 'ptitle'; t.textContent = p.title;
+    const chev = document.createElement('span'); chev.className = 'pchev'; chev.textContent = '▾';
     const badge = document.createElement('span'); badge.className = 'pbadge'; badge.id = 'badge-' + p.id;
-    head.append(t, badge);
+    head.append(ic, t, chev, badge);
     addCloseBtn(head, p.id);
     const body = document.createElement('div'); body.className = 'pbody';
     const el = p.el;
@@ -301,12 +306,17 @@ export function addPanel(id, title, el, side = 'right', { temp = false, float = 
   wrap.dataset.pid = id;
   const head = document.createElement('div');
   head.className = 'phead';
+  const ic = document.createElement('span');
+  ic.className = 'picon';
+  ic.innerHTML = icon(panelIconName(id));
   const t = document.createElement('span');
+  t.className = 'ptitle';
   t.textContent = title;
-  head.append(t);
+  const chev = document.createElement('span');
+  chev.className = 'pchev'; chev.textContent = '▾';
   const badge = document.createElement('span');
   badge.className = 'pbadge'; badge.id = 'badge-' + id;
-  head.append(badge);
+  head.append(ic, t, chev, badge);
   addCloseBtn(head, id);
   const body = document.createElement('div');
   body.className = 'pbody';

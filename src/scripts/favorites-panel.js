@@ -5,14 +5,14 @@
 // переживает перезагрузку страницы.
 
 const CSS = `
-.bv-scr-fav{display:flex;flex-direction:column;gap:2px;padding:4px 6px;font:12px system-ui,sans-serif;color:#dfe3e8;overflow:auto}
-.bv-scr-fav-row{display:flex;align-items:center;gap:6px;padding:2px 4px;border-radius:4px}
-.bv-scr-fav-row:hover{background:#1b222c}
+.bv-scr-fav{display:flex;flex-direction:column;gap:2px;padding:4px 6px;font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8);overflow:auto}
+.bv-scr-fav-row{display:flex;align-items:center;gap:6px;padding:2px 4px;border-radius:var(--bv-r-xs, 4px)}
+.bv-scr-fav-row:hover{background:var(--bv-bg-hover, #1b222c)}
 .bv-scr-fav-icon{width:18px;text-align:center;cursor:pointer}
 .bv-scr-fav-name{flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-.bv-scr-fav-row button{background:none;border:none;color:#8b93a1;cursor:pointer;font:inherit;padding:1px 3px}
-.bv-scr-fav-row button:hover{color:#8fd8ff}
-.bv-scr-fav-empty{color:#8b93a1;padding:6px 2px}
+.bv-scr-fav-row button{background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;padding:1px 3px}
+.bv-scr-fav-row button:hover{color:var(--bv-accent-quiet, #8fd8ff)}
+.bv-scr-fav-empty{color:var(--bv-ink-2, #8b93a1);padding:6px 2px}
 `;
 
 /**

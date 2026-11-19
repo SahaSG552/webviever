@@ -14,16 +14,16 @@
 import { buildTree, flattenTree } from './script-tree.js';
 
 const CSS = `
-.bv-scr-tree{width:100%;border-collapse:collapse;font:12px system-ui,sans-serif;color:#dfe3e8}
-.bv-scr-tree th{font-weight:600;text-align:left;color:#8b93a1;border-bottom:1px solid #2a2e36;padding:3px 6px}
-.bv-scr-tree td{padding:2px 6px;border-bottom:1px solid #1e2229;vertical-align:middle}
-.bv-scr-tree tr:hover td{background:#1b222c}
+.bv-scr-tree{width:100%;border-collapse:collapse;font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8)}
+.bv-scr-tree th{font-weight:600;text-align:left;color:var(--bv-ink-2, #8b93a1);border-bottom:1px solid var(--bv-line, #2a2e36);padding:3px 6px}
+.bv-scr-tree td{padding:2px 6px;border-bottom:1px solid var(--bv-line, #1e2229);vertical-align:middle}
+.bv-scr-tree tr:hover td{background:var(--bv-bg-hover, #1b222c)}
 .bv-scr-tree td.bv-scr-col-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;width:100%}
 .bv-scr-tree td.bv-scr-col-act{width:34px;text-align:center}
-.bv-scr-tree button{background:none;border:none;color:#8b93a1;cursor:pointer;font:inherit;font-size:13px;padding:2px 4px}
-.bv-scr-tree button:hover{color:#8fd8ff}
-.bv-scr-tree .bv-scr-dir{color:#e6c26a}
-.bv-scr-tree .bv-scr-file{color:#dfe3e8}
+.bv-scr-tree button{background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;font-size:13px;padding:2px 4px}
+.bv-scr-tree button:hover{color:var(--bv-accent-quiet, #8fd8ff)}
+.bv-scr-tree .bv-scr-dir{color:var(--bv-warn, #e6c26a)}
+.bv-scr-tree .bv-scr-file{color:var(--bv-ink, #dfe3e8)}
 .bv-scr-tree .bv-scr-toggle{width:14px;display:inline-block}
 .bv-scr-thead{display:flex;gap:4px;align-items:center;padding:3px 6px;flex:none}
 `;
@@ -74,7 +74,7 @@ export function createScriptBrowser(opts = {}) {
   const search = doc.createElement('input');
   search.id = 'scrsearch';
   search.placeholder = 'Поиск...';
-  search.style.cssText = 'flex:1 1 80px;min-width:60px;background:#23262d;color:#dfe3e8;border:1px solid #333945;border-radius:6px;padding:3px 7px;font:inherit';
+  search.style.cssText = 'flex:1 1 80px;min-width:60px;background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit';
   search.setAttribute('data-role', 'script-search');
   const expandBtn = el('button', null, '+');
   expandBtn.title = 'Развернуть всё';

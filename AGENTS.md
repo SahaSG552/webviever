@@ -22,6 +22,7 @@
 | `docs/agents/elastic.md` | эластичный блок, секущие плоскости, секционная модель ресайза |
 | `docs/agents/workers.md` | файлы > 8 МБ в Web Worker, чтение без хвоста (payload до конца файла) |
 | `docs/agents/front-tex.md` | носитель front/tex панели: u8-поле после строки материала, отсутствие = default (2/0) |
+| `docs/agents/ui-design.md` | дизайн-система: токены, грамматика иконок, панели, единый стиль 3D/2D |
 | `docs/agents/uid.md` | UID — число, ключи objByUid, привязка фурнитура→панель не хранится |
 | `docs/agents/materials.md` | мост материал → текстура (Firebird, bz_materials.json, public/materials-tex.json) |
 | `docs/agents/b3d2xml.md` | связь со standalone B3D2XML (реверс, lossless, стороны независимы) |
@@ -52,6 +53,8 @@
 **Толщина:** поле-толщина по имени приоритетнее порядковой роли.
 
 **Видимость:** атрибут `visible` — у каждого узла (`limits` — по bool-полю записи, прочие — `1`).
+
+**UI:** цвета/метрики — только из `src/ui/design/tokens.css`; иконки — из `src/ui/design/icons.js` (сетка 24, один вес, вторичное — прозрачностью); шапка панели и тулбары берут знак из `PANEL_ICONS`/`ICON_DRAWINGS` (§ui-design).
 
 **Отверстия:** атрибут `fast` (UID крепежа) не теряется при сериализации model.xml.
 

@@ -22,6 +22,7 @@ import { openFurnitureModal } from './furn/ui.js';
 import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { createHistory } from './history.js';
 import { mountPanels, addPanel, resetLayout, chromeInsets, setPanelVisible } from './panels.js';
+import { icon } from './ui/design/icons.js';
 import { onLayout } from './panels.js';
 import { mountViewsToolbar, mountFileToolbar, mountEditToolbar, toolbarLayout, mountToolbarsDone } from './toolbar.js';
 import { serializeModel, cp1251 } from './modelxml.js';
@@ -339,7 +340,7 @@ buildCube(document.getElementById('vcube'), v => setView(activeCam, controls, v)
 
 // ---------- навигация: одна кнопка zoom-fit (выделенное, иначе всё), проекция не меняется ----------
 {
-  document.getElementById('navZoom').innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
+  document.getElementById('navZoom').innerHTML = icon('fit');
   const zoomBox = box => {
     if (!box || box.isEmpty() || !modelGroup) return;
     const c = box.getCenter(new THREE.Vector3());

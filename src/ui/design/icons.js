@@ -1,0 +1,371 @@
+/**
+ * Иконки вьювера — грамматика Plotter (чертёж, не пиктограмма).
+ *
+ * Правила набора:
+ *  · сетка 24 × 24, рисунок живёт в поле 3…21;
+ *  · один вес линии (--bv-icon-stroke), цвет — currentColor;
+ *  · иерархия — прозрачностью, не толщиной: основная форма 1,
+ *    вторичная (data-role="sub") 0.38, направляющая (guide) 0.2;
+ *  · штрих означает смысл, а не «техничность»: hidden — невидимая сторона,
+ *    guide — ось/выноска, move — перенос; сплошная линия — сама форма;
+ *  · заливка только как область со смыслом: data-fill — тон региона (12 %),
+ *    data-role="solid" — символ (точка, наконечник, метка);
+ *  · плоские проекции: никакой изометрии, теней и градиентов.
+ *
+ * Иконки возвращаются строкой, потому что так их ждут toolbar.js
+ * (innerHTML) и панели; для DOM есть iconEl().
+ */
+
+const svg = (body) => `<svg class="bv-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${body}</svg>`;
+
+/* Одна «плита» — панель/лист/деталь в ортогональной проекции. */
+const plate = (x = 3.5, y = 4.5, w = 17, h = 15) =>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1"/>`;
+
+/* Область-тон: одна заливка на смысл (выбранная сторона, срез, материал). */
+const region = (d) => `<path data-fill d="${d}"/>`;
+
+export const ICON_DRAWINGS = {
+  /* ───────── панели: структура, свойства, история, агент ───────── */
+
+  // иерархия: корень и две ветви; связи — вторичные, узлы — основная форма
+  structure:
+    `<g data-role="sub"><path d="M12 8.5v3.5M5.5 15.5v-2h13v2"/></g>` +
+    `<rect x="8.5" y="3.5" width="7" height="5" rx="1"/>` +
+    `<rect x="3" y="15.5" width="6" height="5" rx="1"/>` +
+    `<rect x="15" y="15.5" width="6" height="5" rx="1"/>`,
+
+  // свойства: плита, строки «ключ — значение» и замер под ней
+  properties:
+    plate() +
+    `<g data-role="sub"><path d="M7 8.5h4M13.5 8.5h3.5M7 11.5h5.5M15 11.5h2M7 14.5h3.5"/></g>` +
+    `<g data-role="sub"><path d="M6 19.5v2M18 19.5v2M6 20.5h12"/></g>`,
+
+  // история: стопка листов, верхний — текущий; ось стопки пунктиром
+  history:
+    `<g data-role="sub"><path d="M7 5.5h11.5a1.5 1.5 0 0 1 1.5 1.5v10"/><path d="M4.5 8.5h11.5a1.5 1.5 0 0 1 1.5 1.5v10"/></g>` +
+    `<rect x="2.5" y="4.5" width="14" height="15" rx="1.5"/>` +
+    `<g data-role="guide"><path d="M2.5 9h14"/></g>` +
+    `<circle cx="5.5" cy="6.8" r="0.7" data-role="solid"/>`,
+
+  // агент: узел связан выноской с точкой на детали (агент работает на модели)
+  agent:
+    plate(2.5, 6.5, 12, 13) +
+    `<g data-role="sub"><path d="M8.5 6.5v13M2.5 12.5h12M16.6 9.4 12 13.4"/></g>` +
+    `<circle cx="18" cy="6" r="2.3"/>` +
+    `<circle cx="12" cy="13.5" r="1.2" data-role="solid"/>`,
+
+  // скрипты: лист с последовательностью шагов и запуском (сплошной знак)
+  scripts:
+    `<path d="M4 3.5h9.5L19 9v11.5H4Z"/><path d="M13.5 3.5V9H19"/>` +
+    `<g data-role="sub"><path d="M7 12h5.5M7 15h4"/></g>` +
+    `<path d="M10.5 17.2 14 19l-3.5 1.8Z" data-role="solid"/>`,
+
+  // быстрый запуск: лист с закладкой
+  favorites:
+    `<path d="M4.5 3.5H14L19 8.5V20.5H4.5Z"/><path d="M14 3.5V8.5H19"/>` +
+    `<path d="M8.5 10.5h4.5v6.5L10.75 15.4 8.5 17Z"/>`,
+
+  /* ───────── панели детали ───────── */
+
+  // материал: разрез плиты, штриховка привязана к телу
+  material:
+    plate(2.5, 6.5, 19, 11) +
+    `<g data-role="sub"><path d="M3.5 16.5 12 7M8 16.5 16.5 7M12.5 16.5 20.5 8M17 16.5 20.5 12.6M3.5 11.5 8 7M19.5 16.5 20.5 15.4"/></g>`,
+
+  // фурнитура: чашка петли, ось и ответная планка
+  furniture:
+    `<rect x="2.5" y="4.5" width="8" height="15" rx="1"/>` +
+    `<g data-role="sub"><path d="M6.5 4.5v15M2.5 10h8"/></g>` +
+    `<circle cx="16.5" cy="12" r="3.6"/>` +
+    `<g data-role="guide"><path d="M12.5 12h.4M20.6 12h-.5M16.5 5v2.4M16.5 19v-2.4"/></g>` +
+    `<circle cx="16.5" cy="12" r="1" data-role="solid"/>`,
+
+  // кромка: полоса по одной грани (тон региона + её линия)
+  edges:
+    plate() +
+    region('M3.5 4.5h17v3h-17Z') +
+    `<path d="M3.5 7.5h17"/>` +
+    `<g data-role="guide"><path d="M20.5 3.5v5"/></g>`,
+
+  // пазы: плита с замкнутым пазом и осью траектории
+  grooves:
+    plate() +
+    `<path d="M7.5 9.5h9a2 2 0 0 1 0 4h-9a2 2 0 0 1 0-4Z"/>` +
+    `<g data-role="guide"><path d="M4.5 11.5h1.6M19 11.5h1.4"/></g>`,
+
+  // операции: плита с отверстиями и осями
+  drilling:
+    plate() +
+    `<circle cx="9" cy="9.5" r="1.9"/><circle cx="15" cy="14.5" r="1.9"/>` +
+    `<g data-role="sub"><path d="M6 9.5h7M9 6.5v7M12 14.5h7M15 11.5v7"/></g>`,
+
+  // контур и вырезы: внешний контур и окно внутри
+  contour:
+    plate() +
+    `<path d="M9 9.5h6v5H9Z"/>` +
+    `<g data-role="sub"><path d="M9 9.5 7.5 8M15 14.5l1.5 1.5"/></g>`,
+
+  // размеры: два свидетеля, размерная линия и засечки
+  dimension:
+    `<g data-role="sub"><path d="M4 5v14M20 5v14M4 12h16"/></g>` +
+    `<path d="M2.9 13.1 5.1 10.9M18.9 13.1 21.1 10.9"/>`,
+
+  // выражения: имя = значение, обе части в рамках
+  expressions:
+    `<rect x="2.5" y="8" width="6" height="8" rx="1"/><rect x="15.5" y="8" width="6" height="8" rx="1"/>` +
+    `<path d="M10.5 10.5h3M10.5 13.5h3"/>` +
+    `<g data-role="sub"><path d="M4.5 19h15"/></g>`,
+
+  // скетч: профиль на плите, концы закреплены
+  sketch:
+    plate() +
+    `<path d="M6.5 15.5c2.5-6 5.5-7 8.5-4s2.5 4 2.5 4"/>` +
+    `<circle cx="6.5" cy="15.5" r="1.1" data-role="solid"/><circle cx="17.5" cy="15.5" r="1.1" data-role="solid"/>`,
+
+  // ограничения: две линии, совпадающая точка и знаки направления
+  constraints:
+    `<path d="M4 18.5h9.5M13.5 18.5V6"/>` +
+    `<circle cx="13.5" cy="18.5" r="1.8"/>` +
+    `<g data-role="sub"><path d="M6 16.5v4M16 6H9.5"/></g>`,
+
+  // сущности: независимые примитивы на общей базе
+  entities:
+    `<path d="M3.5 16.5 8.5 12"/><circle cx="16" cy="8.5" r="3.4"/><path d="M3.5 7.5a5 5 0 0 1 5 5"/>` +
+    `<g data-role="sub"><path d="M3 20.5h18"/></g>`,
+
+  // сечение: секущая плоскость и тон среза (штриховка не вводится — 16 px)
+  section:
+    plate() +
+    region('M12 4.5h8.5v15H12Z') +
+    `<g data-role="guide"><path d="M12 2.5v19"/></g>` +
+    `<g data-role="sub"><path d="M13.5 17.5 17.5 11M16.5 17.5 19 13"/></g>`,
+
+  /* ───────── виды: плоские проекции плиты ───────── */
+
+  // спереди — исходный вид: только контур
+  front: plate(6, 6, 12, 12),
+
+  // сзади — дальняя плита за передней (скрытый контур штрихом)
+  viewBack:
+    `<g data-role="hidden"><rect x="7.5" y="3.5" width="12" height="12" rx="1"/></g>` +
+    `<rect x="4.5" y="8.5" width="12" height="12" rx="1"/>`,
+
+  // слева/справа/сверху/снизу — направление взгляда: перенос + сплошной наконечник
+  left:
+    plate(8, 6, 12, 12) +
+    `<g data-role="move"><path d="M2 12h3"/></g><path d="M5 9 8 12 5 15Z" data-role="solid"/>`,
+  right:
+    plate(4, 6, 12, 12) +
+    `<g data-role="move"><path d="M22 12h-3"/></g><path d="M19 9 16 12 19 15Z" data-role="solid"/>`,
+  top:
+    plate(6, 8, 12, 12) +
+    `<g data-role="move"><path d="M12 2v3"/></g><path d="M9 5 12 8 15 5Z" data-role="solid"/>`,
+  bottom:
+    plate(6, 4, 12, 12) +
+    `<g data-role="move"><path d="M12 22v-3"/></g><path d="M9 19 12 16 15 19Z" data-role="solid"/>`,
+
+  // изометрия — набор проекций (плоско, без аксонометрии)
+  iso:
+    `<rect x="2.5" y="4.5" width="11" height="9" rx="1"/>` +
+    `<g data-role="sub"><rect x="15.5" y="4.5" width="6" height="6" rx="1"/><rect x="15.5" y="12.5" width="6" height="7" rx="1"/><path d="M13.5 9h2M13.5 16h2"/></g>`,
+
+  // перспектива — центр проекции и лучи от контура (плоская схема)
+  persp:
+    plate(4.5, 6, 15, 12) +
+    `<g data-role="guide"><path d="M4.5 6 12 12M19.5 6 12 12M4.5 18 12 12M19.5 18 12 12"/></g>` +
+    `<circle cx="12" cy="12" r="0.9" data-role="solid"/>`,
+
+  /* ───────── режимы отображения ───────── */
+
+  shade: plate(4, 5.5, 16, 13) + region('M5 6.5h14v11H5Z'),
+  edges: plate(4, 5.5, 16, 13) + `<g data-role="sub"><rect x="8.5" y="9" width="7" height="6" rx="0.5"/></g>`,
+  wire: plate(4, 5.5, 16, 13) + `<g data-role="sub"><path d="M4 5.5 20 18.5M20 5.5 4 18.5"/></g>`,
+  xray:
+    plate(3.5, 7.5, 13, 11) +
+    `<g data-role="hidden"><rect x="7.5" y="3.5" width="13" height="11" rx="1"/></g>`,
+
+  // чертёжные элементы: плита с размером; включённые — засечки сплошные
+  draft:
+    plate(3.5, 5.5, 17, 10) +
+    `<g data-role="sub"><path d="M6 18v2M18 18v2M6 19h12"/></g>` +
+    `<path d="M5 9h14M5 6.5v5M19 6.5v5"/>`,
+  draftOn:
+    plate(3.5, 5.5, 17, 10) +
+    `<path d="M6 18v2M18 18v2M6 19h12M5 9h14M5 6.5v5M19 6.5v5"/>` +
+    `<circle cx="12" cy="10.5" r="1.1" data-role="solid"/>`,
+
+  /* ───────── управление деревом ───────── */
+
+  expandAll: `<path d="M7 4 12 9 17 4M7 11 12 16 17 11"/>`,
+  collapseAll: `<path d="M7 9 12 4 17 9M7 16 12 11 17 16"/>`,
+  // выделение блока целиком: тон на всю плиту
+  selectBlock:
+    `<rect x="3.5" y="4.5" width="17" height="15" rx="1"/>` +
+    region('M5 6h14v12H5Z'),
+  // выделение отдельных элементов: контур и точка выбора
+  selectItem:
+    `<rect x="3.5" y="4.5" width="17" height="15" rx="1"/>` +
+    `<rect x="8" y="9" width="8" height="6" rx="0.5" data-role="sub"/>` +
+    `<circle cx="12" cy="12" r="1.1" data-role="solid"/>`,
+  columns:
+    `<rect x="3.5" y="4.5" width="17" height="15" rx="1"/>` +
+    `<g data-role="sub"><path d="M9 4.5v15M15 4.5v15"/></g>`,
+  blockNew:
+    `<g data-role="sub"><path d="M12 8.5v3.5M5.5 15.5v-2h13v2"/></g>` +
+    `<rect x="8.5" y="3.5" width="7" height="5" rx="1"/>` +
+    `<rect x="3" y="15.5" width="6" height="5" rx="1"/>` +
+    `<rect x="15" y="15.5" width="6" height="5" rx="1"/>` +
+    `<path d="M18 5v5M15.5 7.5h5"/>`,
+  blockExplode:
+    `<rect x="3" y="8" width="11" height="11" rx="1"/>` +
+    `<g data-role="move"><path d="M15 8h4.5v4.5"/></g>` +
+    `<g data-role="sub"><path d="M13 13h5.5v6H13Z"/></g>`,
+  sort:
+    `<g data-role="sub"><path d="M4 9h11M4 13h8M4 17h5"/></g>` +
+    `<path d="M18 4v16M15.5 7.5 18 5l2.5 2.5"/>`,
+  nest:
+    `<rect x="3" y="3.5" width="15" height="15" rx="1"/>` +
+    `<g data-role="sub"><rect x="8" y="8.5" width="13" height="12" rx="1"/></g>` +
+    `<g data-role="guide"><path d="M16.5 14.5h6v9"/></g>`,
+  // выбор узла-приёмника: та же схема + точка выбора
+  nestPick:
+    `<rect x="3" y="3.5" width="15" height="15" rx="1"/>` +
+    `<g data-role="sub"><rect x="8" y="8.5" width="13" height="12" rx="1"/></g>` +
+    `<g data-role="guide"><path d="M16.5 14.5h6v9"/></g>` +
+    `<circle cx="16" cy="16" r="2.4"/><circle cx="16" cy="16" r="1" data-role="solid"/>`,
+
+  /* ───────── файл ───────── */
+
+  new:
+    `<path d="M5 2.5h8.5L18.5 7.5v14H5Z"/><path d="M13.5 2.5v5h5"/>` +
+    `<path d="M9.5 14h4M11.5 12v4"/>`,
+  open:
+    `<path d="M3 6.5h6l2 2.5h10v10.5H3Z"/>` +
+    `<g data-role="sub"><path d="M3 9h18"/></g>`,
+  save:
+    `<path d="M4.5 3.5h13L20.5 7.5v13h-16Z"/><path d="M7.5 3.5v6h8v-6M7.5 20.5v-7h9v7"/>`,
+  imp:
+    `<g data-role="sub"><path d="M4 4.5h16"/><path d="M4 20.5h16"/></g>` +
+    `<path d="M12 6v8.5"/>` +
+    `<path d="M8.7 12.4h6.6L12 16.7Z" data-role="solid"/>`,
+  exp:
+    `<g data-role="sub"><path d="M4 4.5h16"/><path d="M4 20.5h16"/></g>` +
+    `<path d="M12 19V8"/><path d="M8.5 11.5 12 8l3.5 3.5"/>`,
+  recent:
+    `<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>`,
+  close: `<path d="M6 6l12 12M18 6 6 18"/>`,
+  chevronDown: `<path d="M6 9.5 12 15.5 18 9.5"/>`,
+  chevronLeft: `<path d="M14.5 5 8.5 12l6 7"/>`,
+  chevronRight: `<path d="M9.5 5l6 7-6 7"/>`,
+  panel:
+    plate(3, 4.5, 18, 15) +
+    region('M4 5.5h3.5v13H4Z') +
+    `<path d="M7.5 4.5v15"/>` +
+    `<g data-role="sub"><path d="M11 9h6.5M11 12h6.5M11 15h4"/></g>`,
+  help:
+    `<circle cx="12" cy="12" r="8.5"/>` +
+    `<path d="M9.4 9.2a2.7 2.7 0 0 1 5.4.3c0 1.9-2.7 2.1-2.7 4"/>` +
+    `<circle cx="12" cy="17" r="0.9" data-role="solid"/>`,
+  fit:
+    `<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>`,
+  zoomsel:
+    `<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>` +
+    `<rect x="8" y="8" width="8" height="8" rx="1"/>` +
+    `<circle cx="12" cy="12" r="1" data-role="solid"/>`,
+  fwd: `<path d="M4 12h16M13 5l7 7-7 7"/>`,
+  arrowBack: `<path d="M20 12H4M11 5l-7 7 7 7"/>`,
+  undo: `<path d="M4 10h10a5 5 0 0 1 0 10H9"/><path d="M8 5 3 10l5 5"/>`,
+  redo: `<path d="M20 10H10a5 5 0 0 0 0 10h5"/><path d="M16 5l5 5-5 5"/>`,
+
+  /* ───────── редактирование модели ───────── */
+
+  edit:
+    plate(3.5, 6.5, 17, 11) +
+    `<circle cx="15.5" cy="10" r="1.5" data-role="solid"/>` +
+    `<g data-role="sub"><path d="M15.5 4v4.5M15.5 11.5V15M12 10h1.5M17 10h2"/></g>`,
+  // «пазы и отверстия»: паз и отверстие вместе
+  cut:
+    plate() +
+    `<path d="M6.5 8.5h5a1.5 1.5 0 0 1 0 3h-5a1.5 1.5 0 0 1 0-3Z"/>` +
+    `<circle cx="16" cy="14.5" r="1.7"/>` +
+    `<g data-role="sub"><path d="M13 14.5h5M16 11.5v6"/></g>`,
+
+  /* ───────── построение 3D ───────── */
+
+  dim3d:
+    `<g data-role="sub"><path d="M4 6v12M20 6v12"/></g>` +
+    `<path d="M4 12h16"/><path d="M2.9 13.1 5.1 10.9M18.9 13.1 21.1 10.9"/>`,
+  parallel:
+    `<path d="M4 19 12 5M12 19 20 5"/>` +
+    `<g data-role="guide"><path d="M8 12h4M11 8h4"/></g>`,
+  perp:
+    `<path d="M4 19h16M12 19V5"/>` +
+    `<path d="M12 15.5h3.5V19"/>`,
+  angle:
+    `<path d="M4 19h16M4 19 17 6"/>` +
+    `<g data-role="sub"><path d="M10.6 19a6 6 0 0 0 2.1-4.3"/></g>`,
+  bisect:
+    `<path d="M4 19h16M4 19 19 5"/>` +
+    `<g data-role="guide"><path d="M4 19 12.2 11.9"/></g>`,
+  move:
+    `<circle cx="12" cy="12" r="1.8"/>` +
+    `<path d="M12 10.2V4M12 13.8V20M10.2 12H4M13.8 12H20"/>` +
+    `<path d="M9.5 6.5 12 4l2.5 2.5M9.5 17.5 12 20l2.5-2.5M6.5 9.5 4 12l2.5 2.5M17.5 9.5 20 12l-2.5 2.5"/>`,
+  moveOn:
+    `<circle cx="12" cy="12" r="2.4" data-role="solid"/>` +
+    `<path d="M12 9.6V4M12 14.4V20M9.6 12H4M14.4 12H20"/>` +
+    `<path d="M9.5 6.5 12 4l2.5 2.5M9.5 17.5 12 20l2.5-2.5M6.5 9.5 4 12l2.5 2.5M17.5 9.5 20 12l-2.5 2.5"/>`,
+  // старый ключ `back` (стрелка «назад») — оставлен для совместимости
+  back: `<path d="M20 12H4M11 5l-7 7 7 7"/>`,
+  // короткие имена кнопок панели «Редактирование»
+  mat: `<g data-role="sub"><path d="M3.5 16.5 12 7M8 16.5 16.5 7M12.5 16.5 20.5 8M17 16.5 20.5 12.6M3.5 11.5 8 7M19.5 16.5 20.5 15.4"/></g><rect x="2.5" y="6.5" width="19" height="11" rx="1"/>`,
+  edge: `<path d="M3.5 7.5h17"/><g data-role="guide"><path d="M20.5 3.5v5"/></g><path data-fill d="M3.5 4.5h17v3h-17Z"/><rect x="3.5" y="4.5" width="17" height="15" rx="1"/>`,
+  furn: `<circle cx="16.5" cy="12" r="3.6"/><g data-role="guide"><path d="M12.5 12h.4M20.6 12h-.5M16.5 5v2.4M16.5 19v-2.4"/></g><circle cx="16.5" cy="12" r="1" data-role="solid"/><g data-role="sub"><path d="M6.5 4.5v15M2.5 10h8"/></g><rect x="2.5" y="4.5" width="8" height="15" rx="1"/>`,
+  bisector: `<path d="M4 19h16M4 19 19 5"/><g data-role="guide"><path d="M4 19 12.2 11.9"/></g>`,
+  missing: `<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M8 8l8 8M16 8l-8 8" data-role="sub"/>`
+};
+
+/** Панель (id панели) → знак. Для панелей 2D-редактора id идёт с префиксом `sk-`. */
+export const PANEL_ICONS = {
+  tree: 'structure',
+  info: 'properties',
+  hist: 'history',
+  agent: 'agent',
+  scripts: 'scripts',
+  'scripts-fav': 'favorites',
+  'sk-mat': 'material',
+  'sk-furn': 'furniture',
+  'sk-edges': 'edges',
+  'sk-gaps': 'grooves',
+  'sk-ops': 'drilling',
+  'sk-contour': 'contour',
+  'sk-dims': 'dimension',
+  'sk-expressions': 'expressions',
+  'sk-details': 'sketch',
+  'sk-cons': 'constraints',
+  'sk-entities': 'entities',
+  'sk-section': 'section',
+  'sk-edit': 'edit'
+};
+
+export function panelIconName(id) {
+  return PANEL_ICONS[id] || PANEL_ICONS[String(id).replace(/^sk-/, '')] || 'panel';
+}
+
+/** Разметка иконки для innerHTML. */
+export function icon(name, { size = 0, className = '' } = {}) {
+  const body = ICON_DRAWINGS[name] || ICON_DRAWINGS.missing;
+  let out = svg(body);
+  if (className) out = out.replace('class="bv-icon"', `class="bv-icon ${className}"`);
+  if (size) out = out.replace('class="bv-icon', `style="width:${size}px;height:${size}px" class="bv-icon`);
+  return out;
+}
+
+/** Иконка как DOM-узел (для шапок панелей и кнопок). */
+export function iconEl(name, opts = {}) {
+  const host = document.createElement('span');
+  host.className = 'bv-icon-host';
+  host.innerHTML = icon(name, opts);
+  return host.firstElementChild;
+}

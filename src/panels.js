@@ -101,6 +101,15 @@ export function chromeInsets() {
   return out;
 }
 
+/** Ширина занятых панелями полос слева/справа — для куба видов/navstack. */
+export function panelInsets() {
+  const l = document.getElementById('dockL');
+  const r = document.getElementById('dockR');
+  const hasL = !!l && l.querySelectorAll('.panel').length > 0;
+  const hasR = !!r && r.querySelectorAll('.panel').length > 0;
+  return { left: hasL ? l.offsetWidth : 0, right: hasR ? r.offsetWidth : 0 };
+}
+
 // слушателей раскладки может быть несколько (приложение + 2D-режим)
 const layoutCbs = new Set();
 export function onLayout(cb) { layoutCbs.add(cb); return () => layoutCbs.delete(cb); }
@@ -254,6 +263,8 @@ function placeNew(id, list) {
 }
 
 export function mountPanels(list) {
+  // Раскладка отклонённого dockview больше не читается — убираем старый ключ.
+  try { localStorage.removeItem('bv.layout.v2'); } catch (e) {}
   dockL = document.createElement('div'); dockL.id = 'dockL'; dockL.className = 'dockcol';
   dockR = document.createElement('div'); dockR.id = 'dockR'; dockR.className = 'dockcol';
   const dl = document.createElement('div'); dl.id = 'dropL'; dl.className = 'drop-edge';

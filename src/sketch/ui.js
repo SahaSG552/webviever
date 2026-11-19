@@ -56,7 +56,7 @@ import {
   gripsForSelection, pickGrip, gripTarget, gripId, gripsInBox, splitEntityAt,
   removeGrip, GRIP_PX,
 } from './ui/geomarea.js';
-import { addPanel, removePanel, setPanelTempVisible, isPanelVisible, onLayout } from '../panels/index.js';
+import { addPanel, removePanel, setPanelTempVisible, isPanelVisible, onLayout } from '../panels.js';
 import { createCmdBar } from './ui/cmdbar.js';
 import { COMMANDS, findCommand, variantsOf, rememberVariant, lastVariant } from './commands.js';
 import { TOOL_INFO, toolName, toolHelp, toolStep, toolSteps } from './tools.js';

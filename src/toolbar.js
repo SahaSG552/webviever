@@ -2,7 +2,7 @@
 // докинг к 4 сторонам (ориентация по стороне), сворот, скрытый скролл с индикатором,
 // dropdown-кнопки (режимы рендера, экспорт), ПКМ по хедеру — чеклист панелей.
 // Файл: создать/открыть/сохранить/импорт(плейсхолдер)/экспорт/недавние/закрыть.
-import { setPanelVisible, isPanelVisible, resetLayout, panelMenuEntries } from './panels/index.js';
+import { setPanelVisible, isPanelVisible, resetLayout, panelMenuEntries } from './panels.js';
 import { isCompact, setDensity } from './ui/design/density.js';
 import { ICON_DRAWINGS, icon } from './ui/design/icons.js';
 

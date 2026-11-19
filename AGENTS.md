@@ -24,7 +24,7 @@
 | `docs/agents/front-tex.md` | носитель front/tex панели: u8-поле после строки материала, отсутствие = default (2/0) |
 | `docs/agents/ui-design.md` | дизайн-система: токены, тёмная/светлая тема, грамматика иконок, панели, единый стиль 3D/2D, `@ui-sdk/core` (a11y) |
 | `docs/agents/ui-sdk.md` | интеграция `@ui-sdk/core/web`: что переносим (tree/dialog/collapsible), что оставляем своим (дерево модели, док-панели, VCL-скрипты), пилоты и дизайн-аудит |
-| `docs/agents/panels-layout.md` | панели: текущий движок, сравнение dockview/Golden Layout/Lumino, план миграции, меню ПКМ из registry, выравнивание иконок/стрелок |
+| `docs/agents/panels-layout.md` | панели: текущий движок, меню ПКМ из registry, выравнивание иконок/стрелок; dockview проверен и отклонён |
 | `docs/agents/uid.md` | UID — число, ключи objByUid, привязка фурнитура→панель не хранится |
 | `docs/agents/materials.md` | мост материал → текстура (Firebird, bz_materials.json, public/materials-tex.json) |
 | `docs/agents/b3d2xml.md` | связь со standalone B3D2XML (реверс, lossless, стороны независимы) |
@@ -58,7 +58,7 @@
 
 **UI:** цвета/метрики — только из `src/ui/design/tokens.css`; иконки — из `src/ui/design/icons.js` (сетка 24, один вес, вторичное — прозрачностью); шапка панели и тулбары берут знак из `PANEL_ICONS`/`ICON_DRAWINGS`; темы `dark`/`light` — через `data-theme` и `theme.js`, без литералов и `prefers-color-scheme` для хрома (§ui-design).
 
-**Панели:** новая панель — только через `mountPanels()`/`addPanel()`; меню ПКМ строится из `panelMenuEntries()` (registry), отдельный список не заводить. Движок v2 на dockview включается `?layout=dockview` через адаптер `src/panels/index.js`; дефолт пока v1. Иконки в кнопках полос — верхний ряд, стрелки выпадающих списков — нижний; см. §panels-layout.
+**Панели:** новая панель — только через `mountPanels()`/`addPanel()`; меню ПКМ строится из `panelMenuEntries()` (registry), отдельный список не заводить. Движок — `src/panels.js`; dockview проверен и отклонён, не возвращать. Иконки в кнопках полос — верхний ряд, стрелки выпадающих списков — нижний; см. §panels-layout.
 
 **Отверстия:** атрибут `fast` (UID крепежа) не теряется при сериализации model.xml.
 

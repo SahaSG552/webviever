@@ -59,8 +59,9 @@ function walkableChildren(node) {
 let dragPayload = null;
 let dragSourceLi = null;
 
-// Выделенная обработка (features): {owner:uid, fid:'cut:0'} — выбирается
-// строкой в структуре; выделение объекта подсвечивает и его обработки.
+// Выделенные обработки (features): {owner:uid, fids:['hole:0',…]} — выбираются
+// строками в структуре (Ctrl/Shift — несколько строк одного узла); выделение
+// объекта подсвечивает и его обработки.
 let selectedFeature = null;
 
 /** Ключ раскрытой категории обработок в наборе keepOpen. */
@@ -423,13 +424,15 @@ function appendFeatureGroups(node, ul, api, keepOpen, depth) {
         ev.stopPropagation();
         if (api.onToggleFeature) api.onToggleFeature(node, f.id);
       });
-      // ВЫДЕЛЕНИЕ ОБРАБОТКИ: двусторонняя связь с таблицей обработок в «Свойствах»
+      // ВЫДЕЛЕНИЕ ОБРАБОТКИ: двусторонняя связь с таблицей обработок в «Свойствах».
+      // Ctrl/Shift — мультивыделение строк-обработок (как в БАЗИС-структуре).
       row.addEventListener('click', ev => {
         if (ev.target.closest('.teye')) return;
         ev.stopPropagation();
-        selectedFeature = { owner, fid: String(f.id) };
+        const mode = (ev.ctrlKey || ev.metaKey) ? 'ctrl' : ev.shiftKey ? 'shift' : null;
+        selectedFeature = { owner, fids: [String(f.id)] };
         paintFeatureSel();
-        if (api.onSelectFeature) api.onSelectFeature(node, f.id);
+        if (api.onSelectFeature) api.onSelectFeature(node, f.id, mode);
       });
       row.addEventListener('contextmenu', ev => {
         ev.preventDefault();
@@ -852,14 +855,19 @@ export function paintFeatureSel(body) {
     li.classList.toggle('own-sel', own);
     const isSel = !!selectedFeature
       && String(selectedFeature.owner) === String(li.dataset.owner)
-      && String(selectedFeature.fid) === String(li.dataset.fid);
+      && selectedFeature.fids.includes(String(li.dataset.fid));
     li.classList.toggle('sel', isSel);
   });
 }
 
-/** Выделить обработку извне (например, из таблицы операций в «Свойствах»). */
+/**
+ * Выделить обработки извне (из таблицы операций в «Свойствах» или из дерева).
+ * fid — один идентификатор или массив («hole:0», «hole:3») — для
+ * мультивыделения строк (Ctrl/Shift); null — снять.
+ */
 export function setSelectedFeature(owner, fid) {
-  selectedFeature = owner == null ? null : { owner: String(owner), fid: String(fid) };
+  const fids = fid == null ? [] : (Array.isArray(fid) ? fid : [fid]).map(String);
+  selectedFeature = owner == null || !fids.length ? null : { owner: String(owner), fids };
   paintFeatureSel();
 }
 

@@ -81,6 +81,60 @@ window.__T = {
     if (!label) return rows;
     return rows.filter(tr => (tr.querySelector('.opnm') || {}).textContent.includes(label));
   },
+  /** Экранная точка входа отверстия (для синтетического 3D-клика). */
+  holeScreen(uid, idx) {
+    // мировая позиция узла (как e2e tree-features: цепочка pos/quat)
+    const qmul = (a, b) => [
+      a[3]*b[0] + a[0]*b[3] + a[1]*b[2] - a[2]*b[1],
+      a[3]*b[1] - a[0]*b[2] + a[1]*b[3] + a[2]*b[0],
+      a[3]*b[2] + a[0]*b[1] - a[1]*b[0] + a[2]*b[2],
+      a[3]*b[3] - a[0]*b[0] - a[1]*b[1] - a[2]*b[2],
+    ];
+    const qrot = (q, v) => {
+      const [x, y, z, w] = q;
+      const tx = 2*(y*v[2] - z*v[1]), ty = 2*(z*v[0] - x*v[2]), tz = 2*(x*v[1] - y*v[0]);
+      return [v[0] + w*tx + (y*tz - z*ty), v[1] + w*ty + (z*tx - x*tz), v[2] + w*tz + (x*ty - y*tx)];
+    };
+    let res = null;
+    const walk = (n, wp, wq) => {
+      const q = n.quat ? [n.quat.x || 0, n.quat.y || 0, n.quat.z || 0, n.quat.w == null ? 1 : n.quat.w] : [0, 0, 0, 1];
+      const wq2 = qmul(wq, q);
+      const p = n.pos || { x: 0, y: 0, z: 0 };
+      const r = qrot(wq, [p.x || 0, p.y || 0, p.z || 0]);
+      const w = [wp[0] + r[0], wp[1] + r[1], wp[2] + r[2]];
+      if (String(n.uid) === String(uid)) {
+        const h = (n.panel.holes || [])[idx];
+        if (!h) return;
+        const hw = qrot(wq2, [h.x || 0, h.y || 0, h.z || 0]);
+        res = [w[0] + hw[0], w[1] + hw[1], w[2] + hw[2]];
+        return;
+      }
+      for (const c of n.children || []) walk(c, w, wq2);
+    };
+    walk(window.__viewer.model.root, [0, 0, 0], [0, 0, 0, 1]);
+    if (!res) return null;
+    // мировая точка → экран: matrixWorldInverse → projectionMatrix (вручную,
+    // THREE в страницу не экспортирован)
+    const cam = window.__viewer.activeCam;
+    const proj = (m, v) => [
+      m[0]*v[0] + m[4]*v[1] + m[8]*v[2] + m[12],
+      m[1]*v[0] + m[5]*v[1] + m[9]*v[2] + m[13],
+      m[2]*v[0] + m[6]*v[1] + m[10]*v[2] + m[14],
+      m[3]*v[0] + m[7]*v[1] + m[11]*v[2] + m[15],
+    ];
+    const mv = proj(cam.matrixWorldInverse.elements, res);
+    const cl = proj(cam.projectionMatrix.elements, mv);
+    if (!isFinite(cl[3]) || Math.abs(cl[3]) < 1e-9) return null;
+    return { x: (cl[0] / cl[3] + 1) / 2 * innerWidth, y: (1 - cl[1] / cl[3]) / 2 * innerHeight };
+  },
+  /** Синтетический клик по канвасу в точке. */
+  canvasClick(x, y, mods) {
+    const m = mods || {};
+    const cv = document.querySelector('canvas');
+    const opts = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, ctrlKey: !!m.ctrl, shiftKey: !!m.shift };
+    cv.dispatchEvent(new PointerEvent('pointerdown', opts));
+    cv.dispatchEvent(new PointerEvent('pointerup', opts));
+  },
 };
 `;
 
@@ -235,6 +289,67 @@ if (!editCand) {
     else if (renamed.hasOld) fail('в дереве осталось старое имя ×' + editCand.depth);
     else ok('имя пересчитано из параметров (×' + editCand.depth + ' → ×12)');
   }
+}
+
+// ── 5. Ctrl/Shift мультивыделение строк-обработок в дереве ──────────────────
+// выделить первое отверстие, затем Ctrl-клик по второму — обе строки выделены
+await page.evaluate(() => {
+  const rows = [...document.querySelectorAll('#tree li.tfeat-item')].filter(li => /Ø/.test((li.querySelector('.tlabel') || {}).textContent || ''));
+  rows[0].querySelector('.trow .tlabel').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+});
+await page.waitForTimeout(400);
+await page.evaluate(() => {
+  const rows = [...document.querySelectorAll('#tree li.tfeat-item')].filter(li => /Ø/.test((li.querySelector('.tlabel') || {}).textContent || ''));
+  const ev = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+  rows[1].querySelector('.trow .tlabel').dispatchEvent(ev);
+});
+await page.waitForTimeout(500);
+const multi = await page.evaluate(() => ({
+  tree: document.querySelectorAll('#tree li.tfeat-item.sel').length,
+  props: document.querySelectorAll('#info tr.oprow.sel').length,
+}));
+if (multi.tree !== 2) fail(`Ctrl-клик в дереве: выделено строк в структуре ${multi.tree} (ожидалось 2)`);
+else ok('Ctrl-мультивыделение в дереве: обе строки выделены');
+if (multi.props !== 2) fail(`Ctrl-клик в дереве: строк операций в «Свойствах» ${multi.props} (ожидалось 2)`);
+else ok('Ctrl-мультивыделение в дереве: обе строки выделены в «Свойствах»');
+// снять Ctrl-выделение второй строки — остаётся одна
+await page.evaluate(() => {
+  const rows = [...document.querySelectorAll('#tree li.tfeat-item.sel')];
+  const ev = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+  rows[rows.length - 1].querySelector('.trow .tlabel').dispatchEvent(ev);
+});
+await page.waitForTimeout(400);
+const single = await page.evaluate(() => document.querySelectorAll('#tree li.tfeat-item.sel').length);
+if (single !== 1) fail(`повторный Ctrl-клик: выделено ${single} (ожидалось 1)`);
+else ok('повторный Ctrl-клик снимает выделение строки');
+
+// ── 6. клик по отверстию в 3D выделяет обработку ────────────────────────────
+// точка входа первого отверстия → экран; модель свежая после Delete/Ctrl+D и
+// правки глубины, поэтому берез индексы из модели
+const hole3d = await page.evaluate((uid) => {
+  const holes = window.__T.holesOf(uid);
+  for (let i = 0; i < holes.length; i++) {
+    const p = window.__T.holeScreen(uid, i);
+    if (p && p.x > 50 && p.y > 50) return { i, ...p };
+  }
+  return null;
+}, target.uid);
+if (!hole3d) {
+  console.log('· (нет отверстия с видимой точкой входа — 3D-клик не проверен)');
+} else {
+  await page.evaluate(p => window.__T.canvasClick(p.x, p.y), hole3d);
+  await page.waitForTimeout(700);
+  const pick3d = await page.evaluate(() => {
+    const tr = document.querySelector('#info tr.oprow.sel');
+    const fid = tr ? tr.dataset.kind + ':' + tr.dataset.i : null;
+    const li = fid ? document.querySelector(`#tree li.tfeat-item.sel`) : null;
+    const ok = fid && li && li.dataset.fid === fid;
+    return { fid, owner: li ? li.dataset.owner : null, treeSel: !!ok };
+  });
+  if (!pick3d.fid || !/^hole:\d+$/.test(pick3d.fid)) fail('3D-клик по отверстию не выделил операцию в «Свойствах»');
+  else ok(`3D-клик по отверстию выделяет обработку (${pick3d.fid} на детали ${pick3d.owner} — ближайшее к камере сверление вдоль луча)`);
+  if (!pick3d.treeSel) fail('3D-клик: строка в структуре не выделилась (или не совпала с «Свойствами»)');
+  else ok('3D-клик: строка выделена и в структуре');
 }
 
 if (errors.length) {

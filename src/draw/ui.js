@@ -195,9 +195,19 @@ export function openDrawings(opts) {
     o[parts[parts.length - 1]] = val;
   };
 
+  const dirtyControls = new Set();
+
   function readControls() {
+    // Панель могла быть открыта до правок в редакторе компоновки. Перед
+    // сохранением берём самый свежий формат из localStorage и переносим в него
+    // только реально изменённые контролы — иначе старые значения панели
+    // затирают работу редактора.
+    const latest = loadFormat();
+    for (const key of Object.keys(fmt)) delete fmt[key];
+    Object.assign(fmt, latest);
     wrap.querySelectorAll('[data-k]').forEach(el => {
       const path = el.dataset.k;
+      if (!dirtyControls.has(path)) return;
       let val;
       if (el.type === 'checkbox') val = el.checked;
       else if (el.type === 'number') val = Number(el.value);
@@ -206,6 +216,7 @@ export function openDrawings(opts) {
       if (path === 'title.blockDepth' && val !== 'auto') val = Number(val);
       setPath(fmt, path, val);
     });
+    dirtyControls.clear();
     saveFormat(fmt);
   }
 
@@ -266,7 +277,7 @@ export function openDrawings(opts) {
   }
 
   wrap.querySelector('h3 button').onclick = () => wrap.remove();
-  wrap.querySelectorAll('[data-k]').forEach(el => el.addEventListener('change', () => { readControls(); build(); }));
+  wrap.querySelectorAll('[data-k]').forEach(el => el.addEventListener('change', () => { dirtyControls.add(el.dataset.k); readControls(); build(); }));
   wrap.querySelector('[data-a=rebuild]').onclick = () => { readControls(); build(); };
   wrap.querySelector('[data-a=editor]').onclick = () => {
     // настройки текущей панели подставляем в редактор компоновки

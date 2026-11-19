@@ -23,6 +23,14 @@ function drawLayoutServer() {
     if (req.method === 'GET') {
       if (!fs.existsSync(DRAW_LAYOUT_FILE)) { res.statusCode = 404; res.end('{"error":"not-found"}'); return; }
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      // Редактор сравнивает mtime файла с временем локального сохранения:
+      // старый файл не должен затирать более свежие правки из localStorage.
+      const mtime = fs.statSync(DRAW_LAYOUT_FILE).mtime;
+      res.setHeader('Last-Modified', mtime.toUTCString());
+      // HTTP-дата округлена до секунды; точное время нужно для сравнения с
+      // localStorage, иначе правки в пределах одной секунды считаются старее.
+      res.setHeader('X-Layout-Mtime', String(mtime.getTime()));
       fs.createReadStream(DRAW_LAYOUT_FILE).pipe(res);
       return;
     }
@@ -47,7 +55,9 @@ function drawLayoutServer() {
   };
   return {
     name: 'draw-layout-server',
-    configureServer(server) { server.middlewares.use('/api/draw-layout', middleware); }
+    configureServer(server) { server.middlewares.use('/api/draw-layout', middleware); },
+    // Собранная версия (vite preview) тоже сохраняет формат, а не отдаёт SPA.
+    configurePreviewServer(server) { server.middlewares.use('/api/draw-layout', middleware); }
   };
 }
 

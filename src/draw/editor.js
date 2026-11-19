@@ -31,6 +31,7 @@ const LS_SEED = 'bv.drawfmt.editor.seed.v1';  // одноразовая стар
 const LS_LEGACY = 'bv.drawfmt.editor.v1';    // миграция старого состояния
 const LS_MODEL = 'bv.drawfmt.editor.model';   // имя модели, открытой во вьюере
 const LS_DEFAULTS = 'bv.drawfmt.editor.defaults.v1';
+const LS_SAVED_AT = 'bv.drawfmt.editor.savedAt.v1';
 
 const SAMPLES = [
   'MEBCOM1221.model.xml', 'MEBCOM1217.b3d', 'MEBCOM1221.b3d',
@@ -46,6 +47,7 @@ const state = {
   brepMeshes: new Map(),
   fmt: mergeFormat(DEFAULT_FORMAT, {}),
   defaults: mergeFormat(DEFAULT_FORMAT, {}),
+  savedAt: 0,            // время последнего локального сохранения (мс)
   doc: null,
   partIndex: 0,
   sheet: null,
@@ -106,19 +108,6 @@ function normalizeFormat(format) {
     const stored = format.layout.templates[kind];
     const resolved = layoutTreeFor(format, kind);
     if (resolved && stored !== resolved && !layoutTreeHasCells(stored)) format.layout.templates[kind] = resolved;
-  }
-  // A positions cell that hugs its table (flex 0) has no free space, so X/Y
-  // alignment inside it cannot visibly work. Give it a flex share on load.
-  const widenPositions = node => {
-    if (!node || typeof node !== 'object') return node;
-    if (!Array.isArray(node.children)) {
-      if (node.content === 'positions' && !(Number(node.flex) > 0)) return { ...node, flex: 1, priority: Math.max(2, Number(node.priority ?? 1)) };
-      return node;
-    }
-    return { ...node, children: node.children.map(widenPositions) };
-  };
-  for (const kind of ['assembly', 'title']) {
-    if (format.layout.templates[kind]) format.layout.templates[kind] = widenPositions(format.layout.templates[kind]);
   }
   return format;
 }
@@ -1426,11 +1415,14 @@ function scheduleFileSave() {
 
 function saveLocal() {
   const json = JSON.stringify(state.fmt);
+  const savedAt = Date.now();
+  state.savedAt = savedAt;
   try {
     localStorage.setItem(LS, json);
     // Панель выгрузки и вьювер читают общий формат.
     localStorage.setItem('bv.drawfmt.v1', json);
     localStorage.setItem(LS + '.openCats', JSON.stringify(state.openCats));
+    localStorage.setItem(LS_SAVED_AT, String(savedAt));
   } catch (e) { /* localStorage unavailable */ }
   scheduleFileSave();
 }
@@ -1441,11 +1433,23 @@ async function loadLayoutFile() {
     if (!response.ok) return false;
     const saved = await response.json();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return false;
+    const serverAt = Number(response.headers.get('X-Layout-Mtime')) || Date.parse(response.headers.get('Last-Modified') || '') || 0;
+    const localAt = Number(state.savedAt) || 0;
+    // Локальные правки, ещё не дошедшие до файла (закрыли вкладку сразу после
+    // изменения), не должны затираться старым серверным JSON при перезагрузке.
+    // Сравниваем время сохранения; если локальное новее — оставляем его и
+    // досылаем в файл, а не откатываем интерфейс.
+    if (localAt > serverAt) {
+      scheduleFileSave();
+      return false;
+    }
     state.fmt = normalizeFormat(mergeFormat(DEFAULT_FORMAT, saved));
+    state.savedAt = serverAt || Date.now();
     try {
       const json = JSON.stringify(state.fmt);
       localStorage.setItem(LS, json);
       localStorage.setItem('bv.drawfmt.v1', json);
+      localStorage.setItem(LS_SAVED_AT, String(state.savedAt));
     } catch (e) { /* localStorage unavailable */ }
     return true;
   } catch (e) { return false; }
@@ -1458,14 +1462,21 @@ function loadLocal() {
     const s = JSON.parse(localStorage.getItem(LS)) || JSON.parse(localStorage.getItem('bv.drawfmt.v1'));
     const seed = JSON.parse(localStorage.getItem(LS_SEED));
     const legacy = JSON.parse(localStorage.getItem(LS_LEGACY));
+    const hasSeed = !!(seed && typeof seed === 'object');
+    const hasLocal = !!(s && typeof s === 'object') || !!(legacy && typeof legacy === 'object') || hasSeed;
     if (s && typeof s === 'object') state.fmt = normalizeFormat(mergeFormat(DEFAULT_FORMAT, s));
     else if (legacy && typeof legacy === 'object') state.fmt = normalizeFormat(mergeFormat(DEFAULT_FORMAT, legacy));
     else state.fmt = mergeFormat(DEFAULT_FORMAT, {});
     // При каждом открытии из панели выгрузки её текущие настройки становятся
     // актуальными для этого окна, даже если у редактора уже есть workspace.
-    if (seed && typeof seed === 'object') state.fmt = mergeFormat(state.fmt, seed);
+    if (hasSeed) state.fmt = mergeFormat(state.fmt, seed);
+    // Старые версии не хранили отметку времени. Если локальные настройки уже
+    // есть, считаем их актуальнее файла: иначе первая же перезагрузка затрёт
+    // правки старым серверным JSON.
+    state.savedAt = hasSeed ? Date.now() : (Number(localStorage.getItem(LS_SAVED_AT)) || (hasLocal ? Date.now() : 0));
     localStorage.setItem(LS, JSON.stringify(state.fmt));
     localStorage.setItem('bv.drawfmt.v1', JSON.stringify(state.fmt));
+    localStorage.setItem(LS_SAVED_AT, String(state.savedAt));
     localStorage.removeItem(LS_SEED);
     localStorage.removeItem(LS_LEGACY);
   } catch (e) { /* пусто */ }
@@ -1693,6 +1704,9 @@ function bindUi() {
   document.getElementById('saveDefaults').onclick = () => {
     state.defaults = clone(state.fmt);
     try { localStorage.setItem(LS_DEFAULTS, JSON.stringify(state.defaults)); } catch (e) { /* storage unavailable */ }
+    // Сохраняем и текущий формат: «по умолчанию» не должно зависеть от того,
+    // успел ли предыдущий debounce дописать файл.
+    saveLocal();
     renderCats(); updateCatState();
     alert('Текущие параметры сохранены как значения по умолчанию.');
   };

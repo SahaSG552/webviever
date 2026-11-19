@@ -447,6 +447,45 @@ if (await gotoKind('spec')) {
 
 await page.screenshot({ path: join(OUT, 'editor.png'), fullPage: false });
 
+// 17. свежие локальные параметры не затираются старым файлом при перезагрузке
+if (layoutApiAvailable) {
+  await page.evaluate(async () => {
+    const local = JSON.parse(localStorage.getItem('bv.drawfmt.editor.workspace.v2'));
+    local.layout.lsk.arrow = 6;
+    const seek = (node, id) => node?.id === id ? node : (node?.children || []).map(c => seek(c, id)).find(Boolean);
+    const positions = seek(local.layout.templates.assembly, 'assembly-positions');
+    positions.flex = 0;
+    const stale = JSON.parse(JSON.stringify(local));
+    stale.layout.lsk.arrow = 2;
+    stale.layout.templates.assembly = JSON.parse(JSON.stringify(stale.layout.templates.assembly));
+    seek(stale.layout.templates.assembly, 'assembly-positions').flex = 1;
+    await fetch('/api/draw-layout', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(stale)
+    });
+    const json = JSON.stringify(local);
+    localStorage.setItem('bv.drawfmt.editor.workspace.v2', json);
+    localStorage.setItem('bv.drawfmt.v1', json);
+    localStorage.setItem('bv.drawfmt.editor.savedAt.v1', String(Date.now()));
+  });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(700);
+  const persisted = await page.evaluate(async () => {
+    const local = JSON.parse(localStorage.getItem('bv.drawfmt.editor.workspace.v2') || '{}');
+    const server = await (await fetch('/api/draw-layout', { cache: 'no-store' })).json();
+    const seek = (node, id) => node?.id === id ? node : (node?.children || []).map(c => seek(c, id)).find(Boolean);
+    return {
+      localArrow: local.layout?.lsk?.arrow,
+      localFlex: seek(local.layout?.templates?.assembly, 'assembly-positions')?.flex,
+      serverArrow: server.layout?.lsk?.arrow,
+      serverFlex: seek(server.layout?.templates?.assembly, 'assembly-positions')?.flex
+    };
+  });
+  ok(persisted.localArrow === 6 && persisted.localFlex === 0,
+    'после перезагрузки сохранены и размер стрелок ЛСК, и flex ячейки позиций');
+  ok(persisted.serverArrow === 6 && persisted.serverFlex === 0,
+    'более свежий локальный формат дослан в файл, а не заменён старым');
+} else ok(true, 'серверный файл формата недоступен — проверка приоритета пропущена');
+
 // E2E редактирует шаблоны и серверный JSON, поэтому возвращаем сохранённую
 // конфигурацию, с которой тест стартовал, вместо побочных настроек прогона.
 if (baselineFormat) {

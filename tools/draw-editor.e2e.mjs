@@ -178,8 +178,8 @@ await page.waitForTimeout(250);
 const contentSettings = page.locator('#layoutCellSettings');
 ok(await contentSettings.locator('[data-content-setting="detail.dimChainGap"]').count() === 1,
   'настройки размерных цепочек находятся в параметрах вида детали');
-ok(await contentSettings.locator('[data-content-setting="layout.lsk.textSize"]').count() === 1,
-  'настройки знака ЛСК находятся в параметрах вида детали');
+ok(await contentSettings.locator('[data-content-setting="layout.lsk.textSize"]').count() === 0,
+  'знак ЛСК не дублируется в параметрах вида детали');
 ok(await page.locator('#cats .cat[data-cat="dimensions"]').count() === 0
   && await page.locator('#cats .cat[data-cat="lsk"]').count() === 0,
   'частные настройки убраны из общих панелей');
@@ -188,6 +188,12 @@ await dimGap.focus();
 await page.waitForTimeout(120);
 const accent = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bv-accent').trim());
 ok(await page.locator(`#paper svg [data-tag="dimension"][stroke="${accent}"], #paper svg text[fill="${accent}"]`).count() > 0, 'фокус на настройке размера подсвечивает размерные элементы в листе');
+await page.locator('#paper .flex-hit-cell[data-cell-id="detail-ops"]').click();
+await page.waitForTimeout(250);
+ok(await contentSettings.locator('[data-content-setting="layout.lsk.textSize"]').count() === 1,
+  'настройки знака ЛСК находятся в параметрах таблицы операций');
+ok(await contentSettings.locator('.row[data-path="layout.tables.ops.columns"]').count() === 1,
+  'колонки таблицы операций остаются в её параметрах');
 const lskSize = contentSettings.locator('[data-content-setting="layout.lsk.textSize"]');
 const lskLabels = contentSettings.locator('[data-content-setting="layout.lsk.labels"]');
 await lskLabels.check();

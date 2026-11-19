@@ -1191,14 +1191,6 @@ function renderSpecificContentSettings(host, node) {
     add(dimGroup, 'detail.dimFirstGap', 'От детали до первой цепи, мм', 'number', [], 0, 0.1);
     add(dimGroup, 'detail.dimChainGap', 'Минимальный шаг цепочек, мм', 'number', [], 0, 0.1);
 
-    const lskGroup = section('Знак ЛСК');
-    add(lskGroup, 'layout.lsk.anchor', 'Привязка', 'select', [['ops', 'у таблицы операций'], ['view', 'у вида']]);
-    add(lskGroup, 'layout.lsk.corner', 'Угол', 'select', [['bl', 'слева снизу'], ['br', 'справа снизу'], ['tl', 'слева сверху'], ['tr', 'справа сверху']]);
-    add(lskGroup, 'layout.lsk.offset', 'Отступ центра от угла наружу, мм', 'number', [], 0, 0.1);
-    add(lskGroup, 'layout.lsk.arm', 'Длина луча оси, мм (0 — по кеглю)', 'number', [], 0, 0.1);
-    add(lskGroup, 'layout.lsk.circle', 'Радиус кружка, мм', 'number', [], 0, 0.05);
-    add(lskGroup, 'layout.lsk.textSize', 'Высота текста ЛСК, мм', 'number', [], 0.5, 0.1);
-    add(lskGroup, 'layout.lsk.labels', 'Подписи X / Y / ЛСК (в БАЗИС нет)');
   }
 
   // ── таблицы: их показ, колонки и сортировка ────────────────────────
@@ -1210,6 +1202,15 @@ function renderSpecificContentSettings(host, node) {
       ['index', 'по номеру'], ['x', 'по X'], ['y', 'по Y'], ['d', 'по диаметру']
     ]);
     add(group, 'layout.tables.ops.ascending', 'По возрастанию');
+
+    const lskGroup = section('Знак ЛСК');
+    add(lskGroup, 'layout.lsk.anchor', 'Привязка', 'select', [['ops', 'у таблицы операций'], ['view', 'у вида']]);
+    add(lskGroup, 'layout.lsk.corner', 'Угол', 'select', [['bl', 'слева снизу'], ['br', 'справа снизу'], ['tl', 'слева сверху'], ['tr', 'справа сверху']]);
+    add(lskGroup, 'layout.lsk.offset', 'Отступ центра от угла наружу, мм', 'number', [], 0, 0.1);
+    add(lskGroup, 'layout.lsk.arm', 'Длина луча оси, мм (0 — по кеглю)', 'number', [], 0, 0.1);
+    add(lskGroup, 'layout.lsk.circle', 'Радиус кружка, мм', 'number', [], 0, 0.05);
+    add(lskGroup, 'layout.lsk.textSize', 'Высота текста ЛСК, мм', 'number', [], 0.5, 0.1);
+    add(lskGroup, 'layout.lsk.labels', 'Подписи X / Y / ЛСК (в БАЗИС нет)');
   }
   if (content === 'edges') {
     const group = section('Таблица кромок');

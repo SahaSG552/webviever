@@ -45,7 +45,9 @@ export function normalize(raw) {
       .map((f, i) => ({
         path: f.path,
         name: typeof f.name === 'string' && f.name ? f.name : f.path.split('/').pop(),
-        icon: typeof f.icon === 'string' && f.icon ? f.icon : '📜',
+        // Пустая иконка — знак по умолчанию (SVG scriptFile в панели).
+        // Старое сохранённое эмодзи мигрируем в пустое.
+        icon: typeof f.icon === 'string' && f.icon !== '📜' ? f.icon : '',
         order: Number.isFinite(Number(f.order)) ? Number(f.order) : i,
       }));
   }
@@ -141,7 +143,7 @@ export function createScriptSettings(opts = {}) {
         s.favorites.push({
           path,
           name: name || path.split('/').pop(),
-          icon: icon || '📜',
+          icon: icon || '',
           order: s.favorites.length,
         });
       });

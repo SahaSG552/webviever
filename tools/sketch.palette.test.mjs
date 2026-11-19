@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sketchPaletteGroups } from '../src/sketch/ui/palette.js';
-import { drawingOf } from '../src/ui/icons.js';
-import { DRAWINGS } from '../src/ui/rcad-icons.js';
+import { ICON_DRAWINGS } from '../src/ui/design/icons.js';
 
 /** Все id палитры — без дублей. */
 function allItems(groups) {
@@ -46,9 +45,9 @@ test('палитра: ограничения не пересекаются с п
 test('палитра: у каждого инструмента есть иконка и подсказка', () => {
   for (const it of allItems(sketchPaletteGroups())) {
     assert.ok(it.icon, 'иконка у ' + it.id);
-    const d = drawingOf(it.icon);
+    const d = ICON_DRAWINGS[it.icon];
     assert.ok(d, 'иконка ' + it.icon + ' разрешается');
-    assert.notEqual(d, DRAWINGS.missing, 'иконка ' + it.icon + ' — не заглушка');
+    assert.notEqual(d, ICON_DRAWINGS.missing, 'иконка ' + it.icon + ' — не заглушка');
     assert.ok(it.title && it.title.length > 2, 'подпись у ' + it.id);
   }
 });

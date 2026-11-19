@@ -38,7 +38,7 @@ export function createSystemApi(host) {
 
     /** В Базисе alert — модальное окно; здесь — строка журнала с пометкой. */
     alert(text) {
-      host.log('⚠ ' + format(text));
+      host.log('warning: ' + format(text));
       return 0;
     },
 

@@ -375,7 +375,7 @@ function renderItem(it) {
   const addReset = row => {
     if (!it.path) return;
     const reset = document.createElement('button');
-    reset.type = 'button'; reset.className = 'field-reset'; reset.textContent = '↺';
+    reset.type = 'button'; reset.className = 'field-reset'; reset.innerHTML = icon('refresh', { size: 12 });
     reset.title = 'Вернуть сохранённое значение по умолчанию';
     reset.setAttribute('aria-label', 'Сбросить ' + it.label);
     reset.onclick = () => {
@@ -836,7 +836,7 @@ function renderFlexSheetEditor(paper, sheet) {
       content.value = selected.content || '';
       content.onchange = () => setCurrentTemplate(setLayoutContent(currentLayoutTree(), selected.id, content.value || null));
       menu.appendChild(content);
-      if (selected.content) button('↩ Убрать контент', 'Вернуть контент в библиотеку', () => setCurrentTemplate(setLayoutContent(currentLayoutTree(), selected.id, null)));
+      if (selected.content) button('Убрать контент', 'Вернуть контент в библиотеку', () => setCurrentTemplate(setLayoutContent(currentLayoutTree(), selected.id, null)));
       const settings = document.createElement('details'); settings.className = 'flex-more-settings';
       settings.open = state.flexSettingsOpen;
       const summary = document.createElement('summary'); summary.textContent = 'Параметры контента';

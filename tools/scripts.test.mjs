@@ -148,8 +148,8 @@ test('Ф0: скрипт выполняется, system.log попадает в �
   assert.equal(res.ok, true, logsOf(rt, 'error').join('\n'));
   assert.ok(logsOf(rt, 'log').some((t) => t === 'старт 1 {"a":2}'), 'объект — как JSON');
   assert.ok(logsOf(rt, 'log').includes('x=42'));
-  assert.ok(logsOf(rt, 'run').includes('▶ hello.js'));
-  assert.ok(logsOf(rt, 'done').includes('✔ hello.js — готово'));
+  assert.ok(logsOf(rt, 'run').includes('run: hello.js'));
+  assert.ok(logsOf(rt, 'done').includes('ok: hello.js — готово'));
   assert.equal(rt.realm.get('x'), 42, 'var на верхнем уровне — глобал области');
 });
 

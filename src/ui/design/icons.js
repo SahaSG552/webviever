@@ -367,6 +367,9 @@ export const ICON_DRAWINGS = {
 
   /* ───────── редактирование модели ───────── */
 
+  pencil:
+    `<path d="M4 20l1-4.5L16.5 4a2 2 0 0 1 3 3L8 18.5 4 20Z"/>` +
+    `<g data-role="sub"><path d="M14.5 6 18 9.5"/></g>`,
   edit:
     plate(3.5, 6.5, 17, 11) +
     `<circle cx="15.5" cy="10" r="1.5" data-role="solid"/>` +

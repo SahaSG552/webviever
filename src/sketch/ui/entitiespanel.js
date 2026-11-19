@@ -246,8 +246,10 @@ export function buildEntitiesPanel(box, ctx) {
         row.appendChild(name);
         const grp = el('div', 'rcad-tree-btngroup');
 
-        const bRename = el('button', 'rcad-tree-btn', '✎');
+        const bRename = el('button', 'rcad-tree-btn', '');
+        bRename.innerHTML = icon('pencil', { size: 12 });
         bRename.type = 'button';
+        bRename.setAttribute('aria-label', 'Переименовать профиль «' + u.name + '»');
         bRename.title = 'Переименовать профиль «' + u.name + '»';
         bRename.onclick = () => {
           const inp = el('input', 'rcad-tree-field');

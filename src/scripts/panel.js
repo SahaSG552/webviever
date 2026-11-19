@@ -601,8 +601,10 @@ export function mountScriptPanel(opts = {}) {
       row.setAttribute('data-prefix', m.prefix);
       row.appendChild(el('b', null, m.prefix));
       row.appendChild(el('span', null, `${m.count} файл.${m.writable ? ' · запись разрешена' : ' · только чтение'}`));
-      const reload = el('button', null, '↻');
+      const reload = el('button', null, '');
+      reload.innerHTML = icon('refresh', { size: 13 });
       reload.title = 'Перечитать папку';
+      reload.setAttribute('aria-label', 'Перечитать папку');
       reload.onclick = async () => {
         try {
           await rt.refreshMounts(m.prefix);

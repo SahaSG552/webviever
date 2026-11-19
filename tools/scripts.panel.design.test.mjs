@@ -86,8 +86,9 @@ test('панель: дерево папки скриптов — папки и �
 
   const fileRow = panel.el.querySelector('tr[data-path="Фасады_мастер.js"]');
   assert.ok(fileRow, 'строка файла найдена');
-  const buttons = [...fileRow.querySelectorAll('button')].map((b) => b.textContent);
-  assert.deepEqual(buttons, ['☆', '⚙', '▶'], 'звёздочка, параметры и запуск');
+  const buttons = [...fileRow.querySelectorAll('button')];
+  assert.deepEqual(buttons.map((b) => b.getAttribute('data-action')), ['star', 'params', 'run'], 'избранное, параметры и запуск');
+  assert.ok(buttons.every((b) => b.querySelector('svg.bv-icon')), 'кнопки — иконки, не глифы');
 
   const dirRow = panel.el.querySelector('tr[data-path="lib"]');
   assert.equal(dirRow.querySelectorAll('td')[1].textContent, '', 'у папки нет действий');

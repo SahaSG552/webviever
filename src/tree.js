@@ -659,7 +659,7 @@ export function paintVisBulk(container, nodes) {
     const vst = visState(c);
     const eye = row.querySelector('.teye');
     if (eye) {
-      eye.textContent = vst === 'off' ? '○' : vst === 'mix' ? '◐' : '◉';
+      eye.innerHTML = icon(vst === 'off' ? 'eyeOff' : vst === 'mix' ? 'eyePartial' : 'eye', { size: 14 });
       eye.title = vst === 'mix' ? 'Видимость: частично скрыто' : 'Видимость';
     }
   }

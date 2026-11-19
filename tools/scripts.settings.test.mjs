@@ -86,7 +86,7 @@ test('настройки: normalize отбрасывает мусорные по
   });
   assert.equal(n.scriptDir, '');
   assert.equal(n.favorites.length, 1);
-  assert.equal(n.favorites[0].icon, '📜');
+  assert.equal(n.favorites[0].icon, '');
   assert.equal(n.scriptParams['s.js'].access.length, 1);
   assert.deepEqual(n.mounts, []);
 });

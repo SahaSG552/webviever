@@ -32,7 +32,7 @@ test('панель: файлы вне подключённых папок пре
   const panel = mountScriptPanel({ runtime: rt, document: dom.document });
 
   panel.select('w.js');
-  await panel.run();
+  await panel.runScript('w.js', { force: true });
   await panel.settled();
 
   assert.notEqual(panel.zipBox.style.display, 'none', 'блок выгрузки показан');

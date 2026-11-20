@@ -88,7 +88,8 @@ const CSS = `
   border-radius:var(--bv-r-sm, 6px);padding:3px 8px;font:inherit;cursor:pointer}
 .bv-scr-miss{display:none;flex-direction:column;gap:4px;padding:5px 8px;flex:none;
   background:color-mix(in srgb, var(--bv-danger, #ff7b72) 14%, var(--bv-bg-panel, #1b1e24));border-bottom:1px solid var(--bv-line, #2a2e36);color:var(--bv-danger, #ff9d92);font-size:11px}
-.bv-scr-miss-row{display:flex;align-items:center;gap:8px}
+.bv-scr-miss-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bv-scr-miss-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bv-scr-miss-row b{font-weight:400;color:var(--bv-danger, #ff9d92);word-break:break-all;cursor:copy}
 .bv-scr-log{flex:0 0 auto;max-height:34%;min-height:90px;overflow:auto;padding:8px;background:var(--bv-bg-sunken, #14161a);
   font:11px/1.5 var(--bv-font-mono, Consolas, monospace);white-space:pre-wrap;word-break:break-word;color:var(--bv-ink-2, #b3bdcc)}
@@ -722,25 +723,32 @@ export function mountScriptPanel(opts = {}) {
   // в имени папки, источники ошибок, повторы слешей).
   const missingFromLines = missingFromLogLines;
   /** Недостающие папки по исходнику скрипта: пути ФС, не покрытые
-   *  монтированиями и заявленными доступами (./fs-scan.js). */
+   *  реально смонтированными папками (./fs-scan.js). */
   function preRunNeeds(scriptPath) {
     let src = '';
     try { src = (rt.sourceOf(scriptPath) || {}).text || ''; } catch (e) { src = ''; }
     if (!src) return [];
-    const covered = [
-      ...rt.mounts.list().map((m) => m.prefix),
-      ...settings.paramsOf(scriptPath).map((a) => a.prefix),
-    ];
-    return filterUncovered(fsNeeds(src), covered);
+    // Только реально смонтированные папки: запись в параметрах без
+    // выданного разрешения не даёт скрипту доступа.
+    return filterUncovered(fsNeeds(src), rt.mounts.list().map((m) => m.prefix));
   }
-  function showMissing(paths) {
-    const known = new Set(rt.mounts.list().map((m) => m.prefix.toLowerCase()));
-    const list = [...new Set((paths || []).filter(Boolean))]
-      .filter((p) => p && !known.has(p.toLowerCase()));
+  function showMissing(paths, allowRun = false) {
+    const list = filterUncovered([...new Set((paths || []).filter(Boolean))],
+      rt.mounts.list().map((m) => m.prefix));
     if (!list.length) return;
     missBox.textContent = '';
-    const title = el('div', null, 'Скрипту нужны эти папки — выберите их на диске:');
+    const title = el('div', 'bv-scr-miss-head', 'Скрипту нужны эти папки — выберите их на диске:');
     missBox.appendChild(title);
+    if (allowRun && lastRunPath) {
+      const runAnyway = el('button', null, 'Запустить без доступа');
+      runAnyway.title = 'Продолжить без подключения — точный путь скрипт может сообщить сам';
+      runAnyway.onclick = () => {
+        missBox.style.display = 'none';
+        runScript(lastRunPath, { force: true });
+      };
+      title.appendChild(doc.createTextNode(' '));
+      title.appendChild(runAnyway);
+    }
     for (const p of list) {
       const row = el('div', 'bv-scr-miss-row');
       row.setAttribute('data-prefix', p);
@@ -767,11 +775,14 @@ export function mountScriptPanel(opts = {}) {
             settings.addAccess(lastRunPath, p, true);
             logLine('log', `доступ к ${p} запомнен в параметрах скрипта`);
           }
-          row.remove();
-          if (!missBox.querySelector('.bv-scr-miss-row')) {
+          const left = filterUncovered(list, rt.mounts.list().map((m) => m.prefix));
+          if (left.length) showMissing(left, allowRun);
+          else {
             missBox.style.display = 'none';
             // Запускаем только когда подключены ВСЕ недостающие папки.
-            if (lastRunPath) await runScript(lastRunPath);
+            // force: статический скан мог показать и родителя подключённой
+            // папки (корень конфига) — повторно не блокируем.
+            if (lastRunPath) await runScript(lastRunPath, { force: true });
           }
         } catch (e) {
           if (!(e && e.name === 'AbortError')) logLine('error', `не удалось подключить ${p}: ${(e && e.message) || e}`);
@@ -935,7 +946,7 @@ export function mountScriptPanel(opts = {}) {
     return true;
   }
 
-  async function runScript(path) {
+  async function runScript(path, options = {}) {
     if (runningPath) {
       logLine('warn', `уже выполняется: ${baseName(path)}`);
       return { ok: false, busy: true };
@@ -946,7 +957,7 @@ export function mountScriptPanel(opts = {}) {
     try { if (typeof opts.onStateChange === 'function') opts.onStateChange(); } catch (e) { /* панель не обязана */ }
     const endProgress = progressBegin('Запуск: ' + baseName(path));
     try {
-      const res = await runScriptInner(path);
+      const res = await runScriptInner(path, !!(options && options.force));
       if (stopRequested) logLine('warn', `остановлено: ${baseName(path)}`);
       return res;
     } finally {
@@ -958,7 +969,7 @@ export function mountScriptPanel(opts = {}) {
     }
   }
 
-  async function runScriptInner(path) {
+  async function runScriptInner(path, force = false) {
     selected = path;
     lastRunPath = path;
     try {
@@ -968,6 +979,18 @@ export function mountScriptPanel(opts = {}) {
     }
     await ensureAccess(path);
     if (stopRequested) return { ok: false, cancelled: true };
+    // Папки, которые скрипт ищет по абсолютным путям в исходнике, показываем
+    // ДО прогона. Скрипт всё равно запускаем: часть скриптов сама сообщает
+    // точный путь alert-ом, и после прогона список уточняется. Но даже если
+    // скрипт молча видит пустую очередь (existsSync=false), пользователь уже
+    // видит, какие папки нужно подключить.
+    const needs = force ? [] : preRunNeeds(path);
+    if (needs.length) {
+      logLine('warn', 'скрипту нужен доступ к папкам — подключите их');
+      showMissing(needs, true);
+      refreshTree();
+      return { ok: false, needsAccess: true, needs };
+    }
     const from = rt.lines().length;
     const res = rt.run(path);
     if (res && res.ok) {
@@ -981,7 +1004,9 @@ export function mountScriptPanel(opts = {}) {
     // но вычисленный путь) — приоритет. Нет точных путей — берём статический
     // скан исходника (./fs-scan.js): вычислить их иначе не получится.
     const misses = missingFromLines(rt.lines().slice(from).map((l) => l.text));
-    const list = misses.length ? misses : preRunNeeds(path);
+    // После «Запустить без доступа» не возвращаем статический список снова:
+    // показываем только точные пути из alert-ов/ошибок прогона.
+    const list = misses.length ? misses : (force ? [] : preRunNeeds(path));
     if (list.length) showMissing(list);
     refreshTree();
     return res;

@@ -70,7 +70,14 @@ test('реальный Фасады_мастер.js: точный префикс
   // Папка скриптов уже подключена (реальная среда) — map.csv читается.
   await rt.mounts.addFsa(SCRIPT_DIR, dirMock('Sudden', [fileMock('Фасады_мастер.js', source), fileMock('map.csv', '1;мат')]));
 
-  const res = await panel.runScript(`${SCRIPT_DIR}/Фасады_мастер.js`);
+  // Папки из CONFIG ещё не подключены — панель сначала просит доступ.
+  const blocked = await panel.runScript(`${SCRIPT_DIR}/Фасады_мастер.js`);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.needsAccess, true, 'до прогона запрошен доступ к папкам');
+  assert.ok([...panel.el.querySelectorAll('.bv-scr-miss-row[data-prefix]')]
+    .some((r) => r.getAttribute('data-prefix') === 'E:/Работа/YandexDisk'), 'предложен корень YandexDisk');
+
+  const res = await panel.runScript(`${SCRIPT_DIR}/Фасады_мастер.js`, { force: true });
   assert.equal(res.ok, true, 'без ORD-папки скрипт выходит alert-ами, а не ошибкой');
   const runsBefore = rt.lines().filter((l) => l.kind === 'run').length;
 

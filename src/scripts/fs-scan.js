@@ -186,7 +186,10 @@ export function filterUncovered(needs, covered) {
   const cov = (covered || []).map((p) => String(p || '').toLowerCase().replace(/\/+$/, '')).filter(Boolean);
   return (needs || []).filter((p) => {
     const low = p.toLowerCase();
-    return !cov.some((c) => low === c || low.startsWith(c + '/') || c.startsWith(low + '/'));
+    // Покрытие только сверху вниз: смонтированный предок покрывает потомка,
+    // но вложенная папка НЕ покрывает родителя (скрипту могут быть нужны его
+    // другие подпапки).
+    return !cov.some((c) => low === c || low.startsWith(c + '/'));
   });
 }
 

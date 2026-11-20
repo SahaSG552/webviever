@@ -164,8 +164,8 @@ const buildFlex = build;
   // и сцена больше не рисует его на прежнем месте.
   const unassignedSpec = mergeFormat(DEFAULT_FORMAT, { layout: { mode: 'flex' } });
   unassignedSpec.layout.templates.spec = removeLayoutNode(unassignedSpec.layout.templates.spec, 'spec');
-  const specSheet = buildDrawing(model, unassignedSpec).sheets.find(sheet => sheet.kind === 'spec');
-  ok(!specSheet?.scene?.some(item => item.t === 'text' && /^Спецификация на /.test(item.s || '')),
+  const specSheets = buildDrawing(model, unassignedSpec).sheets.filter(sheet => sheet.kind === 'spec');
+  ok(!specSheets.some(sheet => sheet.scene?.some(item => item.t === 'text' && item.s === 'Спецификация на панели')),
     'удаление ячейки спецификации убирает саму таблицу со сцены');
 
   const unassignedAssembly = mergeFormat(DEFAULT_FORMAT, { layout: { mode: 'flex' } });

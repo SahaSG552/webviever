@@ -23,7 +23,13 @@ export const LAYOUT_CONTENTS = {
     ['view2', 'Вид модели 2'], ['view3', 'Вид модели 3'], ['view4', 'Вид модели 4'],
     ['positions', 'Таблица позиций'], ['footer', 'Штамп'], ['scene', 'Свободная область']
   ],
-  spec: [['header', 'Шапка листа'], ['spec', 'Спецификация'], ['footer', 'Штамп'], ['scene', 'Свободная область']]
+  spec: [
+    ['header', 'Шапка листа'],
+    ['spec', 'Спецификация на панели'],
+    ['specProfiles', 'Спецификация на профили'],
+    ['specHardware', 'Спецификация на фурнитуру и покупные изделия'],
+    ['footer', 'Штамп'], ['scene', 'Свободная область']
+  ]
 };
 
 export const DEFAULT_LAYOUT_TEMPLATES = {
@@ -68,9 +74,40 @@ export const DEFAULT_LAYOUT_TEMPLATES = {
   ] },
   spec: { id: 'spec-root', direction: 'column', gap: 2, children: [
     { id: 'spec-header', content: 'header', flex: 0, alignX: 'start', alignY: 'center' },
-    { id: 'spec', content: 'spec', flex: 1, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' }
+    { id: 'spec', content: 'spec', flex: 1, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' },
+    { id: 'spec-profiles', content: 'specProfiles', flex: 0, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' },
+    { id: 'spec-hardware', content: 'specHardware', flex: 0, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' }
   ] }
 };
+
+/**
+ * Старый сохранённый шаблон спецификации знал только одну ячейку `spec`.
+ * Добавляем две самостоятельные ячейки (профили, фурнитура) один раз, сохраняя
+ * размеры и положение уже настроенной пользователем таблицы панелей.
+ */
+function migrateSpecTemplate(tree) {
+  if (!tree || !Array.isArray(tree.children)) return tree;
+  const contents = new Set();
+  // Лист сериализуется с пустым children — это ячейка, а не контейнер.
+  const collect = node => {
+    if (Array.isArray(node.children) && node.children.length) node.children.forEach(collect);
+    else if (node.content) contents.add(node.content);
+  };
+  collect(tree);
+  if (!contents.has('spec') || contents.has('specProfiles') || contents.has('specHardware')) return tree;
+  const addAfter = node => {
+    if (Array.isArray(node.children) && node.children.length) return { ...node, children: node.children.map(addAfter) };
+    if (node.content !== 'spec') return node;
+    return [
+      node,
+      { id: 'spec-profiles', content: 'specProfiles', flex: 0, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' },
+      { id: 'spec-hardware', content: 'specHardware', flex: 0, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' }
+    ];
+  };
+  const expanded = addAfter(tree);
+  const flatten = node => Array.isArray(node) ? node.flatMap(flatten) : { ...node, ...(Array.isArray(node.children) ? { children: node.children.flatMap(flatten) } : {}) };
+  return flatten(expanded);
+}
 
 const layoutHasLeaves = node => {
   if (!node) return false;
@@ -89,7 +126,16 @@ const layoutHasLeaves = node => {
  */
 export function layoutTreeFor(format, kind) {
   const fallback = DEFAULT_LAYOUT_TEMPLATES[kind];
-  const stored = format?.layout?.templates?.[kind];
+  let stored = format?.layout?.templates?.[kind];
+  if (kind === 'spec' && layoutHasLeaves(stored)) {
+    const migrated = migrateSpecTemplate(stored);
+    if (migrated !== stored) {
+      stored = migrated;
+      // Пишем миграцию в формат: следующее сохранение запомнит её, и ручное
+      // удаление ячеек пользователем уже не будет отменяться при загрузке.
+      if (format?.layout?.templates) format.layout.templates[kind] = cloneLayout(migrated);
+    }
+  }
   if (!fallback) return stored ? normalizeLayoutTree(stored, { id: `${kind}-root`, content: null }) : null;
   return normalizeLayoutTree(layoutHasLeaves(stored) ? stored : fallback, fallback);
 }

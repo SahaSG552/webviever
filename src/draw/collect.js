@@ -133,6 +133,7 @@ export function collectDrawing(model) {
       const found = byKey.get(key);
       if (found) {
         found.qty += 1;
+        found.nodes.push(node);
         if (!found.uids.includes(node.uid)) found.uids.push(node.uid);
         return;
       }
@@ -140,6 +141,7 @@ export function collectDrawing(model) {
         key,
         pos: parts.length + 1,               // Поз
         node,
+        nodes: [node],
         panel,
         uids: [node.uid],
         qty: 1,
@@ -148,7 +150,9 @@ export function collectDrawing(model) {
         name: node.name || '',
         size,
         thickness: Math.abs(panel.thickness || 16),
-        material: panel.mat || ''
+        material: panel.mat || '',
+        matArt: panel.matArt || '',
+        matColor: panel.matColor || ''
       };
       byKey.set(key, item);
       parts.push(item);
@@ -169,6 +173,7 @@ export function collectDrawing(model) {
       else {
         const item = {
           node,
+          pos: profiles.length + 1,
           desig,
           name: node.name || '',
           material,
@@ -186,10 +191,17 @@ export function collectDrawing(model) {
     } else if (node.type === 'fastener' || node.fast) {
       const name = node.name || (node.fast && node.fast.name) || '';
       const artPos = node.artPos || (node.fast && node.fast.artPos) || '';
-      const key = name + '|' + artPos;
+      const fast = node.fast && typeof node.fast === 'object' ? node.fast : {};
+      const material = fast.mat || node.mat || '';
+      const article = fast.art || node.art || '';
+      const key = name + '|' + artPos + '|' + material + '|' + article;
       const f = hardware.get(key);
       if (f) f.qty += 1;
-      else hardware.set(key, { name, artPos, qty: 1, node });
+      else hardware.set(key, {
+        name, artPos, qty: 1, node, material, article,
+        type: node.type || fast.type || '',
+        drill: Array.isArray(fast.drill) ? fast.drill.length : 0
+      });
     }
   });
 

@@ -18,7 +18,8 @@ import { initDensity } from '../ui/design/density.js';
 import { progressBegin, progressSet } from '../ui/design/progress.js';
 import {
   buildDrawing, drawingFileName, renderSvg, DEFAULT_FORMAT, mergeFormat, PAPER, resizeAnchoredBox,
-  collectDrawing, buildDetailSheets, OPS_COLS, EDGE_COLS, GROOVE_COLS
+  collectDrawing, buildDetailSheets, OPS_COLS, EDGE_COLS, GROOVE_COLS,
+  SPEC_PANEL_COLS, SPEC_PROFILE_COLS, SPEC_HARDWARE_COLS
 } from './index.js';
 import { LAYOUT_CONTENTS, findLayoutNode, layoutTreeFor, updateLayoutNode, removeLayoutNode, splitLayoutNode, setLayoutContent, isModelViewContent } from './layout.js';
 import { modelViewConfig } from './model-view.js';
@@ -1226,9 +1227,32 @@ function renderSpecificContentSettings(host, node) {
     addColumns(group, 'layout.tables.grooves.columns', 'Колонки', GROOVE_COLS);
   }
   if (content === 'spec') {
-    const group = section('Содержимое спецификации');
-    add(group, 'spec.panels', 'Панели'); add(group, 'spec.profiles', 'Профили'); add(group, 'spec.hardware', 'Фурнитура');
+    const group = section('Спецификация на панели');
+    add(group, 'spec.panels', 'Показывать таблицу панелей');
     add(group, 'spec.groupBy', 'Группировка', 'select', [['none', 'Без группировки'], ['material', 'По материалу']]);
+    addColumns(group, 'layout.tables.spec.panelColumns', 'Колонки', SPEC_PANEL_COLS);
+    add(group, 'layout.tables.spec.panelSort', 'Сортировка строк', 'select',
+      Object.entries(SPEC_PANEL_COLS));
+    add(group, 'layout.tables.spec.panelAscending', 'По возрастанию');
+    const hint = document.createElement('div'); hint.className = 'hint';
+    hint.textContent = 'Выбранная колонка без значений в таблицу не попадает.';
+    group.appendChild(hint);
+  }
+  if (content === 'specProfiles') {
+    const group = section('Спецификация на профили');
+    add(group, 'spec.profiles', 'Показывать таблицу профилей');
+    addColumns(group, 'layout.tables.spec.profileColumns', 'Колонки', SPEC_PROFILE_COLS);
+    add(group, 'layout.tables.spec.profileSort', 'Сортировка строк', 'select',
+      Object.entries(SPEC_PROFILE_COLS));
+    add(group, 'layout.tables.spec.profileAscending', 'По возрастанию');
+  }
+  if (content === 'specHardware') {
+    const group = section('Спецификация на фурнитуру и покупные изделия');
+    add(group, 'spec.hardware', 'Показывать таблицу фурнитуры');
+    addColumns(group, 'layout.tables.spec.hardwareColumns', 'Колонки', SPEC_HARDWARE_COLS);
+    add(group, 'layout.tables.spec.hardwareSort', 'Сортировка строк', 'select',
+      Object.entries(SPEC_HARDWARE_COLS));
+    add(group, 'layout.tables.spec.hardwareAscending', 'По возрастанию');
   }
   if (content === 'positions' && kind === 'title') {
     const group = section('Таблица позиций');

@@ -1,10 +1,18 @@
-// spec.js — ЛИСТ СПЕЦИФИКАЦИИ: панели, профили, фурнитура.
-// Как в БАЗИС: «Спецификация на панели» / «на профили» / «на фурнитуру».
+// spec.js — ЛИСТЫ СПЕЦИФИКАЦИИ: панели, профили, фурнитура.
+//
+// Это ТРИ самостоятельные сущности контента (layout-ячейки `spec`,
+// `specProfiles`, `specHardware`), а не одна таблица с внутренними секциями:
+// у каждой свой состав колонок, своя сортировка и своё место в компоновке.
+//
+// Правило показа колонки: выбрана пользователем И имеет хотя бы одно значение
+// в строках. Пустая колонка не занимает место в таблице.
 
 import { line, rect, text, textWidth } from './scene.js';
 import { fmtNum, sheetSize } from './format.js';
-import { drawFrame, drawHeader, drawTitleBlock, frameRect } from './sheets.js';
-import { applyLayoutTemplate } from './layout.js';
+import { drawFrame, frameRect } from './sheets.js';
+import { applyLayoutTemplate, layoutTreeFor } from './layout.js';
+import { holeSide, cutSide } from '../ops/side.js';
+import { kindOfCut } from '../ops/kinds.js';
 
 /**
  * Ширины колонок — ПО СОДЕРЖИМОМУ (как в таблице сверления): пустые колонки
@@ -25,6 +33,7 @@ function fitColumns(cols, rows, w, format) {
     }
     return mx + pad;
   });
+  if (!cols.length) return { widths: [], size };
   let need = needAt(size);
   while (size > 1.4 && need.reduce((a, b) => a + b, 0) > w) {
     size -= 0.1;
@@ -41,16 +50,12 @@ function fitColumns(cols, rows, w, format) {
 }
 
 /**
- * Простая таблица: шапка + строки + сетка.
- * @param {Array} cols [{title, w (доля ширины), align}]
- * @param {Array} rows массив массивов строк
- */
-/**
  * Фактический габарит таблицы: ширина по колонкам (drawTable не растягивает
  * её на всю запрошенную w), высота — шапка + строки. Нужен для вписывания в
  * flex-ячейку: иначе центрируется пустая рамка, а таблица стоит у её края.
  */
 export function tableExtent(cols, rows, w, format) {
+  if (!cols.length) return { w: 0, h: 0 };
   const fit = fitColumns(cols, rows, w, format);
   return {
     w: fit.widths.reduce((a, b) => a + b, 0),
@@ -59,6 +64,7 @@ export function tableExtent(cols, rows, w, format) {
 }
 
 export function drawTable(scene, x, y, w, cols, rows, format, opts = {}) {
+  if (!cols.length) return 0;
   const fit = fitColumns(cols, rows, w, format);
   const size = fit.size;
   const rowH = size * 1.6;
@@ -108,8 +114,229 @@ export function drawTable(scene, x, y, w, cols, rows, format, opts = {}) {
   return ry - y;
 }
 
+/* ─────────────────────── колонки спецификации ─────────────────────── */
+
+const clean = v => String(v == null ? '' : v).split(/[\r\n]/)[0].trim();
+const uniq = list => [...new Set(list.filter(Boolean))];
+const sum = (list, fn) => list.reduce((acc, item) => acc + (Number(fn(item)) || 0), 0);
+
+const SIDE_LABEL = { 0: 'обратная', 1: 'лицевая', 2: 'по умолчанию' };
+const TEX_LABEL = { 0: 'по умолчанию', 1: 'вертикально', 2: 'горизонтально', 3: 'произвольное' };
+
+const CUT_LABEL = {
+  groove: 'Паз',
+  profileGroove: 'Паз с профилем',
+  pocket: 'Выборка',
+  slot: 'Паз',
+  corner: 'Угловой паз',
+  chamfer: 'Скос',
+  mill: 'Фрезеровка',
+  end: 'Торец'
+};
+
+const PANEL_DEFS = [
+  { key: 'pos', title: 'Поз', value: p => p.pos },
+  { key: 'desig', title: 'Обозначение', align: 'start', value: p => p.desig || p.artPos || '' },
+  { key: 'name', title: 'Наименование', align: 'start', value: p => p.name || '' },
+  { key: 'qty', title: 'Кол-во', value: p => p.qty },
+  { key: 'w', title: 'Длина', value: p => p.size?.w, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
+  { key: 'h', title: 'Ширина', value: p => p.size?.h, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
+  { key: 'area', title: 'Площадь, м²', value: p => panelArea(p), display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
+  { key: 'thickness', title: 'Толщина', value: p => p.thickness, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
+  { key: 'material', title: 'Материал', align: 'start', value: p => p.material || '' },
+  { key: 'matArt', title: 'Артикул материала', align: 'start', value: p => p.matArt || p.panel?.matArt || '' },
+  { key: 'matColor', title: 'Цвет материала', align: 'start', value: p => p.matColor || p.panel?.matColor || '' },
+  { key: 'front', title: 'Лицевая сторона', value: p => panelField(p, 'front'), display: v => SIDE_LABEL[v] || '' },
+  { key: 'tex', title: 'Направление текстуры', value: p => panelField(p, 'tex'), display: v => TEX_LABEL[v] || '' },
+  { key: 'grooves', title: 'Пазы', align: 'start', value: p => panelInfo(p).grooveNames.join('; ') },
+  { key: 'grooveCount', title: 'Пазований', value: p => panelInfo(p).cuts.length, zeroEmpty: true },
+  { key: 'groovesFace', title: 'Пазы лицевые', value: p => panelInfo(p).groovesFace, zeroEmpty: true },
+  { key: 'groovesBack', title: 'Пазы нелицевые', value: p => panelInfo(p).groovesBack, zeroEmpty: true },
+  { key: 'groovesEnd', title: 'Пазы торцевые', value: p => panelInfo(p).groovesEnd, zeroEmpty: true },
+  { key: 'holesCount', title: 'Отверстий всего', value: p => panelInfo(p).holes.length, zeroEmpty: true },
+  { key: 'holesFace', title: 'Отверстия лицевые', value: p => panelInfo(p).holesFace, zeroEmpty: true },
+  { key: 'holesBack', title: 'Отверстия нелицевые', value: p => panelInfo(p).holesBack, zeroEmpty: true },
+  { key: 'holesThrough', title: 'Отверстия сквозные', value: p => panelInfo(p).holesThrough, zeroEmpty: true },
+  { key: 'holesEnd', title: 'Отверстия торцевые', value: p => panelInfo(p).holesEnd, zeroEmpty: true },
+  { key: 'edgeMaterials', title: 'Кромка (материал)', align: 'start', value: p => panelInfo(p).edgeMaterials.join('; ') },
+  { key: 'edgeCount', title: 'Кромок', value: p => panelInfo(p).butts.length, zeroEmpty: true },
+  { key: 'edgeLength', title: 'Кромка, длина', value: p => panelInfo(p).edgeLength, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
+  { key: 'coatingFace', title: 'Покрытие лицевое', align: 'start', value: p => panelInfo(p).coatingFace.join('; ') },
+  { key: 'coatingBack', title: 'Покрытие нелицевое', align: 'start', value: p => panelInfo(p).coatingBack.join('; ') },
+  { key: 'plastics', title: 'Покрытие пласти', align: 'start', value: p => panelInfo(p).plastics.join('; ') },
+  { key: 'plasticCount', title: 'Пластей с покрытием', value: p => panelInfo(p).plastics.length, zeroEmpty: true }
+];
+
+const PROFILE_DEFS = [
+  { key: 'pos', title: 'Поз', value: p => p.pos },
+  { key: 'desig', title: 'Обозначение', align: 'start', value: p => p.desig || '' },
+  { key: 'name', title: 'Наименование', align: 'start', value: p => p.name || '' },
+  { key: 'qty', title: 'Кол-во', value: p => p.qty },
+  { key: 'length', title: 'Длина', value: p => p.length, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
+  { key: 'width', title: 'Ширина', value: p => p.width, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
+  { key: 'height', title: 'Высота', value: p => p.height, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
+  { key: 'thick', title: 'Толщина', value: p => p.thick, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
+  { key: 'material', title: 'Материал', align: 'start', value: p => p.material || '' },
+  { key: 'matArt', title: 'Артикул материала', align: 'start', value: p => p.matArt || '' }
+];
+
+const HARDWARE_DEFS = [
+  { key: 'name', title: 'Наименование', align: 'start', value: h => h.name || '' },
+  { key: 'artPos', title: 'Артикул', align: 'start', value: h => h.artPos || '' },
+  { key: 'qty', title: 'Кол-во', value: h => h.qty },
+  { key: 'material', title: 'Материал', align: 'start', value: h => h.material || '' },
+  { key: 'article', title: 'Артикул материала', align: 'start', value: h => h.article || '' },
+  { key: 'type', title: 'Тип', align: 'start', value: h => h.type || '' },
+  { key: 'drill', title: 'Отверстий', value: h => h.drill, zeroEmpty: true }
+];
+
+export const SPEC_PANEL_COLS = Object.fromEntries(PANEL_DEFS.map(def => [def.key, def.title]));
+export const SPEC_PROFILE_COLS = Object.fromEntries(PROFILE_DEFS.map(def => [def.key, def.title]));
+export const SPEC_HARDWARE_COLS = Object.fromEntries(HARDWARE_DEFS.map(def => [def.key, def.title]));
+
+function panelOf(part) {
+  return part?.panel || part?.node?.panel || part?.nodes?.[0]?.panel || {};
+}
+
+function panelField(part, key) {
+  return panelOf(part)[key];
+}
+
+function panelArea(part) {
+  const w = Number(part?.size?.w) || 0;
+  const h = Number(part?.size?.h) || 0;
+  return w > 0 && h > 0 ? (w * h) / 1e6 : 0;
+}
+
+/** Покрытие пласти: `front=1/0` в model.xml, `side=1/0` у синтетической пласти. */
+function plasticSide(pl) {
+  const f = pl && (pl.front ?? pl.side);
+  if (f === 1 || f === '1') return 'face';
+  if (f === 0 || f === '0') return 'back';
+  return 'all';
+}
+
+const plasticName = pl => clean(pl && (pl.mat || pl.name || ''));
+
+function panelInfo(part) {
+  const panel = panelOf(part);
+  const thk = Math.abs(Number(part?.thickness || panel.thickness || 0));
+  const holes = Array.isArray(panel.holes) ? panel.holes : [];
+  const cuts = Array.isArray(panel.cuts) ? panel.cuts : [];
+  const butts = Array.isArray(panel.butts) ? panel.butts : [];
+  const plastics = Array.isArray(panel.plastics) ? panel.plastics : [];
+
+  let holesFace = 0, holesBack = 0, holesThrough = 0, holesEnd = 0;
+  for (const h of holes) {
+    const side = holeSide(h, thk);
+    if (side === 'top') holesFace++;
+    else if (side === 'bottom') holesBack++;
+    else if (side === 'side') holesEnd++;
+    else holesThrough++;
+  }
+
+  let groovesFace = 0, groovesBack = 0, groovesEnd = 0;
+  const grooveNames = uniq(cuts.map((cut, i) => {
+    const side = cutSide(cut, thk);
+    if (side === 'top') groovesFace++;
+    else if (side === 'bottom') groovesBack++;
+    else if (side === 'side') groovesEnd++;
+    const name = clean(cut && cut.name);
+    return name || `${CUT_LABEL[kindOfCut(cut)] || 'Паз'} ${i + 1}`;
+  }));
+
+  const edgeMaterials = uniq(butts.map(b => clean(b && b.mat)));
+  const coatingFace = uniq(plastics.filter(pl => plasticSide(pl) === 'face').map(plasticName));
+  const coatingBack = uniq(plastics.filter(pl => plasticSide(pl) === 'back').map(plasticName));
+  const allPlastics = uniq(plastics.map(plasticName));
+
+  return {
+    holes, cuts, butts, plastics: allPlastics,
+    holesFace, holesBack, holesThrough, holesEnd,
+    groovesFace, groovesBack, groovesEnd, grooveNames,
+    edgeMaterials, edgeLength: sum(butts, b => b.length ?? b.len ?? 0),
+    coatingFace, coatingBack
+  };
+}
+
+function valueOf(def, item) {
+  try { return def.value(item); } catch { return ''; }
+}
+
+function isEmptyValue(value, def) {
+  if (Array.isArray(value)) return value.length === 0;
+  if (value == null) return true;
+  if (def.zeroEmpty && Number(value) === 0) return true;
+  return String(value).trim() === '';
+}
+
+function displayValue(def, value, format) {
+  const shown = def.display ? def.display(value, format) : (value == null ? '' : String(value));
+  return shown == null ? '' : shown;
+}
+
+function compareValues(a, b) {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  const an = Number(a), bn = Number(b);
+  if (Number.isFinite(an) && Number.isFinite(bn)) return an - bn;
+  return String(a ?? '').localeCompare(String(b ?? ''), 'ru', { numeric: true, sensitivity: 'base' });
+}
+
+function makeRows(items, defs, cfg, format, groupBy = 'none') {
+  const selectedKeys = Array.isArray(cfg.columns) && cfg.columns.length ? cfg.columns : defs.map(def => def.key);
+  const selected = selectedKeys.map(key => defs.find(def => def.key === key)).filter(Boolean);
+  const sortDef = defs.find(def => def.key === cfg.sort) || defs.find(def => def.key === 'pos') || defs[0];
+
+  const enriched = items.map((item, index) => {
+    const values = {};
+    for (const def of selected) values[def.key] = valueOf(def, item);
+    values.__sort = sortDef ? valueOf(sortDef, item) : index;
+    return { item, index, values };
+  });
+  const dir = cfg.ascending === false ? -1 : 1;
+  enriched.sort((a, b) => (dir * compareValues(a.values.__sort, b.values.__sort)) || a.index - b.index);
+
+  // Колонка выбрана, но ни в одной строке нет значения — не показываем её.
+  const columns = selected.filter(def => enriched.some(entry => !isEmptyValue(entry.values[def.key], def)));
+
+  const rows = [];
+  if (groupBy === 'material') {
+    const groups = new Map();
+    for (const entry of enriched) {
+      const mat = clean(entry.item.material) || '—';
+      if (!groups.has(mat)) groups.set(mat, []);
+      groups.get(mat).push(entry);
+    }
+    for (const [mat, entries] of groups) {
+      const groupRow = [];
+      groupRow.group = mat;
+      rows.push(groupRow);
+      for (const entry of entries) rows.push(columns.map(def => displayValue(def, entry.values[def.key], format)));
+    }
+  } else {
+    for (const entry of enriched) rows.push(columns.map(def => displayValue(def, entry.values[def.key], format)));
+  }
+  return { cols: columns.map(def => ({ title: def.title, align: def.align })), rows };
+}
+
+function hasContent(tree, content) {
+  if (!tree) return false;
+  if (Array.isArray(tree.children)) return tree.children.some(child => hasContent(child, content));
+  return tree.content === content;
+}
+
+function pagesFor(rows, format, budget) {
+  const titleSize = format.text.title;
+  const rowH = format.text.table * 1.6;
+  const maxRows = Math.max(3, Math.floor((budget - titleSize * 1.6) / rowH) - 1);
+  if (!rows.length) return [[]];
+  const pages = [];
+  for (let i = 0; i < rows.length; i += maxRows) pages.push(rows.slice(i, i + maxRows));
+  return pages;
+}
+
 /**
- * Лист спецификации (может вернуться несколько листов — по объёму таблиц).
+ * Листы спецификации (может вернуться несколько листов — по объёму таблиц).
  *
  * opts.block — блок (сборочный узел): тогда в спецификацию попадают только его
  * детали, профили и фурнитура (спецификация блока).
@@ -121,7 +348,7 @@ export function buildSpecSheet(doc, format, opts = {}) {
   const headerH = format.header.enabled ? format.header.height : 0;
   const tbH = 0;                 // штампа на листе спецификации нет
   const titleSize = format.text.title;
-  const rowH = format.text.table * 1.6;
+  const budget = f0.h - headerH - tbH - 6;
 
   // фильтр по блоку
   let parts = doc.parts;
@@ -137,149 +364,94 @@ export function buildSpecSheet(doc, format, opts = {}) {
     hardware = doc.hardware.filter(h => h.node && fu.has(String(h.node.uid)));
   }
 
-  // Группировка панелей по материалу: строка-заголовок материал�� идёт перед
-  // первой панелью этой группы (как группы отверстий в таблице операций).
-  const groupBy = format.spec.groupBy || 'none';
-  const panelRows = [];
-  const panelCells = p => [
-    String(p.pos),
-    p.desig || p.artPos || '',
-    p.name || '',
-    String(p.qty),
-    fmtNum(p.size.w, format.locale),
-    fmtNum(p.size.h, format.locale),
-    fmtNum(p.thickness, format.locale),
-    p.material || ''
-  ];
-  if (groupBy === 'material') {
-    const byMat = new Map();
-    for (const p of parts) {
-      const key = p.material || '—';
-      if (!byMat.has(key)) byMat.set(key, []);
-      byMat.get(key).push(p);
-    }
-    for (const [mat, list] of byMat) {
-      panelRows.push({ group: mat });
-      for (const p of list) panelRows.push(panelCells(p));
-    }
-  } else {
-    for (const p of parts) panelRows.push(panelCells(p));
-  }
-  const profileRows = profiles.map((p, i) => [
-    String(i + 1), p.desig || '', p.name || '',
-    String(p.qty || 1),
-    fmtNum(p.length, format.locale),
-    fmtNum(p.width, format.locale),
-    fmtNum(p.height, format.locale),
-    p.material || ''
-  ]);
-  const hardwareRows = hardware.map(h => [h.name || '', h.artPos || '', String(h.qty)]);
-
-  // секции спецификации
+  const tableCfg = format.layout?.tables?.spec || {};
   const sections = [];
   if (format.spec.panels) {
+    const cfg = {
+      columns: tableCfg.panelColumns,
+      sort: tableCfg.panelSort ?? 'pos',
+      ascending: tableCfg.panelAscending !== false
+    };
     sections.push({
-      title: 'Спецификация на панели',
-      cols: [
-        { title: 'Поз', w: 8 },
-        { title: 'Обозначение', w: 30, align: 'start' },
-        { title: 'Наименование', w: 34, align: 'start' },
-        { title: 'Кол-во', w: 10 },
-        { title: 'Длина', w: 14 },
-        { title: 'Ширина', w: 14 },
-        { title: 'Толщина', w: 12 },
-        { title: 'Материал', w: 40, align: 'start' }
-      ],
-      rows: panelRows
+      content: 'spec', title: 'Спецификация на панели',
+      viewTitle: 'Спецификация изделия',
+      table: makeRows(parts, PANEL_DEFS, cfg, format, format.spec.groupBy || 'none'),
+      always: true
     });
   }
-  if (format.spec.profiles && profileRows.length) {
+  if (format.spec.profiles && profiles.length) {
+    const cfg = {
+      columns: tableCfg.profileColumns,
+      sort: tableCfg.profileSort ?? 'pos',
+      ascending: tableCfg.profileAscending !== false
+    };
     sections.push({
-      title: 'Спецификация на профили',
-      cols: [
-        { title: 'Поз', w: 8 },
-        { title: 'Обозначение', w: 26, align: 'start' },
-        { title: 'Наименование', w: 30, align: 'start' },
-        { title: 'Кол-во', w: 9 },
-        { title: 'Длина', w: 13 },
-        { title: 'Ширина', w: 13 },
-        { title: 'Высота', w: 13 },
-        { title: 'Материал', w: 32, align: 'start' }
-      ],
-      rows: profileRows
+      content: 'specProfiles', title: 'Спецификация на профили',
+      viewTitle: 'Спецификация профилей',
+      table: makeRows(profiles, PROFILE_DEFS, cfg, format, 'none'),
+      always: false
     });
   }
-  if (format.spec.hardware && hardwareRows.length) {
+  if (format.spec.hardware && hardware.length) {
+    const cfg = {
+      columns: tableCfg.hardwareColumns,
+      sort: tableCfg.hardwareSort ?? 'name',
+      ascending: tableCfg.hardwareAscending !== false
+    };
     sections.push({
-      title: 'Спецификация на фурнитуру и покупные изделия',
-      cols: [
-        { title: 'Наименование', w: 52, align: 'start' },
-        { title: 'Артикул', w: 30, align: 'start' },
-        { title: 'Кол-во', w: 18 }
-      ],
-      rows: hardwareRows
+      content: 'specHardware', title: 'Спецификация на фурнитуру и покупные изделия',
+      viewTitle: 'Спецификация фурнитуры и покупных изделий',
+      table: makeRows(hardware, HARDWARE_DEFS, cfg, format, 'none'),
+      always: false
     });
   }
 
-  // пагинация: секции (и их продолжения) раскладываются по листам
-  const budget = f0.h - headerH - tbH - 6;
-  const maxRowsPerBlock = Math.max(3, Math.floor((budget - titleSize * 1.6) / rowH) - 1);
-  const pages = [];
-  let cur = null, curH = 0;
-  const push = (sec, rows, cont) => {
-    const h = titleSize * 1.6 + (rows.length + 1) * rowH;
-    if (!cur || curH + h > budget) { cur = { parts: [], h: 0 }; pages.push(cur); curH = 0; }
-    cur.parts.push({ sec, rows, cont });
-    curH += h;
-  };
-  for (const sec of sections) {
-    if (!sec.rows.length) { push(sec, [], false); continue; }
-    for (let i = 0; i < sec.rows.length; i += maxRowsPerBlock) {
-      push(sec, sec.rows.slice(i, i + maxRowsPerBlock), i > 0);
-    }
-  }
-  if (!pages.length) pages.push({ parts: [], h: 0 });
+  // Миграция старого шаблона выполняется в layoutTreeFor; вызываем её один раз
+  // до проверки, назначены ли ячейки новым сущностям контента.
+  const tree = layoutTreeFor(format, 'spec');
+  for (const section of sections) {
+    if (!section.always && !section.table.rows.length) continue;
+    if (!hasContent(tree, section.content)) continue;
+    const pages = pagesFor(section.table.rows, format, budget);
 
-  pages.forEach((page, pi) => {
-    const scene = [];
-    const f = drawFrame(scene, format);
-    const editableStart = scene.length;
-    let y = f.y + headerH + 2;
-    const contentStart = scene.length;
-    const contentY = y;
+    pages.forEach((rows, pi) => {
+      const scene = [];
+      const f = drawFrame(scene, format);
+      const editableStart = scene.length;
+      let y = f.y + headerH + 2;
+      const contentStart = scene.length;
+      const contentY = y;
+      let contentRight = f.x + 2;
 
-    let contentRight = f.x + 2;
-    for (const part of page.parts) {
-      scene.push(text(f.x + 2, y + titleSize,
-        part.cont ? part.sec.title + ' (продолжение)' : part.sec.title, {
-          size: titleSize, bold: true, color: '#111'
-        }));
+      scene.push(text(f.x + 2, y + titleSize, section.title, {
+        size: titleSize, bold: true, color: '#111'
+      }));
       y += titleSize * 1.6;
-      const extent = tableExtent(part.sec.cols, part.rows, f.w - 4, format);
-      contentRight = Math.max(contentRight, f.x + 2 + extent.w);
-      y += drawTable(scene, f.x + 2, y, f.w - 4, part.sec.cols, part.rows, format) + 4;
-    }
+      if (section.table.cols.length && rows.length) {
+        const extent = tableExtent(section.table.cols, rows, f.w - 4, format);
+        contentRight = Math.max(contentRight, f.x + 2 + extent.w);
+        y += drawTable(scene, f.x + 2, y, f.w - 4, section.table.cols, rows, format) + 4;
+      }
 
-    // штамп на листе спецификации не нужен
-    const boxes = { content: { x: f.x + 2, y: f.y + 2, w: f.w - 4, h: Math.max(4, f.h - 4) } };
-    applyLayoutTemplate(scene, boxes, 'spec', format,
-      [{ content: 'spec', start: contentStart, end: scene.length,
-        source: { x: f.x + 2, y: contentY, w: Math.max(1, contentRight - (f.x + 2)), h: Math.max(1, y - contentY) } }], boxes.content);
-    sheets.push({
-      kind: 'spec',
-      name: (block ? `Спецификация блока ${block.pos}` : 'Спецификация') + (pages.length > 1 ? ' ' + (pi + 1) : ''),
-      title: opts.title || (block
-        ? `Спецификация блока «${block.name}»`
-        : 'Спецификация изделия'),
-      width: s.w,
-      height: s.h,
-      scene,
-      block: block || null,
-      layoutKey: 'spec',
-      editableStart,
-      boxes
+      // штампа на листе спецификации не нужен
+      const boxes = { content: { x: f.x + 2, y: f.y + 2, w: f.w - 4, h: Math.max(4, f.h - 4) } };
+      applyLayoutTemplate(scene, boxes, 'spec', format,
+        [{ content: section.content, start: contentStart, end: scene.length,
+          source: { x: f.x + 2, y: contentY, w: Math.max(1, contentRight - (f.x + 2)), h: Math.max(1, y - contentY) } }], boxes.content);
+      sheets.push({
+        kind: 'spec',
+        name: (block ? `${section.title} блока ${block.pos}` : section.title) + (pages.length > 1 ? ' ' + (pi + 1) : ''),
+        title: opts.title || (block ? `${section.viewTitle} блока «${block.name}»` : section.viewTitle),
+        width: s.w,
+        height: s.h,
+        scene,
+        block: block || null,
+        layoutKey: 'spec',
+        editableStart,
+        boxes
+      });
     });
-  });
+  }
 
   return sheets;
 }

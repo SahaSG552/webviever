@@ -170,7 +170,17 @@ export const DEFAULT_FORMAT = {
         ascending: true
       },
       spec: {
-        groupBy: 'material'   // 'none' | 'material'
+        // «Спецификация на панели»: колонки — любые параметры панели,
+        // выбранные пользователем. Пустая колонка в лист не попадает.
+        panelColumns: ['pos', 'desig', 'name', 'qty', 'w', 'h', 'thickness', 'material'],
+        panelSort: 'pos',          // ключ колонки, по которой сортируются строки
+        panelAscending: true,
+        profileColumns: ['pos', 'desig', 'name', 'qty', 'length', 'width', 'height', 'material'],
+        profileSort: 'pos',
+        profileAscending: true,
+        hardwareColumns: ['name', 'artPos', 'qty'],
+        hardwareSort: 'name',
+        hardwareAscending: true
       },
       grooves: {
         columns: ['n', 'w', 'd', 'side', 'off'],

@@ -17,6 +17,15 @@ import { applyLayoutTemplate } from './layout.js';
 import { layoutCallouts, layoutCalloutsLocal, subtreeBox, drawWireSegments, drawWireOps, drawWireDims } from './wire.js';
 import { modelViewCells, drawModelView, modelViewNote } from './model-view.js';
 
+/** Колонки таблицы блоков: ключ → заголовок и базовая ширина, мм. */
+export const BLOCKS_COLS = {
+  pos: { title: 'Поз', w: 8 },
+  name: { title: 'Наименование блока', w: 44, align: 'start' },
+  size: { title: 'Габарит Ш×В×Г', w: 30 },
+  positions: { title: 'Дет.', w: 10 }
+};
+export const BLOCKS_COL_KEYS = Object.keys(BLOCKS_COLS);
+
 /** Габарит в виде строки «Ш×В×Г» (мм). */
 function sizeText(box, format) {
   if (!box) return '';
@@ -197,18 +206,31 @@ export function buildOverviewSheet(doc, format, opts = {}) {
 
   // таблица блоков — справа
   const blocks = doc.blocks || [];
-  const rows = blocks.map(b => [
-    String(b.pos),
-    b.name || '—',
-    sizeText(b.box, format),
-    String(b.positions.length)
-  ]);
-  const cols = [
-    { title: 'Поз', w: 8 },
-    { title: 'Наименование блока', w: 44, align: 'start' },
-    { title: 'Габарит Ш×В×Г', w: 30 },
-    { title: 'Дет.', w: 10 }
-  ];
+  const tableCfg = format.layout?.tables?.blocks || {};
+  const labels = tableCfg.labels || {};
+  const colDefs = Object.fromEntries(Object.entries(BLOCKS_COLS).map(([key, def]) => [
+    key, { ...def, title: String(labels[key] || '').trim() || def.title }
+  ]));
+  const keys = (Array.isArray(tableCfg.columns) && tableCfg.columns.length ? tableCfg.columns : BLOCKS_COL_KEYS)
+    .filter(key => colDefs[key]);
+  const kk = keys.length ? keys : BLOCKS_COL_KEYS;
+  const items = blocks.map((b, index) => ({
+    index,
+    pos: b.pos,
+    name: b.name || '—',
+    size: sizeText(b.box, format),
+    positions: b.positions.length
+  }));
+  const sortKey = tableCfg.sort || 'pos';
+  const dir = tableCfg.ascending === false ? -1 : 1;
+  items.sort((a, b) => {
+    if (sortKey === 'index') return (a.index - b.index) * dir;
+    const av = a[sortKey], bv = b[sortKey];
+    if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir || a.index - b.index;
+    return String(av ?? '').localeCompare(String(bv ?? ''), 'ru', { numeric: true, sensitivity: 'base' }) * dir || a.index - b.index;
+  });
+  const rows = items.map(item => kk.map(key => String(item[key] ?? '')));
+  const cols = kk.map(key => ({ ...colDefs[key] }));
   const tableW = Math.min(tableNeedW(cols, rows, format), f.w * 0.42);
   const tableX = f.x + f.w - tableW - 2;
   const tableExtentValue = tableExtent(cols, rows, tableW, format);

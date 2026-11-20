@@ -23,6 +23,7 @@ export { collectDrawing, collectBlocks } from './collect.js';
 export { renderSvg, itemToSvg } from './svg.js';
 export { buildDetailSheets, tableOpts } from './sheets.js';
 export { OPS_COLS, EDGE_COLS, GROOVE_COLS } from './detail.js';
+export { BLOCKS_COLS } from './blocks.js';
 export { SPEC_PANEL_COLS, SPEC_PROFILE_COLS, SPEC_HARDWARE_COLS } from './spec.js';
 // renderPdf НЕ реэкспортируется: pdf.js (pdf-lib + fontkit) грузится лениво,
 // чтобы не тащить ~600 КБ в основной бандл — import('./pdf.js') по месту.

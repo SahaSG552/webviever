@@ -24,7 +24,7 @@ const { collectDrawing, buildDetailSheets, buildDrawing, resizeAnchoredBox, DEFA
 const { drawHoleTable, drawGrooveTable, grooveTableWidth, dimMargins } = await imp('src/draw/detail.js');
 const { detailScale } = await imp('src/draw/format.js');
 const { textWidth } = await imp('src/draw/scene.js');
-const { layoutFlexTree, DEFAULT_LAYOUT_TEMPLATES, cloneLayout, setLayoutContent, insetLayoutCell, fitSceneRange, normalizeLayoutTree, removeLayoutNode } = await imp('src/draw/layout.js');
+const { layoutFlexTree, DEFAULT_LAYOUT_TEMPLATES, cloneLayout, setLayoutContent, insetLayoutCell, fitSceneRange, normalizeLayoutTree, removeLayoutNode, layoutTreeFor } = await imp('src/draw/layout.js');
 
 let fails = 0;
 const ok = (cond, msg) => { console.log((cond ? '  ✓ ' : '  ✗ ') + msg); if (!cond) fails++; };
@@ -412,6 +412,34 @@ const buildFlex = build;
   };
   ok(has('specHardware'), 'миграция добавила ячейку фурнитуры в исходный формат редактора');
   ok(has('specProfiles'), 'миграция добавила ячейку профилей в исходный формат редактора');
+}
+
+/* 0.1.38a недостающая ячейка спецификации добавляется независимо от второй */
+{
+  const old = { id: 'spec-root', direction: 'column', gap: 2, children: [
+    { id: 'spec-header', content: 'header', flex: 0, alignX: 'start', alignY: 'center' },
+    { id: 'spec', content: 'spec', flex: 1, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' },
+    { id: 'spec-hardware', content: 'specHardware', flex: 0, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' }
+  ] };
+  const source = mergeFormat(DEFAULT_FORMAT, { layout: { templates: { spec: old } } });
+  const tree = layoutTreeFor(source, 'spec');
+  const contents = [];
+  const visit = node => Array.isArray(node?.children) ? node.children.forEach(visit) : contents.push(node?.content);
+  visit(tree);
+  ok(contents.filter(c => c === 'specProfiles').length === 1,
+    'ячейка профилей добавляется, даже если фурнитура уже есть');
+  ok(contents.filter(c => c === 'specHardware').length === 1,
+    'существующая ячейка фурнитуры не дублируется');
+  ok(contents.indexOf('specProfiles') > contents.indexOf('specHardware'),
+    'недостающая ячейка встаёт после уже существующей spec-ячейки');
+
+  source.layout.templates.spec = old;
+  const afterDelete = layoutTreeFor(source, 'spec');
+  const after = [];
+  const visitAfter = node => Array.isArray(node?.children) ? node.children.forEach(visitAfter) : after.push(node?.content);
+  visitAfter(afterDelete);
+  ok(!after.includes('specProfiles'),
+    'осознанно удалённая ячейка не возвращается при следующей загрузке');
 }
 
 /* 0.1.4 шапка — отдельная ячейка, сетка контента не сдвигается вниз */

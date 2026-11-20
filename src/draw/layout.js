@@ -94,19 +94,35 @@ function migrateSpecTemplate(tree) {
     else if (node.content) contents.add(node.content);
   };
   collect(tree);
-  if (!contents.has('spec') || contents.has('specProfiles') || contents.has('specHardware')) return tree;
+  if (!contents.has('spec')) return tree;
+  const missing = [];
+  if (!contents.has('specProfiles')) {
+    missing.push({ id: 'spec-profiles', content: 'specProfiles', flex: 0, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' });
+  }
+  if (!contents.has('specHardware')) {
+    missing.push({ id: 'spec-hardware', content: 'specHardware', flex: 0, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' });
+  }
+  if (!missing.length) return tree;
+  let inserted = false;
   const addAfter = node => {
-    if (Array.isArray(node.children) && node.children.length) return { ...node, children: node.children.map(addAfter) };
-    if (node.content !== 'spec') return node;
-    return [
-      node,
-      { id: 'spec-profiles', content: 'specProfiles', flex: 0, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' },
-      { id: 'spec-hardware', content: 'specHardware', flex: 0, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' }
-    ];
+    if (!Array.isArray(node.children)) return node;
+    const children = node.children.map(addAfter);
+    if (inserted) return { ...node, children };
+    const index = children.findIndex(child => !Array.isArray(child.children) && child.content === 'spec');
+    if (index < 0) return { ...node, children };
+    // Ставим недостающие ячейки после последней уже существующей spec-ячейки,
+    // чтобы не переставлять профили и фурнитуру, если одна из них уже была.
+    let at = index;
+    while (at + 1 < children.length) {
+      const next = children[at + 1];
+      if (Array.isArray(next.children) || !['specProfiles', 'specHardware'].includes(next.content)) break;
+      at++;
+    }
+    children.splice(at + 1, 0, ...missing.map(item => ({ ...item })));
+    inserted = true;
+    return { ...node, children };
   };
-  const expanded = addAfter(tree);
-  const flatten = node => Array.isArray(node) ? node.flatMap(flatten) : { ...node, ...(Array.isArray(node.children) ? { children: node.children.flatMap(flatten) } : {}) };
-  return flatten(expanded);
+  return addAfter(tree);
 }
 
 const layoutHasLeaves = node => {
@@ -127,14 +143,19 @@ const layoutHasLeaves = node => {
 export function layoutTreeFor(format, kind) {
   const fallback = DEFAULT_LAYOUT_TEMPLATES[kind];
   let stored = format?.layout?.templates?.[kind];
-  if (kind === 'spec' && layoutHasLeaves(stored)) {
-    const migrated = migrateSpecTemplate(stored);
-    if (migrated !== stored) {
-      stored = migrated;
-      // Пишем миграцию в формат: следующее сохранение запомнит её, и ручное
-      // удаление ячеек пользователем уже не будет отменяться при загрузке.
-      if (format?.layout?.templates) format.layout.templates[kind] = cloneLayout(migrated);
+  if (kind === 'spec' && format?.layout && !format.layout.specCellsMigrated) {
+    if (layoutHasLeaves(stored)) {
+      const migrated = migrateSpecTemplate(stored);
+      if (migrated !== stored) {
+        stored = migrated;
+        // Пишем миграцию в формат: следующее сохранение запомнит её, и ручное
+        // удаление ячеек пользователем уже не будет отменяться при загрузке.
+        if (format.layout.templates) format.layout.templates[kind] = cloneLayout(migrated);
+      }
     }
+    // Маркер отделяет старую неполную компоновку от осознанно удалённой
+    // пользователем ячейки: без него недостающая ячейка добавлялась бы снова.
+    format.layout.specCellsMigrated = true;
   }
   if (!fallback) return stored ? normalizeLayoutTree(stored, { id: `${kind}-root`, content: null }) : null;
   return normalizeLayoutTree(layoutHasLeaves(stored) ? stored : fallback, fallback);

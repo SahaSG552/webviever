@@ -157,8 +157,13 @@ export const DEFAULT_FORMAT = {
 
     // Таблицы: состав и порядок колонок, сортировка строк.
     // Ключи колонок: ops — n|d|h|x|y|type, edges — n|mat|t|w|len,
-    //                grooves — n|w|d|side|off.
+    //                grooves — n|w|d|side|off, blocks — pos|name|size|positions.
     tables: {
+      blocks: {
+        columns: ['pos', 'name', 'size', 'positions'],
+        sort: 'pos',
+        ascending: true
+      },
       ops: {
         columns: ['n', 'd', 'h', 'x', 'y', 'type'],
         sort: 'index',            // 'index' | 'x' | 'y' | 'd'

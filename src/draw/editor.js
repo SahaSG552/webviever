@@ -18,7 +18,7 @@ import { initDensity } from '../ui/design/density.js';
 import { progressBegin, progressSet } from '../ui/design/progress.js';
 import {
   buildDrawing, drawingFileName, renderSvg, DEFAULT_FORMAT, mergeFormat, PAPER, resizeAnchoredBox,
-  collectDrawing, buildDetailSheets, OPS_COLS, EDGE_COLS, GROOVE_COLS,
+  collectDrawing, buildDetailSheets, OPS_COLS, EDGE_COLS, GROOVE_COLS, BLOCKS_COLS,
   SPEC_PANEL_COLS, SPEC_PROFILE_COLS, SPEC_HARDWARE_COLS
 } from './index.js';
 import { LAYOUT_CONTENTS, findLayoutNode, layoutTreeFor, updateLayoutNode, removeLayoutNode, splitLayoutNode, setLayoutContent, isModelViewContent } from './layout.js';
@@ -1303,6 +1303,13 @@ function renderSpecificContentSettings(host, node) {
     const group = section('Таблица пазов');
     add(group, 'detail.grooves', 'Показывать таблицу');
     addColumns(group, 'layout.tables.grooves.columns', 'Колонки', GROOVE_COLS);
+  }
+  if (content === 'blocks') {
+    const group = section('Таблица блоков');
+    const titles = Object.fromEntries(Object.entries(BLOCKS_COLS).map(([key, def]) => [key, def.title]));
+    addColumns(group, 'layout.tables.blocks.columns', 'Колонки', titles);
+    add(group, 'layout.tables.blocks.sort', 'Сортировка строк', 'select', Object.entries(titles));
+    add(group, 'layout.tables.blocks.ascending', 'По возрастанию');
   }
   if (content === 'spec') {
     const group = section('Спецификация на панели');

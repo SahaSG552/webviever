@@ -75,7 +75,9 @@ test('реальный Фасады_мастер.js: точный префикс
   assert.equal(blocked.ok, false);
   assert.equal(blocked.needsAccess, true, 'до прогона запрошен доступ к папкам');
   assert.ok([...panel.el.querySelectorAll('.bv-scr-miss-row[data-prefix]')]
-    .some((r) => r.getAttribute('data-prefix') === 'E:/Работа/YandexDisk'), 'предложен корень YandexDisk');
+    .some((r) => r.getAttribute('data-prefix') === 'E:/Работа/YandexDisk/bazis_import/ORD'), 'предложена папка ORD');
+  assert.ok(![...panel.el.querySelectorAll('.bv-scr-miss-row[data-prefix]')]
+    .some((r) => r.getAttribute('data-prefix') === 'E:/Работа/YandexDisk'), 'корень не предлагается');
 
   const res = await panel.runScript(`${SCRIPT_DIR}/Фасады_мастер.js`, { force: true });
   assert.equal(res.ok, true, 'без ORD-папки скрипт выходит alert-ами, а не ошибкой');

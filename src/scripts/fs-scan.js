@@ -181,10 +181,27 @@ export function fsNeeds(source) {
   // это дефолт «если в конфиге пусто», а не потребность скрипта. Если фолбэк
   // всё же исполнится — точный путь подскажет парсер alert-ов прогона.
 
+  let out = [...cand.values()].sort((x, y) => y.length - x.length);
+  // Общий корень из литерала (`E:/Работа/YandexDisk`) не нужен, если скрипт
+  // ходит в ДВЕ разные ветки под ним: подключаем сами ветки, а не гигантский
+  // корень (браузер пытается обойти всё дерево и виснет). Один вложенный
+  // кандидат оставляем — он может быть единственным точным путём.
+  if (hadCall) {
+    out = out.filter((p) => {
+      const low = p.toLowerCase() + '/';
+      const branches = new Set();
+      for (const q of out) {
+        const ql = q.toLowerCase();
+        if (ql === p.toLowerCase() || !ql.startsWith(low)) continue;
+        branches.add(ql.slice(low.length).split('/')[0]);
+      }
+      return branches.size <= 1;
+    });
+  }
   // От конкретного к общему: самые узкие кандидаты первыми —
   // пользователь подключает минимум нужного, filterUncovered отсекает
   // покрытое (подключённый предок покрывает и потомков).
-  return [...cand.values()].sort((x, y) => y.length - x.length);
+  return out;
 }
 
 /**

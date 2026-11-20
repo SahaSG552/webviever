@@ -54,9 +54,12 @@ test('fs-scan: локальная base внутри paramsPath() даёт пол
     'var files = fs.readdirSync(dir);',
     "var done = paramsPath('done/');",
     'fs.mkdirSync(done);',
+    'var sd = "E:/Работа/YandexDisk/Bazis8/Скрипты/Sudden";',
+    'if (fs.existsSync(sd)) {}',
   ].join(String.fromCharCode(10));
   const needs = fsNeeds(src);
   assert.equal(needs[0], 'E:/Работа/YandexDisk/bazis_import/EXCEL/params');
+  assert.ok(!needs.includes('E:/Работа/YandexDisk'), 'корень не предлагается, если есть две ветки');
 });
 
 test('fs-scan: конфиг без точек ФС-обращений даёт только корневой литерал', () => {

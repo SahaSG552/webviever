@@ -188,6 +188,31 @@ function addCloseBtn(head, id) {
 }
 
 /**
+ * Кнопка действия в заголовке панели (не только «×»). Действия группируются
+ * перед крестиком, не участвуют в перетаскивании панели и доступны так же,
+ * как панель: через registry, а не поиском по DOM снаружи.
+ */
+export function addPanelAction(id, el) {
+  const rec = registry.get(id);
+  if (!rec || !el) return false;
+  const head = rec.wrap.querySelector(':scope > .phead');
+  if (!head) return false;
+  let actions = head.querySelector(':scope > .pactions');
+  if (!actions) {
+    actions = document.createElement('span');
+    actions.className = 'pactions';
+    head.insertBefore(actions, head.querySelector(':scope > .pclose'));
+  }
+  if (el.tagName === 'BUTTON') {
+    el.type = 'button';
+    el.classList.add('paction');
+    el.addEventListener('pointerdown', e => e.stopPropagation());
+  }
+  actions.appendChild(el);
+  return true;
+}
+
+/**
  * Сбросить раскладку панелей к значениям по умолчанию — «аварийный выход»,
  * если панель растянули на всё окно или утащили в плавающее положение.
  */

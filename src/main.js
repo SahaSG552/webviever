@@ -22,7 +22,7 @@ import { initMcpApi } from './app/mcp-api.js';
 import { openFurnitureModal } from './furn/ui.js';
 import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { createHistory } from './history.js';
-import { mountPanels, addPanel, resetLayout, chromeInsets, setPanelVisible, panelInsets } from './panels.js';
+import { mountPanels, addPanel, addPanelAction, resetLayout, chromeInsets, setPanelVisible, panelInsets } from './panels.js';
 import { icon } from './ui/design/icons.js';
 import { initTheme, token } from './ui/design/theme.js';
 import { initDensity } from './ui/design/density.js';
@@ -455,6 +455,27 @@ function updateChrome() {
 onLayout(updateChrome);
 addEventListener('bv-layout', updateChrome);
 addEventListener('resize', updateChrome);   // окно сузили — колонки пересчитываем
+
+// Кнопки на заголовке «Истории»: шаг назад/вперёд и очистка. Это не команды
+// модели, поэтому они живут в шапке панели, а не в её прокручиваемом теле.
+function mountHistoryActions() {
+  const actions = [];
+  const add = (name, title, can, run) => {
+    const b = document.createElement('button');
+    b.innerHTML = icon(name, { size: 13 });
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.addEventListener('click', e => { e.stopPropagation(); if (!b.disabled) run(); });
+    if (addPanelAction('hist', b)) actions.push({ b, can });
+  };
+  add('undo', 'Назад по истории · Ctrl+Z', () => hist.idx > 0, () => hist.undo());
+  add('redo', 'Вперёд по истории · Ctrl+Shift+Z', () => hist.idx < hist.length - 1, () => hist.redo());
+  add('trash', 'Очистить историю', () => hist.length > 1, () => hist.clear('Текущее состояние'));
+  const sync = () => { for (const { b, can } of actions) b.disabled = !can(); };
+  hist.onChange(sync);
+  sync();
+}
+
 // стыкуемые панели: структура слева, свойства+история справа (как в БАЗИС)
 mountPanels([
   { id: 'tree', title: 'Структура модели', el: treeEl },
@@ -462,6 +483,7 @@ mountPanels([
   { id: 'hist', title: 'История', el: document.getElementById('hist') },
   { id: 'agent', title: 'Агент', el: document.getElementById('agent') }
 ]);
+mountHistoryActions();
 mountAgentPanel(document.getElementById('agent'), { model: () => currentModel });
 mountViewsToolbar();
 mountFileToolbar();
@@ -4464,8 +4486,15 @@ addEventListener('resize', () => {
 
 document.addEventListener('keydown', e => {
   if (sketchMode) return;
-  const tag = document.activeElement && document.activeElement.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  const active = document.activeElement;
+  const tag = active && active.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || (active && active.isContentEditable)) return;
+  // Физическая клавиша, а не e.key: в русской раскладке Ctrl+Z даёт «я»,
+  // и сочетание истории переставало работать.
+  const key = e.code && /^Key[A-Z]$/.test(e.code)
+    ? e.code.slice(3).toLowerCase()
+    : String(e.key || '').toLowerCase();
+  const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
   if (e.key === 'Delete') {
     // выбранное отверстие (обработка) удаляется само, без узла-панели
     if (selOps.length === 1 && selOps[0].kind === 'hole' && infoNode && infoNode.panel
@@ -4476,14 +4505,14 @@ document.addEventListener('keydown', e => {
     }
     const sel = getSelected();
     if (sel.length) treeApi.onDelete(null);
-  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+  } else if (mod && key === 'd') {
     // Дублировать выбранное отверстие рядом (+10 мм по X панели)
     e.preventDefault();
     duplicateSelectedHole();
-  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+  } else if (mod && key === 'z') {
     e.preventDefault();
     if (e.shiftKey) hist.redo(); else hist.undo();
-  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+  } else if (mod && key === 'y') {
     e.preventDefault();
     hist.redo();
   }

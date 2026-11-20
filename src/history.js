@@ -58,8 +58,17 @@ export function createHistory(container) {
   function undo() { if (idx > 0) goTo(idx - 1); }
   function redo() { if (idx < ops.length - 1) goTo(idx + 1); }
 
-  // стартовая точка: idx 0 = «Модель открыта», undo первой правки → сюда
-  function clear() { ops.length = 0; idx = -1; ops.push({ name: 'Модель открыта', doFn: () => {}, undoFn: () => {} }); idx = 0; savedIdx = 0; render(); }
+  // стартовая точка: idx 0 = «Модель открыта», undo первой правки → сюда.
+  // `clear(name)` позволяет очистить историю, не выдавая текущее состояние
+  // за только что открытую модель.
+  function clear(name = 'Модель открыта') {
+    ops.length = 0;
+    idx = 0;
+    ops.push({ name, doFn: () => {}, undoFn: () => {} });
+    savedIdx = 0;
+    render();
+    if (cb) cb();
+  }
 
   function checkpoint() { savedIdx = idx; render(); if (cb) cb(); }
   function isDirty() { return idx !== savedIdx; }

@@ -532,6 +532,31 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 }
 .panel .pchev + .pbadge, .panel .pbadge + .pclose { margin-left: 0; }
 .panel .pbadge:empty { display: none; }
+.panel .pactions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: var(--bv-sp-2);
+  flex: none;
+}
+.panel .paction {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--bv-r-xs);
+  background: transparent;
+  color: var(--bv-ink-3);
+  cursor: pointer;
+}
+.panel .paction:hover:not(:disabled) { background: var(--bv-bg-active); color: var(--bv-ink); }
+.panel .paction:disabled { opacity: var(--bv-disabled-opacity); cursor: default; }
+.panel .paction .bv-icon { width: 13px; height: 13px; }
+.panel .pactions + .pclose { margin-left: 2px; }
 .panel .pclose {
   margin-left: var(--bv-sp-2);
   width: 22px;

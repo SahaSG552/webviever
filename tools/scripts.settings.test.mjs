@@ -73,8 +73,16 @@ test('настройки: параметры доступа — без дубл�
   s.addAccess('s.js', 'E:/data', false);
   s.addAccess('s.js', 'e:/DATA', true);       // тот же путь в другом регистре
   assert.equal(s.paramsOf('s.js').length, 1);
+  assert.equal(s.paramsOf('s.js')[0].writable, true, 'режим записи обновился');
   s.removeAccess('s.js', 'E:/data');
   assert.deepEqual(s.paramsOf('s.js'), []);
+});
+
+test('настройки: rememberMount обновляет режим уже сохранённой папки', () => {
+  const s = createScriptSettings({ storage: memStorage() });
+  s.rememberMount('E:/data', false, 'data');
+  s.rememberMount('e:/DATA', true, 'data');
+  assert.deepEqual(s.get().mounts, [{ prefix: 'E:/data', writable: true, kind: 'data' }]);
 });
 
 test('настройки: normalize отбрасывает мусорные поля', () => {

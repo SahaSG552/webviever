@@ -624,6 +624,12 @@ d.ts (`bazis-api.d.ts:7074-7260`, `11596`) описывает `TFurnBlock` и `N
   пуста»). Заявленный, но не выданный доступ не считается покрытием.
   Покрытие путей — только сверху вниз: смонтированный предок покрывает
   потомка, но вложенная папка не отменяет запрос родителя.
+* **Требование записи.** `fsNeedsDetailed()` помечает путь `writable`, если в
+  скрипте есть `writeFileSync`/`mkdirSync`/`SaveModelToFile`/`writeTextFile`
+  (в том числе через цепочку локальных переменных). Read-only монтирование
+  такую потребность **не** покрывает: перед запуском панель перезапрашивает
+  папку с `readwrite`. В редакторе параметров есть выбор режима, а у
+  сохранённой read-only строки — кнопка «Разрешить запись».
 * **Состояние переживает перезагрузку страницы**: папка скриптов, избранное,
   параметры доступа и список подключённых папок — в `localStorage`
   (`src/scripts/script-settings.js`, ключ `bv.scripts.settings`), а
@@ -673,7 +679,9 @@ File System Access API `DirectoryHandle` сохраняется в IndexedDB. П
 никогда не меняется на диске: `flush()` пропускает и записи, и удаления при
 переименовании, а изменённые файлы остаются в виртуальной ФС и уходят пользователю
 zip-ом. Режим хранится рядом с `DirectoryHandle` и при восстановлении доступа
-запрашивается соответствующее разрешение (`read` вместо `readwrite`).
+запрашивается соответствующее разрешение (`read` вместо `readwrite`). Если
+скрипт пишет в папку, подключённую только на чтение, панель не считает доступ
+выданным и просит `readwrite` заново.
 
 ### Запрос папки из скрипта (Ф5.3)
 
@@ -756,8 +764,9 @@ System Access API — прогон возобновляется, и повтор
 | `tools/scripts.finalapi.test.mjs` (`TranslateLCS`, `AddEquidistant`, `ChooseFurnitureInfo`, `GetPoint`) | 4 |
 | `tools/scripts.transform.test.mjs` (`objectTransformation`, `RotateY`, `NObjectToObject`, структурные объекты, `system.fileExists`) | 5 |
 | `tools/scripts.userprop.test.mjs` (`ArtPos` строкой, `UserProperty`) | 2 |
-| `tools/scripts.panel.design.test.mjs` (новый дизайн: дерево, ★/⚙/▶, параметры, автоподключение, «не хватило доступа», доступ к папке заказов) | 7 |
-| `tools/scripts.settings.test.mjs` (настройки панелей + дерево файлов) | 7 |
+| `tools/scripts.panel.design.test.mjs` (новый дизайн: дерево, ★/⚙/▶, параметры, автоподключение, «не хватило доступа», доступ к папке заказов, режим записи) | 13 |
+| `tools/scripts.fs-scan.test.mjs` (статические пути скрипта + write-потребность) | 16 |
+| `tools/scripts.settings.test.mjs` (настройки панелей + дерево файлов) | 10 |
 | `tools/scripts.require.test.mjs` (`system.require` — локальный модуль и его экспорты) | 3 |
 | `tools/scripts.ownerindex.test.mjs` (`OwnerIndex`, `Model`/блок как список) | 2 |
 | `tools/scripts.smallapi.test.mjs` (версия API, `Model.Build`, `Action.Cancel`, булевы `Contour`) | 5 |

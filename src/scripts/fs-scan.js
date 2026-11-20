@@ -90,16 +90,38 @@ function resolveExpr(rhs, vars) {
  *          (от конкретного к общему)
  */
 export function fsNeeds(source) {
+  return fsNeedsDetailed(source).map((x) => x.path);
+}
+
+/**
+ * То же, но с требованием режима: `{path, writable, reasons}`.
+ * `writable` — в пути есть запись (`writeFileSync`, `mkdirSync`,
+ * `SaveModelToFile`, `system.writeTextFile`, …), а не только чтение.
+ * @param {string} source исходник (js)
+ * @returns {{path:string, writable:boolean, reasons:string[]}[]}
+ */
+export function fsNeedsDetailed(source) {
   const src = String(source || '');
   const abs = new Set();   // корни из абсолютных литералов
   const vars = {};         // разрешённые имена: config.x, x → строковое значение
   const cand = new Map();  // lower → canonical
   const used = new Set();  // пути, реально участвующие в fs.* / разрешённых переменных
   const direct = new Set(); // пути — непосредственные аргументы fs.*
+  const varRaw = {};        // имя → исходное выражение (для разворота цепочек записи)
+  const writeCand = new Map(); // lower → {path, reasons[]}
   const put = (p) => {
     if (!p) return;
     const n = dirOf(p);
     if (/^[A-Za-z]:\/.+/.test(n) && !cand.has(n.toLowerCase())) cand.set(n.toLowerCase(), n);
+  };
+  const markWrite = (p, reason) => {
+    if (!p) return;
+    const n = dirOf(p);
+    if (!/^[A-Za-z]:\/.+/.test(n)) return;
+    const k = n.toLowerCase();
+    const cur = writeCand.get(k) || { path: n, reasons: [] };
+    if (reason && !cur.reasons.includes(reason)) cur.reasons.push(reason);
+    writeCand.set(k, cur);
   };
 
   // ── строковые литералы: абсолютные корни-кандидаты ──────────────────────
@@ -143,6 +165,7 @@ export function fsNeeds(source) {
     let am;
     ASSIGN_RE.lastIndex = 0;
     while ((am = ASSIGN_RE.exec(src)) !== null) {
+      varRaw[am[1].toLowerCase()] = am[2];
       const val = resolveExpr(am[2], vars);
       if (val != null && vars[am[1].toLowerCase()] !== val) {
         vars[am[1].toLowerCase()] = val;
@@ -170,6 +193,43 @@ export function fsNeeds(source) {
     if (arg) {
       const d = dirOf(arg).toLowerCase();
       put(arg); used.add(d); direct.add(d);
+    }
+  }
+
+  // ── точки записи: даже если аргумент неразрешим (`projectDir`), ищем
+  // известные абсолютные переменные в цепочке его вычисления. Иначе
+  // `Фасады_сохранить.js` просил бы папку только на чтение, хотя пишет .b3d.
+  const WRITE_RE = /\b(?:writeFileSync|appendFileSync|mkdirSync|unlinkSync|renameSync|rmSync|rmdirSync|createWriteStream|writeFile|SaveModelToFile|saveModelToFile|writeTextFile)\s*\(([^)\n;{]*)/g;
+  const resolveWriteExpr = (expr, depth = 0) => {
+    if (depth > 8) return;
+    const directVal = resolveExpr(expr, vars);
+    if (directVal) { markWrite(directVal, 'write'); return; }
+    const ids = String(expr).match(/[A-Za-z_$][\w$]*/g) || [];
+    for (const id of ids) {
+      const key = id.toLowerCase();
+      const raw = varRaw[key];
+      if (!raw) continue;
+      const val = resolveExpr(raw, vars);
+      if (val) markWrite(val, 'write');
+      else resolveWriteExpr(raw, depth + 1);
+    }
+  };
+  let wm;
+  while ((wm = WRITE_RE.exec(src)) !== null) {
+    const before = writeCand.size;
+    resolveWriteExpr(wm[1].split(',')[0]);
+    // Аргумент — вызов обёртки (`paramsPath('done')`, `b3dPath(...)`): точный
+    // путь статически не собрать. Тогда помечаем на запись все уже
+    // разрешённые абсолютные переменные — лучше запросить запись у точной
+    // папки, чем молча оставить её read-only.
+    if (writeCand.size === before) {
+      for (const v of Object.values(vars)) {
+        // Корень конфига — не повод просить запись на всё дерево: если
+        // точная папка неизвестна, лучше показать её из alert-а прогона.
+        const d = dirOf(v);
+        if ([...abs].some((a) => a.toLowerCase() === d.toLowerCase())) continue;
+        markWrite(v, 'write');
+      }
     }
   }
 
@@ -221,7 +281,20 @@ export function fsNeeds(source) {
   // От конкретного к общему: самые узкие кандидаты первыми —
   // пользователь подключает минимум нужного, filterUncovered отсекает
   // покрытое (подключённый предок покрывает и потомков).
-  return out;
+  return out.map((p) => {
+    const low = p.toLowerCase();
+    let writable = false;
+    const reasons = [];
+    for (const [wk, w] of writeCand) {
+      // Путь-предок записи тоже требует записи: если пользователь подключит
+      // `ORD` только на чтение, запись в `ORD/params` всё равно не пройдёт.
+      if (low === wk || low.startsWith(wk + '/') || wk.startsWith(low + '/')) {
+        writable = true;
+        for (const r of w.reasons) if (!reasons.includes(r)) reasons.push(r);
+      }
+    }
+    return { path: p, writable, reasons };
+  });
 }
 
 /**
@@ -238,6 +311,29 @@ export function filterUncovered(needs, covered) {
     // но вложенная папка НЕ покрывает родителя (скрипту могут быть нужны его
     // другие подпапки).
     return !cov.some((c) => low === c || low.startsWith(c + '/'));
+  });
+}
+
+/**
+ * Как `filterUncovered`, но учитывает режим: read-only монтирование
+ * покрывает только чтение. Элемент `needs` — `{path, writable}`,
+ * `covered` — строки (read-only) или `{prefix, writable}`.
+ * @param {{path:string, writable?:boolean}[]} needs
+ * @param {(string|{prefix:string, writable?:boolean})[]} covered
+ */
+export function filterUncoveredDetailed(needs, covered) {
+  const norm = (p) => String(p || '').toLowerCase().replace(/\/+$/, '');
+  const cov = (covered || []).map((c) => (typeof c === 'string'
+    ? { low: norm(c), writable: false }
+    : { low: norm(c && (c.prefix || c.path)), writable: !!(c && c.writable) }))
+    .filter((c) => c.low);
+  return (needs || []).filter((n) => {
+    const low = norm(n && n.path);
+    if (!low) return false;
+    const hits = cov.filter((c) => low === c.low || low.startsWith(c.low + '/'));
+    if (!hits.length) return true;
+    if (!(n && n.writable)) return false;
+    return !hits.some((c) => c.writable);
   });
 }
 

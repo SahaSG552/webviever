@@ -147,6 +147,70 @@ test('панель: ⚙ открывает редактор параметров
   panel.dispose();
 });
 
+test('панель: для пишущего скрипта ⚙ сразу предлагает «чтение и запись»', async () => {
+  const doc = await makeDom();
+  if (!doc) return;
+  const rt = makeRuntime();
+  const settings = createScriptSettings({ storage: memStorage() });
+  const panel = mountScriptPanel({ runtime: rt, document: doc, settings });
+  const writeTree = dir('Sudden', [
+    file('save.js', "fs.writeFileSync('E:/out/work/result.txt', 'x');"),
+  ]);
+  await panel.loadScriptFolder(writeTree);
+
+  const gear = [...panel.el.querySelectorAll('tr[data-path="save.js"] button')][1];
+  gear.onclick();
+  const editor = doc.querySelector('.bv-scr-acc');
+  const mode = editor.querySelector('select[aria-label="Режим доступа"]');
+  assert.equal(mode.getAttribute('data-value'), 'readwrite', 'скрипт пишет — режим записи предложен сразу');
+
+  const picked = [];
+  doc.defaultView.showDirectoryPicker = async (opts) => {
+    picked.push(opts.mode);
+    return dir('work', []);
+  };
+  editor.querySelector('input[type=text]').value = 'E:/out/work';
+  const addBtn = [...editor.querySelectorAll('button')].find((b) => b.textContent.includes('Выбрать папку'));
+  await addBtn.onclick();
+
+  assert.deepEqual(picked, ['readwrite']);
+  assert.deepEqual(settings.paramsOf(`${SCRIPT_DIR}/save.js`),
+    [{ prefix: 'E:/out/work', writable: true }]);
+  panel.dispose();
+});
+
+test('панель: сохранённую read-only папку можно разрешить на запись', async () => {
+  const doc = await makeDom();
+  if (!doc) return;
+  const rt = makeRuntime();
+  const settings = createScriptSettings({ storage: memStorage() });
+  const panel = mountScriptPanel({ runtime: rt, document: doc, settings });
+  const writeTree = dir('Sudden', [
+    file('save.js', "fs.mkdirSync('E:/out/work', {recursive:true});"),
+  ]);
+  await panel.loadScriptFolder(writeTree);
+  const scriptPath = `${SCRIPT_DIR}/save.js`;
+  settings.addAccess(scriptPath, 'E:/out/work', false);
+
+  const gear = [...panel.el.querySelectorAll('tr[data-path="save.js"] button')][1];
+  gear.onclick();
+  const editor = doc.querySelector('.bv-scr-acc');
+  const grant = [...editor.querySelectorAll('button')].find((b) => b.textContent === 'Разрешить запись');
+  assert.ok(grant, 'у read-only строки есть кнопка разрешения записи');
+
+  const picked = [];
+  doc.defaultView.showDirectoryPicker = async (opts) => {
+    picked.push(opts.mode);
+    return dir('work', []);
+  };
+  await grant.onclick();
+
+  assert.deepEqual(picked, ['readwrite']);
+  assert.deepEqual(settings.paramsOf(scriptPath), [{ prefix: 'E:/out/work', writable: true }]);
+  assert.equal(rt.mounts.list().find((m) => m.prefix === 'E:/out/work').writable, true);
+  panel.dispose();
+});
+
 test('панель: перед запуском подключаются папки из параметров скрипта', async () => {
   const doc = await makeDom();
   if (!doc) return;
@@ -171,6 +235,32 @@ test('панель: перед запуском подключаются пап�
   panel.dispose();
 });
 
+test('панель: read-only монтирование не покрывает write-доступ при запуске', async () => {
+  const doc = await makeDom();
+  if (!doc) return;
+  const rt = makeRuntime({ 's.js': "system.log('ok');" });
+  const settings = createScriptSettings({ storage: memStorage() });
+  const panel = mountScriptPanel({ runtime: rt, document: doc, settings });
+  await panel.loadScriptFolder(tree);
+
+  const wanted = 'E:/out/work';
+  const scriptPath = `${SCRIPT_DIR}/s.js`;
+  settings.addAccess(scriptPath, wanted, true);
+  await rt.mounts.addFsa(wanted, dir('work', []), { writable: false });
+  assert.equal(rt.mounts.list().find((m) => m.prefix === wanted).writable, false);
+
+  const picked = [];
+  doc.defaultView.showDirectoryPicker = async (opts) => {
+    picked.push(opts.mode);
+    return dir('work', []);
+  };
+  const res = await panel.runScript(scriptPath);
+  assert.equal(res.ok, true, 'скрипт выполнен');
+  assert.deepEqual(picked, ['readwrite'], 'для записи разрешение запрошено заново');
+  assert.equal(rt.mounts.list().find((m) => m.prefix === wanted).writable, true);
+  panel.dispose();
+});
+
 test('панель: подключённая по запросу папка запоминается в параметрах скрипта', async () => {
   const doc = await makeDom();
   if (!doc) return;
@@ -191,8 +281,8 @@ test('панель: подключённая по запросу папка за
   await row.querySelector('button').onclick();
 
   assert.deepEqual(settings.paramsOf(`${SCRIPT_DIR}/s.js`),
-    [{ prefix: 'E:/Работа/YandexDisk/bazis_import/ORD', writable: true }],
-    'доступ запомнен в параметрах скрипта');
+    [{ prefix: 'E:/Работа/YandexDisk/bazis_import/ORD', writable: false }],
+    'читающему скрипту доступ запомнен как «только чтение»');
   panel.dispose();
 });
 
@@ -227,7 +317,7 @@ test('панель: папка предлагается по alert скрипт�
   const wanted = 'E:/Работа/YandexDisk/bazis_import/ORD';
   assert.ok(rt.mounts.list().some((m) => m.prefix === wanted), 'папка подключена');
   assert.deepEqual(settings.paramsOf(`${SCRIPT_DIR}/s.js`),
-    [{ prefix: wanted, writable: true }]);
+    [{ prefix: wanted, writable: true }], 'точный путь из alert-а — с записью');
   assert.equal(rt.mounts.files(wanted).length, 1,
     'скрипт перезапущен после подключения и прочёл папку');
   panel.dispose();
@@ -266,7 +356,7 @@ test('панель: статический скан исходника; точн
   const wanted = 'E:/Работа/YandexDisk/bazis_import/ORD';
   assert.ok(rt.mounts.list().some((m) => m.prefix === wanted), 'папка подключена');
   assert.deepEqual(settings.paramsOf(`${SCRIPT_DIR}/s.js`),
-    [{ prefix: wanted, writable: true }]);
+    [{ prefix: wanted, writable: false }], 'read-only скрипт не просит запись');
   assert.equal(rt.mounts.files(wanted).length, 1,
     'скрипт перезапущен после подключения и прочёл папку');
   panel.dispose();

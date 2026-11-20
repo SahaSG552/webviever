@@ -22,6 +22,7 @@ const CSS = `
 .bv-scr-acc-row{display:flex;align-items:center;gap:8px;padding:2px 0}
 .bv-scr-acc-row b{flex:1 1 auto;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bv-scr-acc-row button{background:var(--bv-bg-control);color:var(--bv-ink);border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-sm);padding:3px 8px;font:inherit;cursor:pointer}
+.bv-scr-acc-row select{background:var(--bv-bg-control);color:var(--bv-ink);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-sm);padding:3px 5px;font:inherit}
 .bv-scr-acc-row button:hover{background:var(--bv-bg-hover, #384049)}
 .bv-scr-acc-tools{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
 .bv-scr-acc-empty{color:var(--bv-ink-2);padding:4px 0}
@@ -37,13 +38,15 @@ const CSS = `
  *   settings   — API настроек;
  *   scriptPath — путь скрипта (ключ параметров);
  *   onChanged  — после изменения параметров;
- *   onPickFolder — запрос папки у пользователя: `(prefix) => Promise<{prefix, writable}|null>`
+ *   onPickFolder — запрос папки у пользователя: `(prefix, {writable}) => Promise<{prefix, writable}|null>`
+ *   defaultWritable — предложить «чтение и запись» для скрипта, который пишет
  * @returns объект редактора: {open(), close(), el}
  */
 export function createAccessEditor(opts = {}) {
   const doc = opts.document || document;
   const settings = opts.settings;
   let scriptPath = opts.scriptPath;
+  let defaultWritable = !!opts.defaultWritable;
   const onPickFolder = opts.onPickFolder;
 
   if (doc.head) {
@@ -98,8 +101,29 @@ export function createAccessEditor(opts = {}) {
   pathInput.type = 'text';
   pathInput.placeholder = 'путь папки (E:\\…\\bazis_import)';
   pathInput.style.cssText = 'flex:1 1 auto;background:var(--bv-bg-control);color:var(--bv-ink);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-sm);padding:3px 7px;font:inherit';
+  const modeSel = doc.createElement('select');
+  modeSel.className = 'bv-scr-acc-mode';
+  modeSel.setAttribute('aria-label', 'Режим доступа');
+  const modeOpts = [];
+  for (const [value, label] of [['read', 'только чтение'], ['readwrite', 'чтение и запись']]) {
+    const o = doc.createElement('option');
+    o.value = value;
+    o.textContent = label;
+    modeOpts.push(o);
+    modeSel.appendChild(o);
+  }
+  const setMode = (value) => {
+    const v = value === 'readwrite' ? 'readwrite' : 'read';
+    for (const o of modeOpts) o.selected = o.value === v;
+    modeSel.setAttribute('data-value', v);
+  };
+  const getMode = () => {
+    const hit = modeOpts.find((o) => o.selected);
+    return hit ? hit.value : (modeSel.getAttribute('data-value') || 'read');
+  };
+  setMode(defaultWritable ? 'readwrite' : 'read');
   const addBtn = el('button', null, 'Выбрать папку…');
-  addRow.append(pathInput, addBtn);
+  addRow.append(pathInput, modeSel, addBtn);
   const tools = el('div', 'bv-scr-acc-tools');
   const closeBtn = el('button', null, 'Закрыть');
   tools.append(closeBtn);
@@ -139,6 +163,23 @@ export function createAccessEditor(opts = {}) {
       row.setAttribute('data-prefix', a.prefix);
       row.appendChild(el('b', null, a.prefix));
       row.appendChild(el('span', null, a.writable ? '· чтение и запись' : '· только чтение'));
+      if (!a.writable && typeof onPickFolder === 'function') {
+        const grant = el('button', null, 'Разрешить запись');
+        grant.title = 'Заново выбрать эту папку и разрешить запись';
+        grant.onclick = async () => {
+          try {
+            const picked = await onPickFolder(a.prefix, { writable: true, existing: true });
+            if (!picked) return;
+            showErr('');
+            settings.addAccess(scriptPath, a.prefix, true);
+            render();
+            if (typeof opts.onChanged === 'function') opts.onChanged();
+          } catch (e) {
+            if (!(e && e.name === 'AbortError')) showErr(`не удалось разрешить запись: ${(e && e.message) || e}`);
+          }
+        };
+        row.appendChild(grant);
+      }
       const del = el('button', null, '');
       del.innerHTML = icon('close', { size: 13 });
       del.title = 'Убрать';
@@ -166,7 +207,8 @@ export function createAccessEditor(opts = {}) {
     // путь в буфер — проще найти папку в проводнике (жест кнопки)
     if (navigator.clipboard) navigator.clipboard.writeText(prefix).catch(() => {});
     try {
-      const picked = await onPickFolder(prefix);
+      const writable = getMode() === 'readwrite';
+      const picked = await onPickFolder(prefix, { writable });
       if (!picked) return;
       showErr('');
       settings.addAccess(scriptPath, picked.prefix || prefix, picked.writable !== false);
@@ -194,6 +236,7 @@ export function createAccessEditor(opts = {}) {
   let returnFocus = null;
   function open() {
     returnFocus = doc.activeElement;
+    setMode(defaultWritable ? 'readwrite' : 'read');
     renderSuggestions();
     render();
     overlay.setAttribute('aria-hidden', 'false');
@@ -228,5 +271,7 @@ export function createAccessEditor(opts = {}) {
     set scriptPath(v) { scriptPath = v; },
     get suggestions() { return opts.suggestions || []; },
     set suggestions(v) { opts.suggestions = v || []; },
+    get defaultWritable() { return defaultWritable; },
+    set defaultWritable(v) { defaultWritable = !!v; },
   };
 }

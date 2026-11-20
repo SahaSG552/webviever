@@ -37,7 +37,7 @@ import { createScriptSettings } from './script-settings.js';
 import { createScriptBrowser } from './script-browser.js';
 import { progressBegin } from '../ui/design/progress.js';
 import { createAccessEditor } from './access-editor.js';
-import { fsNeeds, filterUncovered, missingFromLogLines } from './fs-scan.js';
+import { fsNeedsDetailed, filterUncovered, filterUncoveredDetailed, missingFromLogLines } from './fs-scan.js';
 import { pathKey, normalizePath, parentDir } from './paths.js';
 
 // Палитра — как у хрома самого вьювера (панели/кнопки в index.html):
@@ -660,27 +660,36 @@ export function mountScriptPanel(opts = {}) {
           renderMounts();
           try { browser.refresh(); } catch (e) { /* дерево ещё не готово */ }
         },
-        onPickFolder: async (prefix) => {
+        onPickFolder: async (prefix, pickOpts = {}) => {
           const p = String(prefix || '').trim();
           if (!p) { logLine('warn', 'укажите путь папки в параметрах'); return null; }
-          const handle = await pickFolderHandle('read');
+          const writable = pickOpts.writable === true;
+          const handle = await pickFolderHandle(writable ? 'readwrite' : 'read');
           if (!handle) return null;
-          await mountFolder(p, handle, false);
-          return { prefix: p, writable: false };
+          await mountFolder(p, handle, writable);
+          return { prefix: p, writable };
         },
       });
       doc.body.appendChild(editor.el);
     }
     editor.scriptPath = scriptPath;
     // Пути, которые скан исходника считает нужными (ещё не подключены) —
-    // подставляются кликом, набирать вручную не нужно.
+    // подставляются кликом, набирать вручную не нужно. Если скрипт пишет,
+    // редактор сразу предлагает «чтение и запись», а не read-only.
     try {
+      const detailed = fsNeedsDetailed(rt.sourceOf(scriptPath).text);
       const covered = [
         ...rt.mounts.list().map((m) => m.prefix),
         ...settings.paramsOf(scriptPath).map((a) => a.prefix),
       ];
-      editor.suggestions = filterUncovered(fsNeeds(rt.sourceOf(scriptPath).text), covered).slice(0, 6);
-    } catch (e) { editor.suggestions = []; }
+      editor.suggestions = filterUncovered(detailed.map((x) => x.path), covered).slice(0, 6);
+      const writeCovered = [
+        ...rt.mounts.list().filter((m) => m.writable).map((m) => m.prefix),
+        ...settings.paramsOf(scriptPath).filter((a) => a.writable).map((a) => a.prefix),
+      ];
+      editor.defaultWritable = filterUncovered(
+        detailed.filter((x) => x.writable).map((x) => x.path), writeCovered).length > 0;
+    } catch (e) { editor.suggestions = []; editor.defaultWritable = false; }
     editor.open();
   }
 
@@ -688,8 +697,11 @@ export function mountScriptPanel(opts = {}) {
   async function ensureAccess(scriptPath) {
     const access = settings.paramsOf(scriptPath);
     for (const a of access) {
-      const mounted = rt.mounts.list().some((m) => m.prefix.toLowerCase() === a.prefix.toLowerCase());
-      if (mounted) continue;
+      const mounted = rt.mounts.list().find((m) => m.prefix.toLowerCase() === a.prefix.toLowerCase());
+      // Для write-потребности read-only монтирование НЕ считается покрытием:
+      // иначе сохранённая когда-то папка «только чтение» тихо ломает запись.
+      if (mounted && (!a.writable || mounted.writable)) continue;
+      if (mounted && a.writable) logLine('log', `для ${a.prefix} нужен доступ на запись — запрашиваем заново`);
       // 1) сохранённый handle (разрешение уже могло быть выдано ранее)
       if (directoryStore) {
         try {
@@ -729,12 +741,21 @@ export function mountScriptPanel(opts = {}) {
     try { src = (rt.sourceOf(scriptPath) || {}).text || ''; } catch (e) { src = ''; }
     if (!src) return [];
     // Только реально смонтированные папки: запись в параметрах без
-    // выданного разрешения не даёт скрипту доступа.
-    return filterUncovered(fsNeeds(src), rt.mounts.list().map((m) => m.prefix));
+    // выданного разрешения не даёт скрипту доступа. Read-only монтирование
+    // не покрывает write-потребность.
+    return filterUncoveredDetailed(fsNeedsDetailed(src), rt.mounts.list());
   }
   function showMissing(paths, allowRun = false) {
-    const list = filterUncovered([...new Set((paths || []).filter(Boolean))],
-      rt.mounts.list().map((m) => m.prefix));
+    const items = [];
+    const seen = new Set();
+    for (const raw of (paths || [])) {
+      if (!raw) continue;
+      const need = typeof raw === 'string' ? { path: raw, writable: true } : raw;
+      if (!need.path || seen.has(need.path)) continue;
+      seen.add(need.path);
+      items.push({ path: need.path, writable: !!need.writable });
+    }
+    const list = filterUncoveredDetailed(items, rt.mounts.list());
     if (!list.length) return;
     missBox.textContent = '';
     const title = el('div', 'bv-scr-miss-head', 'Скрипту нужны эти папки — выберите их на диске:');
@@ -749,7 +770,9 @@ export function mountScriptPanel(opts = {}) {
       title.appendChild(doc.createTextNode(' '));
       title.appendChild(runAnyway);
     }
-    for (const p of list) {
+    for (const need of list) {
+      const p = need.path;
+      const writable = need.writable !== false;
       const row = el('div', 'bv-scr-miss-row');
       row.setAttribute('data-prefix', p);
       const bp = el('b', null, p);
@@ -760,22 +783,23 @@ export function mountScriptPanel(opts = {}) {
       };
       row.appendChild(bp);
       const btn = el('button', null, 'Подключить…');
+      btn.title = writable ? 'Нужен доступ на запись' : 'Нужен доступ на чтение';
       btn.onclick = async () => {
         try {
           // путь в буфер — проще найти папку в проводнике (жест кнопки)
           if (navigator.clipboard) navigator.clipboard.writeText(p).catch(() => {});
-          // Скрипты Базиса не только читают, но и пишут в подключённую папку
-          // (например, помечают заказ обработанным) — запрашиваем запись.
-          const handle = await pickFolderHandle('readwrite');
+          // Режим — из статического скана: read-only нужен только читающим
+          // скриптам, пишущим сразу даём запись.
+          const handle = await pickFolderHandle(writable ? 'readwrite' : 'read');
           if (!handle) return;
-          await mountFolder(p, handle, true);
+          await mountFolder(p, handle, writable);
           // Запоминаем папку в параметрах СКРИПТА — в следующий раз доступ
           // восстановится автоматически (путь в настройках + handle в IndexedDB).
           if (lastRunPath) {
-            settings.addAccess(lastRunPath, p, true);
+            settings.addAccess(lastRunPath, p, writable);
             logLine('log', `доступ к ${p} запомнен в параметрах скрипта`);
           }
-          const left = filterUncovered(list, rt.mounts.list().map((m) => m.prefix));
+          const left = filterUncoveredDetailed(items, rt.mounts.list());
           if (left.length) showMissing(left, allowRun);
           else {
             missBox.style.display = 'none';

@@ -283,8 +283,8 @@ idle -> running -> (interactive?) -> committed -> finished
 
 ```js
 fsNeedsDetailed(source) -> [
-  { path: 'E:/.../Спецификации и фасады_базис', writable: true, reason: 'mkdirSync' },
-  { path: 'E:/.../params', writable: false, reason: 'readdirSync' }
+  { path: 'E:/.../Спецификации и фасады_базис', writable: true, reasons: ['write'] },
+  { path: 'E:/.../params', writable: false, reasons: [] }
 ]
 ```
 
@@ -295,7 +295,10 @@ fsNeedsDetailed(source) -> [
 - если один путь встречается и на чтение, и на запись — итог `writable: true`;
 - путь, покрытый родительским writable-монтированием, не требует отдельного
   запроса;
-- read-only монтирование **не** покрывает write-потребность.
+- read-only монтирование **не** покрывает write-потребность (`filterUncoveredDetailed`).
+- если аргумент записи неразрешим (`paramsPath('done')`, `b3dPath`), помечаем
+  на запись уже разрешённые абсолютные переменные — точные папки из конфига,
+  а не «молча read-only».
 
 ### 5.2. Редактор параметров
 
@@ -329,16 +332,21 @@ fsNeedsDetailed(source) -> [
 **Готово, когда:** baseline воспроизводится одной командой; путь
 `Фасады_сохранить` не содержит `E:/Работа/YandexDisk`.
 
-### Этап 1. Доступ на запись (S/M)
+### Этап 1. Доступ на запись (S/M) — код готов
 
-- `fsNeedsDetailed` + `writeNeeds`;
-- режим в `access-editor.js`, `onPickFolder(prefix, opts)`, `panel.openParams`;
-- миграция read-only записей;
-- E2E: папка `Спецификации и фасады_базис` подключается readwrite, файл
-  появляется на диске.
+- `fsNeedsDetailed` + `reasons` (`writeFileSync`, `mkdirSync`,
+  `SaveModelToFile`, `writeTextFile`, …);
+- режим в `access-editor.js` (`select` «только чтение / чтение и запись»),
+  `onPickFolder(prefix, {writable})`, `panel.openParams` — для пишущего
+  скрипта сразу `readwrite`;
+- кнопка «Разрешить запись» у сохранённой read-only строки;
+- `ensureAccess` перезапрашивает `readwrite`, если read-only монтирование не
+  покрывает write-потребность;
+- `settings.addAccess`/`rememberMount` обновляют режим существующей записи.
 
 **Готово, когда:** `Фасады_сохранить.js` проходит путь до записи `.b3d`; в
-списке доступов явно видно «чтение и запись».
+списке доступов явно видно «чтение и запись». Осталось прогнать E2E на
+реальной папке `Спецификации и фасады_базис`.
 
 ### Этап 2. Ядро `Action.Properties` (M/L)
 

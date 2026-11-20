@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { fsNeeds, filterUncovered, missingFromLogLines } from '../src/scripts/fs-scan.js';
+import { fsNeeds, fsNeedsDetailed, filterUncovered, filterUncoveredDetailed, missingFromLogLines } from '../src/scripts/fs-scan.js';
 
 test('fs-scan: CONFIG + конкатенации дают точные папки, а не корень диска', () => {
   // Схема боевого Фасады_мастер.js: пути с удвоенными слешами в CONFIG,
@@ -107,6 +107,79 @@ test('fs-scan: путь и фолбэк, и обычный литерал — о
     'writeFileSync("D:\\\\Резерв" + "\\\\x.txt", "1");'
   ].join('\n');
   assert.deepEqual(fsNeeds(src), ['D:/Резерв']);
+});
+
+test('fs-scan: запись через цепочку projectDir делает папку writable', () => {
+  const src = [
+    'var CONFIG = {',
+    '  yandexdisk: "E:/Работа/YandexDisk/",',
+    '  specsRel: "Спецификации и фасады_базис/",',
+    '};',
+    'var rangeName = "1-500";',
+    'var specsDir = CONFIG.yandexdisk + CONFIG.specsRel;',
+    'var projectDir = specsDir + rangeName + "/ORD_1";',
+    'fs.mkdirSync(projectDir, {recursive: true});',
+    'modelIOOperations.SaveModelToFile(projectDir + "/order.b3d");',
+  ].join(String.fromCharCode(10));
+  assert.deepEqual(fsNeedsDetailed(src), [{
+    path: 'E:/Работа/YandexDisk/Спецификации и фасады_базис/1-500/ORD_1',
+    writable: true,
+    reasons: ['write'],
+  }]);
+});
+
+test('fs-scan: запись через обёртку paramsPath() помечает её base writable', () => {
+  const src = [
+    'var CONFIG = { yandexdisk: "E:/Работа/YandexDisk/", paramsRel: "params/" };',
+    'function paramsPath(sub) { var base = CONFIG.yandexdisk + CONFIG.paramsRel; return base + sub; }',
+    'fs.writeFileSync(paramsPath("queue.json"), "[]");',
+  ].join(String.fromCharCode(10));
+  assert.deepEqual(fsNeedsDetailed(src), [{
+    path: 'E:/Работа/YandexDisk/params',
+    writable: true,
+    reasons: ['write'],
+  }]);
+});
+
+test('fs-scan: только чтение не помечается writable', () => {
+  const src = [
+    'var CONFIG = { yandexdisk: "E:/Работа/YandexDisk/", paramsRel: "params/" };',
+    'var base = CONFIG.yandexdisk + CONFIG.paramsRel;',
+    'fs.readdirSync(base);',
+  ].join(String.fromCharCode(10));
+  assert.deepEqual(fsNeedsDetailed(src), [{
+    path: 'E:/Работа/YandexDisk/params',
+    writable: false,
+    reasons: [],
+  }]);
+});
+
+test('fs-scan: путь-предок записи тоже writable', () => {
+  const src = [
+    'var CONFIG = { root: "E:/a/" };',
+    'var d = CONFIG.root + "params";',
+    'var x = d + "/done";',
+    'fs.mkdirSync(x, {recursive:true});',
+    'fs.readdirSync(d);',
+  ].join(String.fromCharCode(10));
+  const needs = fsNeedsDetailed(src);
+  assert.deepEqual(needs.map((n) => [n.path, n.writable]), [
+    ['E:/a/params/done', true],
+    ['E:/a/params', true],
+  ]);
+});
+
+test('fs-scan: read-only монтирование не покрывает write-потребность', () => {
+  const needs = [
+    { path: 'E:/data/out', writable: true },
+    { path: 'E:/data/read', writable: false },
+  ];
+  assert.deepEqual(
+    filterUncoveredDetailed(needs, [{ prefix: 'E:/data', writable: false }]).map((n) => n.path),
+    ['E:/data/out'], 'read-only предок покрывает чтение, но не запись');
+  assert.deepEqual(
+    filterUncoveredDetailed(needs, [{ prefix: 'E:/data', writable: true }]), [],
+    'writable предок покрывает обе потребности');
 });
 
 test('fs-scan: filterUncovered убирает покрытых и оставляет непересекающихся', () => {

@@ -182,13 +182,14 @@ export function createScriptSettings(opts = {}) {
       return p && Array.isArray(p.access) ? clone(p.access) : [];
     },
 
-    /** Добавить путь доступа к параметрам скрипта (без дублей). */
+    /** Добавить/обновить путь доступа к параметрам скрипта (без дублей). */
     addAccess(path, prefix, writable) {
       return update((s) => {
         const p = s.scriptParams[path] || (s.scriptParams[path] = { access: [] });
-        if (!p.access.some((a) => a.prefix.toLowerCase() === String(prefix).toLowerCase())) {
-          p.access.push({ prefix: String(prefix), writable: writable !== false });
-        }
+        const key = String(prefix).toLowerCase();
+        const hit = p.access.find((a) => a.prefix.toLowerCase() === key);
+        if (hit) hit.writable = writable !== false;
+        else p.access.push({ prefix: String(prefix), writable: writable !== false });
       });
     },
 
@@ -201,10 +202,15 @@ export function createScriptSettings(opts = {}) {
       });
     },
 
-    /** Запомнить подключённую папку. */
+    /** Запомнить/обновить подключённую папку (режим мог измениться). */
     rememberMount(prefix, writable, kind) {
       return update((s) => {
-        if (!s.mounts.some((m) => m.prefix.toLowerCase() === String(prefix).toLowerCase())) {
+        const key = String(prefix).toLowerCase();
+        const hit = s.mounts.find((m) => m.prefix.toLowerCase() === key);
+        if (hit) {
+          hit.writable = writable !== false;
+          if (kind) hit.kind = kind;
+        } else {
           s.mounts.push({ prefix: String(prefix), writable: writable !== false, kind: kind || 'data' });
         }
       });

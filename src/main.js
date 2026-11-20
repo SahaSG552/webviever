@@ -9,7 +9,7 @@ import { readB3dSmart } from './b3d/readb3d-async.js';
 import { buildScene, buildNode, highlight, selectionMaterial, applyModeProps, shapeFromContour, setDraftVisible, setDraftBaseVisible, draftSelMaterial, applyMaterialTextures } from './build.js';
 import { styleOf, edgePlan, SEL_EDGE_COLOR, modeMaterialProps, applyModePropsTo, kindOfSceneObject, kindOfNode, NODE_KIND } from './viewmodes.js';
 import { collectSceneNodes, cameraOf, sceneSignature, normalizeNode, occludes, xrayMaterialState, applyXrayMaterial } from './xray.js';
-import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, meshOf } from './scene-sync.js';
+import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, meshOf, syncSceneTree, stampSceneSignatures } from './scene-sync.js';
 import { parseContainer, inflatePayload } from './b3d/container.js';
 import { parseRecords } from './b3d/records.js';
 import { toViewerModel } from './b3d/adapter.js';
@@ -515,16 +515,12 @@ const scriptsRt = createScriptRuntime({
   // При выборе ребра движок откатывает дерево к снимку перед повторным
   // запуском. Синхронизируем модель и пересобираем сцену вьювера.
   onModelRestored: (root) => {
-    if (currentModel) { currentModel.root = root; currentModel.stats = statsFromTree(root); }
-    objByUid.clear();
-    rebuildScene();
+    syncSceneModel(root);
   },
   // Скрипт создал объекты (панели, крепёж) — они уже в дереве модели,
-  // значит сцену надо пересобрать: панель, построенная скриптом, видна сразу.
+  // значит сцену надо обновить точечно: панель, построенная скриптом, видна сразу.
   onModelChanged: (root) => {
-    if (currentModel && root) { currentModel.root = root; currentModel.stats = statsFromTree(root); }
-    objByUid.clear();
-    rebuildScene();
+    syncSceneModel(root);
   },
   // Завершённый прогон скрипта — одна запись истории (до/после дерева).
   onScriptHistory: ({ name, before, after }) => {
@@ -639,12 +635,8 @@ function histOp(name, apply, revert) {
 /** Поставить дерево из снимка истории (запись скрипта/полный откат). */
 function restoreHistoryRoot(root) {
   if (!currentModel || !root) return;
-  currentModel.root = structuredClone(root);
-  currentModel.stats = statsFromTree(currentModel.root);
   highlight(null);
-  objByUid.clear();
-  brepByUid.clear();
-  rebuildScene();
+  syncSceneModel(structuredClone(root));
   showInfo(null);
 }
 
@@ -1462,6 +1454,7 @@ function editNode(n, label, mutate) {
       catch (e) { brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message }); logError('пересборка', e, (n.artPos || '') + ' ' + (n.name || '')); }
     }
     if (o && n.pos) o.position.set(n.pos.x || 0, n.pos.y || 0, n.pos.z || 0);
+    if (o) stampSceneSignatures(o);
     refreshRow(treeEl, n);
     // строки обработок узла тоже устаревают (имена из параметров, удалённые/
     // продублированные отверстия) — обновить точечно, без rerenderTree
@@ -2451,11 +2444,44 @@ function rebuildScene() {
   if (modelGroup) { scene.remove(modelGroup); modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
   modelGroup = buildScene(currentModel, scene);
   modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
+  stampSceneSignatures(modelGroup);
   applyDraft();
   clearDraftHover();         // маркеры наведения инструмента построений — к старой сцене
   rerenderTree();
   buildAllBrep(true);
   refreshElasticHandles();   // манипулятор должен соответствовать новой сцене
+}
+
+/**
+ * Точечно привести сцену к новому дереву модели (скрипт, откат истории).
+ * Пересобираются только добавленные/изменённые узлы, BREP — только их панели;
+ * остальная сцена (и её BREP) остаётся на месте.
+ */
+function syncSceneModel(root) {
+  if (!currentModel || !root) return false;
+  currentModel.root = root;
+  currentModel.stats = statsFromTree(root);
+  if (!modelGroup) { rebuildScene(); return true; }
+  const res = syncSceneTree(root, modelGroup, objByUid);
+  if (!res.ok) { rebuildScene(); return true; }
+  modelGroup = res.group;
+  for (const uid of res.removed) { brepByUid.delete(uk(uid)); brepDispose(uid).catch(() => {}); }
+  for (const node of res.panels) {
+    const o = objByUid.get(uk(node.uid));
+    const mesh = meshOf(o);
+    if (!mesh) continue;
+    brepByUid.delete(uk(node.uid));
+    brepDispose(node.uid).catch(() => {});
+    brepMesh(mesh, node).catch(e => logError('BREP', e.message, (node.artPos || '') + ' ' + (node.name || '')));
+  }
+  applyDraft();
+  clearDraftHover();
+  rerenderTree();
+  refreshElasticHandles();
+  if (res.added.length || res.rebuilt.length || res.removed.length) {
+    setStats('точечная пересборка: +' + res.added.length + ' / ~' + res.rebuilt.length + ' / −' + res.removed.length);
+  }
+  return true;
 }
 
 /**
@@ -4290,6 +4316,7 @@ function loadModel(model, name) {
   if (!currentModel.file && name) currentModel.file = name;   // .b3d не несёт <article> — имя из файла
   modelGroup = buildScene(model, scene);
   modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
+  stampSceneSignatures(modelGroup);
   applyDraft();   // чертёжные элементы — по сохранённому состоянию переключателя
   renderTree(model.root, treeEl, treeApi);
   showInfo(null); // проект-панель после привязки currentModel (ранний вызов видел старую модель)

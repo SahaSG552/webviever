@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import * as THREE from 'three';
 import { buildNode } from '../src/build.js';
-import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, registerSubtree, meshOf } from '../src/scene-sync.js';
+import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, registerSubtree, meshOf, syncSceneTree, stampSceneSignatures } from '../src/scene-sync.js';
 
 function panelNode(uid, name) {
   return {
@@ -15,6 +15,73 @@ function panelNode(uid, name) {
     },
   };
 }
+
+function sceneWith(root) {
+  const scene = new THREE.Group();
+  const container = new THREE.Group();
+  container.name = 'bazis-model';
+  scene.add(container);
+  buildNode(root, container);
+  const map = new Map();
+  registerSubtree(container, map);
+  stampSceneSignatures(container);
+  return { scene, container, map };
+}
+
+function modelWith(children) {
+  return { uid: 'root', type: 'model', name: 'Model', pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, children };
+}
+
+test('syncSceneTree: добавляет только новый узел, не трогая остальные', () => {
+  const a = panelNode('a');
+  const c = panelNode('c');
+  const root = modelWith([a]);
+  const { container, map } = sceneWith(root);
+  const oldA = map.get('a');
+  root.children.push(c);
+  const res = syncSceneTree(root, container, map);
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.added.map(n => n.uid), ['c']);
+  assert.deepEqual(res.rebuilt, []);
+  assert.equal(map.get('a'), oldA, 'старая панель осталась тем же объектом');
+  assert.ok(map.get('c'), 'новая панель построена');
+  assert.ok(meshOf(map.get('c')), 'у новой панели есть геометрия');
+});
+
+test('syncSceneTree: удаляет исчезнувший узел и пересобирает изменённый', () => {
+  const a = panelNode('a');
+  const b = panelNode('b');
+  const root = modelWith([a, b]);
+  const { container, map } = sceneWith(root);
+  const oldA = map.get('a');
+  root.children = [a];
+  let res = syncSceneTree(root, container, map);
+  assert.deepEqual([...new Set(res.removed)], ['b']);
+  assert.equal(map.has('b'), false);
+  assert.equal(map.get('a'), oldA);
+  a.panel.thickness = 20;
+  res = syncSceneTree(root, container, map);
+  assert.deepEqual(res.rebuilt.map(n => n.uid), ['a']);
+  assert.notEqual(map.get('a'), oldA, 'изменённая панель пересобрана');
+  assert.equal(root.children[0], a);
+});
+
+test('syncSceneTree: перестановка детей не пересобирает геометрию', () => {
+  const a = panelNode('a');
+  const b = panelNode('b');
+  const root = modelWith([a, b]);
+  const { container, map } = sceneWith(root);
+  const oldA = map.get('a');
+  const oldB = map.get('b');
+  root.children = [b, a];
+  const res = syncSceneTree(root, container, map);
+  assert.deepEqual(res.added, []);
+  assert.deepEqual(res.rebuilt, []);
+  assert.equal(map.get('a'), oldA);
+  assert.equal(map.get('b'), oldB);
+  const ids = container.children[0].children.map(o => String(o.userData.node.uid));
+  assert.deepEqual(ids, ['b', 'a']);
+});
 
 test('syncNodeTransform: обновляет позицию и кватернион', () => {
   const g = new THREE.Group();

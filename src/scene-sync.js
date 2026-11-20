@@ -109,6 +109,7 @@ export function rebuildNodeInPlace(node, objByUid) {
   if (at >= 0) parent.children.splice(at, 1);
   parent.children.splice(Math.max(0, Math.min(idx, parent.children.length)), 0, fresh);
   registerSubtree(fresh, objByUid);
+  stampSceneSignatures(fresh);
   return fresh;
 }
 
@@ -140,4 +141,131 @@ export function meshOf(obj) {
   let found = null;
   obj.traverse(d => { if (!found && d.isMesh && d.userData && d.userData.node) found = d; });
   return found;
+}
+
+/* ───────────────────────── синхронизация по дереву модели ─────────────────────────
+ *
+ * После скрипта/отката нельзя пересобирать ВСЮ сцену: это заново считает BREP
+ * всех панелей. Здесь дерево модели сравнивается с уже построенной сценой по
+ * uid и подписи собственных полей узла (без детей):
+ *   • новый узел — строится только его поддерево;
+ *   • изменённый узел — пересобирается только он (и его дети — как buildNode);
+ *   • неизменившийся — остаётся в сцене, обновляется только userData.node;
+ *   • исчезнувший — удаляется из сцены.
+ * BREP пересчитывается хозяином только для added/rebuilt-панелей.
+ */
+
+function keyOf(node) {
+  const u = node && node.uid;
+  return u === undefined || u === null ? null : String(u);
+}
+
+/** Подпись СОБСТВЕННЫХ полей узла — дети сравниваются отдельно, по uid. */
+export function nodeSignature(node) {
+  if (!node) return '';
+  const { children, ...own } = node;
+  try { return JSON.stringify(own); }
+  catch (e) { return String(own && own.name); }
+}
+
+/** Запомнить подписи всего поддерева — база для следующего точечного сравнения. */
+export function stampSceneSignatures(obj) {
+  if (!obj) return;
+  const n = obj.userData && obj.userData.node;
+  if (n) obj.userData.__sig = nodeSignature(n);
+  for (const c of obj.children || []) stampSceneSignatures(c);
+}
+
+function dropSubtree(obj, objByUid, removed) {
+  if (!obj) return;
+  for (const u of subtreeUids(obj)) {
+    objByUid.delete(u);
+    if (removed) removed.push(u);
+  }
+  const parent = obj.parent;
+  if (parent) parent.remove(obj);
+  obj.traverse(d => { if (d.geometry) d.geometry.dispose(); });
+}
+
+function placeAt(parent, obj, index) {
+  const at = parent.children.indexOf(obj);
+  if (at < 0) return;
+  if (at === index) return;
+  parent.children.splice(at, 1);
+  parent.children.splice(Math.max(0, Math.min(index, parent.children.length)), 0, obj);
+}
+
+function syncChildren(node, parentObj, objByUid, out) {
+  const ownKey = keyOf(node);
+  // Геометрия/рёбра внутри объекта узла переиспользуют userData.node родителя —
+  // это НЕ дети модели, их нельзя ни удалять, ни искать в карте uid.
+  const desired = (node.children || []).filter(c => keyOf(c) !== null && keyOf(c) !== ownKey);
+  const wanted = new Set(desired.map(keyOf));
+  // Сначала убрать то, чего больше нет в модели (целым поддеревом).
+  for (const o of [...parentObj.children]) {
+    const nd = o.userData && o.userData.node;
+    const k = keyOf(nd);
+    if (k === null || k === ownKey) continue;
+    if (!wanted.has(k)) dropSubtree(o, objByUid, out.removed);
+  }
+  // Построить/обновить детей, затем выставить порядок как в модели.
+  for (const child of desired) syncNode(child, parentObj, objByUid, out);
+  let cursor = 0;
+  for (const child of desired) {
+    const o = objByUid.get(keyOf(child));
+    if (!o || o.parent !== parentObj) continue;
+    placeAt(parentObj, o, cursor);
+    cursor++;
+  }
+}
+
+function syncNode(node, parentObj, objByUid, out) {
+  const key = keyOf(node);
+  if (key === null) return null;
+  let obj = objByUid.get(key);
+  if (obj && obj.parent !== parentObj) { dropSubtree(obj, objByUid, out.removed); obj = null; }
+  const sig = nodeSignature(node);
+  if (!obj) {
+    const fresh = buildNode(node, parentObj);
+    if (!fresh) return null;
+    registerSubtree(fresh, objByUid);
+    stampSceneSignatures(fresh);
+    out.added.push(node);
+    if (node.panel) out.panels.push(node);
+    return fresh;
+  }
+  if (obj.userData.__sig !== sig) {
+    const fresh = rebuildNodeInPlace(node, objByUid);
+    if (!fresh) return null;
+    stampSceneSignatures(fresh);
+    out.rebuilt.push(node);
+    if (node.panel) out.panels.push(node);
+    return fresh;
+  }
+  // Узел тот же по данным — важен лишь актуальный объект модели.
+  obj.userData.node = node;
+  syncChildren(node, obj, objByUid, out);
+  return obj;
+}
+
+/**
+ * Точечно привести сцену к дереву модели.
+ * @returns {{group: object|null, added: object[], rebuilt: object[], removed: string[], panels: object[]}}
+ */
+export function syncSceneTree(root, group, objByUid) {
+  const out = { group, ok: false, added: [], rebuilt: [], removed: [], panels: [] };
+  if (!root || !group) return out;
+  const rk = keyOf(root);
+  if (rk === null) return out;
+  // `group` — контейнер сцены (bazis-model), а узел корня — его ребёнок.
+  // Иногда корнем могут отдать сам объект узла — поддерживаем оба случая.
+  const rootObj = keyOf(group.userData && group.userData.node) === rk
+    ? group
+    : (group.children || []).find(o => keyOf(o.userData && o.userData.node) === rk);
+  if (!rootObj) return out;
+  const parent = rootObj === group ? (group.parent || null) : group;
+  const fresh = syncNode(root, parent, objByUid, out);
+  if (fresh) out.ok = true;
+  out.removed = [...new Set(out.removed)];
+  return out;
 }

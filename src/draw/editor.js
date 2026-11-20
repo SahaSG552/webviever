@@ -1541,9 +1541,13 @@ async function loadModelFromBytes(buf, name) {
 
 async function loadSample(name) {
   try {
-    const r = await fetch('/samples/' + encodeURIComponent(name));
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    await loadModelFromBytes(await r.arrayBuffer(), name);
+    // Не только /samples: в списке может быть открытый проект с диска
+    // (полный путь из localStorage). fetchModelBytes проверяет content-type,
+    // иначе Vite отдаёт index.html с кодом 200 вместо модели.
+    const buf = await fetchModelBytes(name);
+    if (!buf) throw new Error('файл не найден: ' + name);
+    const label = String(name).replace(/\\/g, '/').split('/').pop() || name;
+    await loadModelFromBytes(buf, label);
     void buildEditorBrep();
   } catch (e) {
     alert('Не удалось загрузить образец: ' + e.message);
@@ -1573,7 +1577,7 @@ function modelCandidates(name) {
 async function fetchModelBytes(name) {
   for (const u of modelCandidates(name)) {
     try {
-      const r = await fetch(u);
+      const r = await fetch(u, { cache: 'no-store' });
       if (!r.ok) continue;
       // vite на неизвестный путь отдаёт index.html с кодом 200 — это не файл
       const ct = (r.headers.get('content-type') || '').toLowerCase();
@@ -1596,12 +1600,17 @@ async function autoLoadFromViewer() {
   const sel = document.getElementById('sample');
   const short = String(name).replace(/\\/g, '/').split('/').pop();
   const label = short === name ? name : short;
-  if (![...sel.options].some(o => o.value === label)) {
-    const o = document.createElement('option');
-    o.value = label; o.textContent = label.replace('.model.xml', '');
-    sel.appendChild(o);
+  // Значение опции — ПОЛНЫЙ путь: кнопка «Загрузить» должна уметь открыть
+  // проект с диска, а не искать только его короткое имя в /samples.
+  let option = [...sel.options].find(o => o.value === name);
+  if (!option) {
+    option = document.createElement('option');
+    option.value = name;
+    option.textContent = label.replace('.model.xml', '');
+    option.title = name;
+    sel.appendChild(option);
   }
-  sel.value = label;
+  sel.value = option.value;
   const buf = await fetchModelBytes(name);
   // Прямое сообщение из уже открытого вьюера имеет приоритет над загрузкой
   // по имени: файл может быть недоступен или это другой экземпляр документа.

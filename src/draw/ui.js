@@ -304,10 +304,11 @@ export function openDrawings(opts) {
   wrap.querySelector('[data-a=editor]').onclick = () => {
     // настройки текущей панели подставляем в редактор компоновки
     readControls();
+    // Имя модели нужно и для localStorage-fallback, и для postMessage ниже.
+    // Держим его вне try: иначе ReferenceError обрывает передачу модели.
+    const fname = (opts.model && opts.model.file) || '';
     try {
       localStorage.setItem('bv.drawfmt.editor.seed.v1', JSON.stringify(fmt));
-      // имя модели — чтобы редактор открылся сразу с чертёжом, а не пустым
-      const fname = (opts.model && opts.model.file) || '';
       if (fname) localStorage.setItem('bv.drawfmt.editor.model', fname);
     } catch (e) { /* пусто */ }
     // абсолютный URL от базовой: приложение может отдаваться из подкаталога

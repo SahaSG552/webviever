@@ -53,6 +53,22 @@ await page.evaluate(() => window.__viewer.openDrawings());
 await page.waitForSelector('#bv-draw', { timeout: 15000 });
 await page.waitForTimeout(1200);
 
+// Переход в редактор компоновки: уже открытая модель должна передаться
+// напрямую (postMessage), а не только через попытку чтения файла с диска.
+try {
+  const popupPromise = page.waitForEvent('popup');
+  await page.click('#bv-draw [data-a=editor]');
+  const popup = await popupPromise;
+  popup.on('pageerror', e => errors.push('editor pageerror: ' + e.message));
+  await popup.waitForLoadState('load');
+  await popup.waitForFunction(() => (document.querySelector('#page')?.textContent || '').startsWith('Лист'), { timeout: 40000 });
+  if (await popup.locator('#paper .drop').count()) fail('редактор компоновки не получил открытую модель');
+  else console.log('· редактор компоновки получил модель из вьювера');
+  await popup.close();
+} catch (e) {
+  fail('переход в редактор компоновки: ' + e.message.split('\\n')[0]);
+}
+
 const info = await page.evaluate(() => {
   const p = document.getElementById('bv-draw');
   return {

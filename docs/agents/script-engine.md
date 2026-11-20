@@ -35,6 +35,8 @@ ledger: `.superpowers/sdd/2026-11-04-script-engine/progress.md`
 | `src/scripts/stubs.js` | заглушки непрописанных namespace'ов + `API_PHASE` |
 | `src/scripts/api/system.js` | `system.log/writeTextFile/include/sleep` |
 | `src/scripts/api/model.js` | **Ф1**: `Model`, `Action`, `currentFileData`, `panel.*`, глобал `Article` |
+| `src/scripts/api/properties.js` | `Action.Properties`: дерево `PropertyItem`, `New*`, `Value/ItemIndex`, `Load/Save/AbsolutePath`, события |
+| `src/scripts/property-xml.js` | разбор/запись XML свойств `<Options><Items><Item>` (с сохранением незнакомых полей) |
 | `src/scripts/api/contour.js` | **Ф1**: `NewContour`, `T2DElemList` |
 | `src/scripts/api/drilling.js` | **Ф2**: `NewHoleDrilling`, `FindConnectedFasteners`, `holeDrillMode` |
 | `src/scripts/api/classes.js` | классы Базиса (`TFurnPanel`, `TFurnAsm`, `TFastener`, …) — через `Symbol.hasInstance` по типу узла |
@@ -411,6 +413,13 @@ ledger: `.superpowers/sdd/2026-11-04-script-engine/progress.md`
 * **`Article` — один живой объект.** Глобал `Article` === `currentFileData.article`
   === `Action.Control.Owner.Article`; чтение по `??`, запись идёт в состояние.
   `NameWithCode()` → «Имя\rАртикул» (формат полного имени материала/изделия).
+* **`Action.Properties` — дерево операции, а не VCL-форма.** `New*` создают
+  детей; `Value/ItemIndex` согласованы у combo; `AddItem/Clear` меняют список;
+  `Load/Save` работают у корня и у группы (`groupOptions.Load(...)`), XML
+  сохраняет `Param`/`File`/`Color` и незнакомые поля. `Name` и `Clear` **не**
+  вызывают `OnValueChange` — иначе `Полки.js` зацикливается; `Value` и
+  `ItemIndex` вызывают. Файл — `src/scripts/api/properties.js` +
+  `src/scripts/property-xml.js`; панель `#info` — этап 3.
 * **Кодировка скрипта:** BOM UTF-8/UTF-16 → строгий UTF-8 → **cp1251**
   (`src/scripts/encoding.js`). Боевые файлы в корпусе — cp1251, без BOM.
 * **`objectTypeChecker` + `StartEditing`:** `StartEditing` — no-op с возвратом
@@ -766,6 +775,7 @@ System Access API — прогон возобновляется, и повтор
 | `tools/scripts.userprop.test.mjs` (`ArtPos` строкой, `UserProperty`) | 2 |
 | `tools/scripts.panel.design.test.mjs` (новый дизайн: дерево, ★/⚙/▶, параметры, автоподключение, «не хватило доступа», доступ к папке заказов, режим записи) | 13 |
 | `tools/scripts.fs-scan.test.mjs` (статические пути скрипта + write-потребность) | 16 |
+| `tools/scripts.properties.test.mjs` (`Action.Properties`: New*, XML Load/Save, combo/material, группа) | 12 |
 | `tools/scripts.settings.test.mjs` (настройки панелей + дерево файлов) | 10 |
 | `tools/scripts.require.test.mjs` (`system.require` — локальный модуль и его экспорты) | 3 |
 | `tools/scripts.ownerindex.test.mjs` (`OwnerIndex`, `Model`/блок как список) | 2 |

@@ -31,6 +31,11 @@
 модели», а **полноценная панель свойств скрипта** (`Action.Properties`) —
 53 скрипта. После неё имеет смысл добирать model/API по остатку отчёта.
 
+**После этапов 1–2:** прогон `tmp/battle-summary-props2.md` — **209**
+выполнено, **52** с ошибкой, **22** уникальных глобала. `Action.Properties`
+больше не в списке пробелов; остались `ActiveMaterial` (12), интерактивные
+`Action`-события и остаточные model/API.
+
 ## 2. Что уже реализовано и что это меняет
 
 Уже есть и переиспользуется:
@@ -49,18 +54,20 @@
 
 Чего нет:
 
-1. `Action.Properties` и модели свойств-контролов.
+1. ~~`Action.Properties` и модели свойств-контролов~~ — модель готова
+   (`api/properties.js`), панель `#info` — этап 3.
 2. Встраивания свойств скрипта в панель «Свойства» и восстановления прежнего
    содержимого после завершения.
-3. `Properties.Load/Save` XML в формате Базиса.
-4. Callback-жизненного цикла свойств: `OnValueChange`, `OnChange`,
-   `OnFinish`, `Action.Commit/Finish/Cancel` в интерактивном режиме.
-5. Материалов/фурнитуры как значений свойств (`NewMaterial`, `NewButt`,
-   `NewFurniture`, `NewSelector`, `NewImage`).
+3. ~~`Properties.Load/Save` XML в формате Базиса~~ — готово
+   (`property-xml.js`), включая Load/Save у группы.
+4. ~~Callback-жизненного цикла свойств: `OnValueChange`, `OnChange`~~ —
+   модель событий готова; `OnFinish` и `Action.Commit/Finish/Cancel` — этап 3.
+5. ~~Материалов/фурнитуры как значений свойств~~ — базовые `Value` и XML
+   готовы; каталоги/`SetActive` — этап 4.
 6. Интерактивных `Action.OnMove/OnClick/Pos3/ShowPoints/ShowEdges/
    Get3DObject` для расстановки объектов.
-7. Точного требования «папке нужна запись» и миграции уже сохранённых
-   read-only доступов.
+7. ~~Точного требования «папке нужна запись» и миграции read-only доступов~~ —
+   готово (этап 1).
 
 ## 3. Разбор дефекта `Фасады_сохранить.js`
 
@@ -348,16 +355,24 @@ fsNeedsDetailed(source) -> [
 списке доступов явно видно «чтение и запись». Осталось прогнать E2E на
 реальной папке `Спецификации и фасады_базис`.
 
-### Этап 2. Ядро `Action.Properties` (M/L)
+### Этап 2. Ядро `Action.Properties` (M/L) — код готов
 
-- `property-model.js` / `property-xml.js`;
-- `Action.Properties` со всеми `New*` и базовыми свойствами;
-- `Load/Save/AbsolutePath`;
-- unit-тесты на XML-фикстурах из корпуса (`Save.xml`,
-  `SaveAventosHF.xml`, `PanelNumbers.xml`).
+- `src/scripts/api/properties.js` — дерево `PropertyItem`, все `New*`
+  (`Group/Number/String/Bool/Button/Label/Separator/Combo/Material/Butt/
+  Furniture/Selector/Image/Color`), `Count/Items/[i]/Clear/AddItem`,
+  `Visible/Enabled/ReadOnly/Store/Expanded/ChildrenEnabled/CanClear`,
+  `OnValueChange/OnChange/OnClick/OnActivate`, `Load/Save/AbsolutePath`
+  (у корня **и** у группы);
+- `src/scripts/property-xml.js` — разбор/запись `<Options>`, объектов
+  `<Value><Name><Thickness>…</Value>`, сохранение `Param`/`File`/`Color` и
+  прочих незнакомых полей;
+- `Action.Properties` выдаётся в realm и сбрасывается на новом прогоне;
+- скрипты `ОБУЧЕНИЕ/Меню.js`, `Полки.js`, `выбор.js`, `Текст.js`,
+  `Выделение по маске.js` проходят прогон.
 
 **Готово, когда:** скрипт `ОБУЧЕНИЕ/Меню.js` и `Полки.js` доходят до
 создания панели и не падают на `New*`; XML round-trip сохраняет значения.
+✅ выполнено.
 
 ### Этап 3. Панель в `#info` и простые сценарии (M)
 

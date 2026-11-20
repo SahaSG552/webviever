@@ -23,6 +23,7 @@ import { writeZip } from './zip.js';
 import { runInRealm, stripBom } from './sandbox.js';
 import { createSystemApi } from './api/system.js';
 import { createModelApi } from './api/model.js';
+import { createPropertiesApi } from './api/properties.js';
 import { createDrillingApi } from './api/drilling.js';
 import { createWritingApi } from './api/writing.js';
 import { createRequireShim } from './api/require.js';
@@ -192,6 +193,20 @@ export function createScriptRuntime(opts = {}) {
   // sceneRoot будет задан после создания writing
   let sceneRootFn = () => modelState.root;
   const model = createModelApi(host, () => modelState, () => sceneRootFn());
+
+  // `Action.Properties` — дерево свойств операции (XML Load/Save). Панель #info
+  // появится на этапе 3; модель и запись файлов работают уже сейчас.
+  const properties = createPropertiesApi({
+    readTextFile: (p) => host.readTextFile(p),
+    writeTextFile: (p, text) => host.writeTextFile(p, text),
+    warn: (text) => host.warn(text),
+    absolutePath: () => currentDir(),
+  });
+  Object.defineProperty(model.Action, 'Properties', {
+    enumerable: true,
+    configurable: true,
+    get() { return properties; },
+  });
 
   // Фаза Ф6: запись модели — создание объектов, операции над панелью, история
   // и сохранение .b3d (см. ./api/writing.js).
@@ -916,7 +931,7 @@ export function createScriptRuntime(opts = {}) {
     }
     const dir = parentDir(path);
     refreshModelState();
-    if (fresh) { resetPickSession(); resetFolderSession(); }
+    if (fresh) { resetPickSession(); resetFolderSession(); properties.reset(); }
     // Снимок "до" для одной записи истории на весь прогон. Пауза GetEdge/
     // requestFolder переживает `fresh=false` и не сбрасывает его.
     if (fresh && opts.onScriptHistory) historySession = { before: takeModelSnapshot(), path };

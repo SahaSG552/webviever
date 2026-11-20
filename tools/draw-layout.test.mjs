@@ -292,6 +292,20 @@ const buildFlex = build;
     'alignX ячейки спецификации смещает таблицу, а сохранённый шаблон не подменяется дефолтным');
 }
 
+/* 0.1.36 спецификация — один поток: панели сверху, фурнитура после них */
+{
+  const fmt = mergeFormat(DEFAULT_FORMAT, { paper: 'A5' });
+  const sheets = buildDrawing(model, fmt).sheets.filter(s => s.kind === 'spec' && !s.block);
+  const isPanels = s => s.scene.some(i => i.t === 'text' && (i.s || '').startsWith('Спецификация на панели'));
+  const isHardware = s => s.scene.some(i => i.t === 'text' && (i.s || '').startsWith('Спецификация на фурнитуру'));
+  const kinds = sheets.map(s => isPanels(s) ? 'p' : isHardware(s) ? 'h' : '?').join('');
+  ok(/^p+h+$/.test(kinds) && kinds.split('p').length - 1 > 1,
+    `панели переносятся на следующие листы, фурнитура идёт после них (${kinds})`);
+  const lastPanels = sheets.map(isPanels).lastIndexOf(true);
+  ok(lastPanels < sheets.length - 1 && sheets.slice(lastPanels + 1).every(isHardware),
+    'таблица фурнитуры не разрывает таблицу панелей');
+}
+
 /* 0.1.4 шапка — отдельная ячейка, сетка контента не сдвигается вниз */
 {
   const fmt = mergeFormat(DEFAULT_FORMAT, { header: { enabled: true } });

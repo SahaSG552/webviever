@@ -325,13 +325,40 @@ function hasContent(tree, content) {
   return tree.content === content;
 }
 
-function pagesFor(rows, format, budget) {
-  const titleSize = format.text.title;
+/**
+ * Раскладка секций по листам ОДНИМ потоком: панели сверху, ниже — профили,
+ * ниже — фурнитура. Строки секции, не влезшие на лист, продолжаются на
+ * следующем; следующая секция начинается сразу после последней строки
+ * предыдущей (на том же листе, если там осталось место).
+ *
+ * Высота строки берётся по кеглю `text.table` (шрифт таблицы может только
+ * уменьшиться, поэтому оценка — сверху, таблица гарантированно влезает).
+ */
+function layoutSpecPages(active, format, budget) {
+  const titleH = format.text.title * 1.6;
   const rowH = format.text.table * 1.6;
-  const maxRows = Math.max(3, Math.floor((budget - titleSize * 1.6) / rowH) - 1);
-  if (!rows.length) return [[]];
+  const blockH = (sec, count) => titleH + (count && sec.table.cols.length ? rowH * (count + 1) + 4 : 0);
+  const capacity = Math.max(1, Math.floor((budget - titleH - 4) / rowH) - 1);
+
   const pages = [];
-  for (let i = 0; i < rows.length; i += maxRows) pages.push(rows.slice(i, i + maxRows));
+  let page = null;
+  const place = (sec, rows, cont) => {
+    const gap = page && page.blocks.length ? 2 : 0;
+    if (!page || (page.blocks.length && page.used + gap + blockH(sec, rows.length) > budget + 0.01)) {
+      page = { blocks: [], used: 0 };
+      pages.push(page);
+    }
+    page.blocks.push({ sec, rows, cont });
+    page.used += (page.blocks.length > 1 ? 2 : 0) + blockH(sec, rows.length);
+  };
+
+  for (const sec of active) {
+    const rows = sec.table.rows;
+    if (!rows.length) { place(sec, [], false); continue; }
+    for (let i = 0; i < rows.length; i += capacity) {
+      place(sec, rows.slice(i, i + capacity), i > 0);
+    }
+  }
   return pages;
 }
 
@@ -346,9 +373,7 @@ export function buildSpecSheet(doc, format, opts = {}) {
   const s = sheetSize(format);
   const f0 = frameRect(format);
   const headerH = format.header.enabled ? format.header.height : 0;
-  const tbH = 0;                 // штампа на листе спецификации нет
   const titleSize = format.text.title;
-  const budget = f0.h - headerH - tbH - 6;
 
   // фильтр по блоку
   let parts = doc.parts;
@@ -409,49 +434,57 @@ export function buildSpecSheet(doc, format, opts = {}) {
   // Миграция старого шаблона выполняется в layoutTreeFor; вызываем её один раз
   // до проверки, назначены ли ячейки новым сущностям контента.
   const tree = layoutTreeFor(format, 'spec');
-  for (const section of sections) {
-    if (!section.always && !section.table.rows.length) continue;
-    if (!hasContent(tree, section.content)) continue;
-    const pages = pagesFor(section.table.rows, format, budget);
+  const active = sections.filter(section =>
+    hasContent(tree, section.content) && (section.always || section.table.rows.length));
+  if (!active.length) return sheets;
 
-    pages.forEach((rows, pi) => {
-      const scene = [];
-      const f = drawFrame(scene, format);
-      const editableStart = scene.length;
-      let y = f.y + headerH + 2;
+  const budget = f0.h - headerH - 6;
+  const pages = layoutSpecPages(active, format, budget);
+
+  pages.forEach((page, pi) => {
+    const scene = [];
+    const f = drawFrame(scene, format);
+    const editableStart = scene.length;
+    const area = { x: f.x + 2, y: f.y + 2, w: f.w - 4, h: Math.max(4, f.h - 4) };
+    const ranges = [];
+    let y = f.y + headerH + 2;
+
+    for (const { sec, rows, cont } of page.blocks) {
       const contentStart = scene.length;
       const contentY = y;
       let contentRight = f.x + 2;
 
-      scene.push(text(f.x + 2, y + titleSize, section.title, {
+      scene.push(text(f.x + 2, y + titleSize, cont ? sec.title + ' (продолжение)' : sec.title, {
         size: titleSize, bold: true, color: '#111'
       }));
       y += titleSize * 1.6;
-      if (section.table.cols.length && rows.length) {
-        const extent = tableExtent(section.table.cols, rows, f.w - 4, format);
+      if (sec.table.cols.length && rows.length) {
+        const extent = tableExtent(sec.table.cols, rows, f.w - 4, format);
         contentRight = Math.max(contentRight, f.x + 2 + extent.w);
-        y += drawTable(scene, f.x + 2, y, f.w - 4, section.table.cols, rows, format) + 4;
+        y += drawTable(scene, f.x + 2, y, f.w - 4, sec.table.cols, rows, format) + 4;
       }
+      ranges.push({ content: sec.content, start: contentStart, end: scene.length,
+        source: { x: f.x + 2, y: contentY, w: Math.max(1, contentRight - (f.x + 2)), h: Math.max(1, y - contentY) } });
+      y += 2;
+    }
 
-      // штампа на листе спецификации не нужен
-      const boxes = { content: { x: f.x + 2, y: f.y + 2, w: f.w - 4, h: Math.max(4, f.h - 4) } };
-      applyLayoutTemplate(scene, boxes, 'spec', format,
-        [{ content: section.content, start: contentStart, end: scene.length,
-          source: { x: f.x + 2, y: contentY, w: Math.max(1, contentRight - (f.x + 2)), h: Math.max(1, y - contentY) } }], boxes.content);
-      sheets.push({
-        kind: 'spec',
-        name: (block ? `${section.title} блока ${block.pos}` : section.title) + (pages.length > 1 ? ' ' + (pi + 1) : ''),
-        title: opts.title || (block ? `${section.viewTitle} блока «${block.name}»` : section.viewTitle),
-        width: s.w,
-        height: s.h,
-        scene,
-        block: block || null,
-        layoutKey: 'spec',
-        editableStart,
-        boxes
-      });
+    // штампа на листе спецификации нет
+    const boxes = { content: area };
+    applyLayoutTemplate(scene, boxes, 'spec', format, ranges, area);
+    const head = page.blocks[0].sec;
+    sheets.push({
+      kind: 'spec',
+      name: (block ? `${head.title} блока ${block.pos}` : head.title) + (pages.length > 1 ? ' ' + (pi + 1) : ''),
+      title: opts.title || (block ? `${head.viewTitle} блока «${block.name}»` : head.viewTitle),
+      width: s.w,
+      height: s.h,
+      scene,
+      block: block || null,
+      layoutKey: 'spec',
+      editableStart,
+      boxes
     });
-  }
+  });
 
   return sheets;
 }

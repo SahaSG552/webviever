@@ -375,6 +375,27 @@ const buildFlex = build;
     'в пласть суммируются лицевые, нелицевые и сквозные (3), торец — отдельно (1)');
 }
 
+/* 0.1.37b переименование колонки из редактора попадает в лист */
+{
+  const { buildSpecSheet } = await imp('src/draw/spec.js');
+  const panel = {
+    pos: 1, desig: 'A', name: '', qty: 1, size: { w: 100, h: 50 },
+    thickness: 16, material: 'МДФ', node: { panel: { holes: [], cuts: [], butts: [], plastics: [] } }
+  };
+  const fmt = mergeFormat(DEFAULT_FORMAT, {
+    spec: { groupBy: 'none' },
+    layout: { tables: { spec: {
+      panelColumns: ['pos', 'w'],
+      panelLabels: { w: 'Длина, мм' }
+    } } }
+  });
+  const sheet = buildSpecSheet({ parts: [panel], profiles: [], hardware: [] }, fmt, {})[0];
+  ok(sheet.scene.some(it => it.t === 'text' && it.s === 'Длина, мм'),
+    'пользовательское название колонки выводится в таблице');
+  ok(!sheet.scene.some(it => it.t === 'text' && it.s === 'Длина' && it.bold),
+    'старое название колонки заменено пользовательским');
+}
+
 /* 0.1.38 старый шаблон мигрирует в исходном формате, а не только в копии */
 {
   const old = { id: 'spec-root', direction: 'column', gap: 2, children: [

@@ -286,9 +286,10 @@ function compareValues(a, b) {
   return String(a ?? '').localeCompare(String(b ?? ''), 'ru', { numeric: true, sensitivity: 'base' });
 }
 
-function makeRows(items, defs, cfg, format, groupBy = 'none') {
+function makeRows(items, defs, cfg, format, groupBy = 'none', labels = {}) {
   const selectedKeys = Array.isArray(cfg.columns) && cfg.columns.length ? cfg.columns : defs.map(def => def.key);
   const selected = selectedKeys.map(key => defs.find(def => def.key === key)).filter(Boolean);
+  const titleOf = def => String(labels[def.key] || '').trim() || def.title;
   const sortDef = defs.find(def => def.key === cfg.sort) || defs.find(def => def.key === 'pos') || defs[0];
 
   const enriched = items.map((item, index) => {
@@ -320,7 +321,7 @@ function makeRows(items, defs, cfg, format, groupBy = 'none') {
   } else {
     for (const entry of enriched) rows.push(columns.map(def => displayValue(def, entry.values[def.key], format)));
   }
-  return { cols: columns.map(def => ({ title: def.title, align: def.align })), rows };
+  return { cols: columns.map(def => ({ title: titleOf(def), align: def.align })), rows };
 }
 
 function hasContent(tree, content) {
@@ -404,7 +405,7 @@ export function buildSpecSheet(doc, format, opts = {}) {
     sections.push({
       content: 'spec', title: 'Спецификация на панели',
       viewTitle: 'Спецификация изделия',
-      table: makeRows(parts, PANEL_DEFS, cfg, format, format.spec.groupBy || 'none'),
+      table: makeRows(parts, PANEL_DEFS, cfg, format, format.spec.groupBy || 'none', tableCfg.panelLabels),
       always: true
     });
   }
@@ -417,7 +418,7 @@ export function buildSpecSheet(doc, format, opts = {}) {
     sections.push({
       content: 'specProfiles', title: 'Спецификация на профили',
       viewTitle: 'Спецификация профилей',
-      table: makeRows(profiles, PROFILE_DEFS, cfg, format, 'none'),
+      table: makeRows(profiles, PROFILE_DEFS, cfg, format, 'none', tableCfg.profileLabels),
       always: false
     });
   }
@@ -430,7 +431,7 @@ export function buildSpecSheet(doc, format, opts = {}) {
     sections.push({
       content: 'specHardware', title: 'Спецификация на фурнитуру и покупные изделия',
       viewTitle: 'Спецификация фурнитуры и покупных изделий',
-      table: makeRows(hardware, HARDWARE_DEFS, cfg, format, 'none'),
+      table: makeRows(hardware, HARDWARE_DEFS, cfg, format, 'none', tableCfg.hardwareLabels),
       always: false
     });
   }

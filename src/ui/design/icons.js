@@ -294,6 +294,8 @@ export const ICON_DRAWINGS = {
     `<rect x="3" y="8" width="11" height="11" rx="1"/>` +
     `<g data-role="move"><path d="M15 8h4.5v4.5"/></g>` +
     `<g data-role="sub"><path d="M13 13h5.5v6H13Z"/></g>`,
+  grip:
+    `<g data-role="solid"><circle cx="9" cy="7" r="1"/><circle cx="15" cy="7" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="17" r="1"/><circle cx="15" cy="17" r="1"/></g>`,
   sort:
     `<g data-role="sub"><path d="M4 9h11M4 13h8M4 17h5"/></g>` +
     `<path d="M18 4v16M15.5 7.5 18 5l2.5 2.5"/>`,

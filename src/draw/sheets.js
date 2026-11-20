@@ -101,7 +101,8 @@ export function drawTitleBlock(scene, format, info, placement = 'band', box = nu
   const fields = format.titleBlock.fields || [];
   const labels = {
     pos: 'Поз', partNo: 'Обозначение', size: 'Размер', thickness: 'Толщина',
-    qty: 'Кол-во', material: 'Материал', name: 'Наименование', scale: 'Масштаб'
+    qty: 'Кол-во', material: 'Материал', name: 'Наименование', scale: 'Масштаб',
+    ...(format.titleBlock.fieldLabels || {})
   };
   const values = {
     pos: info.pos != null ? String(info.pos) : '',
@@ -265,6 +266,7 @@ export function tableOpts(format, key, fit = false) {
   const t = (format.layout && format.layout.tables && format.layout.tables[key]) || {};
   return {
     columns: t.columns,
+    labels: t.labels,
     sort: t.sort,
     ascending: t.ascending !== false,
     fit

@@ -250,10 +250,10 @@ aside {
   cursor: pointer;
 }
 .row > .field-reset { grid-column: 3; justify-self: end; }
-.row > .cols { grid-column: 2 / 4; width: 100%; min-width: 0; }
+.row > .col-list { grid-column: 2 / 4; width: 100%; min-width: 0; }
 .row.row-wide { grid-template-columns: minmax(0, 1fr); row-gap: var(--bv-sp-2); }
 .row.row-wide > label:first-child,
-.row.row-wide > .cols { grid-column: 1; }
+.row.row-wide > .col-list { grid-column: 1; }
 .row.is-changed {
   margin: -2px -4px;
   padding: 2px 4px;
@@ -288,33 +288,65 @@ aside {
 .field-reset:hover { background: var(--bv-bg-hover); color: var(--bv-warn); }
 .field-reset .bv-icon { width: 12px; height: 12px; }
 
-.cols { display: flex; flex-wrap: wrap; gap: var(--bv-sp-2); }
-.cols .col {
-  display: inline-flex;
+.col-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+.col-row {
+  display: grid;
+  grid-template-columns: 16px 16px minmax(0, 1fr);
   align-items: center;
   gap: var(--bv-sp-2);
+  min-height: 24px;
   padding: 1px var(--bv-sp-2);
   border: 1px solid var(--bv-line);
   border-radius: var(--bv-r-xs);
   background: var(--bv-bg-control);
+  color: var(--bv-ink);
   font-size: var(--bv-fs-sm);
+  cursor: grab;
+  user-select: none;
 }
-.cols .col.off { opacity: var(--bv-disabled-opacity); }
-.cols .col button {
+.col-row.off { opacity: var(--bv-disabled-opacity); }
+.col-row.is-dragging { opacity: .4; }
+.col-row.drop-before { box-shadow: inset 0 2px 0 var(--bv-accent); }
+.col-row.drop-after { box-shadow: inset 0 -2px 0 var(--bv-accent); }
+.col-row input[type=checkbox] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--bv-accent);
+  cursor: pointer;
+}
+.col-grip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--bv-r-xs);
-  background: transparent;
-  color: var(--bv-ink-3);
-  line-height: 1;
+  color: var(--bv-ink-4);
+  cursor: grab;
 }
-.cols .col button:hover { background: var(--bv-bg-hover); color: var(--bv-accent-quiet); }
-.cols .col button .bv-icon { width: 12px; height: 12px; }
+.col-grip .bv-icon { width: 12px; height: 12px; }
+.col-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+.col-label-input {
+  width: 100%;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--bv-accent-line);
+  border-radius: var(--bv-r-xs);
+  background: var(--bv-bg-control);
+  color: var(--bv-ink);
+  font: inherit;
+}
 
 /* ===================== редактор flex-ячейки ===================== */
 

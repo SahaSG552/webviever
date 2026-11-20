@@ -62,6 +62,17 @@ export const GROOVE_COLS = { n: 'Паз', w: 'W', d: 'D', side: 'Сторона'
 export const OPS_COL_KEYS = ['n', 'd', 'h', 'x', 'y', 'type'];
 export const EDGE_COL_KEYS = ['n', 'mat', 'art', 't', 'w', 'len', 'clip', 'allow'];
 export const GROOVE_COL_KEYS = ['n', 'w', 'd', 'side', 'off'];
+
+/** Заголовки таблицы: базовые + пользовательские переименования. */
+function tableLabels(base, extra) {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(extra || {})) {
+    const title = String(value || '').trim();
+    if (title) out[key] = title;
+  }
+  return out;
+}
+
 /** Прочерк вместо пустого значения в таблице кромок. */
 export const EDGE_MAT_FALLBACK = '—';
 
@@ -1407,6 +1418,7 @@ function drawCutoutRadiusDims(scene, panel, xf, o) {
  * компоновки считают ширину таблицы одинаково).
  */
 function opsTableLayout(part, sides, format, maxW, opts = {}, sizeIn) {
+  const colLabels = tableLabels(OPS_COLS, opts.labels);
   const thk = Math.abs(part.panel.thickness || 16);
   const rows = buildHoleTable(part.panel.holes || [], thk);
   if (!rows.length) return { rows, keys: [], cells: [], widths: [], size: format.text.table, totalW: 0, totalH: 0 };
@@ -1424,7 +1436,7 @@ function opsTableLayout(part, sides, format, maxW, opts = {}, sizeIn) {
   };
   // состав и порядок колонок
   const colKeys = (opts.columns && opts.columns.length ? opts.columns : OPS_COL_KEYS)
-    .filter(k => OPS_COLS[k]);
+    .filter(k => colLabels[k]);
   const keys = colKeys.length ? colKeys : OPS_COL_KEYS;
   // сортировка — ВНУТРИ групп (порядок групп остаётся как в БАЗИС)
   const sorted = sortRows(rows, opts.sort, opts.ascending !== false, row => {
@@ -1454,7 +1466,7 @@ function opsTableLayout(part, sides, format, maxW, opts = {}, sizeIn) {
   let size = sizeIn != null ? sizeIn : format.text.table;
   const minSize = opts.minSize != null ? opts.minSize : 1.4;
   const widthsAt = sz => keys.map((k, i) => {
-    let mx = textWidth(OPS_COLS[k], sz, format.text.font);
+    let mx = textWidth(colLabels[k], sz, format.text.font);
     for (const row of cells) mx = Math.max(mx, textWidth(row[i], sz, format.text.font));
     return mx + pad;
   });
@@ -1489,6 +1501,7 @@ export function drawHoleTable(scene, part, sides, x, y, w, format, maxH, opts = 
 }
 
 function drawHoleTableNatural(scene, part, sides, x, y, w, format, opts = {}) {
+  const colLabels = tableLabels(OPS_COLS, opts.labels);
   const thk = Math.abs(part.panel.thickness || 16);
   const allRows = buildHoleTable(part.panel.holes || [], thk);
   if (!allRows.length) return 0;
@@ -1528,7 +1541,7 @@ function drawHoleTableNatural(scene, part, sides, x, y, w, format, opts = {}) {
     if (b.type === 'head') {
       let cx = x;
       keys.forEach((k, i) => {
-        scene.push(text(cx + cw[i] / 2, b.y + rowH * 0.66, OPS_COLS[k], { size, anchor: 'middle', bold: true, color: '#111' }));
+        scene.push(text(cx + cw[i] / 2, b.y + rowH * 0.66, colLabels[k], { size, anchor: 'middle', bold: true, color: '#111' }));
         cx += cw[i];
       });
     } else if (b.type === 'group') {
@@ -1612,12 +1625,13 @@ function scaleSceneItem(item, ox, oy, k) {
 }
 
 export function grooveTableWidth(part, format, opts = {}) {
+  const colLabels = tableLabels(GROOVE_COLS, opts.labels);
   const cuts = part.panel.cuts || [];
   if (!cuts.length) return 0;
   const thk = Math.abs(part.panel.thickness || 16);
   const geoms = cuts.map(c => grooveGeom(c, thk));
   const offsets = geoms.map(g => grooveEdgeOffset(g, part.panel.contour));
-  const keys = (opts.columns && opts.columns.length ? opts.columns : GROOVE_COL_KEYS).filter(k => GROOVE_COLS[k]);
+  const keys = (opts.columns && opts.columns.length ? opts.columns : GROOVE_COL_KEYS).filter(k => colLabels[k]);
   const kk = keys.length ? keys : GROOVE_COL_KEYS;
   const cells = geoms.map((g, i) => kk.map(k => {
     switch (k) {
@@ -1630,13 +1644,14 @@ export function grooveTableWidth(part, format, opts = {}) {
     }
   }));
   return kk.reduce((sum, k, i) => {
-    let width = textWidth(GROOVE_COLS[k], format.text.table, format.text.font);
+    let width = textWidth(colLabels[k], format.text.table, format.text.font);
     for (const row of cells) width = Math.max(width, textWidth(row[i], format.text.table, format.text.font));
     return sum + width + 1.2;
   }, 0);
 }
 
 function drawGrooveTableNatural(scene, part, x, y, w, format, opts = {}) {
+  const colLabels = tableLabels(GROOVE_COLS, opts.labels);
   const cuts = part.panel.cuts || [];
   if (!cuts.length) return 0;
   const thk = Math.abs(part.panel.thickness || 16);
@@ -1645,7 +1660,7 @@ function drawGrooveTableNatural(scene, part, x, y, w, format, opts = {}) {
   const geoms = cuts.map(c => grooveGeom(c, thk));
   const offsets = geoms.map(g => grooveEdgeOffset(g, part.panel.contour));
   const keys = (opts.columns && opts.columns.length ? opts.columns : GROOVE_COL_KEYS)
-    .filter(k => GROOVE_COLS[k]);
+    .filter(k => colLabels[k]);
   const kk = keys.length ? keys : GROOVE_COL_KEYS;
   const cells = geoms.map((g, i) => kk.map(k => {
     switch (k) {
@@ -1659,7 +1674,7 @@ function drawGrooveTableNatural(scene, part, x, y, w, format, opts = {}) {
   }));
   // ширины колонок — по содержимому (шапка + значения)
   let widths = kk.map((k, i) => {
-    let mx = textWidth(GROOVE_COLS[k], size, format.text.font);
+    let mx = textWidth(colLabels[k], size, format.text.font);
     for (const row of cells) mx = Math.max(mx, textWidth(row[i], size, format.text.font));
     return mx + 1.2;
   });
@@ -1677,7 +1692,7 @@ function drawGrooveTableNatural(scene, part, x, y, w, format, opts = {}) {
   let cy = y + actualSize * 1.4;
   let cx = x;
   kk.forEach((c, i) => {
-    const t = GROOVE_COLS[c];
+    const t = colLabels[c];
     scene.push(text(cx + cw[i] / 2, cy + rowH * 0.72, t, { size: actualSize, anchor: 'middle', bold: true, color: '#111' }));
     cx += cw[i];
   });
@@ -1740,11 +1755,12 @@ function clipText(s, size, maxW, font = 'roboto') {
 
 /** Естественная ширина таблицы кромок (мм) — по содержимому. */
 export function edgeTableWidth(part, format, opts = {}) {
+  const colLabels = tableLabels(EDGE_COLS, opts.labels);
   const rows = edgeRowsDrawn(part.panel);
   if (!rows.length) return 0;
   const size = format.text.table;
   const keys = (opts.columns && opts.columns.length ? opts.columns : EDGE_COL_KEYS)
-    .filter(k => EDGE_COLS[k]);
+    .filter(k => colLabels[k]);
   const kk = keys.length ? keys : EDGE_COL_KEYS;
   const cells = rows.map((r, i) => kk.map(k => {
     switch (k) {
@@ -1760,7 +1776,7 @@ export function edgeTableWidth(part, format, opts = {}) {
     }
   }));
   const widths = kk.map((k, i) => {
-    let mx = textWidth(EDGE_COLS[k], size, format.text.font);
+    let mx = textWidth(colLabels[k], size, format.text.font);
     for (const row of cells) mx = Math.max(mx, textWidth(row[i], size, format.text.font));
     return mx + 1.2;
   });
@@ -1788,10 +1804,11 @@ export function drawEdgeTable(scene, part, face, x, y, w, format, maxH, opts = {
 }
 
 function drawEdgeTableNatural(scene, part, face, x, y, w, format, opts = {}) {
+  const colLabels = tableLabels(EDGE_COLS, opts.labels);
   const rows = edgeRowsDrawn(part.panel);
   if (!rows.length) return 0;
   const keys = (opts.columns && opts.columns.length ? opts.columns : EDGE_COL_KEYS)
-    .filter(k => EDGE_COLS[k]);
+    .filter(k => colLabels[k]);
   const kk = keys.length ? keys : EDGE_COL_KEYS;
   const cells = rows.map((r, i) => kk.map(k => {
     switch (k) {
@@ -1814,7 +1831,7 @@ function drawEdgeTableNatural(scene, part, face, x, y, w, format, opts = {}) {
   // значение), а не только заголовок: иначе данные обрезаются, хотя место
   // в ячейке есть. Это то же правило, что у остальных таблиц.
   let widths = kk.map((key, i) => {
-    let mx = textWidth(EDGE_COLS[key], size, format.text.font);
+    let mx = textWidth(colLabels[key], size, format.text.font);
     for (const row of cells) mx = Math.max(mx, textWidth(String(row[i] ?? ''), size, format.text.font));
     return mx + 1.2;
   });
@@ -1850,7 +1867,7 @@ function drawEdgeTableNatural(scene, part, face, x, y, w, format, opts = {}) {
   let cx = x;
   kk.forEach((k, i) => {
     scene.push(text(cx + cw[i] / 2, cy + rowH * 0.72,
-      clipText(EDGE_COLS[k], size, cw[i] - 0.4, format.text.font), {
+      clipText(colLabels[k], size, cw[i] - 0.4, format.text.font), {
         size, anchor: 'middle', bold: true, color: '#111'
       }));
     cx += cw[i];

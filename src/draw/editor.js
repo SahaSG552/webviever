@@ -294,6 +294,150 @@ function countChanged(cat) {
   return n;
 }
 
+function labelsPathFor(path) {
+  if (path.endsWith('.columns')) return path.slice(0, -'.columns'.length) + '.labels';
+  if (path.endsWith('Columns')) return path.slice(0, -'Columns'.length) + 'Labels';
+  return null;
+}
+
+/**
+ * Переиспользуемый список полей/колонок: включение, порядок перетаскиванием и
+ * редактирование названия двойным кликом. Один вертикальный столбец — так
+ * проще сравнивать названия и переставлять строки, чем в облаке чипов.
+ */
+function renderOrderList({ path, labelsPath, items }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'col-list';
+  wrap.setAttribute('role', 'list');
+  const all = items.map(item => item.key);
+  const current = (getPath(state.fmt, path) || []).filter(key => all.includes(key));
+  const enabled = new Set(current);
+  const labels = labelsPath ? { ...(getPath(state.fmt, labelsPath) || {}) } : {};
+  const ordered = current.concat(all.filter(key => !enabled.has(key)));
+  let dragKey = '';
+
+  const defaultTitle = key => (items.find(item => item.key === key)?.title || key);
+  const titleOf = key => {
+    const custom = labelsPath ? String(labels[key] || '').trim() : '';
+    return custom || defaultTitle(key);
+  };
+  const persistOrder = () => {
+    const order = [...wrap.querySelectorAll('.col-row')].map(el => el.dataset.key);
+    setPath(state.fmt, path, order.filter(key => enabled.has(key)));
+    changed(path);
+  };
+  const persistLabel = (key, text) => {
+    if (!labelsPath) return;
+    const value = String(text || '').trim();
+    if (!value || value === defaultTitle(key)) delete labels[key];
+    else labels[key] = value;
+    setPath(state.fmt, labelsPath, { ...labels });
+    changed(labelsPath);
+  };
+  const clearDropMarks = () => {
+    for (const el of wrap.querySelectorAll('.col-row')) el.classList.remove('drop-before', 'drop-after');
+  };
+
+  for (const key of ordered) {
+    const el = document.createElement('div');
+    el.className = 'col-row' + (enabled.has(key) ? '' : ' off');
+    el.dataset.key = key;
+    el.draggable = true;
+    el.setAttribute('role', 'listitem');
+
+    const grip = document.createElement('span');
+    grip.className = 'col-grip';
+    grip.title = 'Перетащите строку, чтобы изменить порядок';
+    grip.innerHTML = icon('grip', { size: 12 });
+    el.appendChild(grip);
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = enabled.has(key);
+    cb.title = 'Показывать колонку';
+    cb.setAttribute('aria-label', 'Показывать: ' + titleOf(key));
+    cb.onchange = () => {
+      if (cb.checked) enabled.add(key); else enabled.delete(key);
+      el.classList.toggle('off', !cb.checked);
+      persistOrder();
+    };
+    el.appendChild(cb);
+
+    const makeLabel = () => {
+      const label = document.createElement('span');
+      label.className = 'col-label';
+      label.textContent = titleOf(key);
+      label.title = labelsPath ? 'Двойной клик — переименовать' : titleOf(key);
+      if (labelsPath) label.addEventListener('dblclick', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!label.isConnected) return;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'col-label-input';
+        input.value = titleOf(key);
+        input.maxLength = 80;
+        input.setAttribute('aria-label', 'Название колонки');
+        el.draggable = false;
+        label.replaceWith(input);
+        input.focus();
+        input.select();
+        let cancelled = false;
+        input.addEventListener('keydown', e => {
+          if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+          else if (e.key === 'Escape') { e.preventDefault(); cancelled = true; input.blur(); }
+        });
+        input.addEventListener('blur', () => {
+          if (!input.isConnected) return;
+          if (!cancelled) persistLabel(key, input.value);
+          el.draggable = true;
+          input.replaceWith(makeLabel());
+        }, { once: true });
+      });
+      return label;
+    };
+    el.appendChild(makeLabel());
+
+    el.addEventListener('dragstart', ev => {
+      if (ev.target.closest('input')) { ev.preventDefault(); return; }
+      dragKey = key;
+      el.classList.add('is-dragging');
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = 'move';
+        try { ev.dataTransfer.setData('text/plain', key); } catch (e) { /* не критично */ }
+      }
+    });
+    el.addEventListener('dragend', () => {
+      dragKey = '';
+      el.classList.remove('is-dragging');
+      clearDropMarks();
+    });
+    el.addEventListener('dragover', ev => {
+      if (!dragKey || dragKey === key) return;
+      ev.preventDefault();
+      const r = el.getBoundingClientRect();
+      const after = ev.clientY > r.top + r.height / 2;
+      el.classList.toggle('drop-after', after);
+      el.classList.toggle('drop-before', !after);
+    });
+    el.addEventListener('dragleave', () => el.classList.remove('drop-before', 'drop-after'));
+    el.addEventListener('drop', ev => {
+      if (!dragKey || dragKey === key) return;
+      ev.preventDefault();
+      const dragged = [...wrap.querySelectorAll('.col-row')].find(row => row.dataset.key === dragKey);
+      if (!dragged) return;
+      const r = el.getBoundingClientRect();
+      const after = ev.clientY > r.top + r.height / 2;
+      if (after) el.after(dragged); else el.before(dragged);
+      clearDropMarks();
+      persistOrder();
+    });
+
+    wrap.appendChild(el);
+  }
+  return wrap;
+}
+
 function renderItem(it) {
   const addReset = row => {
     if (!it.path) return;
@@ -397,78 +541,12 @@ function renderItem(it) {
     addReset(row);
     return row;
   }
-  if (it.t === 'list') {
-    // набор полей (штамп) — галочки + порядок
+  if (it.t === 'list' || it.t === 'columns') {
     row.classList.add('row-wide');
-    const wrap = document.createElement('div');
-    wrap.className = 'cols';
-    const cur = (getPath(state.fmt, it.path) || []).slice();
-    const all = it.options.map(o => o[0]);
-    const ordered = cur.filter(k => all.includes(k)).concat(all.filter(k => !cur.includes(k)));
-    for (const key of ordered) {
-      const on = cur.includes(key);
-      const chip = document.createElement('span');
-      chip.className = 'col' + (on ? '' : ' off');
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = on;
-      cb.onchange = () => {
-        const list = (getPath(state.fmt, it.path) || []).filter(k => k !== key);
-        if (cb.checked) list.push(key);
-        setPath(state.fmt, it.path, list);
-        changed(it.path);
-      };
-      const title = (it.options.find(o => o[0] === key) || [key, key])[1];
-      chip.appendChild(cb);
-      chip.appendChild(document.createTextNode(' ' + title));
-      wrap.appendChild(chip);
-    }
-    row.appendChild(wrap);
-    return row;
-  }
-  if (it.t === 'columns') {
-    row.classList.add('row-wide');
-    const wrap = document.createElement('div');
-    wrap.className = 'cols';
-    const cur = (getPath(state.fmt, it.path) || []).slice();
-    const all = Object.keys(it.map);
-    const ordered = cur.filter(k => all.includes(k)).concat(all.filter(k => !cur.includes(k)));
-    for (const key of ordered) {
-      const on = cur.includes(key);
-      const chip = document.createElement('span');
-      chip.className = 'col' + (on ? '' : ' off');
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = on;
-      cb.onchange = () => {
-        const list = (getPath(state.fmt, it.path) || []).filter(k => k !== key);
-        if (cb.checked) list.push(key);
-        setPath(state.fmt, it.path, list);
-        changed(it.path);
-      };
-      chip.appendChild(cb);
-      chip.appendChild(document.createTextNode(' ' + (it.map[key] || key)));
-      const up = document.createElement('button');
-      up.innerHTML = icon('arrowUp', { size: 13 });
-      up.title = 'выше';
-      up.onclick = () => {
-        const list = (getPath(state.fmt, it.path) || []).slice();
-        const i = list.indexOf(key);
-        if (i > 0) { list.splice(i - 1, 0, list.splice(i, 1)[0]); setPath(state.fmt, it.path, list); changed(it.path); }
-      };
-      const dn = document.createElement('button');
-      dn.innerHTML = icon('arrowDown', { size: 13 });
-      dn.title = 'ниже';
-      dn.onclick = () => {
-        const list = (getPath(state.fmt, it.path) || []).slice();
-        const i = list.indexOf(key);
-        if (i >= 0 && i < list.length - 1) { list.splice(i + 1, 0, list.splice(i, 1)[0]); setPath(state.fmt, it.path, list); changed(it.path); }
-      };
-      chip.appendChild(up);
-      chip.appendChild(dn);
-      wrap.appendChild(chip);
-    }
-    row.appendChild(wrap);
+    const items = it.t === 'columns'
+      ? Object.keys(it.map).map(key => ({ key, title: it.map[key] || key }))
+      : it.options.map(([key, title]) => ({ key, title: title || key }));
+    row.appendChild(renderOrderList({ path: it.path, labelsPath: it.labelsPath, items }));
     return row;
   }
   if (it.t === 'sheetboxes') return renderSheetBoxes();
@@ -1096,11 +1174,11 @@ function renderSpecificContentSettings(host, node) {
     row.appendChild(input); parent.appendChild(row);
   };
   const addColumns = (parent, path, label, map) => {
-    const row = renderItem({ t: 'columns', path, label, map });
+    const row = renderItem({ t: 'columns', path, label, map, labelsPath: labelsPathFor(path) });
     if (row) parent.appendChild(row);
   };
   const addList = (parent, path, label, options) => {
-    const row = renderItem({ t: 'list', path, label, options });
+    const row = renderItem({ t: 'list', path, label, options, labelsPath: path === 'titleBlock.fields' ? 'titleBlock.fieldLabels' : null });
     if (row) parent.appendChild(row);
   };
 

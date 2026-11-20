@@ -267,6 +267,12 @@ ledger: `.superpowers/sdd/2026-11-04-script-engine/progress.md`
   отмена — записи нет. `FinishExecution`/`Finish` — запись есть (изменения
   сохранены). Запись не применяет `doFn` повторно; undo/redo ставят снимки
   дерева через `restoreHistoryRoot()`.
+* **Форма скрипта дополняет ту же запись.** `form.Show()` не блокирует
+  движок: `run()` возвращается, а панели строятся по кликам GUI уже после.
+  Поэтому `adoptCreated()` после коммита шлёт `onScriptHistory({update:true})`,
+  а `main.js` заменяет `after` у последней записи (`hist.update`), а не
+  создаёт вторую. Иначе undo убирал бы панели, а redo восстанавливал пустой
+  снимок.
 * **Сцена обновляется точечно.** `onModelChanged`/`onModelRestored` →
   `syncSceneModel()` → `scene-sync.js → syncSceneTree()`: по uid и подписи
   собственных полей узла (без детей) вычисляются `added`/`rebuilt`/`removed`.

@@ -50,6 +50,16 @@ test('history: journal отдаёт rw/user/author/at/payload и откат', ()
   assert.equal(back[0].undoCount, 1);
 });
 
+test('history: update заменяет doFn уже записанного шага', () => {
+  const hist = mount();
+  let applied = 0;
+  hist.record('Скрипт: a.js', () => {}, () => {});
+  assert.equal(hist.update(hist.idx, () => { applied++; }), true);
+  hist.undo();
+  hist.redo();
+  assert.equal(applied, 1, 'redo использует обновлённый снимок формы скрипта');
+});
+
 test('history: clear обнуляет журнал', () => {
   const hist = mount();
   hist.record('Скрипт: a.js', () => {}, () => {});

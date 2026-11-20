@@ -439,18 +439,35 @@ export function createScriptRuntime(opts = {}) {
     }
   }
 
-  /** Завершённый прогон отдаём хосту одной записью истории (до/после). */
-  function commitScriptHistory(cancelled = false) {
+  /**
+   * Отдать хосту запись истории прогона. `update=true` — скрипт с формой
+   * продолжает строить объекты по кликам GUI уже после возврата `run()`;
+   * заменяем `after` у той же записи, а не плодим новые.
+   */
+  function sendScriptHistory(update = false) {
     const session = historySession;
-    historySession = null;
-    if (!session || cancelled || !opts.onScriptHistory) return;
+    if (!session || !opts.onScriptHistory) return;
     const after = takeModelSnapshot();
     if (!session.before || !after) return;
+    session.after = after;
+    session.committed = true;
     try {
-      opts.onScriptHistory({ path: session.path, name: baseName(session.path), before: session.before, after });
+      opts.onScriptHistory({
+        path: session.path,
+        name: baseName(session.path),
+        before: session.before,
+        after,
+        update,
+      });
     } catch (e) {
       host.warn(`история скрипта не записана: ${e && e.message}`);
     }
+  }
+
+  /** Завершённый прогон отдаём хосту одной записью истории (до/после). */
+  function commitScriptHistory(cancelled = false) {
+    if (!historySession || cancelled) { historySession = null; return; }
+    sendScriptHistory(false);
   }
 
   /** Новый запуск скрипта: сессия выбора сбрасывается, модель снимается в снимок. */
@@ -871,6 +888,9 @@ export function createScriptRuntime(opts = {}) {
       try { opts.onModelChanged(modelState.root, n); }
       catch (e) { host.warn('сцена не обновлена: ' + (e && e.message)); }
     }
+    // Формы Базиса (`form.Show()`) переживают возврат run(): панели строятся
+    // по кликам уже после коммита записи. Обновляем `after` той же записи.
+    if (historySession && historySession.committed) sendScriptHistory(true);
     return n;
   }
 

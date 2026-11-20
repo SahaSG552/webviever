@@ -426,6 +426,7 @@ let selOps = []; // мультивыбор строк (Ctrl/Shift), все {kind
 let infoNode = null; // узел, показанный в #info (silent-выбор строки без перерендера)
 const treeEl = document.getElementById('tree');
 const hist = createHistory(document.getElementById('hist'));
+let scriptHistAt = -1; // индекс последней записи скрипта (для GUI-дополнений)
 // хром вокруг канваса: тулбар у края смещает колонки, куб видов уезжает от правой колонки
 function updateChrome() {
   // колонки смещаются за полосами тулбаров — по РЕАЛЬНОЙ геометрии полос:
@@ -523,8 +524,11 @@ const scriptsRt = createScriptRuntime({
     syncSceneModel(root);
   },
   // Завершённый прогон скрипта — одна запись истории (до/после дерева).
-  onScriptHistory: ({ name, before, after }) => {
-    hist.record('Скрипт: ' + name, () => restoreHistoryRoot(after), () => restoreHistoryRoot(before), {
+  // `update` приходит, когда форма скрипта достроила объекты после run().
+  onScriptHistory: ({ name, before, after, update }) => {
+    const apply = () => restoreHistoryRoot(after);
+    if (update && hist.update(scriptHistAt, apply)) return;
+    hist.record('Скрипт: ' + name, apply, () => restoreHistoryRoot(before), {
       kind: 'script',
       journalName: 'Выполнение скрипта: ' + name,
       rw: 8,
@@ -532,6 +536,7 @@ const scriptsRt = createScriptRuntime({
       user: 'webviewer',
       author: 'webviewer',
     });
+    scriptHistAt = hist.idx;
   },
   historyJournal: () => hist.journal(),
   modelTemplate: () => b3dBuf,

@@ -132,12 +132,22 @@ export function createHistory(container) {
     return applied;
   }
 
+  /** Обновить уже записанный шаг (после GUI-скрипта изменил `after`). */
+  function update(i, doFn, undoFn) {
+    if (!Number.isInteger(i) || i < 0 || i >= ops.length || i > idx) return false;
+    if (doFn) ops[i].doFn = doFn;
+    if (undoFn) ops[i].undoFn = undoFn;
+    render();
+    if (cb) cb();
+    return true;
+  }
+
   function checkpoint() { savedIdx = idx; render(); if (cb) cb(); }
   function isDirty() { return idx !== savedIdx; }
 
   clear();
   return {
-    push, record, undo, redo, clear, goTo, render, checkpoint, isDirty, journal,
+    push, record, update, undo, redo, clear, goTo, render, checkpoint, isDirty, journal,
     onChange(fn) { cb = fn; },
     get idx() { return idx; },
     get length() { return ops.length; }

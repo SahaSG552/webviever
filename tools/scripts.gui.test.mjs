@@ -39,6 +39,9 @@ function makeRuntime(files = {}, opts = {}) {
     realm: createVmRealm(),
     scriptDir: opts.scriptDir || 'E:/scripts/Sudden',
     document: opts.document || null,
+    getModelState: opts.getModelState,
+    onModelChanged: opts.onModelChanged,
+    onScriptHistory: opts.onScriptHistory,
   });
   for (const [name, text] of Object.entries(files)) rt.addScriptFile(name, text, rt.scriptDir);
   return rt;
@@ -351,4 +354,45 @@ test('interaction.windowData.GetPoint3D — точка от провайдера
   const res = rt.run('i.js');
   assert.equal(res.ok, true, res.error && res.error.message);
   assert.deepEqual(rt.realm.get('p'), { x: 1, y: 2, z: 3 });
+});
+
+
+test('история: GUI-кнопка после run() обновляет after той же записи', () => {
+  const { document, window } = makeDom();
+  const root = {
+    type: 'model', name: 'Model', uid: 1,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    children: [],
+  };
+  const events = [];
+  const rt = makeRuntime({
+    'gui.js': `
+      var f = UI.components.NewForm();
+      var b = UI.components.NewButton(f, f);
+      b.Caption = 'Построить';
+      b.OnClick = function () {
+        var p = objects3d.NewPanel(120, 80, objects3d.PanelOrientation.front);
+        p.Name = 'GUI-панель';
+        p.Build();
+      };
+      f.Show();
+    `,
+  }, {
+    document,
+    getModelState: () => ({ root, file: 'E:/m/model.b3d', article: null, selected: [] }),
+    onModelChanged: () => {},
+    onScriptHistory: (e) => events.push(e),
+  });
+  const res = rt.run('gui.js');
+  assert.equal(res.ok, true, res.error && res.error.message);
+  assert.equal(events.length, 1, 'запись создана после run()');
+  assert.equal(events[0].update, false);
+  assert.equal(events[0].after.children.length, 0, 'в run() панелей ещё нет');
+
+  rt.ui.syncNow();
+  const button = document.querySelector('[data-bv-ui="button"]');
+  button.dispatchEvent(new window.Event('click', { bubbles: true }));
+  assert.equal(events.length, 2, 'клик GUI обновил запись, а не создал вторую');
+  assert.equal(events[1].update, true);
+  assert.equal(events[1].after.children.length, 1, 'after содержит построенную панель');
 });

@@ -94,6 +94,8 @@ export function fsNeeds(source) {
   const abs = new Set();   // корни из абсолютных литералов
   const vars = {};         // разрешённые имена: config.x, x → строковое значение
   const cand = new Map();  // lower → canonical
+  const used = new Set();  // пути, реально участвующие в fs.* / разрешённых переменных
+  const direct = new Set(); // пути — непосредственные аргументы fs.*
   const put = (p) => {
     if (!p) return;
     const n = dirOf(p);
@@ -164,7 +166,11 @@ export function fsNeeds(source) {
     hadCall = true;
     // первый аргумент (до запятой верхнего уровня — скобки не считаем:
     // вызов/выражение внутри всё равно не разрешается)
-    put(resolveExpr(cm[1].split(',')[0], vars));
+    const arg = resolveExpr(cm[1].split(',')[0], vars);
+    if (arg) {
+      const d = dirOf(arg).toLowerCase();
+      put(arg); used.add(d); direct.add(d);
+    }
   }
 
   // Обёртки вида `paramsPath(sub) { var base = CONFIG.yandexdisk + CONFIG.paramsRel; ... }`
@@ -173,10 +179,20 @@ export function fsNeeds(source) {
   // абсолютные значения переменных, если скрипт вообще ходит в ФС; иначе
   // получили бы только корень конфига.
   if (hadCall) {
-    for (const v of Object.values(vars)) put(v);
+    for (const v of Object.values(vars)) {
+      put(v);
+      used.add(dirOf(v).toLowerCase());
+    }
   }
 
-  for (const a of abs) put(a);
+  // Литерал-корень (`CONFIG.yandexdisk`) — только заготовка конфига, если
+  // реальные обращения идут глубже (`.../Спецификации и фасады_базис`).
+  // Такой корень не подсказываем: его обход подвешивает браузер.
+  for (const a of abs) {
+    const low = a.toLowerCase();
+    if (hadCall && !direct.has(low) && [...used].some((u) => u.startsWith(low + '/'))) continue;
+    put(a);
+  }
   // Фолбэк-пути (встречались только справа от `||`) в кандидаты не попадают:
   // это дефолт «если в конфиге пусто», а не потребность скрипта. Если фолбэк
   // всё же исполнится — точный путь подскажет парсер alert-ов прогона.
@@ -188,11 +204,15 @@ export function fsNeeds(source) {
   // кандидат оставляем — он может быть единственным точным путём.
   if (hadCall) {
     out = out.filter((p) => {
-      const low = p.toLowerCase() + '/';
+      const pl = p.toLowerCase();
+      // Корень/родитель, который НЕ читается напрямую, а только служит
+      // префиксом более точного пути, не предлагаем.
+      if (!direct.has(pl) && [...used].some((u) => u !== pl && u.startsWith(pl + '/'))) return false;
+      const low = pl + '/';
       const branches = new Set();
       for (const q of out) {
         const ql = q.toLowerCase();
-        if (ql === p.toLowerCase() || !ql.startsWith(low)) continue;
+        if (ql === pl || !ql.startsWith(low)) continue;
         branches.add(ql.slice(low.length).split('/')[0]);
       }
       return branches.size <= 1;

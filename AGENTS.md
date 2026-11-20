@@ -30,6 +30,7 @@
 | `docs/agents/b3d2xml.md` | связь со standalone B3D2XML (реверс, lossless, стороны независимы) |
 | `docs/agents/phases.md` | итог фаз 1–6 |
 | `docs/agents/script-engine.md` | движок скриптов Базиса: фазы Ф0–Ф7, контракты realm/ФС/API/GUI, инварианты, сводка боевого прогона |
+| `docs/agents/script-engine-plan.md` | план развития движка: панель свойств `Action.Properties`, интерактивный `Action`, доступ на запись, остаточные API |
 | `docs/agents/store-cache.md` | локальный кэш (IndexedDB + OPFS): слой store, снапшот папки скриптов (refresh 17с→1.3с), «Недавние» из кэша, текстуры материалов, панель кэша |
 | `docs/agents/graphify.md` | граф проекта: правило «в конце большой задачи — сделать graphify» + инструкция агенту по навигации (`query`/`explain`/`affected`/`path`/`god-nodes`) |
 | `docs/VIEWER-MCP.md` | мост агент ↔ вьювер (spec, инструменты) |

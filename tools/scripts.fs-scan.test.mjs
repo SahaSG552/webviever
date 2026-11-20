@@ -30,12 +30,11 @@ test('fs-scan: CONFIG + конкатенации дают точные папк�
     'q2 = JSON.parse(fs.readFileSync(paramsDir + \'queue.json\', \'utf-8\'));',
   ].join('\n');
   const needs = fsNeeds(src);
-  // точные пути USAGE-мест, без слепых комбинаций вида `YandexDisk/done`
+  // точные пути USAGE-мест; корень-заготовка не предлагается
   assert.deepEqual(needs, [
     'E:/Работа/YandexDisk/bazis_import/ORD/params/done',
     'E:/Работа/YandexDisk/bazis_import/ORD/params',
     'E:/Работа/YandexDisk/bazis_import/ORD',
-    'E:/Работа/YandexDisk',
   ]);
   assert.ok(!needs.includes('E:/Работа/YandexDisk/done'), 'нет слепой комбинации root+done');
 });

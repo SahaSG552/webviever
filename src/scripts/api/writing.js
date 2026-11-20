@@ -471,7 +471,11 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
         const st = state();
         const res = writeModelB3d(
           { root: sceneTree(), file: st.file || '', article: st.article || null },
-          { header: { name: fileName() } },
+          {
+            header: { name: fileName() },
+            template: host.modelTemplate ? host.modelTemplate() : null,
+            journal: host.historyJournal ? host.historyJournal() : null,
+          },
         );
         if (host.writeFileBytes) {
           host.writeFileBytes(path, res.bytes);

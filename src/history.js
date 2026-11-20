@@ -37,15 +37,44 @@ export function createHistory(container) {
     if (cur) cur.scrollIntoView({ block: 'nearest' });
   }
 
-  function push(name, doFn, undoFn) {
+  /**
+   * Запись истории в форме, которую понимает журнал Базиса
+   * (`Front/CuttingInfo` в .b3d): человекочитаемое имя, код Rw, признак
+   * свойства, пользователь, автор и время. `journalName` может отличаться от
+   * подписи в панели (например, «Выполнение скрипта: file.js»).
+   */
+  function recordMeta(name, meta = {}) {
+    const at = Number(meta.at);
+    return {
+      kind: meta.kind || 'edit',
+      rw: Number.isFinite(Number(meta.rw)) ? Math.max(0, Math.min(255, Number(meta.rw))) : 8,
+      prop: !!meta.prop,
+      user: String(meta.user || 'webviewer'),
+      author: String(meta.author || 'webviewer'),
+      at: Number.isFinite(at) && at > 0 ? at : Date.now(),
+      journalName: String(meta.journalName || name || ''),
+      // В .b3d пишем только записи с достоверной структурой (скрипты и
+      // будущие явные payload'ы), а не каждую правку дерева.
+      journal: meta.journal !== false,
+      payload: Array.isArray(meta.payload) ? meta.payload : null,
+      undoCount: Math.max(0, Number(meta.undoCount) || 0)
+    };
+  }
+
+  function add(name, doFn, undoFn, meta, apply) {
     ops.splice(idx + 1);
     if (savedIdx > idx) savedIdx = -1; // ветка срезала точку сохранения — снова грязно
-    ops.push({ name, doFn, undoFn });
+    ops.push({ name, doFn, undoFn, ...recordMeta(name, meta) });
     idx = ops.length - 1;
-    doFn();
+    if (apply) doFn();
     render();
     if (cb) cb();
   }
+
+  function push(name, doFn, undoFn, meta) { add(name, doFn, undoFn, { journal: false, ...meta }, true); }
+
+  /** Добавить уже выполненную операцию (например, завершённый скрипт). */
+  function record(name, doFn, undoFn, meta) { add(name, doFn, undoFn, meta, false); }
 
   function goTo(i) {
     if (i === idx) return;
@@ -70,12 +99,45 @@ export function createHistory(container) {
     if (cb) cb();
   }
 
+  /**
+   * Записи для журнала операций .b3d: только применённая ветка истории
+   * (ops[1..idx]). Если пользователь откатился назад, добавляется служебная
+   * запись «Отмена N действий» с Owner=N — так же, как это делает БАЗИС.
+   */
+  function journal() {
+    const applied = ops.slice(1, idx + 1).filter(op => op.journal !== false).map(op => ({
+      name: op.journalName || op.name,
+      rw: op.rw,
+      prop: op.prop,
+      user: op.user,
+      author: op.author,
+      at: op.at,
+      payload: op.payload,
+      undoCount: op.undoCount
+    }));
+    const undone = ops.slice(idx + 1).filter(op => op.journal !== false).length;
+    if (undone) {
+      const last = ops[ops.length - 1] || ops[idx] || {};
+      applied.push({
+        name: `Отмена ${undone} действий`,
+        rw: 10,
+        prop: false,
+        user: last.user || 'webviewer',
+        author: last.author || 'webviewer',
+        at: 0,
+        payload: null,
+        undoCount: undone
+      });
+    }
+    return applied;
+  }
+
   function checkpoint() { savedIdx = idx; render(); if (cb) cb(); }
   function isDirty() { return idx !== savedIdx; }
 
   clear();
   return {
-    push, undo, redo, clear, goTo, render, checkpoint, isDirty,
+    push, record, undo, redo, clear, goTo, render, checkpoint, isDirty, journal,
     onChange(fn) { cb = fn; },
     get idx() { return idx; },
     get length() { return ops.length; }

@@ -10,6 +10,9 @@
 //   корень   — ребёнок № 4 — ветка модели (инвариант контейнера XBS).
 
 import { encodeBlob, elemsToPrims, writeB3d } from './writer.js';
+import { parseContainer } from './container.js';
+import { inflateSync } from './inflate.js';
+import { parseRecords } from './records.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
 
 const PANEL_CLASS_CODE = 4002;
@@ -300,6 +303,59 @@ export function collectObjects(root) {
  * @param {object} model {root, file, article}
  * @returns {{roots: Array, panelCount: number, fastenerCount: number, forms: number}}
  */
+/**
+ * Ветка Front из исходного .b3d. В ней лежит журнал операций
+ * (`CuttingInfo`), который БаЗИС показывает в истории. Сохраняем его и
+ * дописываем записи текущей сессии — по структуре, снятой с боевых файлов:
+ *   Rw (u8), Prop (bool), name, Radius (пользователь), Axis (автор),
+ *   F2649732 (u64), для отмены — Owner (u8).
+ */
+function templateFront(template) {
+  if (!template || !template.length) return null;
+  try {
+    const c = parseContainer(template);
+    const payload = inflateSync(template, c.payloadStart, c.payloadEnd).data;
+    const root = parseRecords(payload).roots[0];
+    return (root && root.kids || []).find(k => k.name === 'Front') || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function journalRecord(entry) {
+  const undoCount = Math.max(0, Number(entry && entry.undoCount) || 0);
+  const rw = undoCount ? 10 : Math.max(0, Math.min(255, Number(entry && entry.rw) || 8));
+  const at = Number(entry && entry.at) || Date.now();
+  const stamp = undoCount ? 0n : BigInt(Math.max(0, Math.floor(at))) * 1000000n;
+  const kids = [{ name: 'Rw', type: 3, v: rw }];
+  if (entry && entry.prop) kids.push({ name: 'Prop', type: 2 });
+  kids.push({ name: 'name', type: 6, v: str(entry && entry.name) });
+  if (!undoCount) {
+    kids.push({ name: 'Radius', type: 6, v: str((entry && entry.user) || 'webviewer') });
+    kids.push({ name: 'Axis', type: 6, v: str((entry && entry.author) || 'webviewer') });
+  }
+  kids.push({ name: 'F2649732', type: 9, v: stamp });
+  if (undoCount) kids.push({ name: 'Owner', type: 3, v: undoCount & 0xff });
+  if (entry && Array.isArray(entry.payload)) kids.push(...entry.payload);
+  // В файле запись журнала анонимная: индекс имени 0xFFFFFFFF.
+  return { name: null, nameIndex: 0xffffffff, type: 0, kids };
+}
+
+/** Добавить/обновить Front/CuttingInfo, не меняя индекс ветки модели. */
+function appendHistoryJournal(kids, opts) {
+  const entries = Array.isArray(opts.journal) ? opts.journal : [];
+  const front = templateFront(opts.template);
+  if (!front && !entries.length) return;
+  const target = front || { name: 'Front', type: 0, kids: [] };
+  let ci = target.kids.find(k => k.name === 'CuttingInfo');
+  if (!ci) {
+    ci = { name: 'CuttingInfo', type: 0, kids: [] };
+    target.kids.push(ci);
+  }
+  if (entries.length) ci.kids = (ci.kids || []).concat(entries.map(journalRecord));
+  kids.push(target);
+}
+
 export function modelToRecords(model, opts = {}) {
   const root = (model && model.root) || null;
   const { panels, fasteners } = collectObjects(root);
@@ -349,6 +405,7 @@ export function modelToRecords(model, opts = {}) {
     branch,
   ];
   if (forms.length) kids.push({ name: 'DrillMode', type: 0, kids: forms });
+  appendHistoryJournal(kids, opts);
   while (kids.length <= MODEL_ROOT_INDEX) kids.push({ name: 'Fill', type: 3, v: 0 });
 
   return { roots: [{ name: 'Model', type: 0, kids }], panelCount: panels.length, fastenerCount: fasteners.length, forms: forms.length };

@@ -291,6 +291,69 @@ system.log('MAT|' + panel.MaterialName + '|' + panel.Name);
     'откат вернул материал и имя панели');
 });
 
+test('Ф6: журнал истории пишется в Front/CuttingInfo .b3d', async () => {
+  const model = {
+    root: { type: 'model', uid: 1, name: 'Model', pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, children: [] },
+    file: 'history.b3d',
+    article: { name: 'История' },
+  };
+  const res = writeModelB3d(model, {
+    journal: [{
+      name: 'Выполнение скрипта: test.js',
+      rw: 8,
+      prop: false,
+      user: 'tester',
+      author: 'unit',
+      at: 1700000000000,
+    }],
+  });
+  const c = parseContainer(res.bytes);
+  const payload = await inflatePayload(res.bytes, c.payloadStart, c.payloadEnd);
+  const { roots } = parseRecords(payload);
+  const root = roots[0];
+  assert.equal(root.kids[4].name, 'Model', 'ветка модели осталась ребёнком № 4');
+  const front = root.kids.find((k) => k.name === 'Front');
+  assert.ok(front, 'ветка Front добавлена');
+  const ci = front.kids.find((k) => k.name === 'CuttingInfo');
+  assert.ok(ci, 'CuttingInfo добавлен');
+  const rec = ci.kids[0];
+  assert.equal(rec.name, null, 'запись журнала анонимная, как в Базесе');
+  assert.equal(rec.idx, 0xffffffff, 'индекс имени анонимной записи');
+  const field = Object.fromEntries(rec.kids.map((k) => [k.name, k.type === 2 ? true : k.v]));
+  assert.equal(field.Rw, 8, 'код операции Rw');
+  assert.equal(field.name, 'Выполнение скрипта: test.js', 'человекочитаемое имя');
+  assert.equal(field.Radius, 'tester', 'пользователь');
+  assert.equal(field.Axis, 'unit', 'автор');
+  assert.equal(field.F2649732, 1700000000000000000n, 'u64-метка времени');
+});
+
+test('Ф6: исходный журнал .b3d сохраняется, новая запись дописывается', async () => {
+  const template = fs.readFileSync(path.join(SAMPLES, 'MEBCOM1221.b3d'));
+  const journalOf = async (bytes) => {
+    const c = parseContainer(bytes);
+    const payload = await inflatePayload(bytes, c.payloadStart, c.payloadEnd);
+    const root = parseRecords(payload).roots[0];
+    const front = root.kids.find((k) => k.name === 'Front');
+    const ci = front && front.kids.find((k) => k.name === 'CuttingInfo');
+    return ci ? ci.kids : [];
+  };
+  const original = await journalOf(template);
+  const model = {
+    root: { type: 'model', uid: 1, name: 'Model', pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, children: [] },
+    file: 'MEBCOM1221.b3d',
+    article: { name: 'Журнал' },
+  };
+  const res = writeModelB3d(model, {
+    template,
+    journal: [{ name: 'Выполнение скрипта: new.js', rw: 8, user: 'u', author: 'a', at: 1700000000000 }],
+  });
+  const after = await journalOf(res.bytes);
+  assert.equal(after.length, original.length + 1, 'записи исходного журнала не потеряны');
+  const last = after[after.length - 1];
+  assert.equal(last.kids.find((k) => k.name === 'name').v, 'Выполнение скрипта: new.js',
+    'новая запись добавлена в конец');
+});
+
 /**
  * Плоский список панелей/крепежа с МИРОВЫМИ трансформами — так их считает
  * adapter.js при чтении (дерево блоков разворачивается в мировую рамку).

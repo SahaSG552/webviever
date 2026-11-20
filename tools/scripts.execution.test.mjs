@@ -51,19 +51,36 @@ function makeRuntime(script, opts = {}) {
     scriptDir: 'E:/scripts/Sudden',
     getModelState: () => ({ root, file: 'E:/m/model.b3d', article: null, selected: [] }),
     onModelRestored: (r) => restored.push(r),
+    onScriptHistory: opts.onScriptHistory,
   });
   rt.addScriptFile('e.js', script, 'E:/scripts/Sudden');
   return { rt, root, restored };
 }
 
+test('script history: завершённый скрипт отдаёт один снимок до/после', () => {
+  const events = [];
+  const { rt } = makeRuntime(
+    "var p = objects3d.NewPanel(100, 100, objects3d.PanelOrientation.front); p.Name = 'Скриптовая'; p.Build();",
+    { onScriptHistory: (e) => events.push(e) },
+  );
+  const res = rt.run('e.js');
+  assert.equal(res.ok, true, `скрипт упал: ${res.error && res.error.message}`);
+  assert.equal(events.length, 1, 'одна запись истории на прогон');
+  assert.equal(events[0].name, 'e.js', 'имя скрипта передано');
+  assert.equal(events[0].before.children.length, 1, 'снимок «до»');
+  assert.ok(events[0].after.children.length >= 2, 'снимок «после» содержит созданную панель');
+});
+
 test('execution: CancelExecution отменяет выполнение и откатывает модель к снимку', () => {
+  const history = [];
   const { rt, root, restored } = makeRuntime([
     "system.log('ДО отмены');",
     'execution.CancelExecution();',
     "system.log('ПОСЛЕ отмены');",
-  ].join('\n'));
+  ].join('\n'), { onScriptHistory: (e) => history.push(e) });
 
   const res = rt.run('e.js');
+  assert.equal(history.length, 0, 'отменённый прогон не попадает в историю');
   assert.equal(res.ok, true, 'отмена — не ошибка');
   assert.ok(rt.lines().some((l) => l.text.includes('ДО отмены')));
   assert.ok(!rt.lines().some((l) => l.text.includes('ПОСЛЕ отмены')), 'код после отмены не выполняется');

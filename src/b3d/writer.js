@@ -148,7 +148,9 @@ export function buildNameTable(roots) {
 
 /** Запись в файл: { name, type, v?, raw?, kids? } (см. шапку модуля). */
 function encodeRecord(rec, table, out) {
-  out.u32(table.idx(rec.name));
+  // Журнал Базиса использует анонимные записи (0xFFFFFFFF); пустое имя в
+  // остальных ветках по-прежнему означает 'ID' (индекс 0).
+  out.u32(Number.isFinite(rec.nameIndex) ? (rec.nameIndex >>> 0) : table.idx(rec.name));
   out.u32((rec.kids || []).length);
   out.u8(rec.type);
   switch (rec.type) {

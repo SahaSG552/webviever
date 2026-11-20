@@ -86,6 +86,16 @@ export function createScriptRuntime(opts = {}) {
     warn(text) { emit('warn', text); },
     writeFile(path, text) { vfs.put(path, text); },
     writeFileBytes(path, bytes) { vfs.put(path, bytes); },
+    /** Журнал истории вьювера для `SaveModelToFile` (Front/CuttingInfo). */
+    historyJournal() {
+      try { return opts.historyJournal ? opts.historyJournal() : []; }
+      catch (e) { return []; }
+    },
+    /** Исходный .b3d: из него сохраняем существующий журнал/шапку. */
+    modelTemplate() {
+      try { return opts.modelTemplate ? opts.modelTemplate() : null; }
+      catch (e) { return null; }
+    },
     includeScript(path) { includePath(path); },
 
     /**
@@ -314,6 +324,8 @@ export function createScriptRuntime(opts = {}) {
   });
   /** Снимок модели ДО прогона — нужен для отката при `execution.CancelExecution`. */
   let cancelSnapshot = null;
+  /** Сессия истории прогона: снимок до старта и путь (переживает паузы). */
+  let historySession = null;
 
   /* ---------------- выбор ребра (GetEdge) ----------------
    *
@@ -424,6 +436,20 @@ export function createScriptRuntime(opts = {}) {
     } catch (e) {
       host.warn(`откат модели не удался: ${e && e.message}`);
       return false;
+    }
+  }
+
+  /** Завершённый прогон отдаём хосту одной записью истории (до/после). */
+  function commitScriptHistory(cancelled = false) {
+    const session = historySession;
+    historySession = null;
+    if (!session || cancelled || !opts.onScriptHistory) return;
+    const after = takeModelSnapshot();
+    if (!session.before || !after) return;
+    try {
+      opts.onScriptHistory({ path: session.path, name: baseName(session.path), before: session.before, after });
+    } catch (e) {
+      host.warn(`история скрипта не записана: ${e && e.message}`);
     }
   }
 
@@ -871,6 +897,9 @@ export function createScriptRuntime(opts = {}) {
     const dir = parentDir(path);
     refreshModelState();
     if (fresh) { resetPickSession(); resetFolderSession(); }
+    // Снимок "до" для одной записи истории на весь прогон. Пауза GetEdge/
+    // requestFolder переживает `fresh=false` и не сбрасывает его.
+    if (fresh && opts.onScriptHistory) historySession = { before: takeModelSnapshot(), path };
     // Снимок модели для отката по `execution.CancelExecution()`. Клонируем дерево
     // ТОЛЬКО если скрипт может отменить выполнение: модель бывает крупной, а
     // лишний снимок на каждом прогоне — лишняя работа.
@@ -904,6 +933,7 @@ export function createScriptRuntime(opts = {}) {
       }
       emit('done', `ok: ${baseName(path)} — готово`);
       adoptCreated();
+      commitScriptHistory();
       return { ok: true, value: res.value, error: null, logs: lines.slice(from) };
     }
     if (pickSession.pending) {
@@ -925,9 +955,11 @@ export function createScriptRuntime(opts = {}) {
       emit(cancelled ? 'warn' : 'done',
         `${cancelled ? 'error' : 'ok'}: ${baseName(path)} — выполнение ${cancelled ? 'отменено' : 'завершено'}`);
       adoptCreated();
+      commitScriptHistory(cancelled);
       return { ok: true, value: undefined, error: null, cancelled, logs: lines.slice(from) };
     }
     emit('error', `${res.error.name}: ${res.error.message} — ${res.error.at}`);
+    historySession = null;
     adoptCreated();
     return { ok: false, value: res.value, error: res.error || null, logs: lines.slice(from) };
   }

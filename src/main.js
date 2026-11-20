@@ -526,6 +526,19 @@ const scriptsRt = createScriptRuntime({
     objByUid.clear();
     rebuildScene();
   },
+  // Завершённый прогон скрипта — одна запись истории (до/после дерева).
+  onScriptHistory: ({ name, before, after }) => {
+    hist.record('Скрипт: ' + name, () => restoreHistoryRoot(after), () => restoreHistoryRoot(before), {
+      kind: 'script',
+      journalName: 'Выполнение скрипта: ' + name,
+      rw: 8,
+      prop: false,
+      user: 'webviewer',
+      author: 'webviewer',
+    });
+  },
+  historyJournal: () => hist.journal(),
+  modelTemplate: () => b3dBuf,
 });
 // Проекция камеры для скриптов (`SetCamera(p3dFront)`) — вид меняет вьювер.
 scriptsRt.camera.setProvider((name) => setView(activeCam, controls, name));
@@ -621,6 +634,18 @@ controls.addEventListener('end', () => { userInteracting = false; });
 // обёртка правки в команду истории: treeApi операции → undo/redo
 function histOp(name, apply, revert) {
   hist.push(name, apply, revert);
+}
+
+/** Поставить дерево из снимка истории (запись скрипта/полный откат). */
+function restoreHistoryRoot(root) {
+  if (!currentModel || !root) return;
+  currentModel.root = structuredClone(root);
+  currentModel.stats = statsFromTree(currentModel.root);
+  highlight(null);
+  objByUid.clear();
+  brepByUid.clear();
+  rebuildScene();
+  showInfo(null);
 }
 
 function findNode(uid) {

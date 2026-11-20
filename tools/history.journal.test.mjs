@@ -60,6 +60,17 @@ test('history: update заменяет doFn уже записанного шаг
   assert.equal(applied, 1, 'redo использует обновлённый снимок формы скрипта');
 });
 
+test('history: updateLastScript найдёт запись скрипта без индекса', () => {
+  const hist = mount();
+  let applied = 0;
+  hist.push('Правка', () => {}, () => {});
+  hist.record('Скрипт: a.js', () => {}, () => {}, { kind: 'script' });
+  assert.equal(hist.updateLastScript(() => { applied++; }), true);
+  hist.undo();
+  hist.redo();
+  assert.equal(applied, 1);
+});
+
 test('history: clear обнуляет журнал', () => {
   const hist = mount();
   hist.record('Скрипт: a.js', () => {}, () => {});

@@ -426,7 +426,6 @@ let selOps = []; // мультивыбор строк (Ctrl/Shift), все {kind
 let infoNode = null; // узел, показанный в #info (silent-выбор строки без перерендера)
 const treeEl = document.getElementById('tree');
 const hist = createHistory(document.getElementById('hist'));
-let scriptHistAt = -1; // индекс последней записи скрипта (для GUI-дополнений)
 // хром вокруг канваса: тулбар у края смещает колонки, куб видов уезжает от правой колонки
 function updateChrome() {
   // колонки смещаются за полосами тулбаров — по РЕАЛЬНОЙ геометрии полос:
@@ -527,7 +526,7 @@ const scriptsRt = createScriptRuntime({
   // `update` приходит, когда форма скрипта достроила объекты после run().
   onScriptHistory: ({ name, before, after, update }) => {
     const apply = () => restoreHistoryRoot(after);
-    if (update && hist.update(scriptHistAt, apply)) return;
+    if (update && hist.updateLastScript(apply)) return;
     hist.record('Скрипт: ' + name, apply, () => restoreHistoryRoot(before), {
       kind: 'script',
       journalName: 'Выполнение скрипта: ' + name,
@@ -536,7 +535,6 @@ const scriptsRt = createScriptRuntime({
       user: 'webviewer',
       author: 'webviewer',
     });
-    scriptHistAt = hist.idx;
   },
   historyJournal: () => hist.journal(),
   modelTemplate: () => b3dBuf,
@@ -959,8 +957,10 @@ const treeApi = {
       return;
     }
     if (!ops.length) { setStats('операция не выполнена'); return; }
-    const apply = () => { ops.forEach(o => o.apply()); rebuildScene(); };
-    const revert = () => { ops.slice().reverse().forEach(o => o.revert()); rebuildScene(); };
+    // Структурные операции меняют только ветки дерева — пересобираем сцену
+    // точечно, не считая BREP всех панелей.
+    const apply = () => { ops.forEach(o => o.apply()); syncSceneModel(currentModel.root); };
+    const revert = () => { ops.slice().reverse().forEach(o => o.revert()); syncSceneModel(currentModel.root); };
     histOp(title, apply, revert);
     if (name === 'create-block' && ops[0].node) {
       const nb = ops[0].node;
@@ -1473,7 +1473,20 @@ function editNode(n, label, mutate) {
     else if (pk.length !== 1) clearSelOp();
   };
   mutate(n);
-  histOp(label, async () => { await rebuild(); reshow(); }, async () => {
+  // Снимок «после»: redo должен вернуть изменения, а не просто пересобрать
+  // уже откатанный узел (иначе «вперёд» показывает состояние до правки).
+  const afterPanel = JSON.stringify(n.panel);
+  const afterNode = { name: n.name, artPos: n.artPos, desig: n.desig, pos: n.pos ? { ...n.pos } : null, quat: n.quat ? { ...n.quat } : null };
+  const afterFeatures = n.features ? JSON.parse(JSON.stringify(n.features)) : null;
+  const apply = async () => {
+    Object.assign(n, afterNode);
+    n.panel = JSON.parse(afterPanel);
+    if (afterFeatures) n.features = JSON.parse(JSON.stringify(afterFeatures));
+    else delete n.features;
+    await rebuild();
+    reshow();
+  };
+  histOp(label, apply, async () => {
     Object.assign(n, snapNode);
     n.panel = JSON.parse(snapPanel);
     if (snapFeatures) n.features = JSON.parse(JSON.stringify(snapFeatures));

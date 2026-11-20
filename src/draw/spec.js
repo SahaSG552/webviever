@@ -139,32 +139,30 @@ const PANEL_DEFS = [
   { key: 'desig', title: 'Обозначение', align: 'start', value: p => p.desig || p.artPos || '' },
   { key: 'name', title: 'Наименование', align: 'start', value: p => p.name || '' },
   { key: 'qty', title: 'Кол-во', value: p => p.qty },
-  { key: 'w', title: 'Длина', value: p => p.size?.w, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
-  { key: 'h', title: 'Ширина', value: p => p.size?.h, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
-  { key: 'area', title: 'Площадь, м²', value: p => panelArea(p), display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
-  { key: 'thickness', title: 'Толщина', value: p => p.thickness, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
+  { key: 'w', title: 'Длина', value: p => p.size?.w, display: (v, f) => fmtNum(v, f.locale) },
+  { key: 'h', title: 'Ширина', value: p => p.size?.h, display: (v, f) => fmtNum(v, f.locale) },
+  { key: 'area', title: 'Площадь, м²', value: p => panelArea(p), display: (v, f) => fmtNum(v, f.locale) },
+  { key: 'thickness', title: 'Толщина', value: p => p.thickness, display: (v, f) => fmtNum(v, f.locale) },
   { key: 'material', title: 'Материал', align: 'start', value: p => p.material || '' },
   { key: 'matArt', title: 'Артикул материала', align: 'start', value: p => p.matArt || p.panel?.matArt || '' },
   { key: 'matColor', title: 'Цвет материала', align: 'start', value: p => p.matColor || p.panel?.matColor || '' },
-  { key: 'front', title: 'Лицевая сторона', value: p => panelField(p, 'front'), display: v => SIDE_LABEL[v] || '' },
-  { key: 'tex', title: 'Направление текстуры', value: p => panelField(p, 'tex'), display: v => TEX_LABEL[v] || '' },
+  { key: 'front', title: 'Лицевая сторона', value: p => panelField(p, 'front'), display: v => SIDE_LABEL[v] || '', keepZero: true },
+  { key: 'tex', title: 'Направление текстуры', value: p => panelField(p, 'tex'), display: v => TEX_LABEL[v] || '', keepZero: true },
   { key: 'grooves', title: 'Пазы', align: 'start', value: p => panelInfo(p).grooveNames.join('; ') },
-  { key: 'grooveCount', title: 'Пазований', value: p => panelInfo(p).cuts.length, zeroEmpty: true },
-  { key: 'groovesFace', title: 'Пазы лицевые', value: p => panelInfo(p).groovesFace, zeroEmpty: true },
-  { key: 'groovesBack', title: 'Пазы нелицевые', value: p => panelInfo(p).groovesBack, zeroEmpty: true },
-  { key: 'groovesEnd', title: 'Пазы торцевые', value: p => panelInfo(p).groovesEnd, zeroEmpty: true },
-  { key: 'holesCount', title: 'Отверстий всего', value: p => panelInfo(p).holes.length, zeroEmpty: true },
-  { key: 'holesFace', title: 'Отверстия лицевые', value: p => panelInfo(p).holesFace, zeroEmpty: true },
-  { key: 'holesBack', title: 'Отверстия нелицевые', value: p => panelInfo(p).holesBack, zeroEmpty: true },
-  { key: 'holesThrough', title: 'Отверстия сквозные', value: p => panelInfo(p).holesThrough, zeroEmpty: true },
-  { key: 'holesEnd', title: 'Отверстия торцевые', value: p => panelInfo(p).holesEnd, zeroEmpty: true },
+  { key: 'grooveCount', title: 'Пазований', value: p => panelInfo(p).cuts.length },
+  { key: 'groovesFace', title: 'Пазы лицевые', value: p => panelInfo(p).groovesFace },
+  { key: 'groovesBack', title: 'Пазы нелицевые', value: p => panelInfo(p).groovesBack },
+  { key: 'groovesEnd', title: 'Пазы торцевые', value: p => panelInfo(p).groovesEnd },
+  { key: 'holesCount', title: 'Отверстий всего', value: p => panelInfo(p).holes.length },
+  { key: 'holesPlate', title: 'Отверстия в пласть', value: p => panelInfo(p).holesPlate },
+  { key: 'holesEnd', title: 'Отверстия торцевые', value: p => panelInfo(p).holesEnd },
   { key: 'edgeMaterials', title: 'Кромка (материал)', align: 'start', value: p => panelInfo(p).edgeMaterials.join('; ') },
-  { key: 'edgeCount', title: 'Кромок', value: p => panelInfo(p).butts.length, zeroEmpty: true },
-  { key: 'edgeLength', title: 'Кромка, длина', value: p => panelInfo(p).edgeLength, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
+  { key: 'edgeCount', title: 'Кромок', value: p => panelInfo(p).butts.length },
+  { key: 'edgeLength', title: 'Кромка, длина', value: p => panelInfo(p).edgeLength, display: (v, f) => fmtNum(v, f.locale) },
   { key: 'coatingFace', title: 'Покрытие лицевое', align: 'start', value: p => panelInfo(p).coatingFace.join('; ') },
   { key: 'coatingBack', title: 'Покрытие нелицевое', align: 'start', value: p => panelInfo(p).coatingBack.join('; ') },
   { key: 'plastics', title: 'Покрытие пласти', align: 'start', value: p => panelInfo(p).plastics.join('; ') },
-  { key: 'plasticCount', title: 'Пластей с покрытием', value: p => panelInfo(p).plastics.length, zeroEmpty: true }
+  { key: 'plasticCount', title: 'Пластей с покрытием', value: p => panelInfo(p).plastics.length }
 ];
 
 const PROFILE_DEFS = [
@@ -172,10 +170,10 @@ const PROFILE_DEFS = [
   { key: 'desig', title: 'Обозначение', align: 'start', value: p => p.desig || '' },
   { key: 'name', title: 'Наименование', align: 'start', value: p => p.name || '' },
   { key: 'qty', title: 'Кол-во', value: p => p.qty },
-  { key: 'length', title: 'Длина', value: p => p.length, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
-  { key: 'width', title: 'Ширина', value: p => p.width, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
-  { key: 'height', title: 'Высота', value: p => p.height, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
-  { key: 'thick', title: 'Толщина', value: p => p.thick, display: (v, f) => fmtNum(v, f.locale), zeroEmpty: true },
+  { key: 'length', title: 'Длина', value: p => p.length, display: (v, f) => fmtNum(v, f.locale) },
+  { key: 'width', title: 'Ширина', value: p => p.width, display: (v, f) => fmtNum(v, f.locale) },
+  { key: 'height', title: 'Высота', value: p => p.height, display: (v, f) => fmtNum(v, f.locale) },
+  { key: 'thick', title: 'Толщина', value: p => p.thick, display: (v, f) => fmtNum(v, f.locale) },
   { key: 'material', title: 'Материал', align: 'start', value: p => p.material || '' },
   { key: 'matArt', title: 'Артикул материала', align: 'start', value: p => p.matArt || '' }
 ];
@@ -187,7 +185,7 @@ const HARDWARE_DEFS = [
   { key: 'material', title: 'Материал', align: 'start', value: h => h.material || '' },
   { key: 'article', title: 'Артикул материала', align: 'start', value: h => h.article || '' },
   { key: 'type', title: 'Тип', align: 'start', value: h => h.type || '' },
-  { key: 'drill', title: 'Отверстий', value: h => h.drill, zeroEmpty: true }
+  { key: 'drill', title: 'Отверстий', value: h => h.drill }
 ];
 
 export const SPEC_PANEL_COLS = Object.fromEntries(PANEL_DEFS.map(def => [def.key, def.title]));
@@ -250,9 +248,13 @@ function panelInfo(part) {
   const coatingBack = uniq(plastics.filter(pl => plasticSide(pl) === 'back').map(plasticName));
   const allPlastics = uniq(plastics.map(plasticName));
 
+  // «В пласть» — все отверстия, кроме торцевых: лицевые + нелицевые +
+  // сквозные. Отдельные слагаемые в параметрах спецификации не показываем.
+  const holesPlate = holesFace + holesBack + holesThrough;
+
   return {
     holes, cuts, butts, plastics: allPlastics,
-    holesFace, holesBack, holesThrough, holesEnd,
+    holesPlate, holesEnd,
     groovesFace, groovesBack, groovesEnd, grooveNames,
     edgeMaterials, edgeLength: sum(butts, b => b.length ?? b.len ?? 0),
     coatingFace, coatingBack
@@ -266,7 +268,9 @@ function valueOf(def, item) {
 function isEmptyValue(value, def) {
   if (Array.isArray(value)) return value.length === 0;
   if (value == null) return true;
-  if (def.zeroEmpty && Number(value) === 0) return true;
+  // Ноль — тоже «нет значения»; исключение только для полей, где 0 сам
+  // является содержательным кодом (лицевая сторона, направление текстуры).
+  if (!def.keepZero && typeof value === 'number' && value === 0) return true;
   return String(value).trim() === '';
 }
 

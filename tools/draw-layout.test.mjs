@@ -322,7 +322,7 @@ const buildFlex = build;
   const fmt = mergeFormat(DEFAULT_FORMAT, {
     spec: { groupBy: 'none' },
     layout: { tables: { spec: {
-      panelColumns: ['pos', 'desig', 'w', 'front', 'holesFace', 'coatingFace'],
+      panelColumns: ['pos', 'desig', 'w', 'front', 'holesPlate', 'coatingFace'],
       panelSort: 'w', panelAscending: true
     } } }
   });
@@ -337,11 +337,42 @@ const buildFlex = build;
   const headTexts = sheet.scene.filter(it => inCell(it) && it.bold && Math.abs(it.size - fmt.text.table) < 1e-6).map(it => it.s);
   ok(headTexts.includes('Длина') && headTexts.includes('Лицевая сторона'),
     `выбранные колонки с данными показаны (${headTexts.join(',')})`);
-  ok(!headTexts.includes('Отверстия лицевые') && !headTexts.includes('Покрытие лицевое'),
+  ok(!headTexts.includes('Отверстия в пласть') && !headTexts.includes('Покрытие лицевое'),
     'выбранные, но пустые колонки в таблицу не попадают');
   const a = sheet.scene.find(it => inCell(it) && it.s === 'А');
   const b = sheet.scene.find(it => inCell(it) && it.s === 'Б');
   ok(!!a && !!b && a.y < b.y, 'сортировка по выбранной колонке (длина по возрастанию)');
+}
+
+/* 0.1.37a отверстия в пласть = лицевые + нелицевые + сквозные */
+{
+  const { buildSpecSheet } = await imp('src/draw/spec.js');
+  const panel = {
+    pos: 1, desig: 'A', name: '', qty: 1, size: { w: 100, h: 100 },
+    thickness: 16, material: 'МДФ',
+    node: { panel: {
+      cuts: [], butts: [], plastics: [],
+      holes: [
+        { z: 0, dz: 1, depth: 8 },       // нелицевое
+        { z: 16, dz: -1, depth: 8 },     // лицевое
+        { z: 0, dz: 1, depth: 16 },      // сквозное
+        { dx: 0, dy: 1, dz: 0, depth: 20 } // торцевое
+      ]
+    } }
+  };
+  const fmt = mergeFormat(DEFAULT_FORMAT, {
+    spec: { groupBy: 'none' },
+    layout: { tables: { spec: { panelColumns: ['pos', 'holesPlate', 'holesEnd'], panelSort: 'pos' } } }
+  });
+  const sheet = buildSpecSheet({ parts: [panel], profiles: [], hardware: [] }, fmt, {})[0];
+  const cell = sheet.boxes['cell:spec'];
+  const texts = sheet.scene.filter(it => it.t === 'text'
+    && it.x >= cell.x - 0.5 && it.y >= cell.y - 0.5
+    && it.x <= cell.x + cell.w + 0.5 && it.y <= cell.y + cell.h + 0.5).map(it => it.s);
+  ok(texts.includes('Отверстия в пласть') && texts.includes('Отверстия торцевые'),
+    'в параметрах есть «Отверстия в пласть» и «Отверстия торцевые»');
+  ok(texts.includes('3') && texts.includes('1'),
+    'в пласть суммируются лицевые, нелицевые и сквозные (3), торец — отдельно (1)');
 }
 
 /* 0.1.38 старый шаблон мигрирует в исходном формате, а не только в копии */

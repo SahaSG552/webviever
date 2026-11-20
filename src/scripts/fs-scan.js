@@ -159,10 +159,21 @@ export function fsNeeds(source) {
   // ── точки обращения к ФС: разворачиваем аргумент-конкатенацию ───────────
   const CALL_RE = /\b(?:readFileSync|readdirSync|existsSync|statSync|writeFileSync|appendFileSync|unlinkSync|renameSync|mkdirSync|readFile|writeFile|readdir|stat|createReadStream|createWriteStream)\s*\(([^)\n;{]*)/g;
   let cm;
+  let hadCall = false;
   while ((cm = CALL_RE.exec(src)) !== null) {
+    hadCall = true;
     // первый аргумент (до запятой верхнего уровня — скобки не считаем:
     // вызов/выражение внутри всё равно не разрешается)
     put(resolveExpr(cm[1].split(',')[0], vars));
+  }
+
+  // Обёртки вида `paramsPath(sub) { var base = CONFIG.yandexdisk + CONFIG.paramsRel; ... }`
+  // не раскрываются в call-site (аргумент — вызов функции). Зато локальная
+  // `base` уже разрешена в vars — это и есть полный путь к папке. Добавляем
+  // абсолютные значения переменных, если скрипт вообще ходит в ФС; иначе
+  // получили бы только корень конфига.
+  if (hadCall) {
+    for (const v of Object.values(vars)) put(v);
   }
 
   for (const a of abs) put(a);

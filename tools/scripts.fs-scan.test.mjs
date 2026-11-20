@@ -13,7 +13,7 @@ test('fs-scan: CONFIG + конкатенации дают точные папк�
   // а не к корню диска.
   const src = [
     'var CONFIG = {',
-    '  yandexdisk: "E:\\\\\\\\Работа\\\\\\\\YandexDisk\\\\\\\\",',
+    '  yandexdisk: "E:/Работа/YandexDisk/",',
     '  paramsRel: "bazis_import\\\\\\\\ORD\\\\\\\\params\\\\\\\\",',
     '  ordRel: "bazis_import\\\\\\\\ORD\\\\\\\\",',
     '  mapCsv: "map.csv",',
@@ -40,10 +40,29 @@ test('fs-scan: CONFIG + конкатенации дают точные папк�
   assert.ok(!needs.includes('E:/Работа/YandexDisk/done'), 'нет слепой комбинации root+done');
 });
 
+test('fs-scan: локальная base внутри paramsPath() даёт полный путь', () => {
+  const src = [
+    'var CONFIG = {',
+    '  yandexdisk: "E:/Работа/YandexDisk/",',
+    '  paramsRel: "bazis_import/EXCEL/params/",',
+    '};',
+    'function paramsPath(sub) {',
+    '  var base = CONFIG.yandexdisk + CONFIG.paramsRel;',
+    "  return base + (sub || '');",
+    '}',
+    "var dir = paramsPath('');",
+    'var files = fs.readdirSync(dir);',
+    "var done = paramsPath('done/');",
+    'fs.mkdirSync(done);',
+  ].join(String.fromCharCode(10));
+  const needs = fsNeeds(src);
+  assert.equal(needs[0], 'E:/Работа/YandexDisk/bazis_import/EXCEL/params');
+});
+
 test('fs-scan: конфиг без точек ФС-обращений даёт только корневой литерал', () => {
   const src = [
     'var CONFIG = {',
-    '  yandexdisk: "E:\\\\\\\\Работа\\\\\\\\YandexDisk\\\\\\\\",',
+    '  yandexdisk: "E:/Работа/YandexDisk/",',
     '  paramsRel: "bazis_import\\\\\\\\ORD\\\\\\\\params\\\\\\\\",',
     '  ordRel: "bazis_import\\\\\\\\ORD\\\\\\\\",',
     '  mapCsv: "map.csv",',

@@ -352,6 +352,16 @@ if (await gotoKind('spec')) {
   ok(await page.locator('#paper .flex-hit-cell[data-cell-id="spec-a"]').count() === 1, 'ячейка спецификации разделяется на две');
   ok(await insideCell(page.locator('#paper svg text', { hasText: 'Спецификация на панели' }).first(), 'spec-a'),
     'после разделения таблица остаётся в ячейке с контентом, а не на фоне');
+  const hardwareCell = page.locator('#paper .flex-hit-cell')
+    .filter({ hasText: 'Спецификация на фурнитуру и покупные изделия' }).first();
+  if (await hardwareCell.count()) {
+    await hardwareCell.click();
+    await page.waitForTimeout(250);
+    ok(await page.locator('#layoutCellSettings [data-content-setting="spec.hardware"]').count() === 1,
+      'у выбранной ячейки фурнитурной спецификации появляются её настройки');
+    ok(await page.locator('#layoutCellSettings [data-content-setting="layout.tables.spec.hardwareColumns"]').count() === 1,
+      'в настройках фурнитуры есть выбор колонок');
+  }
 }
 
 if (await gotoKind('assembly')) {

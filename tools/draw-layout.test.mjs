@@ -306,6 +306,62 @@ const buildFlex = build;
     'таблица фурнитуры не разрывает таблицу панелей');
 }
 
+/* 0.1.37 спецификация — три самостоятельные ячейки и колонки по значениям */
+{
+  const { buildSpecSheet } = await imp('src/draw/spec.js');
+  const blankPanel = (pos, desig, w) => ({
+    pos, desig, name: '', qty: 1,
+    size: { w, h: 100 }, thickness: 16, material: 'МДФ', matArt: '',
+    node: { panel: { holes: [], cuts: [], butts: [], plastics: [], front: 0 } }
+  });
+  const synth = {
+    parts: [blankPanel(2, 'Б', 200), blankPanel(1, 'А', 100)],
+    profiles: [{ pos: 1, desig: 'П1', name: 'Профиль', qty: 2, length: 500, width: 20, height: 20, material: 'Алюминий', matArt: '' }],
+    hardware: [{ name: 'Петля', artPos: 'H-01', qty: 4, material: '', article: '', type: 'fastener', drill: 2 }]
+  };
+  const fmt = mergeFormat(DEFAULT_FORMAT, {
+    spec: { groupBy: 'none' },
+    layout: { tables: { spec: {
+      panelColumns: ['pos', 'desig', 'w', 'front', 'holesFace', 'coatingFace'],
+      panelSort: 'w', panelAscending: true
+    } } }
+  });
+  const sheets = buildSpecSheet(synth, fmt, {});
+  ok(sheets.length >= 1, `спецификация собрана (${sheets.length} лист(ов))`);
+  const sheet = sheets[0];
+  ok(!!sheet.boxes['cell:spec'] && !!sheet.boxes['cell:spec-profiles'] && !!sheet.boxes['cell:spec-hardware'],
+    'панели, профили и фурнитура занимают три самостоятельные ячейки компоновки');
+  const cell = sheet.boxes['cell:spec'];
+  const inCell = it => it.t === 'text' && it.x >= cell.x - 0.5 && it.y >= cell.y - 0.5
+    && it.x <= cell.x + cell.w + 0.5 && it.y <= cell.y + cell.h + 0.5;
+  const headTexts = sheet.scene.filter(it => inCell(it) && it.bold && Math.abs(it.size - fmt.text.table) < 1e-6).map(it => it.s);
+  ok(headTexts.includes('Длина') && headTexts.includes('Лицевая сторона'),
+    `выбранные колонки с данными показаны (${headTexts.join(',')})`);
+  ok(!headTexts.includes('Отверстия лицевые') && !headTexts.includes('Покрытие лицевое'),
+    'выбранные, но пустые колонки в таблицу не попадают');
+  const a = sheet.scene.find(it => inCell(it) && it.s === 'А');
+  const b = sheet.scene.find(it => inCell(it) && it.s === 'Б');
+  ok(!!a && !!b && a.y < b.y, 'сортировка по выбранной колонке (длина по возрастанию)');
+}
+
+/* 0.1.38 старый шаблон мигрирует в исходном формате, а не только в копии */
+{
+  const old = { id: 'spec-root', direction: 'column', gap: 2, children: [
+    { id: 'spec-header', content: 'header', flex: 0, alignX: 'start', alignY: 'center' },
+    { id: 'spec', content: 'spec', flex: 1, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' }
+  ] };
+  const source = mergeFormat(DEFAULT_FORMAT, { layout: { templates: { spec: old } } });
+  buildDrawing(model, source);
+  const has = content => {
+    const visit = node => Array.isArray(node?.children)
+      ? node.children.some(visit)
+      : node?.content === content;
+    return visit(source.layout.templates.spec);
+  };
+  ok(has('specHardware'), 'миграция добавила ячейку фурнитуры в исходный формат редактора');
+  ok(has('specProfiles'), 'миграция добавила ячейку профилей в исходный формат редактора');
+}
+
 /* 0.1.4 шапка — отдельная ячейка, сетка контента не сдвигается вниз */
 {
   const fmt = mergeFormat(DEFAULT_FORMAT, { header: { enabled: true } });

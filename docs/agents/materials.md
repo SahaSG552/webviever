@@ -11,7 +11,8 @@
 |---|---|---|
 | рабочие базы | `Кабанизм\#_База Материалов\*.FDB` (`LITE_MAIN.FDB` 15 МБ, `БАЗА LITE.FDB`, `БАЗА KAMNEMAN.FDB`, `БАЗА HUEMAN.FDB` 42 МБ) | `MATERIAL` + `GROUP_MATERIAL`/`TYPE_MATERIAL` + `MATERIAL_ADVANCE` + `PARAM_TEXTURE` |
 | **актуальная база** | **`E:/Работа/YandexDisk/Bazis8/Кабанизм/#_База Материалов/LITE_MAIN.FDB`** | **4 958 материалов**; см. §«Актуальная выгрузка» |
-| старый снимок | `public/db/materials.json` / `C:\Users\User\Documents\Bazis\Scripts\bz_data\bz_materials.json` | 3 772 материала — **не актуален**, не использовать как источник |
+| публикация | `public/db/materials.json` | **4 958** — пересобрана из FDB (`tools/materials-fdb-export.mjs`, M0) |
+| старый снимок | `C:\Users\User\Documents\Bazis\Scripts\bz_data\bz_materials.json` | 3 772 материала — **не актуален**, не использовать как источник |
 | учебная база | `Учебная база материалов\База материалов — 2021.FDB` (18 МБ) | 23 128 материалов, 540 с текстурой |
 | изображения | `Bazis8\Текстура\` + `Кабанизм\#_Текстуры Материалов\` | ~749 / ~558 jpg |
 

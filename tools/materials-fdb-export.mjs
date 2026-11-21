@@ -1,0 +1,174 @@
+// tools/materials-fdb-export.mjs — M0: актуальная база материалов Базиса → JSON.
+//
+// Источник: LITE_MAIN.FDB (Firebird 2.5 из поставки Базиса, порт 14357).
+// Выход: public/db/materials.json в формате, который уже читает src/materials.js:
+//   { format: 2, fields: [...], rows: [[...]], total, stamp, source }
+//
+// Поля — как в прежнем DBConvert-снимке. Числа остаются строками (так их читает UI),
+// boolean — '1'/'0'. Текстура/цвет — из PARAM_TEXTURE, кромочные — из MATERIAL_ADVANCE.
+//
+// Запуск:
+//   node tools/materials-fdb-export.mjs [--db PATH] [--out PATH] [--port 14357]
+//                                       [--fb PATH] [--check]
+
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const argv = process.argv.slice(2);
+const arg = (k, d) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : d);
+const has = (k) => argv.includes(k);
+
+const FB = arg('--fb', 'C:/Program Files (x86)/BazisSoft/BazisFirebird 2.5');
+const DB = arg('--db', 'E:/Работа/YandexDisk/Bazis8/Кабанизм/#_База Материалов/LITE_MAIN.FDB');
+const PORT = arg('--port', '14357');
+const OUT = arg('--out', path.join(ROOT, 'public', 'db', 'materials.json'));
+const ISQL = path.join(FB, 'bin', 'isql.exe');
+const SEP = String.fromCharCode(31);
+
+export const MATERIAL_FIELDS = [
+  'ID_M', 'ARTICLE', 'NAME', 'PRICE', 'ALT_PRICE', 'COEF_EXC', 'COEF_CUT',
+  'WEIGHT', 'NOAVAIL', 'ROUND_MODE', 'MEASURE', 'ID_GRM', 'GROUP_NAME',
+  'GROUP_TYPE', 'THICKNESS', 'LENGTH', 'WIDTH', 'EDGE_LABEL', 'OVERHANG',
+  'ISTAPE', 'TEXTURE', 'COLOR', 'COMMENT', 'SYNC',
+];
+
+/** Формат чисел как в прежней выгрузке UI (а не 16 знаков после точки). */
+const NUM_DECIMALS = {
+  PRICE: 2, COEF_EXC: 4, COEF_CUT: 4, WEIGHT: 3, ROUND_MODE: 4,
+  THICKNESS: 2, LENGTH: 2, WIDTH: 2, OVERHANG: 2, COLOR: 0,
+};
+
+function fmtRow(cols) {
+  return cols.map((v, i) => {
+    const name = MATERIAL_FIELDS[i];
+    const dec = NUM_DECIMALS[name];
+    if (dec === undefined) return String(v).trim();
+    if (String(v).trim() === '') return '';
+    const n = Number(v);
+    return Number.isFinite(n) ? n.toFixed(dec) : String(v).trim();
+  });
+}
+
+/** SQL-выражение поля: trim + coalesce, чтобы NULL не съел весь ряд. */
+function f(expr, cast = 'varchar(64)') {
+  return `trim(trailing from coalesce(cast(${expr} as ${cast}),''))`;
+}
+function b(expr) {
+  // Firebird 2.5: boolean-domain → '1'/'0' строкой; NULL (нет строки ADVANCE) = 0.
+  return `trim(trailing from coalesce(cast(${expr} as varchar(1)),'0'))`;
+}
+
+const SQL = `
+SET LIST OFF;
+SET NAMES utf8;
+SELECT
+  ${f('m.ID_M', 'varchar(32)')} || '${SEP}' ||
+  ${f('m.ARTICLE')} || '${SEP}' ||
+  ${f('m.NAME_MAT', 'varchar(256)')} || '${SEP}' ||
+  ${f('m.PRICE', 'varchar(32)')} || '${SEP}' ||
+  '' || '${SEP}' ||
+  ${f('m.COEF_EXC', 'varchar(32)')} || '${SEP}' ||
+  ${f('m.COEF_EXC_CUTTING', 'varchar(32)')} || '${SEP}' ||
+  ${f('m.WEIGHT', 'varchar(32)')} || '${SEP}' ||
+  ${b('m.NOAVAILABLE')} || '${SEP}' ||
+  ${f('m.ROUND_MODE', 'varchar(32)')} || '${SEP}' ||
+  ${f('ms.NAME_MEAS', 'varchar(64)')} || '${SEP}' ||
+  ${f('m.ID_GRM', 'varchar(32)')} || '${SEP}' ||
+  ${f('g.NAME_GROUP', 'varchar(128)')} || '${SEP}' ||
+  ${f('g.ID_TM', 'varchar(16)')} || '${SEP}' ||
+  ${f('a.THICKNESS', 'varchar(32)')} || '${SEP}' ||
+  ${f('a.LENGTH', 'varchar(32)')} || '${SEP}' ||
+  ${f('a.WIDTH', 'varchar(32)')} || '${SEP}' ||
+  ${f('a.LABEL_EDGE', 'varchar(128)')} || '${SEP}' ||
+  ${f('a.OVERHANG', 'varchar(32)')} || '${SEP}' ||
+  ${b('a.ISTAPE')} || '${SEP}' ||
+  ${f('t.NAME_TEXTURE', 'varchar(512)')} || '${SEP}' ||
+  ${f('t.PARAM_1', 'varchar(32)')} || '${SEP}' ||
+  ${f('m.COMMENT', 'varchar(512)')} || '${SEP}' ||
+  ${f('m.SYNC_EXTERNAL', 'varchar(64)')}
+FROM MATERIAL m
+LEFT JOIN GROUP_MATERIAL g ON g.ID_GRM = m.ID_GRM
+LEFT JOIN TYPE_MATERIAL t2 ON t2.ID_TM = g.ID_TM
+LEFT JOIN MATERIAL_ADVANCE a ON a.ID_M = m.ID_M
+LEFT JOIN MEASURE ms ON ms.ID_MS = m.ID_MS
+LEFT JOIN PARAM_TEXTURE t ON t.ID_M = m.ID_M
+ORDER BY m.ID_M;
+EXIT;
+`;
+
+/** Прочитать FDB через isql → массив строк. */
+export function readMaterialsFdb(dbFile = DB, opts = {}) {
+  const fb = opts.fb || FB;
+  const port = opts.port || PORT;
+  const isql = path.join(fb, 'bin', 'isql.exe');
+  if (!fs.existsSync(isql)) throw new Error('нет isql.exe: ' + isql);
+  if (!fs.existsSync(dbFile)) throw new Error('нет файла базы: ' + dbFile);
+  const sqlFile = path.join(os.tmpdir(), 'materials-export-' + process.pid + '.sql');
+  const outFile = path.join(os.tmpdir(), 'materials-export-' + process.pid + '.out');
+  fs.writeFileSync(sqlFile, SQL, 'utf8');
+  try { fs.rmSync(outFile, { force: true }); } catch { /* нет файла */ }
+  const env = { ...process.env, FIREBIRD: fb, ISC_PATH: path.join(fb, 'intl') };
+  try {
+    execFileSync(isql, ['-user', 'SYSDBA', '-password', 'masterkey', '-i', sqlFile, '-o', outFile,
+      `localhost/${port}:${dbFile}`], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  } finally {
+    try { fs.rmSync(sqlFile, { force: true }); } catch { /* нет файла */ }
+  }
+  const raw = fs.readFileSync(outFile, 'utf8');
+  try { fs.rmSync(outFile, { force: true }); } catch { /* нет файла */ }
+  const rows = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.includes(SEP)) continue;
+    const cols = line.split(SEP);
+    if (cols.length < MATERIAL_FIELDS.length) continue;
+    if (!cols[0]) continue;
+    rows.push(fmtRow(cols.slice(0, MATERIAL_FIELDS.length)));
+  }
+  return rows;
+}
+
+/** Собрать JSON базы (формат публикации). */
+export function buildMaterialsDb(rows, meta = {}) {
+  const total = rows.length;
+  const price = rows.reduce((s, r) => s + (Number(r[3]) || 0), 0);
+  return {
+    format: 2,
+    generated: new Date().toISOString(),
+    source: meta.source || DB,
+    stamp: `${total};${total};${price.toFixed(2)}`,
+    fields: MATERIAL_FIELDS.slice(),
+    rows,
+    total,
+  };
+}
+
+function main() {
+  if (has('--help') || has('-h')) {
+    console.log('usage: node tools/materials-fdb-export.mjs [--db PATH] [--out PATH] [--port 14357] [--fb PATH] [--check]');
+    return;
+  }
+  const rows = readMaterialsFdb(DB, { fb: FB, port: PORT });
+  const db = buildMaterialsDb(rows, { source: DB });
+  if (has('--check')) {
+    const byType = {};
+    for (const r of rows) byType[r[13]] = (byType[r[13]] || 0) + 1;
+    console.log(`Строк: ${db.total}; типы: ${JSON.stringify(byType)}`);
+    const expected = { 1: 820, 2: 1862, 3: 1698, 4: 578 };
+    const bad = Object.entries(expected).filter(([k, v]) => byType[k] !== v);
+    if (bad.length) {
+      console.error('Расхождение по типам: ' + bad.map(([k, v]) => `${k}: ${byType[k]} != ${v}`).join(', '));
+      process.exit(1);
+    }
+    console.log('OK: 4958 материалов');
+    return;
+  }
+  fs.mkdirSync(path.dirname(OUT), { recursive: true });
+  const json = JSON.stringify(db);
+  fs.writeFileSync(OUT, json, 'utf8');
+  console.log(`Записано: ${OUT} (${(json.length / 1048576).toFixed(2)} МБ, строк ${db.total})`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) main();

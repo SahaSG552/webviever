@@ -18,15 +18,14 @@
 
 | сущность | актуальный источник | что сейчас использует код | расхождение |
 |---|---|---|---|
-| материалы | **`E:/Работа/YandexDisk/Bazis8/Кабанизм/#_База Материалов/LITE_MAIN.FDB`** | `public/db/materials.json` (DBConvert-снимок) | **4 958** материалов в FDB против **3 772** в снимке; другой набор групп и полей |
+| материалы | **`E:/Работа/YandexDisk/Bazis8/Кабанизм/#_База Материалов/LITE_MAIN.FDB`** | `public/db/materials.json` (пересобран, M0) | **4 958** материалов; типы 820/1862/1698/578; выгрузка `tools/materials-fdb-export.mjs` |
 | фурнитура | **`E:/Работа/YandexDisk/Bazis8/Кабанизм/#_Крепеж и фурнитура/Fasteners.config`** | `public/furniture.json` (пересобран, F0) | данных нет: **57 групп / 500 позиций / 106 схем**; `public/furniture.json` теперь из этого конфига, с `key/source/info` |
 | геометрия фурнитуры | `.f3d/.fr3d` (если есть) | не подключена | `readB3dSync` **уже читает** `.f3d/.fr3d` — проверено на Camar/TIP-ON/Sensys |
 | кромка | `LITE_MAIN.FDB`, `TYPE_MATERIAL='Кромочный материал'` | строка «Кромка 1×19» | **1 698** кромок, ширина 19–43 мм, толщина 1–2 мм |
 
-**Следствие:** фурнитура уже пересобрана (F0–F5): `public/furniture.json` —
-57/500/106 с `key/source/info`, монтаж и схемы работают. Осталось пересобрать
-`public/db/materials.json` из `LITE_MAIN.FDB` (M0), иначе каталог материалов
-показывает устаревшие 3 772 строки вместо 4 958.
+**Следствие:** обе базы пересобраны: `public/furniture.json` — 57/500/106
+(F0–F5), `public/db/materials.json` — 4 958 (M0). Старые DBConvert-снимки
+больше не источник истины.
 
 ---
 
@@ -80,7 +79,7 @@ partedit вслепую. Цвет `PARAM_1` уже используется `too
 
 | этап | содержание | приёмка |
 |---|---|---|
-| **M0** | новый экспорт из `LITE_MAIN.FDB` в `public/db/materials.json` (или `public/materials.json`) с `TYPE_MATERIAL`, `MATERIAL_ADVANCE`, `PARAM_TEXTURE`; сохранить `stamp`, `source`, `hash` | 4 958 строк; 1 698 кромок; поля `advance`/`params` не потеряны |
+| **M0** ✅ | `tools/materials-fdb-export.mjs`: `LITE_MAIN.FDB` → `public/db/materials.json` с `TYPE_MATERIAL`, `MATERIAL_ADVANCE`, `PARAM_TEXTURE`; `--check` сверяет типы | 4 958 строк (820/1862/1698/578); 1 698 кромок; `stamp/source` есть |
 | **M1** | индекс: `materialById`, `searchMaterials({type,group,q,thick,width})`, `materialTypeName`, `edgeMaterials`, `sheetMaterials`; не ломать `sheetRows/searchSheets` | UI и скрипты видят лист/кромку/фурнитуру из одной базы |
 | **M2** | единый `openMaterialPicker({type, initial})`: группы, поиск, толщина/ширина, цвет, превью текстуры, кнопка «применить» | «Заменить материал» и свойства скрипта используют одно окно |
 | **M3** | кромка: `LABEL_EDGE`, `ARTICLE`, `WIDTH`, `THICKNESS`, `ISTAPE`, цвет; выбор кромки в свойствах и 2D/3D | назначение кромки берёт реальную ширину/толщину, а не 1×19 |
@@ -471,7 +470,7 @@ M0. Поэтому разумный спринт: **M0 + F0 + F1**, затем *
 
 | проверка | чем |
 |---|---|
-| FDB: 4 958/1 862/1 698/820/578 | `tools/materials.fdb.test.mjs` через `isql` или фикстуру |
+| FDB: 4 958/1 862/1 698/820/578 | `tools/materials.fdb.test.mjs` (isql + публикация) |
 | кромка: ширина/толщина/`LABEL_EDGE` | unit на `LITE_MAIN.FDB` |
 | текстуры: `PARAM_1` цвет, `PARAM_11/12` размер | unit на 3 материалах |
 | `Fasteners.config`: 57/500/106/848 | `tools/furn-export.test.mjs` |
@@ -522,5 +521,5 @@ M0. Поэтому разумный спринт: **M0 + F0 + F1**, затем *
 3. **F2** — `src/furn/info.js` + `public/furniture-info.json`.
 4. **F3** — каталог по ролям и схемам.
 5. **F4** — `MountFurniture` на одной позиции (конфирмат) + `fast`/holes/undo.
-6. **M0** — `LITE_MAIN.FDB` → `public/db/materials.json`; **E0/E1** — кромки.
+6. **M0** ✅ — `LITE_MAIN.FDB` → `public/db/materials.json`; **E0/E1** — кромки.
 7. **F5/F6** — схемы, `.f3d`, затем M5/E2–E5.

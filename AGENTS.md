@@ -69,7 +69,7 @@
 
 **Материал в API скриптов:** `panel.MaterialName` — полное имя «Имя\rАртикул» (артикул из `matArt`); `panel.Material.Name` — наименование **без** артикула, `panel.Material.Article` — артикул; сеттер `MaterialName` задаёт материал целиком (только имя ⇒ артикул очищается).
 
-**Актуальные базы:** материалы — `Кабанизм/#_База Материалов/LITE_MAIN.FDB` (4 958 строк; кромка — `MATERIAL_ADVANCE`, а не `GROUP_TYPE`); фурнитура — `Кабанизм/#_Крепеж и фурнитура/Fasteners.config` (57 групп / 500 позиций / 106 схем). `public/db/materials.json` и `public/furniture.json` — **снимки** и могут быть устаревшими; сверяйтесь с `docs/agents/catalog-plan.md` §1.
+**Актуальные базы:** материалы — `Кабанизм/#_База Материалов/LITE_MAIN.FDB` (4 958 строк; кромка — `MATERIAL_ADVANCE`, а не `GROUP_TYPE`); фурнитура — `Кабанизм/#_Крепеж и фурнитура/Fasteners.config` (57 групп / 500 позиций / 106 схем). `public/db/materials.json` (4 958) и `public/furniture.json` (57/500/106) **пересобраны**; при смене источника — сверяйтесь с `docs/agents/catalog-plan.md` §1.
 
 **Кромки:** `cutIndex` (грань) и `clip` обязаны переживать round-trip; `clip` в XML бывает `1` и `true`; `assignButtsTo` не должен подменять `matArt` именем. Полный план — `docs/agents/edges-plan.md`.
 

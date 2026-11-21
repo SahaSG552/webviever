@@ -40,6 +40,9 @@ import { readB3dSync } from '../../b3d/readb3d.js';
 import { normalizePath } from '../paths.js';
 import { drillCreated } from '../adopt-drill.js';
 import { mountDrills, mountQuat, mountName, normalizeMountInfo } from '../../furn/mount.js';
+import { planScheme, layoutScheme } from '../../furn/plan.js';
+import { findJoints, panelsOfModel } from '../../furn/joints.js';
+import { worldFrame } from '../../geom/world.js';
 
 const DEFAULT_THICKNESS = 16;
 
@@ -880,8 +883,47 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     return model.objectOf(node);
   }
 
+  /**
+   * Схема крепежа на стык: `planScheme` → `layoutScheme` → несколько узлов.
+   * Если стык не найден — один монтаж в `params.position` (лучше явная
+   * установка, чем молчаливое отсутствие).
+   */
+  function mountScheme(info, params = {}) {
+    const p = params && typeof params === 'object' ? params : {};
+    const n1 = p.panel1 ? model.nodeOfArg(p.panel1) : null;
+    const n2 = p.panel2 ? model.nodeOfArg(p.panel2) : null;
+    const root = state().root;
+    const panels = root ? panelsOfModel(root, worldFrame) : [];
+    const id1 = n1 && n1.uid != null ? String(n1.uid) : null;
+    const id2 = n2 && n2.uid != null ? String(n2.uid) : null;
+    const joint = panels.length ? findJoints(panels, { maxJoints: 200 }).find(j =>
+      (id1 && id2) ? (j.panels[0] === id1 && j.panels[1] === id2) || (j.panels[0] === id2 && j.panels[1] === id1)
+        : (id1 && j.panels.includes(id1)) || (id2 && j.panels.includes(id2))) : null;
+    if (!joint) {
+      if (p.position) return mountFurniture(info, p);
+      return null;
+    }
+    const plan = planScheme(info, joint);
+    const positions = layoutScheme(plan, joint);
+    if (!positions.length) {
+      // Схема неприменима/пустая таблица — монтаж в явной точке, если она есть.
+      return p.position ? mountFurniture(info, p) : null;
+    }
+    const out = [];
+    for (const pos of positions) {
+      out.push(mountFurniture(info, { ...p, position: pos.point }));
+    }
+    return out[0] || null;
+  }
+
   const fastenerOperations = {
-    MountFurniture: mountFurniture,
+    MountFurniture: (info, params = {}) => {
+      const mi = normalizeMountInfo(info);
+      const role = mi && (mi.role || (mi.mount && mi.mount.fastType));
+      if (role === 'scheme') return mountScheme(mi, params);
+      return mountFurniture(mi, params);
+    },
+    MountScheme: mountScheme,
     basePlaneMount: Object.freeze({
       down: 0, inside: 1, invisible: 2, outside: 3, up: 4, visible: 5,
     }),

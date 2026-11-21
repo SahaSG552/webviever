@@ -411,7 +411,7 @@ MCP
 `Mount/Mount1` из `NewFurniture.Value` идут в него. `ReplaceFurniture(uid)`,
 схемная раскладка и `.f3d`-геометрия — следующие этапы.
 
-### F5. Схемы и стыки (2–3 дня)
+### F5. Схемы и стыки (2–3 дня) — ✅ базовая раскладка
 
 - `findJoints` → `contact` → `planScheme` → `apply_scheme`.
 - Раскладка по `StartIndent/EndIndent/PrimStep/AdditStep/table`; `Type=1/2`.

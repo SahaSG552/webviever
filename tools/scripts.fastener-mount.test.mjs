@@ -96,3 +96,50 @@ test('NewFurniture.Value.Mount1 — идёт в MountFurniture, а не в жу�
   assert.equal(res.ok, true, `скрипт упал: ${res.error && res.error.message}`);
   assert.equal(jval(logs, 'OK'), true);
 });
+
+function rectContour(w, h) {
+  return { elems: [
+    { t: 'line', p1: { x: 0, y: 0 }, p2: { x: w, y: 0 } },
+    { t: 'line', p1: { x: w, y: 0 }, p2: { x: w, y: h } },
+    { t: 'line', p1: { x: w, y: h }, p2: { x: 0, y: h } },
+    { t: 'line', p1: { x: 0, y: h }, p2: { x: 0, y: 0 } },
+  ] };
+}
+
+function makeCornerFixture() {
+  const A = {
+    uid: 11, type: 'panel', name: 'Дно', pos: { x: 0, y: 0, z: 0 }, quat: IDENT,
+    panel: { thickness: 16, mat: 'ЛДСП', matArt: '', holes: [], cuts: [], butts: [], plastics: [], contour: rectContour(300, 200) },
+  };
+  const B = {
+    uid: 12, type: 'panel', name: 'Боковина', pos: { x: 0, y: 0, z: 0 },
+    quat: { x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 },
+    panel: { thickness: 16, mat: 'ЛДСП', matArt: '', holes: [], cuts: [], butts: [], plastics: [], contour: rectContour(200, 300) },
+  };
+  const root = { uid: 1, type: 'model', name: 'Модель', pos: { x: 0, y: 0, z: 0 }, quat: IDENT, children: [A, B] };
+  return { root, panel: A };
+}
+
+test('MountFurniture: схема на стыке раскладывает несколько узлов', () => {
+  const { rt, res, logs } = run(`
+    var A = null, B = null;
+    Model.forEach(function (o) {
+      if (o.Type === 'panel') { if (!A) A = o; else B = o; }
+    });
+    var info = {
+      name: 'Схема стыка', role: 'scheme', mount: { fastType: 'scheme' },
+      params: { Thick1: 16, Thick2: 16, StartIndent: 50, EndIndent: 50, PrimStep: 32, AdditStep: 32, MinWidth: 0, MinLength: 0 },
+      table: [{ length: 200, furnCount: 3 }],
+      furniture: [{ name: 'Конфирмат', class: 1 }],
+      positions: [{ name: 'Конфирмат', position: '1', class: 1 }],
+      drilling: { panel1: [{ d: 8, depth: 16 }], panel2: [] }
+    };
+    var r = fastenerOperations.MountFurniture(info, { panel1: A, panel2: B });
+    system.log('OK|' + JSON.stringify(!!r));
+  `, makeCornerFixture());
+  assert.equal(res.ok, true, `скрипт упал: ${res.error && res.error.message}`);
+  assert.equal(jval(logs, 'OK'), true);
+  const fasteners = rt.writing.sceneTree().children.filter(n => n.type === 'fastener');
+  assert.equal(fasteners.length, 3, 'три узла схемы на стыке 200 мм');
+  assert.deepEqual(fasteners.map(n => Math.round(n.pos.y)).sort((a, b) => a - b), [50, 100, 150]);
+});

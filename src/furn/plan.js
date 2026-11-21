@@ -75,6 +75,7 @@ export function planScheme(scheme, joint = {}, opts = {}) {
   if (length != null && row == null) notes.push('в таблице нет строки для длины ' + length + ' мм');
   if (count == null && applies.ok && length == null) notes.push('не задана длина стыка — количество неизвестно');
   if (composition.length === 0) notes.push('состав схемы неизвестен (позиции не разрешены в каталоге)');
+  if (scheme.checkIntersection === true) notes.push('схема требует проверки CheckIntersection (пересечение с соседним крепежом/фурнитурой)');
 
   return {
     id: scheme.id != null ? String(scheme.id) : null,
@@ -87,4 +88,40 @@ export function planScheme(scheme, joint = {}, opts = {}) {
     layout,
     notes,
   };
+}
+
+/**
+ * Точки установки схемы вдоль ребра стыка.
+ *
+ * Раскладка — допущение (в схеме нет координат узлов): от `StartIndent` до
+ * `length - EndIndent` равномерно, количество — из таблицы. `PrimStep` в
+ * план отдаётся отдельно: он может не совпадать с интервалом таблицы
+ * (у петель 32 мм против 820 мм для 1700 мм), поэтому не подменяем одно другим.
+ *
+ * @returns {Array<{t:number, point:{x,y,z}}>}
+ */
+export function layoutScheme(plan, joint) {
+  const edge = joint && joint.edge;
+  const count = plan && Number.isFinite(plan.count) ? Math.max(0, Math.round(plan.count)) : 0;
+  if (!edge || !edge.p1 || !edge.p2 || !count) return [];
+  const length = Math.hypot(edge.p2.x - edge.p1.x, edge.p2.y - edge.p1.y, edge.p2.z - edge.p1.z);
+  if (!(length > 1e-6)) return [];
+  const lay = plan.layout || {};
+  const start = Number.isFinite(lay.startIndent) ? Math.max(0, lay.startIndent) : 0;
+  const end = Number.isFinite(lay.endIndent) ? Math.max(0, lay.endIndent) : start;
+  const rawSpan = length - start - end;
+  const span = rawSpan > 1e-6 ? rawSpan : length;
+  const from = rawSpan > 1e-6 ? start : 0;
+  const ux = (edge.p2.x - edge.p1.x) / length;
+  const uy = (edge.p2.y - edge.p1.y) / length;
+  const uz = (edge.p2.z - edge.p1.z) / length;
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const t = count === 1 ? from + span / 2 : from + (span * i) / (count - 1);
+    out.push({
+      t,
+      point: { x: edge.p1.x + ux * t, y: edge.p1.y + uy * t, z: edge.p1.z + uz * t },
+    });
+  }
+  return out;
 }

@@ -621,11 +621,12 @@ export function openFurnitureModal(opts = {}) {
       if (!f) { finish(null); return; }   // ничего не выбрано — отмена без результата
       const src = activeSource();
       const row = typeof state.length === 'number' ? tableFor(src, state.length) : null;
+      const chosen = state.scheme || f;
       finish({
         fastenerId: f.id,
         fastenerKey: f.key || null,
         fastenerName: f.name,
-        info: f.info || null,
+        info: chosen.info || f.info || null,
         groupName: groupNameOf(cat, f.id),
         schemeName: state.scheme ? state.scheme.name : null,
         schemeKey: state.scheme ? state.scheme.key || null : null,

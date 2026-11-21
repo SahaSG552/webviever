@@ -70,6 +70,7 @@ butt.Material = 'ABS 2мм';
 butt.Sign = 'A';
 butt.Thickness = 2;
 butt.ClipPanel = true;
+butt.CutIndex = 0;
 
 var fast = objects3d.NewFastener('Полкодержатель 5x10', panel);
 fast.PositionX = 310;
@@ -203,6 +204,7 @@ test('Ф6: паз и кромка читаются без расхождений
   assert.equal(b.thick, 2, 'толщина кромки');
   assert.equal(b.elem, 0, 'индекс элемента контура');
   assert.equal(b.clip, true, 'признак подрезки панели');
+  assert.equal(b.cutIndex, 0, 'грань кромки (cutIndex)');
 });
 
 test('Ф6: крепёж, форма сверления и отверстие в панели — без расхождений', () => {
@@ -266,6 +268,7 @@ test('Ф6: прочитанная модель переписывается бе
   assert.equal(p2.panel.cuts[0].thick, -10, 'толщина паза');
   assert.equal(p2.panel.butts.length, 1, 'кромка на месте');
   assert.equal(p2.panel.butts[0].mat, 'ABS 2мм', 'материал кромки');
+  assert.equal(p2.panel.butts[0].cutIndex, 0, 'cutIndex пережил round-trip');
   const f2 = fastsOf(model2).find((n) => n.name === 'Полкодержатель 5x10');
   assert.ok(f2, 'крепёж на месте');
   assert.equal((f2.fast.drill || []).length, 1, 'форма сверления — одна деталь');

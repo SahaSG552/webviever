@@ -111,6 +111,9 @@ function buttRecord(b) {
       { name: 'Over', type: 3, v: num(b.over) & 0xff },
       { name: 'Allow', type: 3, v: num(b.allow) & 0xff },
       { name: 'Clip', type: b.clip ? 2 : 1 },
+      // E5: грань кромки. Без неё после save→load кромка выреза становится
+      // кромкой наружного периметра (cutIndex=-1).
+      { name: 'CutIndex', type: 4, v: num(b.cutIndex, -1) | 0 },
     ],
   };
 }

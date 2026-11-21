@@ -48,6 +48,7 @@ export function edgeRows(panel) {
       i,
       elem,
       mat: b.mat || b.sign || '',
+      matArt: b.matArt || '',
       sign: b.sign || '',
       thick: Number(b.thick) || 0,
       width: Number(b.width) || 0,

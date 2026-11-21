@@ -28,6 +28,7 @@ function attrs(el) {
   return o;
 }
 function num(s) { const v = parseFloat(s); return Number.isFinite(v) ? v : 0; }
+function boolOf(v) { return v === true || v === 1 || v === '1' || v === 'true' || v === 'yes'; }
 function vec3(s) { if (!s) return null; const p = s.split(';').map(num); return { x: p[0], y: p[1], z: p[2] }; }
 function vec2(s) { if (!s) return null; const p = s.split(';').map(num); return { x: p[0], y: p[1] }; }
 function quat(s) { if (!s) return null; const p = s.split(';').map(num); return { x: p[0], y: p[1], z: p[2], w: p[3] }; }
@@ -62,7 +63,8 @@ function parseNode(el) {
     const buttsEl = panelEl.querySelector(':scope > butts');
     if (buttsEl) p.butts = [...buttsEl.querySelectorAll('butt')].map(b => {
       const r = attrs(b); r.len = num(r.len); r.thick = num(r.thick); r.width = num(r.width);
-      r.allow = num(r.allow); r.clip = r.clip === '1'; r.over = num(r.over); r.elem = num(r.elem);
+      r.allow = num(r.allow); r.clip = boolOf(r.clip); r.over = num(r.over); r.elem = num(r.elem);
+      r.cutIndex = r.cutIndex === undefined ? -1 : num(r.cutIndex);
       return r;
     });
     const cutsEl = panelEl.querySelector(':scope > cuts');

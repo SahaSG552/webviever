@@ -207,8 +207,8 @@ point}`; `main.js` вызывает `applyEdgeAt(...)`.
 
 | этап | содержание | приёмка |
 |---|---|---|
-| **E0. Контракт и данные** | единый `Butt` тип; индекс кромочных материалов из `LITE_MAIN.FDB`; `LABEL_EDGE`/`ARTICLE`/`WIDTH`/`THICKNESS`/`ISTAPE`; тесты | 1 698 кромок; поиск по имени/артикулу; цвет/толщина/ширина приходят из базы |
-| **E1. Целостность** | `cutIndex` в `model-writer`/round-trip; `clip` как bool (`1/true`); `matArt` не терять; `CutIndex` setter; `normalizePanelContour` не теряет кромки вырезов; тест на `MEBCOM1245` | save→load сохраняет грань, подрезку и артикул; 0 потерянных кромок |
+| **E0. Контракт и данные** ✅ | `src/materials.js`: `edgeRows/edgeMaterials/edgeMaterialByName/searchEdgeMaterials`; `LABEL_EDGE`/`ARTICLE`/`WIDTH`/`THICKNESS`/`ISTAPE`/`COLOR`/`TEXTURE`; тест `tools/edge-material.test.mjs` | 1 698 кромок; поиск по имени/артикулу; цвет/толщина/ширина приходят из базы |
+| **E1. Целостность** ✅ | `CutIndex` в writer/reader, `Clip` bool (`1/true`), `CutIndex` setter, `matArt/sign` в `assignButtsTo`/`replaceButts`; тесты `tools/edge.e1.test.mjs`, `tools/b3d.write.test.mjs` | save→load сохраняет грань, подрезку и артикул; 0 потерянных кромок |
 | **E2. 3D-показ** | `edge-geometry` + `edge-view`: полосы на торцах, цвет материала, слой включается/выключается; без полной пересборки; Plotter-стиль | кромки видны на 3D, цвет совпадает с базой; скрытие/показ не ломает панель |
 | **E3. 3D-выбор** | hover/клик по видимому торцу; raycast по мешу + экранное расстояние; назначить/заменить/снять; `Esc`; undo одной записью | клик по торцу назначает кромку; `Ctrl+Z` возвращает; нет полного `buildAllBrep` |
 | **E4. 2D-редактор** | материал из каталога в строке; цвет/пояс; клик по ребру; группировка по граням; «заменить на образец» | 2D и 3D показывают один материал одним цветом; операции совпадают |

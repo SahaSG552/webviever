@@ -711,6 +711,8 @@ export function edgeOf(rec) {
   const sign = strs.length > 1 ? String(strs[1].v) : matArt;
   const flag = kids.find((k) => k.type === 1 || k.type === 2);
   const wide = nums.length >= 5;
+  // Шестое число — CutIndex (новый writer). В старых файлах его нет ⇒ -1.
+  const cutPos = wide ? 5 : 4;
   return {
     mat,
     matArt,
@@ -721,7 +723,7 @@ export function edgeOf(rec) {
     over: nums.length > (wide ? 3 : 2) ? nums[wide ? 3 : 2].v : undefined,
     allow: nums.length > (wide ? 4 : 3) ? nums[wide ? 4 : 3].v : undefined,
     clip: flag ? flag.v === true || flag.v === 1 : undefined,
-    cutIndex: -1,
+    cutIndex: nums.length > cutPos ? Number(nums[cutPos].v) : -1,
   };
 }
 

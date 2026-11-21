@@ -65,3 +65,106 @@ export function searchSheets(db, q, thick, type, group) {
     return (r[db.F.NAME] || '').toLowerCase().includes(s) || (r[db.F.ARTICLE] || '').toLowerCase().includes(s);
   }).slice(0, 200);
 }
+
+/* ─────────────────────────── кромки (E0) ───────────────────────────
+ *
+ * Кромочный материал в LITE_MAIN.FDB — строка MATERIAL с GROUP_TYPE='3' и
+ * полями MATERIAL_ADVANCE (THICKNESS/WIDTH/OVERHANG/LABEL_EDGE/ISTAPE).
+ * Цвет/текстура — уже в публикации (COLOR/TEXTURE). Не хардкодим «1×19»:
+ * ширина и толщина приходят из базы, строка — только fallback.
+ */
+
+const edgeIndexCache = new WeakMap();
+
+/** Строки кромочных материалов (GROUP_TYPE='3'). */
+export function edgeRows(db) {
+  if (!db || !Array.isArray(db.rows)) return [];
+  const F = db.F;
+  return db.rows.filter(r => r.length > F.GROUP_TYPE && r[F.GROUP_TYPE] === '3' && r[F.NAME]);
+}
+
+/** Ключ кромки: имя + артикул (одно имя с разным артикулом — разные материалы). */
+export function edgeMaterialKey(m) {
+  return `${m && m.name || ''}\r${m && m.article || ''}`;
+}
+
+/** Строка публикации → объект кромочного материала. */
+export function edgeMaterialOf(db, row) {
+  if (!row || !db) return null;
+  const F = db.F;
+  const g = (name) => (F[name] != null ? row[F[name]] : '');
+  const article = String(g('ARTICLE') || '');
+  const label = String(g('EDGE_LABEL') || '');
+  const colorInt = parseInt(g('COLOR'), 10);
+  const name = String(g('NAME') || '');
+  return {
+    id: String(g('ID_M') || ''),
+    key: edgeMaterialKey({ name, article }),
+    name,
+    article,
+    sign: label || article || name,
+    label,
+    thickness: parseFloat(g('THICKNESS')) || 0,
+    width: parseFloat(g('WIDTH')) || 0,
+    overhang: parseFloat(g('OVERHANG')) || 0,
+    isTape: g('ISTAPE') === '1',
+    color: Number.isFinite(colorInt) ? tcolorCss(colorInt) : '',
+    colorInt: Number.isFinite(colorInt) ? colorInt : null,
+    texture: String(g('TEXTURE') || ''),
+    group: String(g('GROUP_NAME') || ''),
+  };
+}
+
+/** Все кромочные материалы объектами. */
+export function edgeMaterials(db) {
+  return edgeRows(db).map(row => edgeMaterialOf(db, row)).filter(Boolean);
+}
+
+/** Индекс кромки по имени/артикулу (создаётся один раз на публикацию). */
+export function edgeMaterialIndex(db) {
+  if (!db) return new Map();
+  let idx = edgeIndexCache.get(db);
+  if (idx) return idx;
+  idx = new Map();
+  for (const m of edgeMaterials(db)) {
+    const keys = [m.key, m.name.toLowerCase(), `${m.name.toLowerCase()}\r${m.article.toLowerCase()}`];
+    for (const k of keys) if (k && !idx.has(k)) idx.set(k, m);
+  }
+  edgeIndexCache.set(db, idx);
+  return idx;
+}
+
+/**
+ * Найти кромку по имени/полному имени «Имя\rАртикул»/ключу.
+ * @returns {object|null}
+ */
+export function edgeMaterialByName(db, name, article) {
+  const full = String(name == null ? '' : name);
+  const [n0, a0] = full.split(/[\r\n]/);
+  const n = String(n0 || '').trim().toLowerCase();
+  const a = String(article != null ? article : (a0 || '')).trim().toLowerCase();
+  const idx = edgeMaterialIndex(db);
+  if (a) {
+    const hit = idx.get(`${n}\r${a}`);
+    if (hit) return hit;
+  }
+  const byName = idx.get(n) || idx.get(full.toLowerCase());
+  if (byName) return byName;
+  const list = edgeMaterials(db);
+  return list.find(m => m.name.toLowerCase() === n && (!a || m.article.toLowerCase() === a)) || null;
+}
+
+/** Поиск кромки по имени/артикулу/метке; фильтры — толщина/ширина. */
+export function searchEdgeMaterials(db, query, opts = {}) {
+  const q = String(query || '').trim().toLowerCase();
+  const th = opts.thickness != null ? Number(opts.thickness) : null;
+  const width = opts.width != null ? Number(opts.width) : null;
+  const limit = opts.limit != null ? Math.max(1, Number(opts.limit)) : 200;
+  const list = edgeMaterials(db).filter(m => {
+    if (Number.isFinite(th) && Math.abs(m.thickness - th) > 0.001) return false;
+    if (Number.isFinite(width) && Math.abs(m.width - width) > 0.001) return false;
+    if (!q) return true;
+    return [m.name, m.article, m.label, m.sign].some(s => String(s || '').toLowerCase().includes(q));
+  });
+  return list.slice(0, limit);
+}

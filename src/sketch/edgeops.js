@@ -94,6 +94,8 @@ export function edgeGroups(panel) {
  */
 export function assignButtsTo(panel, targets, params = {}) {
   const mat = params.mat || DEFAULT_MAT;
+  const matArt = params.matArt != null ? String(params.matArt) : mat;
+  const sign = params.sign != null ? String(params.sign) : (params.matArt != null ? String(params.matArt) : mat);
   const thick = params.thick != null ? Number(params.thick) : 1;
   const width = params.width != null ? Number(params.width) : 19;
   const elems = (panel.contour && panel.contour.elems) || [];
@@ -104,7 +106,7 @@ export function assignButtsTo(panel, targets, params = {}) {
     const e = elems[Number(t.elem)];
     if (!e) continue;
     out.push({
-      mat, matArt: mat, sign: mat,
+      mat, matArt, sign,
       thick, width,
       allow: 1, clip: true, over: 0,
       elem: Number(t.elem),
@@ -131,7 +133,11 @@ export function replaceButts(panel, opts = {}) {
   panel.butts = (panel.butts || []).map(b => {
     if (from && String(b.mat || '') !== from) return b;
     const nb = { ...b };
-    if (mat) { nb.mat = mat; nb.matArt = mat; nb.sign = mat; }
+    if (mat) {
+      nb.mat = mat;
+      nb.matArt = opts.matArt != null ? String(opts.matArt) : mat;
+      nb.sign = opts.sign != null ? String(opts.sign) : (opts.matArt != null ? String(opts.matArt) : mat);
+    }
     if (thick != null) nb.thick = thick;
     if (width != null) nb.width = width;
     changed++;

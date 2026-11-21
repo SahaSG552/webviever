@@ -1100,6 +1100,7 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       get ElementIndex() { return num(b.elem); },
       set ElementIndex(v) { b.elem = num(v); },
       get CutIndex() { return num(b.cutIndex, -1); },
+      set CutIndex(v) { b.cutIndex = num(v, -1); },
       get Thickness() { return num(b.thick); },
       set Thickness(v) { b.thick = num(v); },
       get Width() { return num(b.width); },

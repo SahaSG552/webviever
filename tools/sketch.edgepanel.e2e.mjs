@@ -124,7 +124,8 @@ check('панель «Кромки»: «назначить» на грань —
 if (b3.length) {
   await page.evaluate(() => {
     const tr = document.querySelector('.panel[data-pid="sk-edges"] .rcad-edges tbody tr');
-    const b = tr && tr.querySelector('.rcad-mini-btn');
+    const bs = tr ? tr.querySelectorAll('.rcad-mini-btn') : [];
+    const b = bs[bs.length - 1];
     if (b) b.click();
   });
   await page.waitForTimeout(300);

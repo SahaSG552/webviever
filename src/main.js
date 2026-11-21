@@ -18,6 +18,8 @@ import { ElasticHandles } from './elastic-handles.js';
 import { mountDraft3DToolbar as mountDraft3D } from './draft3d/index.js';
 import { quatRot, quatConj } from './b3d/xform.js';
 import { loadFurniture, fastenerByKey, searchFasteners, fastenerTitle } from './furn/catalog.js';
+import { loadFurnitureMeshes, meshForFurnitureName } from './furn/meshes.js';
+import { buildFurnitureMesh, setFurnitureVisuals } from './furn/view.js';
 import { initMcpApi } from './app/mcp-api.js';
 import { openFurnitureModal } from './furn/ui.js';
 import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
@@ -39,7 +41,8 @@ import { openMatEditor, openMaterialPicker } from './mateditor.js';
 import { openEdgeEditor } from './edgeeditor.js';
 import { openOpsEditor } from './opseditor.js';
 import { edgeGroups, assignButtsTo, replaceButts, clearButts, normalizePanelContour } from './sketch/edgeops.js';
-import { tcolorHexStr } from './materials.js';
+import { tcolorHexStr, loadMaterials } from './materials.js';
+import { applyEdgeColors, setEdgeLayerVisible, refreshEdgeLayer } from './edge-view.js';
 import { mountAgentPanel } from './agentpanel.js';
 import { createScriptRuntime } from './scripts/runtime.js';
 import { createPropertyPanel } from './scripts/ui/property-panel.js';
@@ -1721,6 +1724,7 @@ window.__editops = {
     if (!ns.length) { setStats('выделите детали для правки кромок'); return; }
     openEdgeEditor(ns, edgeEditorApi());
   },
+  edgeBrush: () => startEdgeBrush(),
   furniture: async () => {
     const ns = editTargets();
     const sel = await pickFurniture({});
@@ -2658,9 +2662,20 @@ document.addEventListener('contextmenu', e => {
 });
 let lastCanvasClick = null;
 renderer.domElement.addEventListener('pointermove', e => {
+  if (edgeBrush) hoverEdgeBrush(e);
   if (edgePicker.active()) edgePicker.hover({ x: e.clientX, y: e.clientY });
 });
 renderer.domElement.addEventListener('pointerup', e => {
+  if (edgeBrush) {
+    const moved0 = Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY);
+    if (e.button === 0 && moved0 <= 4) {
+      const hit = edgeMeshAt(e.clientX, e.clientY);
+      if (hit) { applyEdgeBrushAt(hit.object, e.altKey); hoverEdgeBrush(e); }
+      else setStats('Кисть кромки: наведите на торец детали');
+      return;
+    }
+    if (e.button === 2 && moved0 <= 4) { cancelEdgeBrush(); return; }
+  }
   if (edgePicker.active()) {
     if (e.button === 0) edgePicker.click({ x: e.clientX, y: e.clientY });
     return; // во время GetEdge не менять выделение модели и не открывать меню
@@ -4369,6 +4384,31 @@ function loadText(text, name) {
   loadModel(parseBazisXml(text), name);
 }
 
+/**
+ * F6: объёмные меши фурнитуры из .f3d/.fr3d (публикация furniture-meshes.json).
+ * Только визуал; отверстия/сверление не дублируются.
+ */
+async function attachFurnitureMeshes(model, group) {
+  if (!model || !group) return 0;
+  let cat = null, meshes = null;
+  try {
+    [cat, meshes] = await Promise.all([loadFurniture(), loadFurnitureMeshes()]);
+  } catch { return 0; }
+  if (currentModel !== model || !modelGroup) return 0;
+  setFurnitureVisuals(cat, meshes);
+  let n = 0;
+  group.traverse(o => {
+    const nd = o.userData && o.userData.node;
+    if (!nd || nd.type !== 'fastener') return;
+    if ((o.children || []).some(c => c.userData && c.userData.furnitureMesh)) return;
+    const entry = meshForFurnitureName(cat, meshes, nd.name || (nd.fast && nd.fast.mat) || '');
+    if (!entry) return;
+    const m = buildFurnitureMesh(entry, nd);
+    if (m) { o.add(m); n++; }
+  });
+  return n;
+}
+
 // Загрузка разобранной модели (parse.js XML или readb3d.js .b3d) в сцену.
 function loadModel(model, name) {
   const t0 = performance.now();
@@ -4389,6 +4429,13 @@ function loadModel(model, name) {
   modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
   stampSceneSignatures(modelGroup);
   applyDraft();   // чертёжные элементы — по сохранённому состоянию переключателя
+  applyEdges();   // полосы кромок — по сохранённому состоянию переключателя
+  // цвет кромки — из каталога материалов; до загрузки БД остаётся нейтральный
+  loadMaterials().then(db => {
+    materialsDb = db;
+    if (currentModel === model && modelGroup) applyEdgeColors(modelGroup, db);
+  }).catch(() => {});
+  attachFurnitureMeshes(model, modelGroup);
   renderTree(model.root, treeEl, treeApi);
   showInfo(null); // проект-панель после привязки currentModel (ранний вызов видел старую модель)
   window.__viewer = {
@@ -4419,6 +4466,15 @@ function loadModel(model, name) {
     get draftOn() { return draftOn; },
     get draftCount() { return draftCount; },
     setDraft: on => { draftOn = !!on; applyDraft(); },
+    get edgeOn() { return edgeOn; },
+    setEdges: on => { edgeOn = !!on; applyEdges(); },
+    // диагностика кисти/тестов: что за кромка под экранной точкой
+    edgeAt: (x, y) => {
+      const h = edgeMeshAt(x, y);
+      if (!h) return null;
+      const e = h.object.userData.edge || {};
+      return { uid: h.object.userData.node && h.object.userData.node.uid, elem: e.elem, cutIndex: e.cutIndex, key: e.key };
+    },
     worldMatrixArray,
     get camera() { return camera; },
     get activeCam() { return activeCam; },
@@ -4618,6 +4674,11 @@ document.addEventListener('keydown', e => {
     ? e.code.slice(3).toLowerCase()
     : String(e.key || '').toLowerCase();
   const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+  if (e.key === 'Escape' && edgeBrush) {
+    e.preventDefault();
+    cancelEdgeBrush();
+    return;
+  }
   if (e.key === 'Delete') {
     // выбранное отверстие (обработка) удаляется само, без узла-панели
     if (selOps.length === 1 && selOps[0].kind === 'hole' && infoNode && infoNode.panel
@@ -4665,6 +4726,148 @@ let draftCount = 0;
 function applyDraft() {
   draftCount = setDraftVisible(modelGroup, draftOn);
   try { localStorage.setItem('bv.draft', draftOn ? '1' : '0'); } catch (e) {}
+}
+
+// кромки (облицовка) — отдельный слой; включён по умолчанию, состояние помним
+let edgeOn = true;
+try { edgeOn = localStorage.getItem('bv.edges') !== '0'; } catch (e) {}
+let edgeCount = 0;
+let materialsDb = null;
+let edgeBrush = null;
+let edgeBrushHover = null;
+function applyEdges() {
+  edgeCount = setEdgeLayerVisible(modelGroup, edgeOn);
+  try { localStorage.setItem('bv.edges', edgeOn ? '1' : '0'); } catch (e) {}
+}
+const edgeHoverMat = new THREE.MeshStandardMaterial({
+  color: SEL_EDGE_COLOR, emissive: 0x123f55, roughness: 0.4, metalness: 0,
+  side: THREE.DoubleSide, depthTest: false,
+});
+edgeHoverMat.polygonOffset = true;
+edgeHoverMat.polygonOffsetFactor = -2;
+edgeHoverMat.polygonOffsetUnits = -4;
+
+/** Материал кисти из ответа openMaterialPicker (тип 3 — кромка). */
+function edgeMaterialFromPicker(item) {
+  if (!item) return null;
+  return {
+    mat: item.Name || item.name || 'Кромка',
+    matArt: item.Article || item.article || '',
+    sign: item.Sign || item.Article || item.Name || '',
+    thick: parseFloat(item.Thickness) || 1,
+    width: parseFloat(item.Width) > 0 ? parseFloat(item.Width) : 19,
+    allow: 1,
+    clip: item.Clip === 0 ? false : true,
+    over: 0,
+  };
+}
+
+function edgeBrushTitle() {
+  const m = edgeBrush && edgeBrush.mat;
+  return m ? (m.mat + (m.width ? ' ' + m.thick + '×' + m.width : '')) : '';
+}
+
+async function startEdgeBrush() {
+  const item = await openMaterialPicker({ type: '3', title: 'Кромка для кисти' });
+  const mat = edgeMaterialFromPicker(item);
+  if (!mat) return;
+  try { materialsDb = await loadMaterials(); } catch (e) { /* цвет — нейтральный */ }
+  cancelEdgeBrush();
+  edgeBrush = { mat };
+  renderer.domElement.style.cursor = 'crosshair';
+  setStats('Кисть кромки: ' + edgeBrushTitle() + ' · клик по торцу — назначить, Alt+клик — снять, Esc — выход');
+}
+
+function cancelEdgeBrush() {
+  if (edgeBrushHover) {
+    if (edgeBrushHover.userData.edgeBaseMat) edgeBrushHover.material = edgeBrushHover.userData.edgeBaseMat;
+    edgeBrushHover = null;
+  }
+  if (!edgeBrush) return;
+  edgeBrush = null;
+  renderer.domElement.style.cursor = '';
+  setStats('Кисть кромки выключена');
+}
+
+/** Видимая полоса кромки под курсором (без выбора сквозь панель). */
+function edgeMeshAt(clientX, clientY) {
+  if (!modelGroup) return null;
+  const r = renderer.domElement.getBoundingClientRect();
+  if (!r.width || !r.height) return null;
+  const ndc = new THREE.Vector2(
+    ((clientX - r.left) / r.width) * 2 - 1,
+    -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, activeCam);
+  const hits = raycaster.intersectObject(modelGroup, true);
+  const firstSolid = hits.find(h => h.object.isMesh && !h.object.userData.edge && isShown(h.object));
+  const limit = firstSolid ? firstSolid.distance + 1 : Infinity;
+  return hits.find(h => h.object.userData.edge && h.object.visible && isShown(h.object)
+    && h.distance <= limit) || null;
+}
+
+function hoverEdgeBrush(e) {
+  const hit = edgeMeshAt(e.clientX, e.clientY);
+  const mesh = hit && hit.object;
+  if (edgeBrushHover === mesh) return;
+  if (edgeBrushHover && edgeBrushHover.userData.edgeBaseMat) {
+    edgeBrushHover.material = edgeBrushHover.userData.edgeBaseMat;
+    edgeBrushHover = null;
+  }
+  if (mesh) {
+    mesh.userData.edgeBaseMat = mesh.material;
+    mesh.material = edgeHoverMat;
+    edgeBrushHover = mesh;
+    renderer.domElement.style.cursor = 'pointer';
+  } else if (edgeBrush) {
+    renderer.domElement.style.cursor = 'crosshair';
+  }
+}
+
+/** Пересобрать только слой кромок узла (BREP панели не трогаем). */
+function refreshNodeEdges(node) {
+  if (!node || !node.panel) return;
+  const o = objByUid.get(uk(node.uid));
+  if (o) {
+    const g = refreshEdgeLayer(o, node, edgeOn);
+    if (g && materialsDb) applyEdgeColors(g, materialsDb);
+  }
+  try { refreshRow(treeEl, node); } catch (e) { /* дерево могло не отрисоваться */ }
+  if (infoNode === node) showInfo(node);
+}
+
+function edgeApplyState(node, json) {
+  node.panel.butts = JSON.parse(json);
+  refreshNodeEdges(node);
+}
+
+/** Клик кистью: назначить/заменить (Alt — снять), одна запись истории. */
+function applyEdgeBrushAt(mesh, remove) {
+  const node = mesh && mesh.userData.node;
+  const e = mesh && mesh.userData.edge;
+  if (!node || !node.panel || !e) return false;
+  const before = JSON.stringify(node.panel.butts || []);
+  const saved = JSON.parse(before);
+  let next;
+  if (remove) {
+    next = saved.filter(b => !(Number(b.elem) === Number(e.elem)
+      && Number(b.cutIndex == null ? -1 : b.cutIndex) === Number(e.cutIndex)));
+  } else {
+    node.panel.butts = saved;
+    assignButtsTo(node.panel, [{ elem: e.elem, cutIndex: e.cutIndex }], edgeBrush.mat);
+    next = node.panel.butts;
+    node.panel.butts = saved;
+  }
+  const after = JSON.stringify(next || []);
+  if (before === after) {
+    setStats(remove ? 'На этом торце кромки нет' : 'Кромка уже назначена');
+    return false;
+  }
+  const where = (node.artPos || node.name || ('UID ' + node.uid)) + ' · эл.' + e.elem
+    + ' · ' + (e.cutIndex < 0 ? 'периметр' : 'вырез ' + (e.cutIndex + 1));
+  const label = (remove ? 'Снять кромку: ' : 'Кромка: ') + where;
+  histOp(label, () => edgeApplyState(node, after), () => edgeApplyState(node, before));
+  setStats((remove ? 'Кромка снята: ' : 'Кромка назначена: ') + where);
+  return true;
 }
 
 /**
@@ -5125,6 +5328,8 @@ initMcpApi({
   getActiveCam: () => activeCam,
   controls,
   setDraft: on => { draftOn = !!on; applyDraft(); return { ok: true, draftOn, count: draftCount }; },
+  get edgeOn() { return edgeOn; },
+  setEdges: on => { edgeOn = !!on; applyEdges(); return { ok: true, edgeOn, count: edgeCount }; },
   setDraftBaseVisible,
   getModelGroup: () => modelGroup,
   collectBrepItems,

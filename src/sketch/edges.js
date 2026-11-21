@@ -91,8 +91,9 @@ export function edgeGeometry(panel) {
   for (const b of (panel && panel.butts) || []) {
     const el = contour[Number(b.elem)];
     if (!el) continue;
-    if (el.t === 'line') out.push({ t: 'line', p1: el.p1, p2: el.p2 });
-    else if (el.t === 'arc') out.push({ t: 'arc', c: el.c, p1: el.p1, p2: el.p2, r: el.r, dir: el.dir });
+    const meta = { mat: b.mat || '', matArt: b.matArt || '', sign: b.sign || '' };
+    if (el.t === 'line') out.push({ t: 'line', p1: el.p1, p2: el.p2, ...meta });
+    else if (el.t === 'arc') out.push({ t: 'arc', c: el.c, p1: el.p1, p2: el.p2, r: el.r, dir: el.dir, ...meta });
   }
   return out;
 }

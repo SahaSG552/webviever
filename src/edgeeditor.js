@@ -11,6 +11,7 @@
 
 import { icon } from './ui/design/icons.js';
 import { edgeGroups, assignButtsTo, replaceButts, clearButts, buttMaterials } from './sketch/edgeops.js';
+import { edgeLen } from './sketch/edgeband.js';
 import { closeMatEditor } from './mateditor.js';
 
 let modal = null;
@@ -57,7 +58,7 @@ export function openEdgeEditor(nodes, api) {
   const cur = modal.querySelector('.matcur');
 
   const mats = [...new Set(nodes.flatMap(n => buttMaterials(n.panel)))].sort();
-  const st = { mode: 'assign', scope: 'all', mat: mats[0] || 'Кромка 1×19', thick: '1', width: '19', from: '' };
+  const st = { mode: 'assign', scope: 'all', mat: mats[0] || 'Кромка 1×19', thick: '1', width: '19', from: '', sample: '' };
 
   /* --- список деталей --- */
   tree.innerHTML = '';
@@ -108,6 +109,19 @@ export function openEdgeEditor(nodes, api) {
   const thickSel = mkSelect(THICKS.map(t => [t, t + ' мм']), st.thick, v => { st.thick = v; render(); });
   const widthIn = mkInput(st.width, v => { st.width = v; render(); }, 'number');
   const fromSel = mkSelect([['', 'все кромки'], ...mats.map(m => [m, m])], st.from, v => { st.from = v; render(); });
+  const sampleSel = mkSelect([['', '— нет —'], ...mats.map(m => [m, m])], st.sample, v => {
+    st.sample = v;
+    if (!v) return;
+    for (const n of nodes) {
+      const b = (n.panel.butts || []).find(x => String(x.mat || '') === v);
+      if (!b) continue;
+      st.mat = b.mat || st.mat;
+      st.thick = String(b.thick || st.thick);
+      st.width = String(b.width || st.width);
+      break;
+    }
+    render();
+  });
 
   const dl = document.createElement('datalist');
   dl.id = 'edgemats';
@@ -125,26 +139,31 @@ export function openEdgeEditor(nodes, api) {
       form.appendChild(rowEl('Толщина', thickSel));
       form.appendChild(rowEl('Ширина', widthIn));
       form.appendChild(unitNote('мм'));
+      if (mats.length) form.appendChild(rowEl('Образец', sampleSel));
     }
     if (st.mode === 'replace') form.appendChild(rowEl('У кромок с материалом', fromSel));
 
     // сводка по деталям
     const lines = [];
-    let edges = 0, will = 0;
+    let edges = 0, will = 0, lenAssign = 0, lenReplace = 0;
     for (const n of nodes) {
       const p = n.panel;
       const groups = edgeGroups(p);
       const gs = st.scope === 'outer' ? groups.filter(g => g.loop === 0)
         : st.scope === 'holes' ? groups.filter(g => g.loop !== 0) : groups;
       const cnt = gs.reduce((s, g) => s + g.idx.length, 0);
+      const len = gs.reduce((s, g) => s + g.len, 0);
       const have = (p.butts || []).length;
-      edges += cnt; will += have;
+      const elems = (p.contour && p.contour.elems) || [];
+      const repl = (p.butts || []).filter(b => !st.from || String(b.mat || '') === st.from);
+      const replLen = repl.reduce((s, b) => s + (Number(b.len) || edgeLen(elems[b.elem])), 0);
+      edges += cnt; will += have; lenAssign += len; lenReplace += replLen;
       lines.push((n.artPos || n.name || '?') + ': граней ' + gs.length + ', рёбер ' + cnt
         + ', кромок сейчас ' + have);
     }
     if (st.mode === 'clear') lines.push('Будет снято кромок: ' + will);
-    else if (st.mode === 'assign') lines.push('Будет назначено кромок: ' + edges + ' (снимется прежних на этих рёбрах)');
-    else lines.push('Будет заменено кромок: ' + will + (st.from ? ' (материал «' + st.from + '»)' : ' (все)'));
+    else if (st.mode === 'assign') lines.push('Будет назначено кромок: ' + edges + ' · ' + lenAssign.toFixed(0) + ' мм (снимется прежних на этих рёбрах)');
+    else lines.push('Будет заменено кромок: ' + will + ' · ' + lenReplace.toFixed(0) + ' мм' + (st.from ? ' (материал «' + st.from + '»)' : ' (все)'));
     // предупреждение: кромка тоньше панели
     const thin = [];
     for (const n of nodes) {

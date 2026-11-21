@@ -73,7 +73,7 @@
 
 **Кромки:** `cutIndex` (грань) и `clip` обязаны переживать round-trip; `clip` в XML бывает `1` и `true`; `assignButtsTo` не должен подменять `matArt` именем. Полный план — `docs/agents/edges-plan.md`.
 
-**Проверка:** `node tools/b3d-corpus.mjs` · `node tools/b3d-corpus-tree.mjs` · `node tools/b3d-cuts-diff.mjs` · `node tools/b3d-fast-holes.mjs` · `node --test 'tools/*.test.mjs'`.
+**Проверка:** `node tools/b3d-corpus.mjs` · `node tools/b3d-corpus-tree.mjs` · `node tools/b3d-cuts-diff.mjs` · `node tools/b3d-fast-holes.mjs` · `node tools/furn-mesh-export.mjs --check` · `node --test 'tools/*.test.mjs'`.
 
 **Граф проекта (graphify):** перед исследованием большой подсистемы — сначала
 `graphify query/explain/affected` по `graphify-out/graph.json`, а не чтение всех файлов

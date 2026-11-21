@@ -9,7 +9,7 @@
 > `docs/agents/ui-design.md` (Plotter: кромка под контуром), `docs/agents/import.md`
 > (`<butt>` из `.b3d`/`model.xml`).
 
-Дата: 2026-11-20. Измерения: `LITE_MAIN.FDB`, `src/sketch/edgeops.js`,
+Дата: 2026-11-20 (E0–E6 закрыты 2026-11-21). Измерения: `LITE_MAIN.FDB`, `src/sketch/edgeops.js`,
 `src/sketch/edgeband.js`, `src/sketch/edges.js`, `src/edgeeditor.js`,
 `src/sketch/ui.js`, `src/main.js`, `src/parse.js`, `src/b3d/model-writer.js`,
 `bazis-api.d.ts` (`TFurnButt`, `ButtMaterialData`, `panelOperations.AddButt`).
@@ -209,12 +209,12 @@ point}`; `main.js` вызывает `applyEdgeAt(...)`.
 |---|---|---|
 | **E0. Контракт и данные** ✅ | `src/materials.js`: `edgeRows/edgeMaterials/edgeMaterialByName/searchEdgeMaterials`; `LABEL_EDGE`/`ARTICLE`/`WIDTH`/`THICKNESS`/`ISTAPE`/`COLOR`/`TEXTURE`; тест `tools/edge-material.test.mjs` | 1 698 кромок; поиск по имени/артикулу; цвет/толщина/ширина приходят из базы |
 | **E1. Целостность** ✅ | `CutIndex` в writer/reader, `Clip` bool (`1/true`), `CutIndex` setter, `matArt/sign` в `assignButtsTo`/`replaceButts`; тесты `tools/edge.e1.test.mjs`, `tools/b3d.write.test.mjs` | save→load сохраняет грань, подрезку и артикул; 0 потерянных кромок |
-| **E2. 3D-показ** | `edge-geometry` + `edge-view`: полосы на торцах, цвет материала, слой включается/выключается; без полной пересборки; Plotter-стиль | кромки видны на 3D, цвет совпадает с базой; скрытие/показ не ломает панель |
-| **E3. 3D-выбор** | hover/клик по видимому торцу; raycast по мешу + экранное расстояние; назначить/заменить/снять; `Esc`; undo одной записью | клик по торцу назначает кромку; `Ctrl+Z` возвращает; нет полного `buildAllBrep` |
-| **E4. 2D-редактор** | материал из каталога в строке; цвет/пояс; клик по ребру; группировка по граням; «заменить на образец» | 2D и 3D показывают один материал одним цветом; операции совпадают |
-| **E5. Массовые операции** | по выделенным, по материалу, по типу грани; предпросмотр количества/длины; валидация | «заменить все 1×19 на 2×23» даёт ожидаемый отчёт и одну запись на деталь |
-| **E6. База/текстуры** | `MATERIAL_ADVANCE` + `PARAM_TEXTURE`; цвет/текстура кромки; fallback; обновление из FDB | кромка рисуется цветом/текстурой; нет файла — цвет, не ошибка |
-| **E7. Тесты/доки** | unit: edgeband, serialization, material; E2E: 3D/2D; corpus | `node --test`, `npm run build`, E2E без console errors |
+| **E2. 3D-показ** ✅ | `src/ops/edge-geometry.js` + `src/edge-view.js`: полосы на торцах, цвет материала, слой `edgeOn` в тулбаре «Виды»; пересобирается только слой, не BREP | кромки видны в 3D; 168 полос на `MEBCOM1221`; скрытие/показ не ломает панель |
+| **E3. 3D-выбор** ✅ | кисть в тулбаре «Редактирование»: hover/клик по видимому торцу (`edgeMeshAt` + окклюзия панелью); клик — назначить/заменить, Alt — снять, Esc/ПКМ — выход; одна запись истории, пересборка только слоя кромок | E2E `tmp/edge-brush.e2e.mjs`: клик меняет материал, undo возвращает; полного `buildAllBrep` нет |
+| **E4. 2D-редактор** ✅ | в панели «Кромки» материал выбирается из каталога (`openMaterialPicker`), цвет материала в `drawEdges`, кнопка «↧» берёт строку как образец; группировка по граням сохранена | `sketch.edgepanel.e2e`: 23/23; цвет 2D = цвет каталога, операции совпадают |
+| **E5. Массовые операции** ✅ | пакетный редактор: по выделенным, по материалу (`from`), по грани (все/периметр/вырезы), «образец» из существующей кромки, предпросмотр количества/длины и предупреждение «кромка тоньше панели»; одна запись на деталь | «заменить все 1×19 на 2×23» показывает рёбра/мм до применения; отчёт и одна запись на деталь |
+| **E6. База/цвет** ✅ (текстура — fallback) | `edgeMaterialByName` → цвет `PARAM_TEXTURE` в 3D и 2D; `--bv-edge-band` как fallback; ширина/толщина из `MATERIAL_ADVANCE` | кромка рисуется цветом материала; нет материала — нейтральный токен, без ошибки; текстура ленты пока не натягивается |
+| **E7. Тесты/доки** ✅ | `edge-material`, `edge.e1`, `edge-geometry`, `sketch.edgepanel.e2e`, `b3d.write`; полный прогон 1524 pass / 1 skip | `node --test --test-concurrency=1 'tools/*.test.mjs'`, `npm run build`, corpus 22/22 |
 
 Порядок: **E0 → E1 → E2 → E3 → E4 → E5 → E6 → E7**. E2 можно начинать
 параллельно с E1, но сохранять нельзя без E1.

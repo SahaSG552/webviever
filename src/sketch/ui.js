@@ -10,6 +10,7 @@ import { assignButtsTo, flatContour } from './edgeops.js';
 import { frames, to2d, to3d } from './frames.js';
 import { arcThrough3, circumcircle3, arcMidPoint } from '../geom/arc3.js';
 import { edgeGeometry, edgeRows, edgeSummary, elemPoints, edgeFaces } from './edges.js';
+import { loadMaterials, edgeMaterialByName } from '../materials.js';
 import { profElems, elemsBBox, grooveInfo } from './grooves.js';
 import { anchorCuts, remapGrooves } from './grooveanchor.js';
 // Модель вида 2D-редактора (src/sketch/nav.js) удалена (подпроект C): кадром
@@ -82,6 +83,10 @@ import {
   snapModel,
 } from './ui/snaparea.js';
 import '../ui/theme.css';
+
+// Цвет кромки в 2D — из каталога материалов (после загрузки); до неё — THEME.edge.
+let edgeColorDb = null;
+loadMaterials().then(db => { edgeColorDb = db; }).catch(() => {});
 
 const SNAP_PX = 8;
 const GRID = 10;
@@ -397,6 +402,8 @@ export function openSketchMode(node, deps) {
     // источник (id сущности скетча) каждого ребра с кромкой — параллельно butts
     buttEid: [],
     edgeMat: ((panel.butts || [])[0] && panel.butts[0].mat) || '',
+    edgeMatArt: ((panel.butts || [])[0] && panel.butts[0].matArt) || '',
+    edgeSign: ((panel.butts || [])[0] && panel.butts[0].sign) || '',
     edgeThick: 1, edgeWidth: 19,
     // правки материала детали (панель «Материал») — применяются в «Применить»
     matEdits: {},
@@ -1075,12 +1082,31 @@ export function openSketchMode(node, deps) {
       showEdges: () => state.showEdges,
       setShowEdges: on => { state.showEdges = !!on; draw(); },
       // параметры новой кромки (те же, что у инструмента «Кромка»)
-      edgeParams: () => ({ mat: state.edgeMat, thick: state.edgeThick, width: state.edgeWidth }),
+      edgeParams: () => ({ mat: state.edgeMat, matArt: state.edgeMatArt, sign: state.edgeSign, thick: state.edgeThick, width: state.edgeWidth }),
       setEdgeParams: p => {
         if (p.mat != null) state.edgeMat = p.mat;
+        if (p.matArt != null) state.edgeMatArt = p.matArt;
+        if (p.sign != null) state.edgeSign = p.sign;
         if (p.thick != null) state.edgeThick = p.thick;
         if (p.width != null) state.edgeWidth = p.width;
         draw();
+        refreshPanel();
+      },
+      // материал строки из каталога (имя + артикул + толщина/ширина)
+      setEdgeMaterial: (i, item) => {
+        const lp = livePanel();
+        const b = (lp.butts || [])[i];
+        if (!b || !item) return;
+        const prevButts = (lp.butts || []).map(x => ({ ...x }));
+        const prevSrc = (state.buttEid || []).slice();
+        b.mat = item.Name || b.mat;
+        b.matArt = item.Article || '';
+        b.sign = item.Sign || item.Article || item.Name || b.sign;
+        if (item.Thickness > 0) b.thick = Number(item.Thickness);
+        if (item.Width > 0) b.width = Number(item.Width);
+        commitButts(lp, prevButts, prevSrc);
+        draw();
+        refreshPanel();
       },
       // правка кромки в строке таблицы (материал / толщина / ширина)
       setEdgeProp: (i, key, value) => {
@@ -1117,6 +1143,8 @@ export function openSketchMode(node, deps) {
         const prevSrc = (state.buttEid || []).slice();
         assignButtsTo(lp, targets, {
           mat: state.edgeMat || 'Кромка 1×19',
+          matArt: state.edgeMatArt || state.edgeMat || '',
+          sign: state.edgeSign || state.edgeMatArt || state.edgeMat || '',
           thick: state.edgeThick || 1,
           width: state.edgeWidth || 19
         });
@@ -2303,13 +2331,14 @@ export function openSketchMode(node, deps) {
     if (!geom.length) return;
     ctx.save();
     ctx.setLineDash([]);
-    ctx.strokeStyle = THEME.edge;
     ctx.lineWidth = 2.4;
     ctx.globalAlpha = 0.78;
     ctx.lineCap = 'round';
     for (const g of geom) {
       const pts = elemPoints(g).map(project);
       if (pts.length < 2) continue;
+      const em = edgeColorDb ? edgeMaterialByName(edgeColorDb, g.mat, g.matArt) : null;
+      ctx.strokeStyle = (em && em.color) || THEME.edge;
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);

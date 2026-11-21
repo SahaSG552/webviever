@@ -108,7 +108,9 @@ export function assignButtsTo(panel, targets, params = {}) {
     out.push({
       mat, matArt, sign,
       thick, width,
-      allow: 1, clip: true, over: 0,
+      allow: params.allow != null ? Number(params.allow) : 1,
+      clip: params.clip != null ? !!params.clip : true,
+      over: params.over != null ? Number(params.over) : 0,
       elem: Number(t.elem),
       cutIndex: Number(t.cutIndex == null ? -1 : t.cutIndex),
       len: +edgeLen(e).toFixed(2)

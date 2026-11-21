@@ -45,6 +45,7 @@ export async function dispatch(op, args, api) {
     case 'open_sketch': { const n = api.findNode(args.uid); if (!n || !n.panel) throw new Error('панель не найдена: ' + args.uid); return api.openSketch(n, args.face); }
     case 'snapshot': return { png: await api.snapshot(args.w || 1280, args.h || 800) };
     case 'set_draft': return api.setDraft(args.on !== false);
+    case 'set_edges': return api.setEdges(args.on !== false);
     case 'export_step': return { b64: await api.exportB64('step') };
     case 'export_stl': return { b64: await api.exportB64('stl') };
     case 'run_script': return api.runScript(args);

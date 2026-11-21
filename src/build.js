@@ -5,6 +5,8 @@ import { sampleChain, sweep } from './b3d/sweep.js';
 import { loadMaterialMap, resolveMaterial } from './mattex.js';
 import { textureUrlSoft } from './store/tex-cache.js';
 import { MODE_STYLE } from './viewmodes.js';
+import { buildEdgeLayer } from './edge-view.js';
+import { buildFurnitureMesh, furnitureMeshForName } from './furn/view.js';
 
 const matCache = new Map();
 const texCache = new Map();
@@ -655,6 +657,9 @@ export function buildNode(n, parent) {
   if (n.type === 'panel' && n.panel) {
     const mesh = extrudeMesh(n.panel.contour, n.panel.thickness, matFromColor(n.panel.matColor, 0xb8a89a));
     if (mesh) { mesh.userData.node = n; o.add(mesh); }
+    // полосы кромок — отдельный слой (не BREP), строится из panel.butts
+    const edges = buildEdgeLayer(n.panel, n);
+    if (edges) o.add(edges);
   } else if (n.type === 'extrusion' && n.body) {
     const mesh = extrudeMesh(n.body.contour, n.body.thick, matFromColor(n.body.matColor, 0xb8a89a));
     if (mesh) { mesh.userData.node = n; o.add(mesh); }
@@ -666,6 +671,12 @@ export function buildNode(n, parent) {
       const b = boxFromG(n, new THREE.MeshStandardMaterial({ color: 0xa0a6b0, roughness: 0.7 }));
       if (b) { b.userData.node = n; o.add(b); }
     }
+  } else if (n.type === 'fastener') {
+    // F6: объёмный меш фурнитуры (если .f3d/.fr3d опубликован). Сверление
+    // остаётся данными — дублирующих цилиндров здесь нет.
+    const entry = furnitureMeshForName(n.name || (n.fast && n.fast.mat) || '');
+    const fm = entry ? buildFurnitureMesh(entry, n) : null;
+    if (fm) o.add(fm);
   } else if (n.type === 'importmesh') {
     // треугольников в выгрузке нет — аккуратный сплошной габарит вместо прозрачного артефакта
     const b = boxFromG(n, new THREE.MeshStandardMaterial({ color: 0x9aa3b0, roughness: 0.6, metalness: 0.3 }));

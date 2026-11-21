@@ -416,6 +416,7 @@ export const ICON_DRAWINGS = {
   // короткие имена кнопок панели «Редактирование»
   mat: `<g data-role="sub"><path d="M3.5 16.5 12 7M8 16.5 16.5 7M12.5 16.5 20.5 8M17 16.5 20.5 12.6M3.5 11.5 8 7M19.5 16.5 20.5 15.4"/></g><rect x="2.5" y="6.5" width="19" height="11" rx="1"/>`,
   edge: `<path d="M3.5 7.5h17"/><g data-role="guide"><path d="M20.5 3.5v5"/></g><path data-fill d="M3.5 4.5h17v3h-17Z"/><rect x="3.5" y="4.5" width="17" height="15" rx="1"/>`,
+  edgeOn: `<path data-fill d="M3.5 4.5h17v3h-17Z"/><path d="M3.5 7.5h17"/><rect x="3.5" y="4.5" width="17" height="15" rx="1"/><circle cx="12" cy="10.5" r="1.1" data-role="solid"/>`,
   furn: `<circle cx="16.5" cy="12" r="3.6"/><g data-role="guide"><path d="M12.5 12h.4M20.6 12h-.5M16.5 5v2.4M16.5 19v-2.4"/></g><circle cx="16.5" cy="12" r="1" data-role="solid"/><g data-role="sub"><path d="M6.5 4.5v15M2.5 10h8"/></g><rect x="2.5" y="4.5" width="8" height="15" rx="1"/>`,
   bisector: `<path d="M4 19h16M4 19 19 5"/><g data-role="guide"><path d="M4 19 12.2 11.9"/></g>`,
   missing: `<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M8 8l8 8M16 8l-8 8" data-role="sub"/>`

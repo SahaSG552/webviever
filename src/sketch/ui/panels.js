@@ -1,6 +1,7 @@
 import { icon } from '../../ui/design/icons.js';
 import * as M from '../model.js';
 import { sideState, cutSide } from '../../ops/side.js';
+import { openMaterialPicker } from '../../mateditor.js';
 
 /**
  * Боковые панели редактора скетча: операции, кромки, детали, константы.
@@ -380,6 +381,18 @@ export function buildEdgesTable(box, ctx) {
   matIn.title = 'наименование материала кромки (БАЗИС хранит строку)';
   matIn.onchange = () => ctx.setEdgeParams({ mat: matIn.value });
   matRow.appendChild(matIn);
+  matRow.appendChild(button('…', 'выбрать кромку из каталога материалов', async () => {
+    const item = await openMaterialPicker({ type: '3', title: 'Выбор кромки', initial: { Thickness: prm.thick } });
+    if (!item) return;
+    matIn.value = item.Name || '';
+    ctx.setEdgeParams({
+      mat: item.Name || '',
+      matArt: item.Article || '',
+      sign: item.Sign || item.Article || item.Name || '',
+      thick: item.Thickness > 0 ? item.Thickness : prm.thick,
+      width: item.Width > 0 ? item.Width : prm.width,
+    });
+  }));
   box.appendChild(matRow);
 
   const dimRow = document.createElement('div');
@@ -446,6 +459,13 @@ export function buildEdgesTable(box, ctx) {
       mi.title = 'материал кромки';
       mi.onchange = () => ctx.setEdgeProp(r.i, 'mat', mi.value);
       c2.appendChild(mi);
+      c2.appendChild(button('…', 'выбрать кромку из каталога', async () => {
+        const item = await openMaterialPicker({ type: '3', title: 'Выбор кромки', initial: { Thickness: r.thick } });
+        if (!item) return;
+        mi.value = item.Name || '';
+        if (ctx.setEdgeMaterial) ctx.setEdgeMaterial(r.i, item);
+        else ctx.setEdgeProp(r.i, 'mat', item.Name || '');
+      }));
       tr.appendChild(c2);
       const c3 = document.createElement('td');
       c3.className = 'rcad-td-num';
@@ -462,6 +482,9 @@ export function buildEdgesTable(box, ctx) {
       c5.textContent = fmt(r.len);
       tr.appendChild(c5);
       const c6 = document.createElement('td');
+      c6.appendChild(button('↧', 'взять кромку с этого ребра как образец', () => {
+        ctx.setEdgeParams({ mat: r.mat, matArt: r.matArt, sign: r.sign, thick: r.thick, width: r.width });
+      }));
       c6.appendChild(button('×', 'снять кромку с ребра', () => ctx.removeEdge(r.i)));
       tr.appendChild(c6);
       tb.appendChild(tr);

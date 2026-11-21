@@ -125,9 +125,14 @@ export function openMaterialPicker({ type = '2', title = 'Выбор матер�
         const name = rowGet(db, picked, 'NAME') || '';
         const article = rowGet(db, picked, 'ARTICLE') || '';
         const thickness = parseFloat(rowGet(db, picked, 'THICKNESS')) || 0;
-        finish(type === '3'
-          ? { Name: name, Article: article, Thickness: thickness, Width: -1, Tape: 'Y', Sign: '', Clip: 1 }
-          : { Name: name, Article: article, Thickness: thickness, Width: -1 });
+        if (type === '3') {
+          const width = parseFloat(rowGet(db, picked, 'WIDTH')) || 19;
+          const sign = rowGet(db, picked, 'EDGE_LABEL') || '';
+          const tape = rowGet(db, picked, 'ISTAPE') === '1';
+          finish({ Name: name, Article: article, Thickness: thickness, Width: width, Tape: tape ? 'Y' : 'N', Sign: sign, Clip: 1 });
+        } else {
+          finish({ Name: name, Article: article, Thickness: thickness, Width: -1 });
+        }
       },
     }, { type, title });
     // Закрытие крестиком/фоном не вызывает applyMaterial — ловим исчезновение окна.

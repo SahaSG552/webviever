@@ -732,6 +732,13 @@ export function mountViewsToolbar() {
         cur: () => (window.__viewer && window.__viewer.draftOn) ? 'draftOn' : 'draft',
         onClick: () => window.__viewer.setDraft(!(window.__viewer && window.__viewer.draftOn)),
       },
+      {
+        id: 'edgetb',
+        title: 'Кромки (облицовка торцов)',
+        icon: 'edge',
+        cur: () => (window.__viewer && window.__viewer.edgeOn) ? 'edgeOn' : 'edge',
+        onClick: () => window.__viewer.setEdges(!(window.__viewer && window.__viewer.edgeOn)),
+      },
       { sep: 1 },
       { icon: 'section', title: 'Сечение плоскостью', onClick: () => document.getElementById('secbtn').click() }
     ]
@@ -804,6 +811,7 @@ export function mountEditToolbar() {
     buttons: [
       { icon: 'mat', title: 'Материалы деталей (выделенные)', onClick: () => ops().materials() },
       { icon: 'edge', title: 'Кромки (облицовка) деталей', onClick: () => ops().edges() },
+      { icon: 'edgeOn', title: 'Кисть кромки: клик по торцу — назначить (Alt — снять)', onClick: () => ops().edgeBrush() },
       { icon: 'furn', title: 'Фурнитура: каталог, схемы крепежа, установка', onClick: () => ops().furniture() },
       { icon: 'cut', title: 'Пазы и отверстия деталей', onClick: () => ops().cuts() },
       { sep: 1 },

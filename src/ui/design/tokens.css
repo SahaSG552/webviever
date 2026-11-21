@@ -53,6 +53,7 @@
   --bv-danger: #ff6b6b;
   --bv-danger-weak: rgba(255, 107, 107, 0.14);
   --bv-ok: #66c97f;
+  --bv-edge-band: #b98a5a;       /* фолбэк кромки, если материала нет в БД */
 
   /* ---------- метрики ---------- */
   --bv-sp-1: 2px;
@@ -152,6 +153,7 @@
   --bv-danger: #c0362c;
   --bv-danger-weak: rgba(192, 54, 44, 0.12);
   --bv-ok: #1f7a44;
+  --bv-edge-band: #a9713f;
 
   --bv-shadow-1: 0 2px 8px rgba(20, 30, 45, 0.10);
   --bv-shadow-2: 0 8px 24px rgba(20, 30, 45, 0.16);

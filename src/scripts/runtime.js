@@ -190,17 +190,23 @@ export function createScriptRuntime(opts = {}) {
   // момент обращения**, поэтому одна фабрика живёт на весь движок, а кэш обёрток
   // сбрасывается только при смене дерева.
   let modelState = { root: null, file: '', article: null, selected: [] };
+  // Папка текущего/последнего прогона: `Properties.Save` в OnFinish живёт уже
+  // после возврата run(), когда dirStack пуст, но файл должен лечь рядом со скриптом.
+  let currentRunDir = scriptDir;
   // sceneRoot будет задан после создания writing
   let sceneRootFn = () => modelState.root;
   const model = createModelApi(host, () => modelState, () => sceneRootFn());
 
   // `Action.Properties` — дерево свойств операции (XML Load/Save). Панель #info
-  // появится на этапе 3; модель и запись файлов работают уже сейчас.
+  // показывает его, когда операция остаётся открытой (`Action.Continue`).
   const properties = createPropertiesApi({
     readTextFile: (p) => host.readTextFile(p),
     writeTextFile: (p, text) => host.writeTextFile(p, text),
     warn: (text) => host.warn(text),
-    absolutePath: () => currentDir(),
+    absolutePath: () => currentRunDir,
+    onError: (e, item) => host.warn(`свойство «${item && item.Name ? item.Name : '?'}»: ${(e && e.message) || e}`),
+    onSetActive: (item) => setActivePropertyMaterial(item),
+    onMountFurniture: (value, method, args) => mountPropertyFurniture(value, method, args),
   });
   Object.defineProperty(model.Action, 'Properties', {
     enumerable: true,
@@ -217,6 +223,43 @@ export function createScriptRuntime(opts = {}) {
     try { return writing.historyOperations.RevertCurrentChanges(); }
     catch (e) { host.warn('Action.Cancel: ' + (e && e.message)); return false; }
   });
+  // Жизненный цикл операции: Continue/Finish/Commit/Cancel. Finish/Cancel
+  // закрывают панель свойств, Commit фиксирует промежуточное состояние.
+  model.setActionHooks({
+    continue: continueAction,
+    finish: finishAction,
+    commit: commitAction,
+    cancel: cancelAction,
+  });
+
+  /** Глобал `ActiveMaterial` — то, что читают скрипты после `Mat.SetActive()`. */
+  const ActiveMaterial = {
+    get Name() { return writing.materialData.GetActiveMaterial().name || ''; },
+    set Name(v) {
+      const a = writing.materialData.GetActiveMaterial();
+      writing.materialData.SetupActiveMaterial(v, a.thickness, a.width);
+    },
+    get Article() { return writing.materialData.GetActiveMaterial().article || ''; },
+    set Article(v) {
+      const a = writing.materialData.GetActiveMaterial();
+      const full = v ? `${a.name}\r${v}` : a.name;
+      writing.materialData.SetupActiveMaterial(full, a.thickness, a.width);
+    },
+    get Thickness() { return writing.materialData.GetActiveMaterial().thickness; },
+    set Thickness(v) {
+      const a = writing.materialData.GetActiveMaterial();
+      writing.materialData.SetupActiveMaterial(a.article ? `${a.name}\r${a.article}` : a.name, v, a.width);
+    },
+    get Width() { return writing.materialData.GetActiveMaterial().width; },
+    set Width(v) {
+      const a = writing.materialData.GetActiveMaterial();
+      writing.materialData.SetupActiveMaterial(a.article ? `${a.name}\r${a.article}` : a.name, a.thickness, v);
+    },
+    /** `ActiveMaterial.Make('ДСП', 16)` — сделать материал активным. */
+    Make(name, thickness, width) {
+      return writing.materialData.SetupActiveMaterial(name, thickness, width);
+    },
+  };
 
   // Фаза Ф2: мост движка сверления (см. ./api/drilling.js). Считает не он —
   // отверстия посчитаны адаптером `.b3d`; здесь они отдаются в форме
@@ -341,6 +384,154 @@ export function createScriptRuntime(opts = {}) {
   let cancelSnapshot = null;
   /** Сессия истории прогона: снимок до старта и путь (переживает паузы). */
   let historySession = null;
+  /** Открытая операция скрипта: свойства + отложенная запись истории. */
+  let actionSession = null;
+  const propertyListeners = new Set();
+
+  function emitProperties() {
+    const state = actionSession && actionSession.open
+      ? {
+          open: true,
+          path: actionSession.path,
+          title: `Параметры скрипта: ${baseName(actionSession.path)}`,
+          root: properties,
+          committed: !!actionSession.committed,
+          hint: model.Action.Hint || '',
+        }
+      : { open: false };
+    for (const fn of propertyListeners) {
+      try { fn(state); } catch (e) { /* панель не роняет движок */ }
+    }
+  }
+
+  /** Открыть операцию по текущей сессии истории (если скрипт её оставил). */
+  function ensureActionSession(path) {
+    if (actionSession) return actionSession;
+    if (!historySession) return null;
+    actionSession = {
+      path: path || historySession.path,
+      before: historySession.before,
+      open: false,
+      continued: false,
+      started: false,
+      finished: false,
+      committed: false,
+    };
+    return actionSession;
+  }
+
+  function runActionCallback(name, fn, arg) {
+    if (typeof fn !== 'function') return undefined;
+    try { return fn(arg); }
+    catch (e) { host.warn(`Action.${name}: ${(e && e.message) || e}`); return undefined; }
+  }
+
+  function closeActionSession() {
+    actionSession = null;
+    emitProperties();
+  }
+
+  /** `Action.Continue()` — оставить операцию открытой после тела скрипта. */
+  function continueAction() {
+    const s = ensureActionSession();
+    if (s) s.continued = true;
+  }
+
+  /** `Action.Commit()` — зафиксировать промежуточное состояние, панель оставить. */
+  function commitAction() {
+    const s = ensureActionSession();
+    if (!s) return undefined;
+    s.committed = true;
+    adoptCreated();
+    emitProperties();
+    return true;
+  }
+
+  /** `Action.Finish()` — OnFinish, одна запись истории, закрыть панель. */
+  function finishAction() {
+    const s = ensureActionSession();
+    if (!s) {
+      // Скрипт завершился без открытой панели: OnFinish всё равно обязан
+      // выполниться (например, он сохраняет XML настроек).
+      runActionCallback('OnFinish', model.Action.OnFinish);
+      return undefined;
+    }
+    if (s.finished) return true;
+    s.finished = true;
+    runActionCallback('OnFinish', model.Action.OnFinish);
+    adoptCreated();
+    if (historySession) {
+      commitScriptHistory();
+      historySession = null;
+    }
+    closeActionSession();
+    return true;
+  }
+
+  /** `Action.Cancel()` — откатить к снимку до операции, закрыть без истории. */
+  function cancelAction() {
+    const s = actionSession || ensureActionSession();
+    if (s) {
+      if (s.before) restoreModelSnapshot(s.before);
+      actionSession = null;
+      historySession = null;
+      emitProperties();
+      return true;
+    }
+    if (historySession) {
+      if (historySession.before) restoreModelSnapshot(historySession.before);
+      historySession = null;
+      emitProperties();
+      return true;
+    }
+    return undefined;
+  }
+
+  /** После тела скрипта: открыть панель, если скрипт позвал Continue или создал свойства. */
+  function openActionAfterRun(path) {
+    if (!historySession) return false;
+    const hasProperties = properties.Count > 0;
+    const s = ensureActionSession(path);
+    if (!s) return false;
+    if (!s.continued && !hasProperties) return false;
+    if (s.finished) return false;
+    s.open = true;
+    // `OnStart` — уже после построения дерева свойств, но до показа панели:
+    // скрипт строит модель по загруженным значениям и вешает OnChange.
+    if (!s.started && typeof model.Action.OnStart === 'function') {
+      s.started = true;
+      runActionCallback('OnStart', model.Action.OnStart);
+    }
+    if (!actionSession || actionSession.finished) return false;
+    emitProperties();
+    return true;
+  }
+
+  function setActivePropertyMaterial(item) {
+    const v = item && item.Value && typeof item.Value === 'object' ? item.Value : null;
+    if (!v) return false;
+    const name = String(v.Name || v.name || '');
+    const article = String(v.Article || v.article || '');
+    const full = article ? `${name}\r${article}` : name;
+    if (item.kind === 'material') {
+      writing.materialData.SetupActiveMaterial(full, v.Thickness !== undefined ? v.Thickness : v.thickness, v.Width !== undefined ? v.Width : v.width);
+      return true;
+    }
+    if (item.kind === 'butt') {
+      const th = v.Thickness !== undefined ? v.Thickness : v.thickness;
+      const w = v.Width !== undefined ? v.Width : v.width;
+      writing.materialData.SetupActiveButtMaterial(full, th, w, v.Tape !== 'N' && v.isTape !== false, v.Sign || v.sign, v.Overhung || v.overhung, v.Clip === 1 || v.Clip === true || v.doClipPanel === true, v.Allowance || v.allowance);
+      return true;
+    }
+    return false;
+  }
+
+  /** Фурнитура из свойств: пока параметры передаются в журнал, монтаж — этап 5. */
+  function mountPropertyFurniture(value, method, args) {
+    const title = value && (value.Name || value.name || value.fastenerName) || 'фурнитура';
+    host.log(`${title}.${method}(${(args || []).length} арг.) — монтаж из свойств`);
+    return undefined;
+  }
 
   /* ---------------- выбор ребра (GetEdge) ----------------
    *
@@ -612,7 +803,7 @@ export function createScriptRuntime(opts = {}) {
 
   /** Папка, относительно которой скрипт ищет соседние файлы. */
   function currentDir() {
-    return dirStack.length ? dirStack[dirStack.length - 1] : scriptDir;
+    return dirStack.length ? dirStack[dirStack.length - 1] : currentRunDir;
   }
 
   function resolvePath(p) {
@@ -860,6 +1051,12 @@ export function createScriptRuntime(opts = {}) {
     // («Фасады_мастер.js»:261), а числовой смысл виден в DXF_to_CNC.js:5245
     // (значение 1 = поворот текстуры на 90°).
     realm.set('TextureOrientation', { None: 0, Vertical: 1, Horizontal: 2, Custom: 3 });
+    // Свободные глобалы Базиса для ориентации текстуры (fto = furn texture
+    // orientation): «Шкаф Даната5/6.js» присваивают их `Panel.TextureOrientation`.
+    realm.set('ftoNone', 0);
+    realm.set('ftoVertical', 1);
+    realm.set('ftoHorizontal', 2);
+    realm.set('ftoCustom', 3);
     realm.set('objects3d', writing.objects3d);
     realm.set('panelOperations', writing.panelOperations);
     realm.set('AddFrontPanel', writing.panelHelpers.AddFrontPanel);
@@ -872,6 +1069,7 @@ export function createScriptRuntime(opts = {}) {
     realm.set('modelIOOperations', writing.modelIOOperations);
     realm.set('historyOperations', writing.historyOperations);
     realm.set('materialData', writing.materialData);
+    realm.set('ActiveMaterial', ActiveMaterial);
     // Разбор полного имени материала — СВОБОДНЫЕ глобалы Базиса
     // (`ExtractMatName`/`ExtractMatCode`): Lite_Check:16961,16968,
     // «Изменение параметров материала.js»:23. Правило — то же, что у
@@ -930,8 +1128,13 @@ export function createScriptRuntime(opts = {}) {
       return { ok: false, error: { name: 'ENOENT', message: `скрипт не найден: ${target}`, at: String(target) }, logs: lines.slice(from) };
     }
     const dir = parentDir(path);
+    currentRunDir = dir;
     refreshModelState();
-    if (fresh) { resetPickSession(); resetFolderSession(); properties.reset(); }
+    // Дерево свойств пересоздаётся на КАЖДОМ прогоне: после паузы GetEdge /
+    // requestFolder скрипт исполняется с начала и снова зовёт New*, иначе
+    // элементы задвоятся.
+    properties.reset();
+    if (fresh) { resetPickSession(); resetFolderSession(); actionSession = null; }
     // Снимок "до" для одной записи истории на весь прогон. Пауза GetEdge/
     // requestFolder переживает `fresh=false` и не сбрасывает его.
     if (fresh && opts.onScriptHistory) historySession = { before: takeModelSnapshot(), path };
@@ -968,8 +1171,10 @@ export function createScriptRuntime(opts = {}) {
       }
       emit('done', `ok: ${baseName(path)} — готово`);
       adoptCreated();
-      commitScriptHistory();
-      return { ok: true, value: res.value, error: null, logs: lines.slice(from) };
+      // `Action.Continue()`/дерево свойств оставляют операцию открытой:
+      // историю фиксируем при Finish, панель показывает #info.
+      if (!openActionAfterRun(path)) commitScriptHistory();
+      return { ok: true, value: res.value, error: null, logs: lines.slice(from), propertiesOpen: !!(actionSession && actionSession.open) };
     }
     if (pickSession.pending) {
       const p = pickSession.pending;
@@ -995,6 +1200,7 @@ export function createScriptRuntime(opts = {}) {
     }
     emit('error', `${res.error.name}: ${res.error.message} — ${res.error.at}`);
     historySession = null;
+    if (actionSession) { actionSession = null; emitProperties(); }
     adoptCreated();
     return { ok: false, value: res.value, error: res.error || null, logs: lines.slice(from) };
   }
@@ -1011,6 +1217,9 @@ export function createScriptRuntime(opts = {}) {
 
     /** Объекты Ф1 (`Model`, `Action`, `currentFileData`, `NewContour`, `reset`). */
     model,
+
+    /** `Action.Properties` — дерево свойств операции (панель `#info`). */
+    properties,
 
     /** Объекты Ф2 (`NewHoleDrilling`, `FindConnectedFasteners`, `holeDrillMode`). */
     drilling,
@@ -1152,6 +1361,32 @@ export function createScriptRuntime(opts = {}) {
       pickListeners.add(listener);
       return () => pickListeners.delete(listener);
     },
+
+    /** Подписка на открытие/закрытие панели свойств скрипта. */
+    onProperties(listener) {
+      if (typeof listener !== 'function') return () => {};
+      propertyListeners.add(listener);
+      return () => propertyListeners.delete(listener);
+    },
+
+    /** Текущее состояние панели свойств: `{open, title, root, ...}`. */
+    propertiesState() {
+      if (!actionSession || !actionSession.open) return { open: false };
+      return {
+        open: true,
+        path: actionSession.path,
+        title: `Параметры скрипта: ${baseName(actionSession.path)}`,
+        root: properties,
+        committed: !!actionSession.committed,
+        hint: model.Action.Hint || '',
+      };
+    },
+
+    /** Закрыть операцию с сохранением (`Action.Finish` из панели). */
+    finishAction,
+
+    /** Закрыть операцию с откатом (`×` / «Отмена»). */
+    cancelAction,
 
     /**
      * Провайдер запроса папки (`system.requestFolder`): `({path, mode}) => ответ`.

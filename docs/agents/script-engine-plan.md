@@ -31,10 +31,13 @@
 модели», а **полноценная панель свойств скрипта** (`Action.Properties`) —
 53 скрипта. После неё имеет смысл добирать model/API по остатку отчёта.
 
-**После этапов 1–2:** прогон `tmp/battle-summary-props2.md` — **209**
-выполнено, **52** с ошибкой, **22** уникальных глобала. `Action.Properties`
-больше не в списке пробелов; остались `ActiveMaterial` (12), интерактивные
-`Action`-события и остаточные model/API.
+**После этапов 1–4:** прогон `tmp/battle-summary-stage34.md` — **209**
+выполнено, **52** с ошибкой, **18** уникальных глобалов. Из пробелов ушли
+`Action.Properties`, `ActiveMaterial`, `ActiveMaterial.Make`, `ftoHorizontal` и
+`ftoVertical`. Остались интерактивные `Action`-события, `AddExtrusion`,
+`BeginParametricBlock`/`AddSymmetry`, `LeftPanel.AddCut`, `Contour.Rounding`
+и остаточные model/API. Глубокий разбор каталогов материалов и фурнитуры —
+`docs/agents/catalog-plan.md`.
 
 ## 2. Что уже реализовано и что это меняет
 
@@ -47,25 +50,29 @@
 - VCL-формы `UI.components.*`, `NewForm`, `NewButtonInput`, `NewFloatInput`,
   `NewButtMaterialInput`, контролы `Form/Label/Button/CheckBox/TextEdit/
   ComboBox/ListBox/GroupBox/ScrollBox/StringGrid`;
-- `Action.Finish/Continue/Commit/Cancel` как методы, но **без полного
-  жизненного цикла операции**;
+- `Action.Finish/Continue/Commit/Cancel` с жизненным циклом операции:
+  `Continue` оставляет панель открытой, `Commit` — промежуточное состояние,
+  `Finish` вызывает `OnFinish`/закрывает/пишет одну запись истории,
+  `Cancel` откатывает к снимку до операции;
 - свойства модели (`Panel`, `Butt`, `Cut`, `Hole`, `MaterialData`), история
   скрипта и точечная синхронизация сцены.
 
-Чего нет:
+Чего ещё нет:
 
-1. ~~`Action.Properties` и модели свойств-контролов~~ — модель готова
-   (`api/properties.js`), панель `#info` — этап 3.
-2. Встраивания свойств скрипта в панель «Свойства» и восстановления прежнего
-   содержимого после завершения.
-3. ~~`Properties.Load/Save` XML в формате Базиса~~ — готово
-   (`property-xml.js`), включая Load/Save у группы.
-4. ~~Callback-жизненного цикла свойств: `OnValueChange`, `OnChange`~~ —
-   модель событий готова; `OnFinish` и `Action.Commit/Finish/Cancel` — этап 3.
-5. ~~Материалов/фурнитуры как значений свойств~~ — базовые `Value` и XML
-   готовы; каталоги/`SetActive` — этап 4.
-6. Интерактивных `Action.OnMove/OnClick/Pos3/ShowPoints/ShowEdges/
-   Get3DObject` для расстановки объектов.
+1. ~~`Action.Properties` и модели свойств-контролов~~ — готово
+   (`api/properties.js`, `property-xml.js`, `ui/property-panel.js`).
+2. ~~Встраивания свойств скрипта в панель «Свойства»~~ — готово: `#info`
+   временно занят деревом, выделение запоминается, после Finish/Cancel
+   восстанавливается прежняя панель.
+3. ~~`Properties.Load/Save` XML в формате Базиса~~ — готово, включая
+   Load/Save у группы и сохранение незнакомых полей.
+4. ~~Callback-жизненного цикла свойств и `OnFinish`~~ — готово; остались
+   интерактивные `Action.OnMove/OnClick/Pos3/ShowPoints/ShowEdges`.
+5. ~~Базовых материалов/фурнитуры как значений свойств~~ — готово
+   (`SetActive`, `ActiveMaterial`, XML, picker'ы); глубокий каталог —
+   `catalog-plan.md`.
+6. Интерактивной расстановки (`Action.OnMove/OnClick/Pos3/ShowPoints/
+   ShowEdges/Get3DObject`).
 7. ~~Точного требования «папке нужна запись» и миграции read-only доступов~~ —
    готово (этап 1).
 
@@ -374,28 +381,50 @@ fsNeedsDetailed(source) -> [
 создания панели и не падают на `New*`; XML round-trip сохраняет значения.
 ✅ выполнено.
 
-### Этап 3. Панель в `#info` и простые сценарии (M)
+### Этап 3. Панель в `#info` и простые сценарии (M) — код готов
 
-- `property-panel.js`, `property-controls.js`;
-- встраивание/восстановление `#info`;
-- `OnValueChange`/`OnChange` для Number/String/Bool/Combo/Group/Button;
-- `Action.Finish/Continue/Commit/Cancel` и `OnFinish` в интерактивном режиме;
-- история: одна запись на операцию, откат/повтор.
+- `src/scripts/ui/property-panel.js` — строки `label/control`, группы,
+  Number/String/Bool/Combo/Button/Label/Separator/Color, материал/кромка/
+  фурнитура, selector/image; перерисовка после обработчика;
+- `src/main.js` — временно подменяет содержимое `#info`, блокирует `showInfo`
+  на время операции, после Finish/Cancel возвращает прежнее выделение;
+  действие закрытия — через `addPanelAction('info', …)`;
+- `src/scripts/runtime.js` — `propertiesState()`, `onProperties()`, `finishAction()`,
+  `cancelAction()`, `OnStart` после тела скрипта, `OnFinish` в `Finish`;
+- `Action.Finish` идемпотентен: одна запись истории, `Cancel` — без записи;
+- кнопка «Готово»/«Отмена» и кнопки самого скрипта работают через один
+  `PropertyItem`-дерево и `#info`.
 
 **Готово, когда:** `Полки.js`, `Установка ножек.js`,
 `ОБУЧЕНИЕ/Низ/Нижний корпус.js` строят модель из панели; закрытие возвращает
 обычные «Свойства»; undo/redo работают.
+✅ проверено: `Полки.js` и `Нижний корпус.js` проходят прогон; E2E панели
+(изменение числа, кнопка скрипта, «Готово», восстановление `#info`) — без
+ошибок консоли.
 
-### Этап 4. Материалы, кромка, фурнитура, селекторы (M/L)
+### Этап 4. Материалы, кромка, фурнитура, селекторы (M/L) — код готов
 
-- `NewMaterial`/`NewButt` — выбор из существующего моста материалов;
-- `NewFurniture` — каталог фурнитуры/схем, `Mount/Mount1`;
-- `NewSelector`/`NewImage` — файл/превью с безопасным fallback;
-- `SetActive`, `Material.Store`, вложенные значения в XML;
-- скрипты `Aventos HF`, `Труба`, `Шкаф Даната*`, `Кухонные шкафчики`.
+- `NewMaterial`/`NewButt` — выбор из существующего моста материалов
+  (`openMaterialPicker` поверх `/db/materials.json`), значения хранят
+  `Name/Article/Thickness/Width/Tape/Clip`;
+- `NewFurniture` — каталог фурнитуры (`openFurnitureModal`), значение несёт
+  `Mount/Mount1`; пока монтаж пишет журнал — геометрия/файлы `.f3d` —
+  следующий этап `catalog-plan.md`;
+- `SetActive` пишет в `materialData.SetupActiveMaterial/Butt`; глобал
+  `ActiveMaterial` (`Name/Article/Thickness/Width/Make`); новые панели
+  наследуют активный материал (толщина/имя/артикул);
+- `NewSelector`/`NewImage` — текст + безопасный fallback файла;
+- `ftoVertical`/`ftoHorizontal` и `TextureOrientation` — свободные глобалы;
+- XML round-trip сохраняет вложенные значения и незнакомые поля.
 
 **Готово, когда:** свойства с материалами и фурнитурой не падают; значения
 переживают `Save/Load`; модель получает выбранный материал.
+✅ проверено: material/furniture picker E2E; `Aventos HF`, `Шкаф Даната4`,
+`Кухонные шкафчики`, `Установка ножек` — без новых ошибок; `Труба.js`
+падает на пустом выделении (`GabMax`) — это не каталог.
+
+> Глубокий разбор каталогов (материалы/фурнитура/файлы `.f3d`, поставщики,
+> правила, монтирование) — отдельный план: `docs/agents/catalog-plan.md`.
 
 ### Этап 5. Интерактивная расстановка (M)
 
@@ -452,8 +481,8 @@ fsNeedsDetailed(source) -> [
 
 | риск | решение |
 |---|---|
-| `OnChange` зацикливает обновление (скрипт меняет значение в обработчике) | флаг `muted`, обновление DOM после обработчика, не вызывать `OnChange` из программного `Value` |
-| тяжёлые/динамические деревья (`Полки.js` создаёт десятки строк) | инкрементальный рендер, без полной перерисовки на каждый `touch` |
+| `OnChange` зацикливает обновление (скрипт меняет значение в обработчике) | панель не вызывает обработчик повторно; `Name`/`Clear` не шлют `OnValueChange` (иначе `Полки.js` зацикливается) |
+| тяжёлые/динамические деревья (`Полки.js` создаёт десятки строк) | панель перерисовывается после события через `queueMicrotask`; DOM не трогаем на каждом `input` |
 | модель меняется при открытой панели и приходит `showInfo` | `propertyHost.active` блокирует обычную отрисовку `#info` |
 | `Finish` вызван несколько раз | идемпотентный `finish()` |
 | read-only уже сохранён в localStorage/IndexedDB | явная миграция/повторный запрос `readwrite`, не менять разрешение молча |
@@ -468,6 +497,6 @@ fsNeedsDetailed(source) -> [
    миграция read-only.
 3. `property-model` + `property-xml` + unit-тесты.
 4. `Action.Properties` + простые контролы + `Action.Continue/Finish`.
-5. `property-panel` в `#info` + восстановление + e2e.
-6. Материалы/фурнитура/селекторы.
+5. `property-panel` в `#info` + восстановление + e2e. **(сделано)**
+6. Материалы/фурнитура/селекторы. **(базовый слой сделан; глубокий каталог — `catalog-plan.md`)**
 7. `Action.OnMove/Pos3/OnClick` и оставшиеся model/API.

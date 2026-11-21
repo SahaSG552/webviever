@@ -289,3 +289,121 @@ test('Action.Properties в realm: New*/Load/Save и сброс между про
   assert.equal(res2.ok, true, res2.error && res2.error.message);
   assert.ok(rt.lines().some((l) => l.text === 'count=0'), 'новый прогон — чистое дерево');
 });
+
+test('этап 4: материал/кромка/фурнитура — оба имени полей и SetActive', () => {
+  const { api } = propsAt();
+  const m = api.NewMaterial('Материал');
+  m.Value = { Name: 'ДСП бук', Article: 'A-16', Thickness: 16, Width: -1 };
+  assert.equal(m.Value.name, 'ДСП бук', 'строчный алиас для panelOperations');
+  assert.equal(m.Thickness, 16, 'поле значения доступно как у свойства');
+  m.Value.name = 'ДСП дуб';
+  assert.equal(m.Value.Name, 'ДСП дуб', 'алиас двусторонний');
+  const b = api.NewButt('Кромка');
+  b.Value = { Name: 'Кромка 2', Thickness: 2, Tape: 'N', Clip: 1 };
+  assert.equal(b.Value.isTape, false, 'Tape=N → isTape=false');
+  assert.equal(b.Value.doClipPanel, true, 'Clip=1 → doClipPanel=true');
+  const f = api.NewFurniture('Фурнитура');
+  f.Value = { Name: 'Петля', params: { Thick1: 16 } };
+  assert.equal(typeof f.Value.Mount, 'function');
+  assert.equal(typeof f.Value.Mount1, 'function');
+  assert.doesNotThrow(() => f.Value.Mount1(null, 1, 2, 3, 0));
+});
+
+test('этап 4: новая панель наследует активный материал (толщина/имя/артикул)', () => {
+  const nl = String.fromCharCode(10);
+  const rt = createScriptRuntime({ realm: vmRealm(), scriptDir: 'E:/scripts/x', getModelState: () => ({ root: { children: [] } }) });
+  rt.addScriptFile('panelmat.js', [
+    "ActiveMaterial.Make('ДСП', 18);",
+    'var p = AddHorizPanel(0, 0, 100, 100, 0);',
+    "system.log('p=' + p.Thickness + '/' + p.Material.Name + '/' + p.Material.Article);",
+  ].join(nl));
+  const res = rt.run('panelmat.js');
+  assert.equal(res.ok, true, res.error && res.error.message);
+  assert.ok(rt.lines().some((l) => l.text === 'p=18/ДСП/'));
+});
+
+test('этап 4: ActiveMaterial получает материал из свойств и Make()', () => {
+  const rt = createScriptRuntime({
+    realm: vmRealm(),
+    scriptDir: 'E:/scripts/x',
+  });
+  rt.addScriptFile('mat.js', [
+    "var m = Action.Properties.NewMaterial('Материал');",
+    "m.Value = { Name: 'ДСП', Article: 'A1', Thickness: 18, Width: 2800 };",
+    'm.SetActive();',
+    "system.log('act=' + ActiveMaterial.Name + '/' + ActiveMaterial.Article + '/' + ActiveMaterial.Thickness);",
+    "ActiveMaterial.Make('МДФ', 10);",
+    "system.log('make=' + ActiveMaterial.Name + '/' + ActiveMaterial.Thickness);",
+  ].join(String.fromCharCode(10)));
+  const res = rt.run('mat.js');
+  assert.equal(res.ok, true, res.error && res.error.message);
+  assert.ok(rt.lines().some((l) => l.text === 'act=ДСП/A1/18'));
+  assert.ok(rt.lines().some((l) => l.text === 'make=МДФ/10'));
+});
+
+test('жизненный цикл: OnStart после run, OnFinish.Save рядом со скриптом, одна история', () => {
+  const nl = String.fromCharCode(10);
+  const histories = [];
+  const rt = createScriptRuntime({
+    realm: vmRealm(),
+    scriptDir: 'E:/scripts/x',
+    getModelState: () => ({ root: { children: [] } }),
+    onScriptHistory: ({ name }) => histories.push(name),
+  });
+  rt.addScriptFile('sub/op.js', [
+    "var p = Action.Properties;",
+    "p.NewNumber('Ширина', 600);",
+    "Action.OnFinish = function () { p.Save('opts.xml'); system.log('save'); };",
+    'Action.Continue();',
+    "Action.OnStart = function () { system.log('start'); };",
+  ].join(nl));
+  const res = rt.run('sub/op.js');
+  assert.equal(res.ok, true, res.error && res.error.message);
+  assert.ok(rt.lines().some((l) => l.text === 'start'), 'OnStart вызван после тела скрипта');
+  assert.equal(rt.propertiesState().open, true);
+  rt.finishAction();
+  assert.ok(rt.lines().some((l) => l.text === 'save'), 'OnFinish вызван');
+  assert.ok(rt.vfs.fs.existsSync('E:/scripts/x/sub/opts.xml'), 'Save лёг рядом со скриптом, а не в корень папки скриптов');
+  assert.deepEqual(histories, ['op.js']);
+});
+
+test('жизненный цикл операции: Continue открывает панель, Commit/Finish/Cancel', () => {
+  const nl = String.fromCharCode(10);
+  const events = [];
+  const root = { children: [{ uid: 1 }] };
+  const rt = createScriptRuntime({
+    realm: vmRealm(),
+    scriptDir: 'E:/scripts/x',
+    getModelState: () => ({ root }),
+    onScriptHistory: ({ name }) => events.push('hist:' + name),
+  });
+  rt.onProperties((s) => events.push(s.open ? 'open:' + s.title : 'closed'));
+  rt.addScriptFile('op.js', [
+    "Action.Properties.NewNumber('Ширина', 600);",
+    "Action.OnFinish = function () { system.log('onfinish'); };",
+    'Action.Commit();',
+    'Action.Continue();',
+  ].join(nl));
+
+  const res = rt.run('op.js');
+  assert.equal(res.ok, true, res.error && res.error.message);
+  assert.equal(res.propertiesOpen, true, 'панель открыта после run');
+  assert.equal(rt.propertiesState().open, true);
+  assert.equal(rt.propertiesState().root.Count, 1);
+  assert.equal(rt.propertiesState().committed, true, 'Commit фиксирует промежуточное состояние');
+  assert.ok(events.includes('open:Параметры скрипта: op.js'), 'панель получила заголовок');
+  assert.ok(!events.some((e) => e.startsWith('hist:')), 'история не пишется до Finish');
+
+  rt.finishAction();
+  assert.equal(rt.propertiesState().open, false);
+  assert.ok(events.includes('closed'), 'закрытие панели видно хосту');
+  assert.deepEqual(events.filter((e) => e.startsWith('hist:')), ['hist:op.js'], 'одна запись истории');
+  assert.ok(rt.lines().some((l) => l.text === 'onfinish'), 'OnFinish вызван');
+
+  rt.addScriptFile('c.js', "Action.Properties.NewString('Имя', 'a');" + nl + 'Action.Continue();');
+  rt.run('c.js');
+  assert.equal(rt.propertiesState().open, true);
+  rt.cancelAction();
+  assert.equal(rt.propertiesState().open, false, 'Cancel закрывает панель');
+  assert.deepEqual(events.filter((e) => e.startsWith('hist:')), ['hist:op.js'], 'Cancel без записи истории');
+});

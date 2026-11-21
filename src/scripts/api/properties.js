@@ -51,6 +51,76 @@ function defaultObjectValue(kind) {
   return null;
 }
 
+/** Неперечислимый алиас: XML хранит `Name`, а `panelOperations.AddButt` ждёт `name`. */
+function alias(obj, from, to) {
+  if (!obj || typeof obj !== 'object' || from in obj || !(to in obj)) return obj;
+  try {
+    Object.defineProperty(obj, from, {
+      enumerable: false, configurable: true,
+      get() { return obj[to]; },
+      set(v) { obj[to] = v; },
+    });
+  } catch (e) { /* объект может быть заморожен */ }
+  return obj;
+}
+
+/**
+ * Значения материала/кромки/фурнитуры живут в двух мирах: XML Базиса пишет
+ * `Name/Thickness/Width/Tape/Clip`, а `panelOperations.AddButt` и старые
+ * скрипты читают `name/thickness/isTape/doClipPanel`. Даём оба написания,
+ * не раздувая XML (алиасы неперечислимые).
+ */
+function normalizeObjectValue(kind, value, state) {
+  if (!value || typeof value !== 'object') return value;
+  if (kind === 'material') {
+    alias(value, 'name', 'Name');
+    alias(value, 'thickness', 'Thickness');
+    alias(value, 'width', 'Width');
+    alias(value, 'article', 'Article');
+  } else if (kind === 'butt') {
+    alias(value, 'name', 'Name');
+    alias(value, 'thickness', 'Thickness');
+    alias(value, 'width', 'Width');
+    alias(value, 'sign', 'Sign');
+    alias(value, 'overhung', 'Overhung');
+    alias(value, 'allowance', 'Allowance');
+    // Лента в XML — `Y/N`, а `panelOperations.AddButt` ждёт boolean `isTape`.
+    if (value.isTape !== undefined && value.Tape === undefined) value.Tape = value.isTape ? 'Y' : 'N';
+    if (value.Tape === undefined) value.Tape = 'Y';
+    try {
+      Object.defineProperty(value, 'isTape', {
+        enumerable: false, configurable: true,
+        get() { return boolOf(value.Tape); },
+        set(v) { value.Tape = v ? 'Y' : 'N'; },
+      });
+    } catch (e) { /* замороженный объект */ }
+    if (value.Clip === undefined) value.Clip = value.doClipPanel ? 1 : 0;
+    try {
+      Object.defineProperty(value, 'doClipPanel', {
+        enumerable: false, configurable: true,
+        get() { return boolOf(value.Clip); },
+        set(v) { value.Clip = v ? 1 : 0; },
+      });
+    } catch (e) { /* замороженный объект */ }
+  } else if (kind === 'furniture') {
+    alias(value, 'name', 'Name');
+    // Значение фурнитуры — не только данные: скрипты зовут `.Mount/Mount1`.
+    if (typeof value.Mount !== 'function') {
+      Object.defineProperty(value, 'Mount', {
+        enumerable: false, configurable: true,
+        value(...args) { return state && state.onMountFurniture ? state.onMountFurniture(value, 'Mount', args) : undefined; },
+      });
+    }
+    if (typeof value.Mount1 !== 'function') {
+      Object.defineProperty(value, 'Mount1', {
+        enumerable: false, configurable: true,
+        value(...args) { return state && state.onMountFurniture ? state.onMountFurniture(value, 'Mount1', args) : undefined; },
+      });
+    }
+  }
+  return value;
+}
+
 function makeItemsCollection(item) {
   const target = {
     get Count() { return item._items.length; },
@@ -222,8 +292,8 @@ class PropertyItem {
       case 'butt':
       case 'furniture':
         if (v == null || v === '') return defaultObjectValue(this.kind);
-        if (typeof v === 'object') return v;
-        return { Name: String(v), Thickness: 0, Width: -1 };
+        if (typeof v === 'object') return normalizeObjectValue(this.kind, v, this._state);
+        return normalizeObjectValue(this.kind, { Name: String(v), Thickness: 0, Width: -1 }, this._state);
       default: return v;
     }
   }
@@ -270,7 +340,8 @@ class PropertyItem {
   _emit() {
     if (this._state.suppress) return;
     if (typeof this.OnValueChange === 'function') {
-      try { this.OnValueChange(this); } catch (e) { /* обработчик скрипта не роняет модель */ }
+      try { this.OnValueChange(this); }
+      catch (e) { if (this._state.onError) this._state.onError(e, this); }
     }
     this._bubbleChange();
   }
@@ -279,7 +350,8 @@ class PropertyItem {
     let cur = this;
     while (cur) {
       if (typeof cur.OnChange === 'function') {
-        try { cur.OnChange(cur); } catch (e) { /* см. _emit */ }
+        try { cur.OnChange(cur); }
+        catch (e) { if (cur._state && cur._state.onError) cur._state.onError(e, cur); }
       }
       cur = cur._parent;
     }
@@ -331,9 +403,14 @@ class PropertyItem {
     this._items.splice(0, this._items.length);
   }
 
-  /** Активировать материал/кромку (в Базисе — выбор в каталоге); этап 4. */
+  /**
+   * Активировать материал/кромку: `MatKorp.SetActive()` — дальше скрипт читает
+   * `ActiveMaterial.Thickness`/`Name`. Выбор каталога делает панель (этап 4),
+   * а движок передаёт выбранное значение в `materialData`.
+   */
   SetActive() {
     this._active = true;
+    if (this._state.onSetActive) this._state.onSetActive(this);
     return this;
   }
 
@@ -347,7 +424,12 @@ export function createPropertiesApi(opts = {}) {
   const warn = typeof opts.warn === 'function' ? opts.warn : () => {};
   const absolutePath = typeof opts.absolutePath === 'function' ? opts.absolutePath : () => '';
 
-  const state = { suppress: 0 };
+  const state = {
+    suppress: 0,
+    onError: typeof opts.onError === 'function' ? opts.onError : null,
+    onSetActive: typeof opts.onSetActive === 'function' ? opts.onSetActive : null,
+    onMountFurniture: typeof opts.onMountFurniture === 'function' ? opts.onMountFurniture : null,
+  };
   const root = new PropertyItem('root', '', undefined, { state });
 
   function applyFlags(item, node) {

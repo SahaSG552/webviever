@@ -208,6 +208,8 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
   let actionFile = null;            // переопределение Action.ModelFilename
   /** Отмена незакоммиченных изменений (`Action.Cancel`) — подключается движком. */
   let cancelHook = null;
+  /** Жизненный цикл операции (`Action.Continue/Finish/Commit`) — движок. */
+  let actionHooks = null;
 
   const state = () => getState() || {};
   const root = () => state().root || null;
@@ -1392,16 +1394,19 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     set ModelFilename(v) { actionFile = str(v); },      // $$FileName читается СРАЗУ (:238-243)
     get Hint() { return Hint; },
     set Hint(v) { actionHint = v == null ? '' : str(v); },  // присваивание свойства (:5039)
-    Finish() { return undefined; },
-    Continue() { return undefined; },
-    Commit() { return undefined; },
+    Finish() { return actionHooks && actionHooks.finish ? actionHooks.finish() : undefined; },
+    Continue() { return actionHooks && actionHooks.continue ? actionHooks.continue() : undefined; },
+    Commit() { return actionHooks && actionHooks.commit ? actionHooks.commit() : undefined; },
     /**
      * `Action.Cancel()` — отменить незакоммиченные изменения (как отмена
      * операции в Базисе). Откат делает история (`historyOperations`), а
      * модель-обёртка не знает про неё ⇒ действие подключается из движка
      * (`runtime.js` навешивает `model.Action.Cancel`).
      */
-    Cancel() { return cancelHook ? cancelHook() : undefined; },
+    Cancel() {
+      if (actionHooks && actionHooks.cancel) return actionHooks.cancel();
+      return cancelHook ? cancelHook() : undefined;
+    },
     get Control() { return { Owner: { get Article() { return Article; } } }; },
   });
 
@@ -1490,6 +1495,8 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     },
     /** Подключить отмену изменений: `Action.Cancel()` (движок знает историю). */
     setCancelHook(fn) { cancelHook = typeof fn === 'function' ? fn : null; },
+    /** Подключить жизненный цикл операции (`Continue/Finish/Commit/Cancel`). */
+    setActionHooks(hooks) { actionHooks = hooks && typeof hooks === 'object' ? hooks : null; },
     // Механизм для Ф2 (`./drilling.js`) — те же помощники, что у Ф1, иначе
     // два словаря обёрток разойдутся (идентичность нужна `Map<TFastener, …>`).
     mkCollection,

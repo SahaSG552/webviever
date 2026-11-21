@@ -256,6 +256,10 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
    */
   function makePanel(w, h, orientKey, pos) {
     const key = orientKey || 'front';
+    // Панель наследует АКТИВНЫЙ материал (как в Базисе): `Mat.SetActive()` →
+    // `AddHorizPanel` берёт толщину/имя/артикул из `ActiveMaterial`.
+    const am = activeMaterial || {};
+    const thick = num(am.thickness) > 0 ? num(am.thickness) : DEFAULT_THICKNESS;
     return {
       type: 'panel',
       name: '',
@@ -263,18 +267,18 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
       pos: pos ? { x: num(pos.x), y: num(pos.y), z: num(pos.z) } : { x: 0, y: 0, z: 0 },
       quat: Object.assign({}, ORIENTATION_QUAT[key] || ORIENTATION_QUAT.front),
       panel: {
-        thickness: DEFAULT_THICKNESS,
+        thickness: thick,
         contour: { ccw: true, elems: rectElems(0, 0, w, h) },
         cuts: [],
         butts: [],
         holes: [],
         plastics: [],
-        mat: '',
-        matArt: '',
+        mat: str(am.name),
+        matArt: str(am.article),
         front: 2,
         tex: 0,
         lowZ: 0,
-        highZ: DEFAULT_THICKNESS,
+        highZ: thick,
       },
       children: [],
     };
@@ -580,7 +584,7 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
 
   // Активные материалы (d.ts:11507-11521): скрипт задаёт материал кромки,
   // потом наносит её на панели через `panelOperations.AddButt` без материала.
-  let activeMaterial = null;      // { name, article, thickness }
+  let activeMaterial = { name: '', article: '', thickness: 16, width: 0 };  // { name, article, thickness }
   let activeButt = null;          // { name, thickness, width, isTape, sign, … }
 
   const panelOperations = {
@@ -796,7 +800,7 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
 
     /** Активный материал детали. */
     GetActiveMaterial() {
-      return activeMaterial || { name: '', article: '', thickness: 0, width: 0 };
+      return activeMaterial;
     },
 
     /** Активный материал кромки. */

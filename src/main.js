@@ -35,13 +35,14 @@ import { snapSave, snapLoad, snapDrop } from './modeldb.js';
 import { cacheSource, loadSource, dropSource } from './store/source-cache.js';
 import { initShortcuts, showShortcutsHelp } from './shortcuts.js';
 import { buildCommands, openPalette, closePalette, paletteOpen } from './commands.js';
-import { openMatEditor } from './mateditor.js';
+import { openMatEditor, openMaterialPicker } from './mateditor.js';
 import { openEdgeEditor } from './edgeeditor.js';
 import { openOpsEditor } from './opseditor.js';
 import { edgeGroups, assignButtsTo, replaceButts, clearButts, normalizePanelContour } from './sketch/edgeops.js';
 import { tcolorHexStr } from './materials.js';
 import { mountAgentPanel } from './agentpanel.js';
 import { createScriptRuntime } from './scripts/runtime.js';
+import { createPropertyPanel } from './scripts/ui/property-panel.js';
 import { mountScriptPanel } from './scripts/panel.js';
 import { createScriptSettings } from './scripts/script-settings.js';
 import { createDirectoryStore } from './scripts/directory-store.js';
@@ -538,6 +539,40 @@ const scriptsRt = createScriptRuntime({
   },
   historyJournal: () => hist.journal(),
   modelTemplate: () => b3dBuf,
+});
+// Панель свойств операции (`Action.Properties`): пока скрипт держит операцию
+// открытой (`Action.Continue`), «Свойства» показывают его дерево вместо
+// свойств объекта. Выделение в это время только запоминается — выбор
+// восстановится после Finish/Cancel.
+let propertyPanel = null;
+scriptsRt.onProperties((state) => {
+  const el = document.getElementById('info');
+  if (!el || !propertyPanel) return;
+  if (state.open) { propertyPanel.render(el, state); return; }
+  if (!propertyPanel.isOpen) return;
+  propertyPanel.close();
+  showInfo(infoNode);
+});
+propertyPanel = createPropertyPanel({
+  document,
+  onPickMaterial: (item) => openMaterialPicker({ type: '2', title: 'Выбор материала', initial: item.Value }),
+  onPickButt: (item) => openMaterialPicker({ type: '3', title: 'Выбор кромки', initial: item.Value }),
+  onPickFurniture: (item) => pickFurniture(item.Value && (item.Value.Name || item.Value.name) ? { name: item.Value.Name || item.Value.name } : {})
+    .then((f) => (f ? { Name: f.fastenerName || '', fastenerId: f.fastenerId, groupName: f.groupName, schemeName: f.schemeName, params: f.params, length: f.length } : null)),
+  onCancel: () => scriptsRt.cancelAction(),
+  onFinish: () => scriptsRt.finishAction(),
+  onError: (e, item) => setStats('свойство «' + ((item && item.Name) || '?') + '»: ' + ((e && e.message) || e)),
+});
+// Действие в шапке «Свойств»: завершить операцию, не ища кнопку в дереве.
+const propCloseBtn = document.createElement('button');
+propCloseBtn.id = 'infoPropClose';
+propCloseBtn.innerHTML = icon('close', { size: 12 });
+propCloseBtn.title = 'Завершить операцию скрипта';
+propCloseBtn.style.display = 'none';
+propCloseBtn.addEventListener('click', () => scriptsRt.finishAction());
+addPanelAction('info', propCloseBtn);
+scriptsRt.onProperties((state) => {
+  propCloseBtn.style.display = state.open ? '' : 'none';
 });
 // Проекция камеры для скриптов (`SetCamera(p3dFront)`) — вид меняет вьювер.
 scriptsRt.camera.setProvider((name) => setView(activeCam, controls, name));
@@ -3455,6 +3490,13 @@ function showInfo(n) {
   /* В 2D-режиме панель «Свойства» снята (её место — панели скетча) — писать
      некуда, иначе падает «Cannot set properties of null». */
   if (!el) { infoNode = null; clearSelOp(); elasticHandles.hide(); return; }
+  /* Открыта операция скрипта (`Action.Properties`) — «Свойства» заняты его
+     деревом: выделение только запоминаем, панель не трогаем. */
+  if (propertyPanel && propertyPanel.isOpen) {
+    infoNode = Array.isArray(n) || !n ? null : n;
+    if (!infoNode) { clearSelOp(); elasticHandles.hide(); }
+    return;
+  }
   if (!n || (Array.isArray(n) && !n.length)) {
     infoNode = null; clearSelOp();
     // ВЫДЕЛЕНИЕ СНЯТО ⇒ манипулятор должен исчезнуть. Раньше здесь был

@@ -7,7 +7,7 @@ import { loadMaterials, searchSheets, thickList, rowGet, tcolorCss, groupTree, T
 
 let modal = null;
 
-export function openMatEditor(nodes, api) {
+export function openMatEditor(nodes, api, options = {}) {
   nodes = (nodes || []).filter(n => n && n.panel);
   if (!nodes.length) { alert('Выбери панель (панели)'); return; }
   closeMatEditor();
@@ -15,7 +15,7 @@ export function openMatEditor(nodes, api) {
   modal.id = 'matmodal';
   modal.innerHTML =
     '<div class="matbox">' +
-    '<div class="mathead"><span>Замена материала (' + nodes.length + ' пн.)</span><button class="matx" title="Закрыть" aria-label="Закрыть">' + icon('close', { size: 14 }) + '</button></div>' +
+    '<div class="mathead"><span>' + (options.title || ('Замена материала (' + nodes.length + ' пн.)')) + '</span><button class="matx" title="Закрыть" aria-label="Закрыть">' + icon('close', { size: 14 }) + '</button></div>' +
     '<div class="mattools"><input id="matq" placeholder="Поиск: имя или артикул…"/><select id="matth"><option value="">толщина…</option></select></div>' +
     '<div class="matmain"><div class="mattree"></div><div class="matlist"></div></div>' +
     '<div class="matwarn"></div>' +
@@ -28,7 +28,7 @@ export function openMatEditor(nodes, api) {
   const list = modal.querySelector('.matlist'), warn = modal.querySelector('.matwarn');
   const apply = modal.querySelector('.matapply'), cur = modal.querySelector('.matcur');
   let db = null, picked = null;
-  let selType = '2', selGroup = ''; // дерево: по умолчанию листовые (панели)
+  let selType = options.type || '2', selGroup = ''; // дерево: по умолчанию листовые (панели)
   loadMaterials().then(d => {
     db = d;
     th.innerHTML = '<option value="">толщина…</option>' + thickList(db).map(t => '<option>' + t + '</option>').join('');
@@ -109,3 +109,31 @@ export function openMatEditor(nodes, api) {
 }
 function escapeHtml(s) { return String(s).split('&').join('&amp;').split('<').join('&lt;'); }
 export function closeMatEditor() { if (modal) { modal.remove(); modal = null; } }
+
+/**
+ * Выбор одной строки материала/кромки для панели свойств скрипта.
+ * Возвращает объект в форме `PropertyItem.Value` либо null.
+ */
+export function openMaterialPicker({ type = '2', title = 'Выбор материала', initial = null } = {}) {
+  return new Promise((resolve) => {
+    const fake = { panel: { thickness: initial && initial.Thickness }, name: '', artPos: '', uid: '' };
+    let done = false;
+    const finish = (val) => { if (done) return; done = true; closeMatEditor(); resolve(val); };
+    openMatEditor([fake], {
+      migratePreview: () => [],
+      applyMaterial(nodes, picked, db) {
+        const name = rowGet(db, picked, 'NAME') || '';
+        const article = rowGet(db, picked, 'ARTICLE') || '';
+        const thickness = parseFloat(rowGet(db, picked, 'THICKNESS')) || 0;
+        finish(type === '3'
+          ? { Name: name, Article: article, Thickness: thickness, Width: -1, Tape: 'Y', Sign: '', Clip: 1 }
+          : { Name: name, Article: article, Thickness: thickness, Width: -1 });
+      },
+    }, { type, title });
+    // Закрытие крестиком/фоном не вызывает applyMaterial — ловим исчезновение окна.
+    const wait = setInterval(() => {
+      if (!modal) { clearInterval(wait); finish(null); }
+    }, 120);
+    if (typeof wait.unref === 'function') wait.unref();
+  });
+}

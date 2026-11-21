@@ -357,7 +357,7 @@ MCP
 `furniture[].param` содержит `d1/d2/h/h1`; `Plane1/2` нормализованы в
 `planes[]`, у каждой есть `fasteners[].d/h`; тест `F1` в `tools/furn.test.mjs`.
 
-### F2. `info` и роли (1 день)
+### F2. `info` и роли (1 день) — ✅ код готов
 
 - `src/furn/info.js`: `roleOf` (дополнить классы 10/11), `buildInfo`,
   `mergeOverrides`, `validateInfo`.
@@ -368,6 +368,9 @@ MCP
 
 **Приёмка:** `describe_furniture` по 5 позициям (конфирмат, шкант, минификс,
 петля, ручка) отдаёт осмысленный `meaning`/`mount`; `confidence` не врёт.
+✅ проверено: 606/606 (500 позиций + 106 схем) с полным info; `tools/furn-info.mjs
+--check` — 0 ошибок; overrides (6 позиций) накладываются `mergeInfo`;
+`confidence=derived`, `key` стабилен; тесты `F2` в `tools/furn.test.mjs`.
 
 ### F3. Каталог и выбор (1–2 дня)
 

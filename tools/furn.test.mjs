@@ -19,6 +19,7 @@ import {
   schemeByName, groupNameOf, fastenerTitle, fastenerArticle, catalogStats,
   loadFurniture, resetFurnitureCache, schemePositions, schemeApplies, schemeQuantity, roleOf, roleTitle,
 } from '../src/furn/catalog.js';
+import { buildInfo, mergeInfo, validateInfo } from '../src/furn/info.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CONFIG = process.env.FURN_CONFIG || defaultConfigPath();
@@ -346,6 +347,44 @@ test('Fasteners.config: у схем каталога есть состав, и �
   // у разрешённой позиции есть габариты (форма сверления)
   const withDims = resolved.filter(f => f.positions.some(p => p.dims && Object.values(p.dims).some(v => v != null)));
   assert.ok(withDims.length > 0, 'у части схем должны найтись габариты позиций');
+});
+
+test('F2: info генерируется для всех позиций и схем', (t) => {
+  if (!HAS_CONFIG) return t.skip('файл Fasteners.config не найден: ' + CONFIG);
+  const cat = buildCatalog({ configPath: CONFIG });
+  assert.equal(cat.stats.infoComplete, cat.stats.fasteners);
+  const all = cat.groups.flatMap(g => g.fasteners);
+  assert.ok(all.every(f => f.info && validateInfo(f.info).length === 0));
+  const conf = all.find(f => f.key === '32b14b775760967e');
+  assert.ok(conf, 'нужен конфирмат');
+  assert.equal(conf.info.role, 'screw');
+  assert.equal(conf.info.mount.panels, 2);
+  assert.equal(conf.info.confidence, 'derived');
+  assert.equal(conf.info.drilling.source, 'Furniture.Param');
+  assert.equal(conf.info.drilling.panel1[0].d1, 8);
+  assert.match(conf.info.meaning.summary, /стягивает/i);
+  assert.ok(conf.info.install.length >= 2);
+  assert.ok(conf.info.checks.some(c => c.id === 'thickness'));
+  assert.ok(cat.schemes.every(s => s.info && validateInfo(s.info).length === 0));
+});
+
+test('F2: mergeInfo заменяет массивы и не теряет сгенерированные поля', () => {
+  const base = buildInfo({
+    key: 'k', name: 'Тест', class: 1, type: null,
+    params: { MinLength: 10 }, drill: { d1: 5, d2: 3, h: 20 },
+    furniture: [], planes: [],
+  }, { groupName: 'Евровинты' });
+  const merged = mergeInfo(base, {
+    meaning: { summary: 'Своё описание' },
+    install: ['Свой шаг'],
+    confidence: 'assumption',
+  });
+  assert.equal(merged.meaning.summary, 'Своё описание');
+  assert.deepEqual(merged.install, ['Свой шаг']);
+  assert.equal(merged.meaning.purpose, base.meaning.purpose);
+  assert.equal(merged.confidence, 'assumption');
+  assert.ok(validateInfo(merged).length === 0);
+  assert.ok(validateInfo({ ...merged, mount: null }).length > 0);
 });
 
 test('F1: Param/Plane/Fix/CheckIntersection из Fasteners.config', (t) => {

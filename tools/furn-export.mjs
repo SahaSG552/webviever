@@ -23,8 +23,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { parseHeader, parseRecords } from './furn-lib.mjs';
+import { buildInfo, mergeInfo, validateInfo } from '../src/furn/info.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+const DEFAULT_INFO_OVERRIDES = path.resolve(ROOT, 'data', 'furniture-info.overrides.json');
 
 /** Актуальный каталог Базиса: webviewer → AGENTS → Кабанизм → #_Крепеж и фурнитура. */
 const BAZIS_ROOT = process.env.BAZIS_ROOT || 'E:/Работа/YandexDisk/Bazis8';
@@ -314,6 +316,11 @@ export function extractFastener(node, id, ctx = {}) {
     elements: str(m.Elements),
     source,
     params: extractParams(node),
+    // Форма сверления простой позиции лежит прямо в Fastener (d1/d2/h/h1).
+    drill: {
+      d1: num(m.d1), d2: num(m.d2), h: num(m.h), h1: num(m.h1), h2: num(m.h2),
+      x: num(m.x), y: num(m.y),
+    },
     dims: extractDims(node),
     table: extractTable(node),
     furniture: extractFurniture(node),
@@ -391,6 +398,7 @@ export function parseSchemeFile(buf, sourceFile) {
         checkIntersection: f.checkIntersection,
         checkIntersectionInside: f.checkIntersectionInside,
         elements: f.elements,
+        info: buildInfo(f, { groupName: g.name }),
         dims: f.dims,
         groupName: g.name,
         sourceFile,
@@ -468,6 +476,19 @@ export function resolveSchemePositions(scheme, index) {
   return out;
 }
 
+/** Ручные уточнения info (необязательны): {fasteners:{key:{...}}}. */
+export function loadInfoOverrides(file = DEFAULT_INFO_OVERRIDES) {
+  const byKey = new Map();
+  if (!file || !fs.existsSync(file)) return { path: null, count: 0, byKey };
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const map = raw && raw.fasteners && typeof raw.fasteners === 'object' ? raw.fasteners : raw;
+  for (const [key, value] of Object.entries(map || {})) {
+    if (key.startsWith('_') || !value || typeof value !== 'object') continue;
+    byKey.set(key, value);
+  }
+  return { path: file, count: byKey.size, byKey };
+}
+
 /**
  * Собрать полный каталог: группы из основного .config + схемы из файлов схем.
  * @param {object} opts {configPath, schemePaths:[], maxBytes}
@@ -486,6 +507,13 @@ export function buildCatalog(opts = {}) {
     source: g.source,
     fasteners: g.fasteners,
   }));
+
+  // F2: паспорт для агента — генерируем из данных, поверх кладём overrides.
+  const overrides = loadInfoOverrides(opts.infoOverridesPath);
+  const infoFor = (f, groupName) => mergeInfo(buildInfo(f, { groupName }), overrides.byKey.get(f.key));
+  for (const g of groups) {
+    for (const f of g.fasteners) f.info = infoFor(f, g.name);
+  }
 
   // Индекс имён позиций — для разрешения состава схем (пробел G1).
   const index = buildNameIndex(groups);
@@ -516,6 +544,7 @@ export function buildCatalog(opts = {}) {
         checkIntersection: f.checkIntersection,
         checkIntersectionInside: f.checkIntersectionInside,
         elements: f.elements,
+        info: f.info,
         positions: f.positions,
         groupName: g.name,
         sourceFile,
@@ -545,6 +574,7 @@ export function buildCatalog(opts = {}) {
       const sbuf = fs.readFileSync(p);
       const s = parseSchemeFile(sbuf, path.basename(p));
       for (const sc of s.schemes) {
+        sc.info = infoFor(sc, sc.groupName);
         sc.positions = resolveSchemePositions(sc, index);
         // тот же схема в основном каталоге (G8: два источника схем)
         const key = normName(sc.name);
@@ -565,6 +595,7 @@ export function buildCatalog(opts = {}) {
       configSize: buf.length,
       records: parsed.recordCount,
       schemes: schemeFiles.map(s => s.file),
+      infoOverrides: overrides.path ? path.basename(overrides.path) : null,
     },
     groups,
     schemes,
@@ -581,6 +612,8 @@ export function buildCatalog(opts = {}) {
       schemesDuplicate: schemes.filter(s => s.duplicateOf).length,
       positionsResolved: schemes.reduce((n, s) => n + (s.positions || []).filter(p => p.position).length, 0),
       positionsTotal: schemes.reduce((n, s) => n + (s.positions || []).length, 0),
+      infoOverrides: overrides.count,
+      infoComplete: groups.reduce((n, g) => n + g.fasteners.filter(f => !validateInfo(f.info).length).length, 0),
       skipped,
     },
   };
@@ -589,12 +622,13 @@ export function buildCatalog(opts = {}) {
 // ─────────────────────────── CLI ───────────────────────────
 
 function parseArgs(argv) {
-  const out = { config: null, schemes: [], out: null, maxMb: 64, help: false };
+  const out = { config: null, schemes: [], out: null, info: null, maxMb: 64, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--help' || a === '-h') out.help = true;
     else if (a === '--config') out.config = argv[++i];
     else if (a === '--out') out.out = argv[++i];
+    else if (a === '--info') out.info = argv[++i];
     else if (a === '--max-mb') out.maxMb = Number(argv[++i]);
     else if (a === '--schemes') {
       const v = argv[++i] || '';
@@ -610,7 +644,7 @@ function parseArgs(argv) {
 function main() {
   const a = parseArgs(process.argv.slice(2));
   if (a.help) {
-    console.log('usage: node tools/furn-export.mjs [--config PATH] [--schemes P1,P2] [--out PATH] [--max-mb N]');
+    console.log('usage: node tools/furn-export.mjs [--config PATH] [--schemes P1,P2] [--info PATH] [--out PATH] [--max-mb N]');
     return;
   }
   const configPath = a.config || defaultConfigPath();
@@ -621,7 +655,7 @@ function main() {
   const outPath = a.out || path.resolve(ROOT, 'public', 'furniture.json');
   const maxBytes = Number.isFinite(a.maxMb) && a.maxMb > 0 ? a.maxMb * 1048576 : 64 * 1048576;
 
-  const cat = buildCatalog({ configPath, schemePaths: a.schemes, maxBytes });
+  const cat = buildCatalog({ configPath, schemePaths: a.schemes, maxBytes, infoOverridesPath: a.info || undefined });
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const json = JSON.stringify(cat);
   fs.writeFileSync(outPath, json, 'utf8');
@@ -631,6 +665,7 @@ function main() {
   console.log(`Групп: ${st.groups}; позиций: ${st.fasteners}; из них с параметрической таблицей: ${st.withTable} (строк таблиц: ${st.tableRows})`);
   console.log(`Схем крепежа: ${st.schemes} (с таблицей: ${st.schemesWithTable}) из файлов: ${cat.source.schemes.length ? cat.source.schemes.join(', ') : '—'}`);
   console.log(`  состав схемы: с «железом» ${st.schemesWithFurniture}, разрешено позиций ${st.positionsResolved}/${st.positionsTotal}, схем целиком ${st.schemesResolved}`);
+  console.log(`  паспорт info: ${st.infoComplete}/${st.fasteners}; ручных уточнений: ${st.infoOverrides}`);
   for (const s of st.skipped) console.log(`  пропущено: ${s.file} — ${s.reason}`);
   console.log(`Записано: ${outPath} (${(json.length / 1048576).toFixed(2)} МБ)`);
 }

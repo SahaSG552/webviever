@@ -94,6 +94,7 @@ function normalize(j) {
         elements: f && typeof f.elements === 'string' ? f.elements : null,
         checkIntersection: f && f.checkIntersection != null ? !!f.checkIntersection : null,
         checkIntersectionInside: f && f.checkIntersectionInside != null ? !!f.checkIntersectionInside : null,
+        info: f && f.info && typeof f.info === 'object' ? f.info : null,
         role: roleOf(f, g && g.name),
       })) : [],
     })),
@@ -116,6 +117,7 @@ function normalize(j) {
       elements: s && typeof s.elements === 'string' ? s.elements : null,
       checkIntersection: s && s.checkIntersection != null ? !!s.checkIntersection : null,
       checkIntersectionInside: s && s.checkIntersectionInside != null ? !!s.checkIntersectionInside : null,
+      info: s && s.info && typeof s.info === 'object' ? s.info : null,
       positions: Array.isArray(s && s.positions) ? s.positions : [],
       // тот же схема в основном каталоге (G8: два источника схем)
       duplicateOf: s && s.duplicateOf ? String(s.duplicateOf) : null,

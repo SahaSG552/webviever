@@ -87,6 +87,7 @@ export function planScheme(scheme, joint = {}, opts = {}) {
     composition,
     layout,
     notes,
+    intersectionRequired: scheme.checkIntersection === true,
   };
 }
 

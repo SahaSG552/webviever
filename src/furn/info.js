@@ -357,6 +357,9 @@ export function buildInfo(fastener, opts = {}) {
     },
     install: installFor(role, fastener),
     checks: checksFor(role, fastener),
+    // G5: признак из схемы нужен планировщику, а не только текстом проверки.
+    checkIntersection: fastener.checkIntersection === true,
+    checkIntersectionInside: fastener.checkIntersectionInside === true,
     confidence: 'derived',
   };
   return info;

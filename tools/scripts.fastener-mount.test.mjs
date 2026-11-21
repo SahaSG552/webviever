@@ -143,3 +143,27 @@ test('MountFurniture: схема на стыке раскладывает нес
   assert.equal(fasteners.length, 3, 'три узла схемы на стыке 200 мм');
   assert.deepEqual(fasteners.map(n => Math.round(n.pos.y)).sort((a, b) => a - b), [50, 100, 150]);
 });
+
+test('ReplaceFurniture: меняет позицию, снимает старые отверстия и сверлит новые', () => {
+  const { res, logs } = run(`
+    var A = null;
+    Model.forEach(function (o) { if (o.Type === 'panel' && !A) A = o; });
+    var info1 = { name: 'Старый шкант', key: 'old', drilling: { panel1: [{ d: 8, depth: 6 }], panel2: [] } };
+    var f = fastenerOperations.MountFurniture(info1, { panel1: A, position: { x: 50, y: 50, z: 0 } });
+    var before = A.Holes.Count;
+    var info2 = { name: 'Новый шкант', key: 'new', drilling: { panel1: [{ d: 5, depth: 10 }], panel2: [] } };
+    var ok = fastenerOperations.ReplaceFurniture(f.UID, info2);
+    var after = A.Holes.Count;
+    system.log('BEFORE|' + before);
+    system.log('AFTER|' + after);
+    system.log('OK|' + (!!ok));
+    system.log('NAME|' + (ok ? ok.Name : ''));
+    system.log('R|' + (A.Holes.Count ? Number(A.Holes[0].Diameter) : 0));
+  `, makeCornerFixture());
+  assert.equal(res.ok, true, `скрипт упал: ${res.error && res.error.message}`);
+  assert.equal(jval(logs, 'OK'), true);
+  assert.equal(logs.find(t => t.startsWith('NAME|')).slice(5), 'Новый шкант');
+  assert.ok(jval(logs, 'BEFORE') >= 1, 'старое отверстие было');
+  assert.equal(jval(logs, 'AFTER'), 1, 'осталось одно отверстие нового крепежа, без дубля старого');
+  assert.equal(jval(logs, 'R'), 5, 'диаметр из нового паспорта');
+});

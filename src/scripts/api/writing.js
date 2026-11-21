@@ -42,6 +42,8 @@ import { drillCreated } from '../adopt-drill.js';
 import { mountDrills, mountQuat, mountName, normalizeMountInfo } from '../../furn/mount.js';
 import { planScheme, layoutScheme } from '../../furn/plan.js';
 import { findJoints, panelsOfModel } from '../../furn/joints.js';
+import { applyFurnitureReplacement } from '../../furn/replace.js';
+import { checkPlacement, bodyRadius, conflictNotes } from '../../furn/placement.js';
 import { worldFrame } from '../../geom/world.js';
 
 const DEFAULT_THICKNESS = 16;
@@ -158,6 +160,17 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     if (node.type === 'model') return node;
     for (const c of node.children || []) {
       const hit = findModelBranch(c);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /** Узел по uid (для API замены, где аргумент — число/строка). */
+  function findNodeByUid(root, uid) {
+    if (!root || uid == null) return null;
+    if (String(root.uid) === String(uid)) return root;
+    for (const c of root.children || []) {
+      const hit = findNodeByUid(c, uid);
       if (hit) return hit;
     }
     return null;
@@ -909,11 +922,50 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
       // Схема неприменима/пустая таблица — монтаж в явной точке, если она есть.
       return p.position ? mountFurniture(info, p) : null;
     }
+    // G5: CheckIntersection — отбрасываем точки, попавшие в соседнюю деталь
+    // или дублирующие уже стоящий крепёж. Полного булеана не делаем.
+    const checks = plan.checkIntersection
+      ? checkPlacement(positions, joint, panels, { radius: bodyRadius(info), minGap: 1 })
+      : { ok: true, conflicts: [], excluded: 0 };
+    const bad = new Set(checks.conflicts.map(c => c.index));
+    const safe = positions.map((pos, i) => ({ pos, i })).filter(x => !bad.has(x.i));
+    if (!safe.length) return null;
     const out = [];
-    for (const pos of positions) {
-      out.push(mountFurniture(info, { ...p, position: pos.point }));
+    for (const { pos } of safe) {
+      const node = mountFurniture(info, { ...p, position: pos.point });
+      const raw = node && model && model.nodeOfArg ? model.nodeOfArg(node) : null;
+      if (raw && raw.fast) {
+        raw.fast.placement = { excluded: checks.excluded, conflicts: checks.conflicts, notes: conflictNotes(checks.conflicts) };
+      }
+      out.push(node);
     }
     return out[0] || null;
+  }
+
+  /**
+   * `ReplaceFurniture(uid, info, params?)` — заменить позицию на узле,
+   * сохранив pos/quat; старые отверстия по `fast` снимаются, новые строятся
+   * по паспорту info. Скрипт целиком и так одна запись истории.
+   */
+  function replaceFurniture(uid, info, params = {}) {
+    const mi = normalizeMountInfo(info);
+    if (!mi) return null;
+    const root = state().root;
+    let node = (model && model.nodeOfArg ? model.nodeOfArg(uid) : null) || findNodeByUid(root, uid);
+    if (!node) {
+      for (const c of created) { node = findNodeByUid(c, uid); if (node) break; }
+    }
+    if (!node || node.type !== 'fastener') return null;
+    const sel = {
+      fastenerName: mountName(mi),
+      fastenerId: mi.key || mi.article || '',
+      schemeName: params.schemeName || '',
+      params: params && typeof params === 'object' ? params : {},
+      info: mi,
+      groupName: mi.group || mi.groupName || '',
+    };
+    applyFurnitureReplacement(root, node, sel);
+    return model.objectOf(node);
   }
 
   const fastenerOperations = {
@@ -924,6 +976,7 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
       return mountFurniture(mi, params);
     },
     MountScheme: mountScheme,
+    ReplaceFurniture: replaceFurniture,
     basePlaneMount: Object.freeze({
       down: 0, inside: 1, invisible: 2, outside: 3, up: 4, visible: 5,
     }),

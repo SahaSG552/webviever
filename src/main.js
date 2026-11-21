@@ -22,6 +22,8 @@ import { loadFurnitureMeshes, meshForFurnitureName } from './furn/meshes.js';
 import { buildFurnitureMesh, setFurnitureVisuals } from './furn/view.js';
 import { initMcpApi } from './app/mcp-api.js';
 import { openFurnitureModal } from './furn/ui.js';
+import { mountDrills } from './furn/mount.js';
+import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
 import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { createHistory } from './history.js';
 import { mountPanels, addPanel, addPanelAction, resetLayout, chromeInsets, setPanelVisible, panelInsets } from './panels.js';
@@ -3428,60 +3430,84 @@ function rebuildNodeObject(node) {
   }
 }
 
-/** Заменить крепёж: та же посадка, новая позиция каталога + её параметры. */
+/** Панели, у которых есть отверстия данного крепежа. */
+function panelsOfFastener(uid) {
+  const id = uk(uid);
+  const out = [];
+  const walk = (n) => {
+    if (n.panel && (n.panel.holes || []).some(h => h.fast != null && uk(h.fast) === id)) out.push(n);
+    for (const c of (n.children || [])) walk(c);
+  };
+  if (currentModel && currentModel.root) walk(currentModel.root);
+  return out;
+}
+
+/** Снимок отверстий панелей — для одной записи истории замены/удаления. */
+function snapHoles(panels) {
+  return panels.map(p => ({ node: p, holes: JSON.parse(JSON.stringify(p.panel.holes || [])) }));
+}
+
+function stripFastHoles(panels, uid) {
+  const id = uk(uid);
+  for (const p of panels) {
+    p.panel.holes = (p.panel.holes || []).filter(h => h.fast == null || uk(h.fast) !== id);
+  }
+}
+
+/**
+ * Заменить крепёж: сохранить позицию/поворот, снять старые отверстия по
+ * `fast`, просверлить новые по паспорту выбранной позиции. ОДНА запись истории.
+ */
 async function replaceFurniture(uid) {
   const node = findNode(uid);
   if (!node) return;
   const sel = await pickFurniture({ fastenerName: node.name });
   if (!sel) return;
-  const before = { name: node.name, artPos: node.artPos, fast: node.fast ? JSON.parse(JSON.stringify(node.fast)) : null };
+  let snapshot = null;
   const apply = () => {
-    node.name = sel.fastenerName || node.name;
-    node.artPos = sel.fastenerName || node.artPos;
-    node.fast = Object.assign({}, node.fast || {}, {
-      mat: sel.fastenerName || '',
-      art: sel.fastenerId == null ? '' : String(sel.fastenerId),
-      scheme: sel.schemeName || '',
-      params: sel.params || {},
-    });
-    node.furnType = sel.groupName || node.furnType;
-    rebuildNodeObject(node);
+    snapshot = applyFurnitureReplacement(currentModel.root, node, sel);
+    syncSceneModel(currentModel.root);
     const o = objByUid.get(uk(node.uid));
     if (o) o.name = (node.artPos || '') + ' ' + node.name;
-    rerenderTree();
     showInfo(node);
+    setStats('фурнитура заменена: ' + (node.name || ''));
   };
   const revert = () => {
-    node.name = before.name;
-    node.artPos = before.artPos;
-    node.fast = before.fast;
-    rebuildNodeObject(node);
+    restoreFurniture(snapshot);
+    syncSceneModel(currentModel.root);
     const o = objByUid.get(uk(node.uid));
     if (o) o.name = (node.artPos || '') + ' ' + node.name;
-    rerenderTree();
     showInfo(node);
   };
-  histOp('Заменить фурнитуру: ' + (sel.fastenerName || ''), apply, revert);
+  const nPanels = panelsOfFastener(node.uid).length;
+  histOp('Заменить фурнитуру: ' + (sel.fastenerName || '') + ' · отв. ' + nPanels, apply, revert);
 }
 
-/** Удалить крепёж: узел из дерева + его отверстия в панелях. */
+/** Удалить крепёж: узел из дерева + его отверстия в панелях. ОДНА запись. */
 function removeFurniture(uid) {
   const node = findNode(uid);
   if (!node) return;
   const id = uk(uid);
-  // отверстия крепежа снимаем с панелей (через editNode — с историей и BREP)
-  const panels = [];
-  const walk = (x) => {
-    if (x.panel && x.panel.holes && x.panel.holes.some(hh => hh.fast != null && uk(hh.fast) === id)) panels.push(x);
-    for (const c of (x.children || [])) walk(c);
+  const parent = findParent(currentModel.root, id);
+  if (!parent) return;
+  const index = (parent.children || []).indexOf(node);
+  const panels = panelsOfFastener(id);
+  const holes = snapHoles(panels);
+  const apply = () => {
+    parent.children = (parent.children || []).filter(c => uk(c.uid) !== id);
+    stripFastHoles(panels, id);
+    syncSceneModel(currentModel.root);
+    showInfo(null);
+    setStats('Фурнитура удалена: ' + (node.name || ''));
   };
-  if (currentModel && currentModel.root) walk(currentModel.root);
-  for (const p of panels) {
-    const keep = p.panel.holes.filter(hh => hh.fast == null || uk(hh.fast) !== id);
-    editNode(p, 'Снять отверстия крепежа ' + (node.name || ''), nn => { nn.panel.holes = keep; });
-  }
-  treeApi.onDelete(node);
-  setStats('Фурнитура удалена: ' + (node.name || ''));
+  const revert = () => {
+    if (index >= (parent.children || []).length) parent.children.push(node);
+    else parent.children.splice(Math.min(index, parent.children.length), 0, node);
+    for (const h of holes) h.node.panel.holes = JSON.parse(JSON.stringify(h.holes));
+    syncSceneModel(currentModel.root);
+    showInfo(node);
+  };
+  histOp('Удалить фурнитуру: ' + (node.name || ''), apply, revert);
 }
 
 /** Каталог фурнитуры + схемы крепежа (модальное окно). */

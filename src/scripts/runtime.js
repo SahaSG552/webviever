@@ -1033,6 +1033,7 @@ export function createScriptRuntime(opts = {}) {
       holeDrillMode: drilling.holeDrillMode,
       // F4: монтаж реальной фурнитуры из свойств (`NewFurniture.Value.Mount`).
       MountFurniture: writing.fastenerOperations.MountFurniture,
+      ReplaceFurniture: writing.fastenerOperations.ReplaceFurniture,
       basePlaneMount: writing.fastenerOperations.basePlaneMount,
       datumMode: writing.fastenerOperations.datumMode,
       // `CreateFurnitureInfo(filename?)` — объект с информацией о фурнитуре

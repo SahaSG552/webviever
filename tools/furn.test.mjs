@@ -3,8 +3,8 @@
 // Запуск из корня проекта:
 //   node --test tools/furn.test.mjs
 //
-// Часть тестов работает на настоящем Fasteners.config (путь — ../Fasteners.config
-// от корня проекта, можно переопределить переменной окружения FURN_CONFIG).
+// Часть тестов работает на настоящем Fasteners.config (путь — #_Крепеж и фурнитура/Fasteners.config
+// от корня Bazis8, можно переопределить переменной окружения FURN_CONFIG).
 // Если файла нет — эти тесты пропускаются (skip), а не падают.
 // Тесты хелперов src/furn/catalog.js идут на синтетическом JSON и браузер не нуждают.
 
@@ -13,15 +13,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { parseConfigBuffer, buildCatalog, parseSchemeFile, buildNameIndex, resolveSchemePositions, nameKeys } from './furn-export.mjs';
+import { parseConfigBuffer, buildCatalog, parseSchemeFile, buildNameIndex, resolveSchemePositions, nameKeys, defaultConfigPath } from './furn-export.mjs';
 import {
-  groupTree, searchFasteners, fastenerById, tableFor, planCount, schemesFor,
+  groupTree, searchFasteners, fastenerById, fastenerByKey, tableFor, planCount, schemesFor,
   schemeByName, groupNameOf, fastenerTitle, fastenerArticle, catalogStats,
   loadFurniture, resetFurnitureCache, schemePositions, schemeApplies, schemeQuantity, roleOf, roleTitle,
 } from '../src/furn/catalog.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const CONFIG = process.env.FURN_CONFIG || path.resolve(ROOT, '..', 'Fasteners.config');
+const CONFIG = process.env.FURN_CONFIG || defaultConfigPath();
 const HAS_CONFIG = fs.existsSync(CONFIG);
 
 // ─────────────────────────── синтетический каталог ───────────────────────────
@@ -287,27 +287,27 @@ test('Fasteners.config: разбор контейнера — записей б�
   const buf = fs.readFileSync(CONFIG);
   const parsed = parseConfigBuffer(buf);
   assert.ok(parsed.recordCount > 10000, 'записей должно быть > 10000, получено ' + parsed.recordCount);
-  assert.equal(parsed.recordCount, 11365);
+  assert.equal(parsed.recordCount, 14929);
 });
 
 test('Fasteners.config: есть группы с именами и позициями', (t) => {
   if (!HAS_CONFIG) return t.skip('файл Fasteners.config не найден: ' + CONFIG);
   const cat = buildCatalog({ configPath: CONFIG });
-  assert.equal(cat.groups.length, 33);
+  assert.equal(cat.groups.length, 57);
   assert.ok(cat.groups.every(g => typeof g.name === 'string' && g.name.length > 0), 'у всех групп должно быть имя');
   const t2 = groupTree(cat);
-  assert.equal(t2.length, 33);
+  assert.equal(t2.length, 57);
   assert.ok(t2.some(g => g.name === 'Схемы'), 'должна быть группа «Схемы»');
-  assert.equal(cat.stats.fasteners, 267);
+  assert.equal(cat.stats.fasteners, 500);
 });
 
-test('Fasteners.config: у позиций есть параметрическая таблица (968 строк в каталоге)', (t) => {
+test('Fasteners.config: у позиций есть параметрическая таблица (848 строк в каталоге)', (t) => {
   if (!HAS_CONFIG) return t.skip('файл Fasteners.config не найден: ' + CONFIG);
   const cat = buildCatalog({ configPath: CONFIG });
   const withTable = cat.groups.flatMap(g => g.fasteners).filter(f => f.table.length);
-  assert.equal(withTable.length, 121, 'позиций с таблицей должно быть 121');
+  assert.equal(withTable.length, 106, 'позиций с таблицей должно быть 106');
   const totalRows = cat.groups.flatMap(g => g.fasteners).reduce((n, f) => n + f.table.length, 0);
-  assert.equal(totalRows, 968, 'строк в таблицах должно быть 968');
+  assert.equal(totalRows, 848, 'строк в таблицах должно быть 848');
 
   // planCount по реальной таблице: ближайшая большая длина
   const f = withTable.find(x => x.table.some(r => r.furnCount !== null));
@@ -338,27 +338,74 @@ test('Fasteners.config: у схем каталога есть состав, и �
   if (!HAS_CONFIG) return t.skip('файл Fasteners.config не найден: ' + CONFIG);
   const cat = buildCatalog({ configPath: CONFIG });
   const schemes = cat.groups.flatMap(g => g.fasteners).filter(f => f.class === 13);
-  assert.equal(schemes.length, 121, 'схем в каталоге должно быть 121');
+  assert.equal(schemes.length, 106, 'схем в каталоге должно быть 106');
   assert.ok(schemes.every(f => Array.isArray(f.furniture) && f.furniture.length),
     'у каждой схемы должен быть состав (furniture)');
   const resolved = schemes.filter(f => (f.positions || []).length && f.positions.every(p => p.position));
-  assert.ok(resolved.length >= 100, 'состав должен разрешаться в позиции каталога, разрешено ' + resolved.length);
+  assert.equal(resolved.length, 106, 'все схемы должны разрешаться, разрешено ' + resolved.length);
   // у разрешённой позиции есть габариты (форма сверления)
   const withDims = resolved.filter(f => f.positions.some(p => p.dims && Object.values(p.dims).some(v => v != null)));
   assert.ok(withDims.length > 0, 'у части схем должны найтись габариты позиций');
 });
 
-test('public/furniture.json: опубликованный каталог содержит внешние схемы и их состав', (t) => {
+test('F1: Param/Plane/Fix/CheckIntersection из Fasteners.config', (t) => {
+  if (!HAS_CONFIG) return t.skip('файл Fasteners.config не найден: ' + CONFIG);
+  const cat = buildCatalog({ configPath: CONFIG });
+  const ev = cat.schemes.find(s => s.name === 'Евровинт');
+  assert.ok(ev, 'нужна схема «Евровинт»');
+  assert.equal(ev.params.StartIndent, 50);
+  assert.equal(ev.params.StartIndentFix, true, 'StartIndent.Fix должен сохраняться');
+  assert.equal(ev.checkIntersection, true, 'CheckIntersection должен сохраняться');
+  const main = ev.furniture.find(x => x.role === 'main');
+  assert.ok(main && main.param, 'у основной фурнитуры должен быть Param');
+  assert.equal(main.param.d1, 8);
+  assert.equal(main.class, 1);
+  assert.ok(ev.furniture.some(x => x.role === 'additional'), 'дополнительная фурнитура сохраняется');
+
+  const withPlanes = cat.groups.flatMap(g => g.fasteners).find(f => f.planes && f.planes.length);
+  assert.ok(withPlanes, 'нужна позиция с Plane1/Plane2');
+  assert.ok(withPlanes.planes.some(p => p.fasteners.length && p.fasteners[0].d > 0));
+});
+
+test('F0: стабильный key, source и aliases не зависят от порядка', (t) => {
+  if (!HAS_CONFIG) return t.skip('файл Fasteners.config не найден: ' + CONFIG);
+  const a = buildCatalog({ configPath: CONFIG });
+  const b = buildCatalog({ configPath: CONFIG });
+  const fa = a.groups.flatMap(g => g.fasteners);
+  const fb = b.groups.flatMap(g => g.fasteners);
+  assert.ok(fa.length > 0);
+  assert.ok(fa.every(f => typeof f.key === 'string' && f.key.length === 16), 'у каждой позиции есть key');
+  assert.deepEqual(fa.map(f => f.key), fb.map(f => f.key), 'key стабилен между сборками');
+  assert.ok(fa.every(f => f.source && f.source.file === 'Fasteners.config'), 'source.file заполнен');
+  const withAlias = fa.find(f => (f.aliases || []).length > 1);
+  assert.ok(withAlias, 'хотя бы у одной позиции есть Elements/алиасы');
+  const found = fastenerByKey(a, withAlias.key);
+  assert.equal(found && found.id, withAlias.id);
+  assert.ok(searchFasteners(a, withAlias.aliases[1], '').some(f => f.id === withAlias.id));
+});
+
+test('F0: схемы class 13 из Fasteners.config попадают в schemes[]', (t) => {
+  if (!HAS_CONFIG) return t.skip('файл Fasteners.config не найден: ' + CONFIG);
+  const cat = buildCatalog({ configPath: CONFIG });
+  assert.equal(cat.stats.schemes, 106);
+  assert.equal(cat.schemes.length, 106);
+  assert.ok(cat.schemes.every(s => s.key && s.sourceFile === 'Fasteners.config'));
+  assert.ok(cat.schemes.every(s => Array.isArray(s.positions) && s.positions.length));
+  assert.ok(cat.schemes.every(s => (s.positions || []).every(p => p.position)),
+    'все позиции схем должны разрешаться');
+});
+
+test('public/furniture.json: актуальный каталог и схемы из Fasteners.config', (t) => {
   const published = path.join(ROOT, 'public', 'furniture.json');
   if (!fs.existsSync(published)) return t.skip('public/furniture.json не найден');
   const cat = JSON.parse(fs.readFileSync(published, 'utf8'));
-  assert.equal(cat.groups.length, 33);
-  assert.equal(cat.schemes.length, 201);
-  assert.equal(cat.schemes.filter(s => Array.isArray(s.furniture) && s.furniture.length).length, 200);
+  assert.equal(cat.groups.length, 57);
+  assert.equal(cat.schemes.length, 106);
+  assert.equal(cat.schemes.filter(s => Array.isArray(s.furniture) && s.furniture.length).length, 106);
   const groupSchemes = cat.groups.flatMap(g => g.fasteners || []).filter(f => f.class === 13);
-  assert.equal(groupSchemes.length, 121);
+  assert.equal(groupSchemes.length, 106);
   assert.ok(groupSchemes.every(s => Array.isArray(s.positions) && s.positions.length && s.positions.every(p => p.position)),
-    'позиции всех 121 схемы основного каталога должны разрешаться');
+    'позиции всех 106 схем основного каталога должны разрешаться');
 });
 
 test('Fasteners.config: собранный каталог сериализуется в JSON без потерь', (t) => {

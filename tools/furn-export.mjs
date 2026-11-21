@@ -1,7 +1,7 @@
 // tools/furn-export.mjs — выгрузка каталога параметрической фурнитуры Базиса в JSON.
 //
 // Вход (формат одинаковый — контейнер Базиса БЕЗ магии BZ85, см. tools/furn-lib.mjs):
-//   Fasteners.config          — каталог фурнитуры: Fasteners → Group(33) → Fastener(316)
+//   Fasteners.config          — каталог фурнитуры: Fasteners → Group(57) → Fastener(500)
 //   «Схемы крепежа *.config»  — наборы крепежа под изделие (тот же формат)
 // Иерархия записей внутри позиции Fastener:
 //   Name, Elements, Color, Path, Class, Type, Thick1, Thick2, HingeOffset,
@@ -14,16 +14,30 @@
 // Запуск:
 //   node tools/furn-export.mjs [--config PATH] [--schemes P1,P2] [--out PATH] [--max-mb N]
 //
-//   --config PATH   каталог фурнитуры (по умолчанию ../Fasteners.config от корня проекта)
+//   --config PATH   каталог фурнитуры (по умолчанию #_Крепеж и фурнитура/Fasteners.config)
 //   --schemes P1,P2 файлы «схем крепежа» (ключ можно повторять)
 //   --out PATH      куда писать JSON (по умолчанию public/furniture.json)
 //   --max-mb N      пропускать файлы схем больше N МБ (по умолчанию 64)
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { parseHeader, parseRecords } from './furn-lib.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+
+/** Актуальный каталог Базиса: webviewer → AGENTS → Кабанизм → #_Крепеж и фурнитура. */
+const BAZIS_ROOT = process.env.BAZIS_ROOT || 'E:/Работа/YandexDisk/Bazis8';
+const DEFAULT_CONFIG_CANDIDATES = [
+  process.env.FURN_CONFIG || '',
+  path.resolve(BAZIS_ROOT, 'Кабанизм', '#_Крепеж и фурнитура', 'Fasteners.config'),
+  path.resolve(ROOT, '..', 'Fasteners.config'),
+].filter(Boolean);
+
+/** Путь к каталогу по умолчанию: первый существующий кандидат. */
+export function defaultConfigPath() {
+  return DEFAULT_CONFIG_CANDIDATES.find((p) => fs.existsSync(p)) || DEFAULT_CONFIG_CANDIDATES[0];
+}
 
 /** Сдвиг «индекс записи → имя поля»: в словаре на одно ведущее имя больше. */
 const NAME_OFFSET = -1;
@@ -81,6 +95,59 @@ function str(rec) {
   return typeof v === 'string' ? v : null;
 }
 
+/** Нормализация части стабильного ключа: служебные CR/LF/VT → разделители. */
+function keyName(value) {
+  return String(value == null ? '' : value)
+    .replace(/\v/g, ' ')
+    .replace(/\r/g, '|')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Стабильный ключ позиции/схемы. Не зависит от порядка в каталоге
+ * (`id = gX-fY` меняется при пересборке).
+ */
+export function stableKey(name, cls, type, sourcePath) {
+  const raw = [keyName(name), cls == null ? '' : cls, type == null ? '' : type,
+    keyName(sourcePath)].join('|');
+  return createHash('sha1').update(raw).digest('hex').slice(0, 16);
+}
+
+/**
+ * Алиасы для поиска/агента: первая строка имени + `Elements` (через \v).
+ * `Elements` в Базисе — дополнительные/альтернативные имена, не состав.
+ */
+export function aliasesOf(name, elements) {
+  const out = [];
+  const seen = new Set();
+  const add = (v) => {
+    const text = String(v == null ? '' : v).replace(/\v/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    const k = text.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(text);
+  };
+  add(String(name == null ? '' : name).split('\r')[0]);
+  for (const part of String(elements == null ? '' : elements).split('\v')) {
+    add(part);
+    add(part.split('\r')[0]);
+  }
+  return out;
+}
+
+/** Источник записи: файл, путь/группа, класс группы. */
+export function sourceOf(m, ctx = {}) {
+  return {
+    file: ctx.file || null,
+    path: str(m && m.Path) || ctx.groupName || null,
+    group: ctx.groupName || null,
+    groupClass: ctx.groupClass != null ? ctx.groupClass : null,
+  };
+}
+
 /** Число строк таблицы-блоба (для ObjectCache). */
 function blobLen(rec) {
   if (!rec) return null;
@@ -124,14 +191,37 @@ function sizeJson(rec) {
 
 // ─────────────────────────── извлечение данных позиции ───────────────────────────
 
+/** Булево из записи (true/1/'1'); false/0/'' → false, отсутствие → null. */
+function boolOf(rec) {
+  if (!rec) return null;
+  // В XBS true/false — отдельные ТИПЫ записи без payload (v=null).
+  if (rec.type === 2) return true;
+  if (rec.type === 1) return false;
+  const v = leaf(rec);
+  if (v === true || v === 1 || v === '1') return true;
+  if (v === false || v === 0 || v === '0') return false;
+  return null;
+}
+
+/** Отступ-контейнер {Value, Fix} → {value, fix}; отсутствие → null-поля. */
+function indentOf(rec) {
+  if (!rec) return { value: null, fix: null };
+  const m = nodeMap(rec);
+  return {
+    value: m.Value ? num(m.Value) : num(rec),
+    fix: m.Fix ? boolOf(m.Fix) : null,
+  };
+}
+
 /** Параметры позиции: только те поля, что реально есть в файле (иначе null). */
 export function extractParams(node) {
   const m = nodeMap(node);
   const p = {};
   for (const f of PARAM_FIELDS) {
     if (f === 'StartIndent' || f === 'EndIndent') {
-      // узел-контейнер {Value, Fix} → само значение
-      p[f] = num(m[f]);
+      const ind = indentOf(m[f]);
+      p[f] = ind.value;
+      p[f + 'Fix'] = ind.fix;
     } else if (f === 'Plane1' || f === 'Plane2' || f === 'Plane1Holes' || f === 'Plane2Holes') {
       p[f] = nodeJson(m[f]);
     } else {
@@ -164,45 +254,72 @@ export function extractTable(node) {
   return rows;
 }
 
-/** Список фурнитуры позиции: основная + дополнительная. */
+/** Компонент фурнитуры (Furniture/Additional furniture) с формой `Param`. */
+function componentOf(rec, role) {
+  const cm = nodeMap(rec);
+  const param = cm.Param ? nodeJson(cm.Param) : null;
+  return {
+    role,
+    name: str(cm.Name),
+    class: param && param.Class != null ? param.Class : null,
+    path: param && param.Path != null ? param.Path : null,
+    file: str(cm.File),
+    size: sizeJson(cm.Size),
+    cacheBytes: blobLen(cm.ObjectCache),
+    param,
+  };
+}
+
+/** Список фурнитуры позиции: основная + дополнительная, с формами Param. */
 export function extractFurniture(node) {
   const m = nodeMap(node);
   const out = [];
-  const f = m.Furniture;
-  if (f) {
-    const fm = nodeMap(f);
+  if (m.Furniture) out.push(componentOf(m.Furniture, 'main'));
+  if (m['Additional furniture']) out.push(componentOf(m['Additional furniture'], 'additional'));
+  return out;
+}
+
+/** Плоскости стыка Plane1/Plane2: класс и формы Fastener. */
+export function extractPlanes(node) {
+  const m = nodeMap(node);
+  const out = [];
+  for (const key of ['Plane1', 'Plane2']) {
+    const rec = m[key];
+    if (!rec) continue;
+    const pm = nodeMap(rec);
+    const fastNodes = (rec.kids || []).filter(k => k.name === 'Fastener');
     out.push({
-      name: str(fm.Name),
-      file: str(fm.File),
-      size: sizeJson(fm.Size),
-      cacheBytes: blobLen(fm.ObjectCache),
-    });
-  }
-  const add = m['Additional furniture'];
-  if (add) {
-    const am = nodeMap(add);
-    out.push({
-      name: str(am.Name),
-      file: str(am.File),
-      size: sizeJson(am.Size),
-      cacheBytes: blobLen(am.ObjectCache),
+      plane: key,
+      class: num(pm.Class),
+      fasteners: fastNodes.map(f => nodeJson(f) || {}),
     });
   }
   return out;
 }
 
 /** Одна позиция Fastener → объект каталога. */
-export function extractFastener(node, id) {
+export function extractFastener(node, id, ctx = {}) {
   const m = nodeMap(node);
+  const name = str(m.Name);
+  const cls = num(m.Class);
+  const type = num(m.Type);
+  const source = sourceOf(m, ctx);
   return {
     id,
-    name: str(m.Name),
-    class: num(m.Class),
-    type: num(m.Type),
+    key: stableKey(name, cls, type, source.path),
+    name,
+    class: cls,
+    type,
+    aliases: aliasesOf(name, str(m.Elements)),
+    elements: str(m.Elements),
+    source,
     params: extractParams(node),
     dims: extractDims(node),
     table: extractTable(node),
     furniture: extractFurniture(node),
+    planes: extractPlanes(node),
+    checkIntersection: boolOf(m.CheckIntersection),
+    checkIntersectionInside: boolOf(m.CheckIntersectionInsideFurn),
   };
 }
 
@@ -212,7 +329,7 @@ export function extractFastener(node, id) {
  * Разобрать один .config (каталог или схемы) и вернуть список позиций.
  * @returns {{header: object, recordCount: number, groups: Array}}
  */
-export function parseConfigBuffer(buf) {
+export function parseConfigBuffer(buf, sourceFile = null) {
   const h = parseHeader(buf, false);
   const r = parseRecords(buf, h.fileFieldsEnd, h.fileFields, buf.length);
   for (const { rec } of r.flat) rec.name = nameOf(rec.idx, h.fileFields);
@@ -225,12 +342,17 @@ export function parseConfigBuffer(buf) {
   const groups = [];
   groupNodes.forEach((g, gi) => {
     const gm = nodeMap(g);
+    const groupName = str(gm.Name);
+    const groupClass = num(gm.Class);
     const fastNodes = g.kids.filter((k) => k.name === 'Fastener');
-    const fasteners = fastNodes.map((f, fi) => extractFastener(f, `g${gi}-f${fi}`));
+    const fasteners = fastNodes.map((f, fi) => extractFastener(f, `g${gi}-f${fi}`, {
+      file: sourceFile, groupName, groupClass,
+    }));
     groups.push({
       id: `g${gi}`,
-      name: str(gm.Name),
-      class: num(gm.Class),
+      name: groupName,
+      class: groupClass,
+      source: { file: sourceFile, group: groupName, class: groupClass },
       fasteners,
       nodes: fastNodes,          // исходные узлы — нужны для схем (Furniture/File)
     });
@@ -248,13 +370,15 @@ function furnitureFile(node) {
 
 /** Позиции файла-схемы → плоский список схем. */
 export function parseSchemeFile(buf, sourceFile) {
-  const { header, recordCount, groups } = parseConfigBuffer(buf);
+  const { header, recordCount, groups } = parseConfigBuffer(buf, sourceFile);
   const schemes = [];
   for (const g of groups) {
     g.fasteners.forEach((f, i) => {
       schemes.push({
         id: `${sourceFile}#${f.id}`,
+        key: stableKey(f.name, f.class, f.type, sourceFile + '#' + f.id),
         name: f.name,
+        aliases: f.aliases || aliasesOf(f.name, null),
         file: furnitureFile(g.nodes[i]),
         class: f.class,
         type: f.type,
@@ -263,9 +387,14 @@ export function parseSchemeFile(buf, sourceFile) {
         // Состав схемы и её габариты (пробел G1, docs/agents/furniture-rules.md §5):
         // раньше эти поля терялись, и по схеме нельзя было узнать, что в неё входит.
         furniture: f.furniture,
+        planes: f.planes,
+        checkIntersection: f.checkIntersection,
+        checkIntersectionInside: f.checkIntersectionInside,
+        elements: f.elements,
         dims: f.dims,
         groupName: g.name,
         sourceFile,
+        source: { file: sourceFile, group: g.name, groupClass: g.class },
       });
     });
   }
@@ -346,33 +475,55 @@ export function resolveSchemePositions(scheme, index) {
 export function buildCatalog(opts = {}) {
   const configPath = opts.configPath;
   if (!configPath) throw new Error('не указан путь к каталогу фурнитуры (--config)');
+  const sourceFile = path.basename(configPath);
   const buf = fs.readFileSync(configPath);
-  const parsed = parseConfigBuffer(buf);
+  const parsed = parseConfigBuffer(buf, sourceFile);
 
   const groups = parsed.groups.map(g => ({
     id: g.id,
     name: g.name,
     class: g.class,
+    source: g.source,
     fasteners: g.fasteners,
   }));
 
   // Индекс имён позиций — для разрешения состава схем (пробел G1).
   const index = buildNameIndex(groups);
 
-  // Схемы внутри основного каталога (class 13) — их состав уже есть,
-  // но позиции-компоненты тоже разрешаем в каталоге.
+  // Схемы внутри основного каталога (class 13): состав уже есть,
+  // позиции-компоненты разрешаем в каталоге и отдаём их в `schemes[]`.
   const groupSchemes = new Map();     // имя → id (для склейки двух источников схем, G8)
+  const schemes = [];
   for (const g of groups) {
     for (const f of g.fasteners) {
-      if (f.class === 13) {
-        f.positions = resolveSchemePositions(f, index);
-        const key = normName(f.name);
-        if (key && !groupSchemes.has(key)) groupSchemes.set(key, String(f.id));
-      }
+      if (f.class !== 13) continue;
+      f.positions = resolveSchemePositions(f, index);
+      const key = normName(f.name);
+      if (key && !groupSchemes.has(key)) groupSchemes.set(key, String(f.id));
+      schemes.push({
+        id: String(f.id),
+        key: f.key,
+        name: f.name,
+        aliases: f.aliases || [],
+        file: (f.furniture || []).find(x => x && x.file)?.file || null,
+        class: f.class,
+        type: f.type,
+        params: f.params,
+        dims: f.dims,
+        table: f.table,
+        furniture: f.furniture,
+        planes: f.planes,
+        checkIntersection: f.checkIntersection,
+        checkIntersectionInside: f.checkIntersectionInside,
+        elements: f.elements,
+        positions: f.positions,
+        groupName: g.name,
+        sourceFile,
+        source: f.source,
+        duplicateOf: null,
+      });
     }
   }
-
-  const schemes = [];
   const skipped = [];
   const schemeFiles = [];
   const maxBytes = opts.maxBytes ?? (64 * 1024 * 1024);
@@ -462,7 +613,7 @@ function main() {
     console.log('usage: node tools/furn-export.mjs [--config PATH] [--schemes P1,P2] [--out PATH] [--max-mb N]');
     return;
   }
-  const configPath = a.config || path.resolve(ROOT, '..', 'Fasteners.config');
+  const configPath = a.config || defaultConfigPath();
   if (!fs.existsSync(configPath)) {
     console.error('Каталог фурнитуры не найден: ' + configPath);
     process.exit(1);

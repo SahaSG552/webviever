@@ -57,6 +57,7 @@ export function roleOf(fastener, groupName = '') {
   if (cls === 4 || cls === 12) return 'hinge';
   if (cls === 7 || cls === 8) return 'shelfSupport';
   if (cls === 5 || cls === 6) return 'hole';
+  if (cls === 10 || cls === 11) return 'handle';
   return 'unknown';
 }
 
@@ -79,19 +80,29 @@ function normalize(j) {
       class: g && g.class != null ? g.class : null,
       fasteners: Array.isArray(g && g.fasteners) ? g.fasteners.map((f, fi) => ({
         id: f && f.id != null ? String(f.id) : (g.id != null ? String(g.id) : 'g' + gi) + '-f' + fi,
+        key: f && f.key != null ? String(f.key) : null,
         name: f && typeof f.name === 'string' ? f.name : null,
+        aliases: Array.isArray(f && f.aliases) ? f.aliases.filter(x => typeof x === 'string') : [],
+        source: f && f.source && typeof f.source === 'object' ? f.source : null,
         class: f && f.class != null ? f.class : null,
         type: f && f.type != null ? f.type : null,
         params: f && f.params && typeof f.params === 'object' ? f.params : {},
         dims: f && f.dims && typeof f.dims === 'object' ? f.dims : {},
         table: Array.isArray(f && f.table) ? f.table : [],
         furniture: Array.isArray(f && f.furniture) ? f.furniture : [],
+        planes: Array.isArray(f && f.planes) ? f.planes : [],
+        elements: f && typeof f.elements === 'string' ? f.elements : null,
+        checkIntersection: f && f.checkIntersection != null ? !!f.checkIntersection : null,
+        checkIntersectionInside: f && f.checkIntersectionInside != null ? !!f.checkIntersectionInside : null,
         role: roleOf(f, g && g.name),
       })) : [],
     })),
     schemes: schemes.map((s, si) => ({
       id: s && s.id != null ? String(s.id) : 's' + si,
+      key: s && s.key != null ? String(s.key) : null,
       name: s && typeof s.name === 'string' ? s.name : null,
+      aliases: Array.isArray(s && s.aliases) ? s.aliases.filter(x => typeof x === 'string') : [],
+      source: s && s.source && typeof s.source === 'object' ? s.source : null,
       file: s && typeof s.file === 'string' ? s.file : null,
       class: s && s.class != null ? s.class : null,
       type: s && s.type != null ? s.type : null,
@@ -99,8 +110,12 @@ function normalize(j) {
       dims: s && s.dims && typeof s.dims === 'object' ? s.dims : {},
       table: Array.isArray(s && s.table) ? s.table : [],
       // Состав схемы (пробел G1, docs/agents/furniture-rules.md §5): «железо»
-      // схемы и — если позиция есть в каталоге — её габариты.
+      // схемы и — если позиция есть в каталоге — её габариты/Param.
       furniture: Array.isArray(s && s.furniture) ? s.furniture : [],
+      planes: Array.isArray(s && s.planes) ? s.planes : [],
+      elements: s && typeof s.elements === 'string' ? s.elements : null,
+      checkIntersection: s && s.checkIntersection != null ? !!s.checkIntersection : null,
+      checkIntersectionInside: s && s.checkIntersectionInside != null ? !!s.checkIntersectionInside : null,
       positions: Array.isArray(s && s.positions) ? s.positions : [],
       // тот же схема в основном каталоге (G8: два источника схем)
       duplicateOf: s && s.duplicateOf ? String(s.duplicateOf) : null,
@@ -198,7 +213,7 @@ export function searchFasteners(cat, q, groupId) {
     if (groupId != null && groupId !== '' && String(g.id) !== String(groupId)) continue;
     for (const f of g.fasteners || []) {
       if (!s) { out.push(f); continue; }
-      const hay = [f.name, f.id, ...(f.furniture || []).map(x => x && x.name)]
+      const hay = [f.name, f.id, f.key, ...(f.aliases || []), ...(f.furniture || []).map(x => x && x.name)]
         .filter(x => typeof x === 'string').join(' ').toLowerCase();
       if (hay.includes(s)) out.push(f);
     }
@@ -212,6 +227,17 @@ export function fastenerById(cat, id) {
   for (const g of cat.groups) {
     for (const f of g.fasteners || []) {
       if (String(f.id) === String(id)) return f;
+    }
+  }
+  return null;
+}
+
+/** Позиция по стабильному ключу (для агента и сохранённых ссылок). */
+export function fastenerByKey(cat, key) {
+  if (!cat || !Array.isArray(cat.groups) || key == null) return null;
+  for (const g of cat.groups) {
+    for (const f of g.fasteners || []) {
+      if (f.key != null && String(f.key) === String(key)) return f;
     }
   }
   return null;

@@ -327,7 +327,7 @@ MCP
 
 ## 7. Этапы (приоритет — фурнитура)
 
-### F0. Актуализация экспорта (0.5–1 день)
+### F0. Актуализация экспорта (0.5–1 день) — ✅ код готов
 
 - `tools/furn-export.mjs` читает **`Fasteners.config`** из
   `#_Крепеж и фурнитура` (не старый `public/furniture.json`).
@@ -338,8 +338,11 @@ MCP
 
 **Приёмка:** `public/furniture.json` содержит 57 групп и 500 позиций; в отчёте
 нет «33/267».
+✅ проверено: `node tools/furn-export.mjs` → 57 / 500 / 106 схем / 848 строк;
+`public/furniture.json` пересобран из `Fasteners.config`; у позиций есть `key`,
+`source`, `aliases`; `fastenerByKey` и поиск по алиасам работают.
 
-### F1. Семантика `Param`/`Plane`/`Elements` (1–2 дня)
+### F1. Семантика `Param`/`Plane`/`Elements` (1–2 дня) — ✅ код готов
 
 - Выгрузить `Param` и `Additional furniture.Param` как `components[]`:
   `{ name, class, path, dims, form }`.
@@ -350,6 +353,9 @@ MCP
 
 **Приёмка:** у «Евровинт + Шкант -32» видны 2 компонента, формы обоих, `Fix`,
 `CheckIntersection=true`; у петли — `Plane1/2`.
+✅ проверено: `params.StartIndentFix=true`, `checkIntersection=true`,
+`furniture[].param` содержит `d1/d2/h/h1`; `Plane1/2` нормализованы в
+`planes[]`, у каждой есть `fasteners[].d/h`; тест `F1` в `tools/furn.test.mjs`.
 
 ### F2. `info` и роли (1 день)
 

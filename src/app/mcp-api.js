@@ -177,6 +177,9 @@ export function createMcpApi(d = {}) {
     listSchemes: mcpTools.list_schemes,
     validateScheme: mcpTools.validate_scheme,
     planScheme: mcpTools.plan_scheme,
+    describeFurniture: mcpTools.describe_furniture,
+    recommendFurniture: mcpTools.recommend_furniture,
+    checkFurniture: mcpTools.check_furniture,
     findJoints: mcpTools.find_joints,
     importModelB64: b64 => {
       const bin = atob(b64);

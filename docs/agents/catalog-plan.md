@@ -431,11 +431,15 @@ MCP
 
 **Приёмка:** Camar/Sensys/TIP-ON открываются; нет файла — монтаж не падает.
 
-### F7. Поставщики и MCP (2–4 дня)
+### F7. Поставщики и MCP (2–4 дня) — ✅ MCP-часть, поставщики впереди
 
 - Разбор Hettich `.config` (G1b) — отдельная ветка данных; до неё `unresolved`.
 - MCP `describe/recommend/mount/check` + `apply_scheme`.
 - `validate_scheme` использует `info` и `Param`, а не только имя.
+✅ MCP: `describe_furniture`, `recommend_furniture`, `check_furniture`
+добавлены в `src/mcp/tools.js` и мост (`mcpbridge`/`mcp-api`); тесты
+`tools/mcp.furniture.test.mjs`. `mount` через MCP пока выполняется скриптом
+(`run_script`), отдельный op — следующий шаг.
 
 ### F8. Тесты/корпус
 

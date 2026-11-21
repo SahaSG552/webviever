@@ -6,8 +6,9 @@
 
 import {
   searchFasteners, fastenerTitle, fastenerArticle, groupNameOf,
-  roleOf, roleTitle, schemePositions, schemeApplies, schemeQuantity,
+  roleOf, roleTitle, schemePositions, schemeApplies, schemeQuantity, fastenerByKey,
 } from '../furn/catalog.js';
+import { validateInfo } from '../furn/info.js';
 import { planScheme } from '../furn/plan.js';
 import { findJoints } from '../furn/joints.js';
 
@@ -33,6 +34,48 @@ function schemeRows(cat) {
   }
   for (const scheme of cat.schemes || []) rows.push(scheme);
   return rows;
+}
+
+function allFasteners(cat) {
+  return (cat.groups || []).flatMap(g => (g.fasteners || []).map(f => ({ ...f, groupName: g.name })));
+}
+
+function findFurniture(cat, args = {}) {
+  const key = args.key != null ? String(args.key) : '';
+  if (key) {
+    const f = fastenerByKey(cat, key) || (cat.schemes || []).find(x => x.key === key);
+    if (f) return f;
+  }
+  const id = args.id != null ? String(args.id) : '';
+  if (id) {
+    const f = allFasteners(cat).find(x => String(x.id) === id) || (cat.schemes || []).find(x => String(x.id) === id);
+    if (f) return f;
+  }
+  const name = String(args.name || '').trim();
+  if (name) {
+    const f = allFasteners(cat).find(x => x.name === name) || (cat.schemes || []).find(x => x.name === name);
+    if (f) return f;
+  }
+  return null;
+}
+
+function furnitureRow(cat, f) {
+  const info = f.info || null;
+  return {
+    id: f.id,
+    key: f.key || null,
+    name: f.name,
+    title: fastenerTitle(f),
+    article: fastenerArticle(f),
+    class: f.class,
+    type: f.type,
+    role: (info && info.role) || f.role || roleOf(f, f.groupName || groupNameOf(cat, f.id) || ''),
+    group: f.groupName || groupNameOf(cat, f.id),
+    aliases: f.aliases || [],
+    source: f.source || null,
+    info,
+    infoErrors: validateInfo(info),
+  };
 }
 
 export function createMcpTools(opts = {}) {
@@ -160,6 +203,89 @@ export function createMcpTools(opts = {}) {
         if (!Number.isFinite(joint[key])) delete joint[key];
       }
       return planScheme(scheme, joint, { saturate: args.saturate !== false });
+    },
+
+    async describe_furniture(args = {}) {
+      const cat = await catalog();
+      const f = findFurniture(cat, args);
+      if (!f) throw new Error('Фурнитура не найдена: ' + (args.key || args.id || args.name || ''));
+      const row = furnitureRow(cat, f);
+      return {
+        ...row,
+        params: f.params || {},
+        table: f.table || [],
+        positions: schemePositions(f),
+        planes: f.planes || [],
+        drilling: row.info ? row.info.drilling : null,
+        install: row.info ? row.info.install : [],
+        checks: row.info ? row.info.checks : [],
+      };
+    },
+
+    async recommend_furniture(args = {}) {
+      const cat = await catalog();
+      const role = String(args.role || '').trim();
+      const query = String(args.query || '').trim();
+      const limit = limitOf(args.limit, 20, 50);
+      const panels = Number(args.panels);
+      const thick = Number(args.thick);
+      let rows = query ? searchFasteners(cat, query) : allFasteners(cat);
+      rows = rows.map(f => ({ f, info: f.info || null }))
+        .filter(({ f }) => !role || (f.info && f.info.role) === role || f.role === role)
+        .filter(({ info }) => !Number.isFinite(panels) || !info || !info.mount || info.mount.panels === panels)
+        .filter(({ info }) => !Number.isFinite(thick) || !info || !info.mount || !info.mount.params ||
+          info.mount.params.Thick1 == null || Math.abs(Number(info.mount.params.Thick1) - thick) <= 0.6);
+      const items = rows.slice(0, limit).map(({ f, info }) => ({
+        ...furnitureRow(cat, f),
+        why: [
+          info && info.meaning && info.meaning.summary,
+          info && info.mount && ('монтаж: ' + info.mount.fastType + ', панелей ' + info.mount.panels),
+          info && info.confidence && ('достоверность: ' + info.confidence),
+        ].filter(Boolean).join(' · '),
+      }));
+      return { total: rows.length, limit, items };
+    },
+
+    async check_furniture(args = {}) {
+      const cat = await catalog();
+      const f = findFurniture(cat, args);
+      if (!f) throw new Error('Фурнитура не найдена: ' + (args.key || args.id || args.name || ''));
+      const info = f.info || null;
+      const issues = [];
+      const warnings = [];
+      if (!info) {
+        warnings.push('у позиции нет паспорта info — проверка только по каталожным полям');
+      } else {
+        for (const e of validateInfo(info)) issues.push({ id: 'info', level: 'error', text: e });
+        const p = (info.mount && info.mount.params) || {};
+        const t1 = Number(args.thick1);
+        const t2 = Number(args.thick2);
+        if (Number.isFinite(t1) && p.Thick1 != null && Math.abs(Number(p.Thick1) - t1) > 0.6) {
+          issues.push({ id: 'thickness1', level: 'error', text: `Thick1=${p.Thick1} мм, у детали ${t1} мм` });
+        }
+        if (Number.isFinite(t2) && p.Thick2 != null && Math.abs(Number(p.Thick2) - t2) > 0.6) {
+          issues.push({ id: 'thickness2', level: 'error', text: `Thick2=${p.Thick2} мм, у детали ${t2} мм` });
+        }
+        const length = Number(args.length);
+        if (Number.isFinite(length) && p.MinLength != null && length < Number(p.MinLength)) {
+          issues.push({ id: 'minLength', level: 'error', text: `длина ${length} мм меньше MinLength=${p.MinLength} мм` });
+        }
+        const width = Number(args.width);
+        if (Number.isFinite(width) && p.MinWidth != null && width < Number(p.MinWidth)) {
+          issues.push({ id: 'minWidth', level: 'error', text: `ширина ${width} мм меньше MinWidth=${p.MinWidth} мм` });
+        }
+        if (info.checkIntersection || f.checkIntersection) {
+          warnings.push('схема требует CheckIntersection: проверить пересечение с соседним крепежом');
+        }
+        const forms = (info.drilling && (info.drilling.panel1 || []).concat(info.drilling.panel2 || [])) || [];
+        if (!forms.length) warnings.push('в info нет форм сверления — монтаж по умолчанию (без отверстий)');
+      }
+      return {
+        ...furnitureRow(cat, f),
+        ok: issues.length === 0,
+        issues,
+        warnings,
+      };
     },
 
     async find_joints(args = {}) {

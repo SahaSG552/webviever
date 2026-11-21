@@ -60,6 +60,9 @@ export async function dispatch(op, args, api) {
     case 'list_schemes': return api.listSchemes(args);
     case 'validate_scheme': return api.validateScheme(args);
     case 'plan_scheme': return api.planScheme(args);
+    case 'describe_furniture': return api.describeFurniture(args);
+    case 'recommend_furniture': return api.recommendFurniture(args);
+    case 'check_furniture': return api.checkFurniture(args);
     case 'find_joints': return api.findJoints(args);
     case 'import_model_xml': return api.importModelB64(args.b64);
     case 'mount_scripts_dir_host': return api.mountScriptsDirHost(args);

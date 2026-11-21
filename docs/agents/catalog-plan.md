@@ -1,297 +1,505 @@
-# AGENTS · Каталог материалов и фурнитуры — аудит и план реализации
+# AGENTS · Материалы и параметрическая фурнитура — аудит и план
 
-> Документ отвечает на вопрос «насколько у нас уже реализованы каталоги
-> материалов и фурнитуры и что делать дальше». Это **план**, а не отчёт о
-> сделанном: базовый слой свойств (`Action.Properties`) и выбор значений уже
-> работают (`docs/agents/script-engine-plan.md`, этапы 3–4).
+> Документ отвечает на два вопроса: **какая база считается актуальной** и
+> **как реализовать параметрическую фурнитуру, схемы крепежа и их установку**.
+> Кромки вынесены в отдельный план: `docs/agents/edges-plan.md`.
 >
-> Смежные документы: `materials.md` (текстуры), `furniture-rules.md`
-> (доменная модель и пробелы G1–G8), `references.md` §1.3–1.4 (partedit),
-> `drilling.md` (формы отверстий), `uid.md` (`fast`), `script-engine.md`
-> (API скриптов).
+> Смежные: `materials.md` (текстуры), `furniture-rules.md` (доменная модель
+> и пробелы G1–G8), `drilling.md` (форма отверстия), `references.md` §1.3–1.4
+> (partedit), `script-engine.md` (`Action.Properties`, `Mount/Mount1`).
 
-Дата аудита: 2026-11-20. Источники измерений: `public/db/materials.json`,
-`public/materials-tex.json`, `public/furniture.json`, `bazis-api.d.ts`,
-`src/materials.js`, `src/mattex.js`, `src/mateditor.js`, `src/furn/*`,
-`tools/furn-*.mjs`, `tools/mat-tex.mjs`.
+Дата аудита: 2026-11-20. Источники измерений: `LITE_MAIN.FDB`,
+`Fasteners.config`, `bazis-api.d.ts`, `src/materials.js`, `src/furn/*`,
+`tools/furn-export.mjs`, `tools/furn-catalog.mjs`, `tools/mat-tex.mjs`.
 
 ---
 
-## 1. Короткий вывод
+## 1. Главное: что считается актуальным
 
-| область | что уже есть | чего не хватает для боевого каталога |
-|---|---|---|
-| **Материалы** | выгрузка БД 3 772 строк; 1 673 листовых, у всех толщина/артикул/цвет; 1 670 с текстурой; карта текстур 4 307 записей (2 623 с файлом); выбор листа/кромки в свойствах; применение к выделенным панелям | нет полноценного браузера базы (только «заменить материал»), нет редактирования/создания, нет 14 параметров `PARAM_TEXTURE`, нет цены/ед./свеса/ленты в выборе, нет живого Firebird, нет цвета/текстуры у панели, созданной скриптом |
-| **Фурнитура** | `furniture.json`: 33 группы / 267 позиций / 201 схема / 968 строк таблиц; роли `class → role`; состав схем у 200/201; стыки `findJoints`; `planScheme`; MCP `list/validate/plan/find_joints`; `.f3d/.fr3d` читаются существующим `readB3dSync` | нет реестра файлов фурнитуры и резолвера путей; нет браузерного монтирования `Mount/Mount1`; `NewFurniture.Value.Mount` пока только журнал; нет `MountFurniture`/`MountParams`; у 201 схемы поставщика состав известен, но позиции не разрешены (G1b); у 12 из 267 позиций есть файл; нет `apply_scheme`/`check_conflicts` |
+| сущность | актуальный источник | что сейчас использует код | расхождение |
+|---|---|---|---|
+| материалы | **`E:/Работа/YandexDisk/Bazis8/Кабанизм/#_База Материалов/LITE_MAIN.FDB`** | `public/db/materials.json` (DBConvert-снимок) | **4 958** материалов в FDB против **3 772** в снимке; другой набор групп и полей |
+| фурнитура | **`E:/Работа/YandexDisk/Bazis8/Кабанизм/#_Крепеж и фурнитура/Fasteners.config`** | `public/furniture.json` | **57 групп / 500 позиций / 106 схем** в config против **33 / 267 / 201** в JSON; JSON также смешивает внешние Hettich-схемы |
+| геометрия фурнитуры | `.f3d/.fr3d` (если есть) | не подключена | `readB3dSync` **уже читает** `.f3d/.fr3d` — проверено на Camar/TIP-ON/Sensys |
+| кромка | `LITE_MAIN.FDB`, `TYPE_MATERIAL='Кромочный материал'` | строка «Кромка 1×19» | **1 698** кромок, ширина 19–43 мм, толщина 1–2 мм |
 
-**Порядок работ по значению:** сначала реестр файлов и монтирование фурнитуры
-(без него каталог — справочник, а не инструмент), параллельно — единый picker
-материалов с фильтрами и превью; затем свойства скриптов, проверки схем и
-поставщики.
-
----
-
-## 2. Материалы: что реально реализовано
-
-### 2.1 Данные (измерено)
-
-`public/db/materials.json` — выгрузка DBConvert (`{fields, rows, stamp, total}`):
-
-| показатель | значение |
-|---|---:|
-| всего строк | **3 772** |
-| листовые (`GROUP_TYPE=2`) | **1 673** |
-| кромка (`GROUP_TYPE=3`) | **1 442** |
-| фурнитура (`GROUP_TYPE=4`) | **578** |
-| комплекты (`GROUP_TYPE=1`) | **78** |
-| листовые с толщиной / артикулом / цветом | **1 673 / 1 673 / 1 673** |
-| листовые с полем `TEXTURE` | **1 670** |
-
-Поля: `ID_M, ARTICLE, NAME, PRICE, ALT_PRICE, COEF_EXC, COEF_CUT, WEIGHT,
-NOAVAIL, ROUND_MODE, MEASURE, ID_GRM, GROUP_NAME, GROUP_TYPE, THICKNESS,
-LENGTH, WIDTH, EDGE_LABEL, OVERHANG, ISTAPE, TEXTURE, COLOR, COMMENT, SYNC`.
-
-`public/materials-tex.json` (мост имя → текстура/цвет): **4 307** записей,
-**2 623** с найденным файлом. Цвет — `TColor` (`0x00BBGGRR`), не ARGB.
-
-### 2.2 Код
-
-| файл | что умеет | чего не умеет |
-|---|---|---|
-| `src/materials.js` | `loadMaterials`, `sheetRows`, `searchSheets`, `thickList`, `groupTree`, `rowGet`, `tcolorCss`, `tcolorHexStr` | нет поиска по всем типам, нет `materialById`, нет превью, нет кромки/фурнитуры как отдельных справочников |
-| `src/mattex.js` | `loadMaterialMap`, `resolveMaterial`, `lookupKeys` (ё/е, пробелы), `decorCodes`, `texUrl` | нет параметров текстуры (`offset/angle/stretch/mirror`), нет записи |
-| `src/mateditor.js` | модальное «Заменить материал» для выделенных панелей; поиск/толщина/дерево; предупреждение о толщине/кромках; `openMaterialPicker` для свойств | нет режима «просто выбрать и вернуть», нет редактирования базы, нет превью текстуры, нет кромки/фурнитуры в одном окне |
-| `src/build.js` | `applyMaterialTextures` подставляет текстуру, цвет — фолбэк | нет физического размера текстуры (масштаб ≈ 1 м) |
-| `vite.config.js → texServer()` | раздача текстур с диска через `/tex/...` | зависит от корней текстур |
-| `tools/mat-tex.mjs` | JSON/Firebird → карта текстур, `--copy`, `--roots` | нет 14 параметров `PARAM_TEXTURE`, нет редактирования |
-
-### 2.3 Что уже получает скрипт
-
-- `Action.Properties.NewMaterial/NewButt` — значение с `Name/Article/Thickness/
-  Width`, `SetActive()`;
-- `materialData.CreateMaterialData`, `CreateButtMaterialData`,
-  `SetupActiveMaterial`, `SetupActiveButtMaterial`, `SetupObjectMaterial`,
-  `GetActive*`, `FormatMaterialName`, `ExtractMaterialName/Code`;
-- глобал `ActiveMaterial` (`Name/Article/Thickness/Width/Make`);
-- новые панели наследуют активный материал: **толщина/имя/артикул**;
-- `panel.MaterialName` = «Имя\rАртикул», `panel.Material` = `{Name, Article,
-  Thickness, MaterialName}`.
-
-### 2.4 Главные пробелы материалов
-
-| # | пробел | следствие |
-|---|---|---|
-| M-A | нет **единого browser-каталога** с типами «лист/кромка/фурнитура», ценами, ед., шириной, свесом, лентой | пользователь видит только «заменить материал» на панели; скриптовый picker неполный |
-| M-B | нет **редактирования/создания/удаления** материалов и групп | база только read-only снимок |
-| M-C | нет **живого Firebird** в браузере | снимок стареет; правки в Базисе не видны без пересборки JSON |
-| M-D | нет **14 параметров `PARAM_TEXTURE`** (`sizeX/sizeY/offsetX/offsetY/angle/stretch/mirrorRepeat/ColorUse/reflection/transparency/shininess/brightness/...`) | текстура рисуется как заливка, без правильного масштаба/поворота |
-| M-E | нет **optimistic-concurrency** и копий материалов в проект | нельзя безопасно править базу (partedit-опыт) |
-| M-F | нет **цвета/текстуры у панели, созданной скриптом** | `ActiveMaterial` задаёт имя/толщину, но `matColor`/`tex` не заполняются |
-| M-G | нет **превью текстуры** в свойствах скрипта | выбор материала — только текст и толщина |
-| M-H | нет **матчинга** «артикул → имя → декор» со статусом `matched/ambiguous/missing` | возможны неоднозначные материалы при импорте |
+**Следствие:** до любых UI-работ нужно пересобрать `public/db/materials.json` и
+`public/furniture.json` из актуальных источников. Иначе каталог будет
+показывать не те позиции, а «параметрическая фурнитура» будет строиться по
+устаревшим 267 записям.
 
 ---
 
-## 3. Фурнитура: что реально реализовано
+## 2. Материалы: фактическая структура `LITE_MAIN.FDB`
 
-### 3.1 Данные (измерено)
+### 2.1 Схема (проверено через `isql`)
 
-`public/furniture.json`:
-
-| показатель | значение |
-|---|---:|
-| группы | **33** |
-| позиции | **267** |
-| схемы | **201** |
-| строки таблиц | **968** |
-| схемы с таблицей | **200 / 201** |
-| схемы с составом `furniture` | **200 / 201** |
-| позиции схем разрешены в каталоге | **200** (массив `positions`), но у Hettich-схем `class/type/dims` остаются `null` |
-| позиции фурнитуры с файлом `.f3d/.fr3d` | **12 / 267** |
-| файлы в `positions` схем | **200** |
-
-Источники: `Fasteners.config` + три файла «Схемы крепежа» Hettich
-(`source.schemes` в JSON). `stats.schemesResolved/positionsResolved` в JSON
-сейчас **0**, хотя массивы разрешены — это устаревшие счётчики экспорта, их
-надо пересчитать (F0).
-
-### 3.2 Код
-
-| файл | что умеет |
+| таблица | поля, важные для каталога |
 |---|---|
-| `src/furn/catalog.js` | загрузка/кэш, `groupTree`, `searchFasteners`, `fastenerById`, `fastenerTitle/Article`, `tableFor` (первая строка `Length ≥ L`, `saturate` — последняя), `planCount`, `schemesFor`, `schemeByName`, `schemePositions`, `schemeApplies` (MinLength/MinWidth/Thick1/Thick2), `schemeQuantity`, `roleOf/roleTitle`, `catalogStats` |
-| `src/furn/plan.js` | `schemeMode` (base/symmetric/variable), `planScheme` → применимость, количество, состав, параметры раскладки, notes |
-| `src/furn/joints.js` | `findJoints` — «ребро к ребру» и «ребро в плоскость»; `panelsOfModel` |
-| `src/furn/ui.js` | модальный каталог: группы, поиск, параметры, таблица «длина → количество», схемы; возвращает `{fastenerId, fastenerName, schemeName, params, length, furnCount}` |
-| `src/mcp/tools.js` + `tools/viewer-mcp.mjs` | `list_fasteners`, `list_schemes`, `validate_scheme`, `plan_scheme`, `find_joints` |
-| `src/b3d/readb3d.js` | **уже читает `.fr3d/.f3d`** (тот же BZ85): проверено на `Навеска CAMAR 807 лев врезная.fr3d` — 1 748 записей, 1 крепёж, 4 корневых узла; на `TIP-ON серый.f3d` — профиль-экструзия |
+| `MATERIAL` | `ID_M`, `ID_GRM`, `NAME_MAT`, `ARTICLE`, `PRICE`, `WEIGHT`, `HAS_TEXTURE`, `TEXTURE_ORIENTATION`, `PREVIEW`, `COMMENT`, `SYNC_EXTERNAL` |
+| `GROUP_MATERIAL` | `ID_GRM`, `NAME_GROUP`, `ID_TM` |
+| `TYPE_MATERIAL` | `ID_TM`, `NAME_TYPE` |
+| `MATERIAL_ADVANCE` | `ID_M`, `THICKNESS`, `LENGTH`, `WIDTH`, `OVERHANG`, `LABEL_EDGE`, `PROFILE_EDGE`, `GROOVE_EDGE`, `ISTAPE`, `MIN_LENGTH`, `MIN_WIDTH` |
+| `PARAM_TEXTURE` | `ID_M`, `NAME_TEXTURE`, `PARAM_1…PARAM_14`, `VRAY`, `BLENDER`, `HASH` |
+| `MEASURE` | `ID_MS`, `NAME_MEAS` |
 
-### 3.3 Чего не хватает фурнитуре
+### 2.2 Фактические counts
 
-| # | пробел | следствие |
+| тип (`TYPE_MATERIAL.NAME_TYPE`) | строк | групп | с текстурой | с `LABEL_EDGE` |
+|---|---:|---:|---:|---:|
+| Листовой и погонный материал | **1 862** | 18 | 1 861 | 1 862 |
+| Кромочный материал | **1 698** | 11 | 1 698 | 1 698 |
+| Прочие материалы | **820** | 24 | 742 | 742 |
+| Фурнитура | **578** | 91 | 5 | 341 |
+| **итого** | **4 958** | — | — | — |
+
+Листовые: 1 855 с толщиной > 0, 1 862 с шириной, 1 861 с `HAS_TEXTURE`.
+
+Кромка: **все 1 698** — `ISTAPE=1`; `PROFILE_EDGE` пуст у всех,
+`GROOVE_EDGE=0`; ширина 19 / 22 / 23 / 28 / 35 / 43 мм; толщина 1 / 2 / 1.5 мм;
+`OVERHANG=0`. **Нельзя** хардкодить 1×19.
+
+### 2.3 Текстуры
+
+`tools/mat-tex.mjs` уже умеет читать `.FDB` через `isql` (порт 14357). Для
+первых листовых фактически видно:
+
+```
+PARAM_1  = цвет (TColor, например 8 369 910)
+PARAM_2  = 0
+PARAM_9/10  = offsetX/offsetY (0)
+PARAM_11/12 = sizeX/sizeY (1000)
+PARAM_13 = angle (0)
+```
+
+Это **расходится** с записью в `references.md` (`p[1]=ColorUse`). Перед M5
+нужно снять карту 14 параметров на реальных данных, а не переносить layout
+partedit вслепую. Цвет `PARAM_1` уже используется `tools/mat-tex.mjs`.
+
+### 2.4 Что делать с материалами
+
+| этап | содержание | приёмка |
 |---|---|---|
-| F-A | **нет реестра файлов** `.f3d/.fr3d` и резолвера `File` → URL | браузер не знает, где лежит файл из каталога; сканировать диск нельзя |
-| F-B | **`Mount/Mount1` — заглушка** (журнал), нет `fastenerOperations.MountFurniture` | скрипт не создаёт фурнитуру/отверстия из каталога |
-| F-C | **`TFurnitureInfo`/`TParamFastener` не связаны с `furniture.json`** | нет моста `fastenerId → FileName/Params/FindDatumMode` |
-| F-D | **12 из 267 позиций имеют файл**, а у 200 схем состав — «имена поставщика», не позиции с формами (G1b) | по большинству схем нельзя получить геометрию/сверление |
-| F-E | **нет `apply_scheme` / `check_conflicts`** | `plan_scheme` считает, но не расставляет и не проверяет пересечения |
-| F-F | **`stats` каталога устарели** | агент видит 0 resolved при фактических 200 |
-| F-G | **G8: два источника схем** (121 в группах + 201 в `schemes`) | неясно, какую схему предлагать по умолчанию |
-| F-H | **Нет параметров поставщика** (Hettich `.config` 71 МБ, 3 084 201 запись) | петли Sensys/WingLine известны по имени, но без габаритов/форм |
+| **M0** | новый экспорт из `LITE_MAIN.FDB` в `public/db/materials.json` (или `public/materials.json`) с `TYPE_MATERIAL`, `MATERIAL_ADVANCE`, `PARAM_TEXTURE`; сохранить `stamp`, `source`, `hash` | 4 958 строк; 1 698 кромок; поля `advance`/`params` не потеряны |
+| **M1** | индекс: `materialById`, `searchMaterials({type,group,q,thick,width})`, `materialTypeName`, `edgeMaterials`, `sheetMaterials`; не ломать `sheetRows/searchSheets` | UI и скрипты видят лист/кромку/фурнитуру из одной базы |
+| **M2** | единый `openMaterialPicker({type, initial})`: группы, поиск, толщина/ширина, цвет, превью текстуры, кнопка «применить» | «Заменить материал» и свойства скрипта используют одно окно |
+| **M3** | кромка: `LABEL_EDGE`, `ARTICLE`, `WIDTH`, `THICKNESS`, `ISTAPE`, цвет; выбор кромки в свойствах и 2D/3D | назначение кромки берёт реальную ширину/толщину, а не 1×19 |
+| **M4** | API скриптов: `ChooseActive*`, `Create*Data`, `SetupObjectMaterial`, `ButtMaterialData`, `MaterialName`/`Material`; `ActiveMaterial` + цвет/текстура новой панели | `Изменение параметров материала.js`, `Excel_to_Bazis.js`, `Текущая кромка…` без заглушек |
+| **M5** | `PARAM_TEXTURE`: 14 параметров, масштаб/поворот/смещение, кэш, fallback цвет; проверка на 3–5 реальных материалах | текстура совпадает с Базисом по размеру/углу; нет файла — цвет |
+| **M6** | (опционально) живой Firebird/редактирование/копии в проект/optimistic-concurrency | только после ответа пользователя (§7) |
+
+Материалы **не блокируют** фурнитуру, но кромки (E0/E6) зависят от M0/M1.
 
 ---
 
-## 4. Контракт API Базиса (что обязан уметь наш слой)
+## 3. Параметрическая фурнитура: что реально лежит в `Fasteners.config`
 
-Из `AGENTS/bazis-api.d.ts`:
+### 3.1 Факты
 
-| сущность | строки | что важно |
+`Fasteners.config` — контейнер Базиса без магии BZ85, 345 КБ, **14 929**
+записей, корень `Fasteners` → `Group` (57) → `Fastener` (500).
+
+| показатель | значение |
+|---|---:|
+| групп | **57** |
+| позиций | **500** |
+| позиций с параметрической таблицей | **106** |
+| строк таблиц | **848** |
+| схем (`Class=13`) | **106** |
+| `Type=1` (симметричная раскладка) | 83 |
+| `Type=2` (переменная) | 2 |
+| `Type=null` | остальные |
+
+Классы (фактически): 1 — 48, 2 — 30, 3 — 15, 4 — 86, 5 — 23, 6 — 82,
+7 — 44, 8 — 6, 9 — 29, **10 — 11 (ручки-кнопки)**, **11 — 12 (ручки-скобы)**,
+12 — 8, **13 — 106 (схемы)**. Классы 10/11 в старом `roleOf` не описаны —
+их нужно добавить.
+
+### 3.2 Что есть у позиции
+
+Реальная запись `Fastener` содержит:
+
+```
+Name, Elements, Color, Path, Class, Type,
+d1, d2, h, h1, h2, …                 — форма сверления (у простых позиций)
+Thick1, Thick2, HingeOffset,
+StartIndent { Value, Fix }, EndIndent { Value },
+PrimStep, AdditStep, MinWidth, MinLength,
+Table [{ Length, FurnCount }],
+Furniture { Name, Param {…}, Size, File, ObjectCache },
+Additional furniture { Name, Param {…}, Size, File, ObjectCache },
+Plane1 { Class, Fastener {…} }, Plane2 {…},
+Plane1Holes, Plane2Holes,
+CheckIntersection, CheckIntersectionInsideFurn
+```
+
+Ключевые факты:
+
+- **`Furniture.Param`** — это уже готовая форма сверления (d1/d2/h/h1/h2,
+  `Class`, `Path`), даже если `.f3d` нет. Для монтажа не обязательно читать
+  файл: отверстия можно построить по `Param`.
+- **`Additional furniture.Param`** — второй компонент (например, шкант рядом с
+  евровинтом).
+- **`Plane1/Plane2.Fastener`** — формы для двух плоскостей стыка; у них тоже
+  есть `Class`/`Path`/размеры.
+- **`StartIndent.Fix`** — флаг «фиксированный отступ»; текущий экспорт его
+  **теряет** (`extractParams` берёт только `Value`).
+- **`Elements`** — дополнительные/альтернативные имена (через `\v`), нужны для
+  поиска и для агента; текущий экспорт их **игнорирует**.
+- **`Path`** — путь группы/поставщика; полезен как `source.path`.
+- **`Type`** — режим раскладки схемы (1 симметричная, 2 переменная), не путать
+  с `Class`.
+- **`Table`** — количество на длину стыка; последняя строка действует и для
+  больших длин (`tableFor(..., {saturate:true})`).
+
+### 3.3 Три сущности (не путать)
+
+1. **Позиция** (`Class` 1–12) — конкретный крепёж/петля/ручка, имеет форму.
+2. **Схема** (`Class=13`) — правило: какие позиции, шаг, отступы, количество;
+   собственной формы нет — формы берутся из `Furniture.Param`/`Plane*`.
+3. **Форма** — набор `d1/d2/h/h1/h2/...`, определяющий отверстие.
+
+Монтаж — это **схема/позиция → Param/Plane → отверстия на panel1/panel2**, а не
+«поставить красивый меш».
+
+### 3.4 Что теряет текущий экспорт
+
+`tools/furn-export.mjs` уже выгружает `furniture`, `dims`, `params`, `table`,
+но **не выгружает**:
+
+- `Furniture.Param` / `Additional furniture.Param` (только имя/файл/размер);
+- `Elements` (алиасы);
+- `StartIndent.Fix`;
+- `CheckIntersection`/`CheckIntersectionInsideFurn`;
+- `Plane1/Plane2.Fastener` в нормализованном виде (сейчас `nodeJson` — сырой);
+- `Additional furniture.Name` как отдельный компонент (иногда пустой);
+- стабильный ключ позиции (id `gX-fY` меняется при пересборке);
+- `source.path`, `group.class`, `Elements` для поиска.
+
+Это и есть первый технический этап F1.
+
+---
+
+## 4. Как Базис монтирует фурнитуру (контракт API)
+
+Из `bazis-api.d.ts`:
+
+| сущность | строки | смысл |
 |---|---:|---|
-| `FurnMaterialData` | ~10880 | `name`, `thickness`, `width` — материал детали |
-| `ButtMaterialData` | ~10812 | `name`, `thickness`, `width`, `isTape`, `sign`, `overhung`, `doClipPanel`, `allowance`, `cutName`, `edging` |
-| `TMaterial` | ~8475 | `MaterialName`, `DiffuseColor`, `Path`, `PathAbsolute()` |
 | `TFurnitureInfo` | ~7373 | `FileName`, `Params: TParamFastener`, `FindDatumMode()` |
 | `TParamFastener` | ~9159 | `DatumMode`, `FastType`, `Name` |
 | `MountParams` | ~10908 | `basePlane`, `basePoint`, `boxSize`, `furnOwner`, `panel1/2`, `position`, `rotationAngle` |
 | `basePlaneMount` | ~11035 | `down/inside/invisible/outside/up/visible` |
 | `datumMode` | ~11037 | `box/face/faceButt/faceEdge/faceFace/joint/parallelFaces` |
 | `paramFastType` | ~11041 | `blindHole/corner/doubleMiniFix/handleCab/handleKnob/hinge/hinge180/miniFix/pin/scheme/screw/shelfPin/throughHole` |
-| `materialData` | ~11493 | `Choose*`, `Create*`, `Setup*`, `GetActive*`, `Format/Extract` |
-| `fastenerOperations` | ~11286 | `ChooseFurniture(Info)`, `CreateFurnitureInfo`, `MountFurniture`, `FindConnectedFasteners`, `NewHoleDrilling`, фильтры `DATUM_MODE_FILTER_ALL`/`PARAM_FASTENER_FILTER_ALL` |
-| `panelOperations.AddButt/AddPlastic` | ~11699/11703 | кромка/пластина с `ButtMaterialData`/`FurnMaterialData` |
+| `fastenerOperations` | ~11289 | `ChooseFurniture(Info)`, `CreateFurnitureInfo`, `MountFurniture`, `FindConnectedFasteners`, `NewHoleDrilling` |
+| `TFurnButt` / `TFurnButtList` | ~7277 | `ElemIndex`, `CutIndex`, `Material`, `Thickness`, `Width`, `Allowance`, `ClipPanel`, `Overhung` |
+| `TFurnPanel.AddButt` | — | `panelOperations.AddButt(panel, elemIndex, materialData?)` |
+| `materialData` | ~11493 | `CreateButtMaterialData`, `SetupActiveButtMaterial`, `GetActiveButtMaterial`, … |
 
-**Вывод:** API Базиса не даёт «каталог материалов» отдельным namespace — он
-работает через `materialData` и значения свойств. Фурнитура — наоборот, имеет
-явный `MountFurniture(info, params)`; это правильная точка интеграции, а
-`OpenFurniture`/`Mount1` — legacy-обёртки скриптов.
+**Вывод:** нативная точка входа — `fastenerOperations.MountFurniture(info,
+params)`. Она принимает `TFurnitureInfo` (файл + параметры) и `MountParams`
+(две панели, базовая плоскость/точка, позиция, поворот). Наш `Mount/Mount1` в
+свойствах должен сводиться к ней, а не быть отдельным «создать меш».
 
 ---
 
 ## 5. Целевая архитектура
 
 ```
-данные (JSON, без node)
-  public/db/materials.json          — сырая база материалов
-  public/materials-tex.json         — имя → текстура/цвет
-  public/furniture.json             — каталог + схемы
-  public/furniture-files.json       — НОВЫЙ: File → {rel, ua, size, hash?}
-        │
-сервисы (src/, чистый ESM)
-  src/materials.js                  — индексы/поиск всех типов, id, поля
-  src/mattex.js                     — текстура/цвет, параметры (M-D)
-  src/furn/catalog.js               — каталог/роли/схемы/таблицы
-  src/furn/library.js               — НОВЫЙ: резолв File → URL/байты, кэш
-  src/furn/mount.js                 — НОВЫЙ: Mount/Mount1/MountFurniture
-  src/furn/placement.js             — НОВЫЙ: apply_scheme/конфликты (F-E)
-        │
+данные
+  public/db/materials.json          — НОВЫЙ экспорт LITE_MAIN.FDB
+  public/materials-tex.json         — цвет/текстура (расширить advance/params)
+  public/furniture.json             — НОВЫЙ экспорт Fasteners.config
+  public/furniture-info.json        — НОВЫЙ: info для агента (генерируемый + overrides)
+  public/furniture-files.json       — НОВЫЙ: File → {rel,size,hash}
+
+домен
+  src/materials.js                  — типы/поиск/advance
+  src/furn/catalog.js               — позиции/схемы/таблицы/роли
+  src/furn/info.js                  — НОВЫЙ: info, role, meaning, mount, checks
+  src/furn/joint.js                 — findJoints/schemeApply (уже есть joints.js)
+  src/furn/mount.js                 — НОВЫЙ: TFurnitureInfo ↔ MountFurniture
+  src/furn/library.js               — НОВЫЙ: .f3d/.fr3d → узлы, кэш
+
 API скриптов
-  src/scripts/api/properties.js     — picker-значения Material/Butt/Furniture
-  src/scripts/api/writing.js        — активный материал, создание узлов
-  src/scripts/runtime.js            — глобалы ActiveMaterial/fto*, MountFurniture
-        │
+  src/scripts/api/model.js           — Mount/Mount1, Fasterner, holes
+  src/scripts/api/writing.js         — NewFurniture/MountFurniture/AddButt
+  src/scripts/runtime.js             — мост ChooseFurniture/MountFurniture
+
 UI
-  src/material-picker.js            — НОВЫЙ: единое окно материалов (из mateditor)
-  src/furn/ui.js                    — каталог фурнитуры/схем
-  src/scripts/ui/property-panel.js  — строки свойств и кнопки выбора
-        │
+  src/furn/ui.js                     — каталог: роль/схема/параметры/предпросмотр
+  src/material-picker.js             — НОВЫЙ: единое окно материалов (из mateditor)
+  src/scripts/ui/property-panel.js   — значения NewFurniture/NewMaterial
+
 MCP
-  src/mcp/tools.js                  — list/validate/plan/find + apply/mount/check
+  src/mcp/tools.js                   — describe/recommend/mount/check
 ```
 
-Правила: данные — только JSON/манифесты; `src/` без `node:*`; большие файлы
-не бандлить, грузить лениво; цвета/метрики — только `--bv-*`; `#info` не
-ломать (панель операции уже встроена).
+---
+
+## 6. `info` фурнитуры для агента
+
+### 6.1 Где хранить
+
+- **Генерируемая часть** — в `public/furniture.json` у каждой позиции/схемы:
+  `info` (создаётся `tools/furn-export.mjs`).
+- **Ручные уточнения** — `data/furniture-info.overrides.json`, ключ — стабильный
+  `key`; экспорт сливает `generated ← overrides`.
+- **Агент читает** `info` через `list_fasteners`/`describe_furniture`; не
+  парсит `Fasteners.config` сам.
+
+### 6.2 Стабильный ключ
+
+`key = sha1(normName + '|' + article + '|' + class + '|' + sourcePath)`.
+`id` (`gX-fY`) остаётся для UI, но **не** для агента: при пересборке каталога
+он сдвигается.
+
+### 6.3 Схема `info`
+
+```jsonc
+{
+  "key": "…",
+  "name": "Конфирмат 7х50 мм, Zn",
+  "article": "KON 7.0X50 MP",
+  "aliases": ["Конфирмат 7х50", "KON 7x50"],
+  "role": "screw",                       // hinge | screw | dowel | minifix | …
+  "class": 1,
+  "type": null,
+  "source": { "file": "Fasteners.config", "path": "Евровинты ЛАЙТ", "groupClass": 1 },
+
+  "meaning": {
+    "summary": "Стягивает две панели перпендикулярно: сквозь пласть в торец.",
+    "purpose": "силовое соединение корпуса",
+    "connects": ["panel", "panel"],
+    "joint": "perpendicular",           // perpendicular | parallel | face | edge | …
+    "loadBearing": true,
+    "reversible": false,
+    "blocks": []                         // что мешает ставить (полка/ящик/…)
+  },
+
+  "mount": {
+    "api": "fastenerOperations.MountFurniture",
+    "fastType": "screw",
+    "datumModes": ["faceFace", "joint"], // подсказка, не жёсткий выбор
+    "panels": 2,
+    "basePlanes": ["inside", "outside"],
+    "rotation": false,
+    "symmetric": false,
+    "params": { "d1": 8, "d2": 5, "h": 50, "h1": 50 }
+  },
+
+  "drilling": {
+    "source": "Furniture.Param",         // Param | Plane1 | dims
+    "units": "mm",
+    "panel1": [{ "d": 5, "depth": 13, "dir": "normal" }],
+    "panel2": [{ "d": 5, "depth": 34, "dir": "end" }]
+  },
+
+  "install": [
+    "Выбрать две панели: пласть первой и торец второй.",
+    "Базирование — по плоскости/стыку; отверстия сверлятся по Param.",
+    "Проверить MinLength, толщины Thick1/Thick2, пересечения."
+  ],
+  "checks": [
+    { "id": "thickness", "level": "error", "text": "Thick1/Thick2 должны совпасть" },
+    { "id": "intersection", "level": "error", "text": "CheckIntersection" }
+  ],
+  "confidence": "measured"               // measured | derived | assumption
+}
+```
+
+Правило: **`meaning` и `install` не выдумываются из имени**, если нет данных.
+`role`/`mount`/`drilling` — из `Class`/`Type`/`Param`/`Plane*`; `purpose`/
+`blocks` — из overrides или помечены `assumption`; агент видит `confidence`.
+
+### 6.4 Что агент получает от MCP
+
+| инструмент | ответ |
+|---|---|
+| `list_fasteners(filter)` | `key`, `name`, `role`, `class`, `meaning.summary`, `mount.panels` |
+| `describe_furniture(key)` | полный `info` + `source` + `drilling` |
+| `recommend_furniture({joint, thick1, thick2, length})` | кандидаты с `role`, `mount`, `checks`, `reasons` |
+| `mount_furniture({key, uid1, uid2, params})` | созданный узел, отверстия, `fast` UID, проверки |
+| `check_furniture(uid)` | конфликты/предупреждения |
 
 ---
 
-## 6. План по этапам
+## 7. Этапы (приоритет — фурнитура)
 
-### Материалы
+### F0. Актуализация экспорта (0.5–1 день)
 
-| этап | содержание | файлы | приёмка |
-|---|---|---|---|
-| **M0** | зафиксировать контракт полей и типов; тесты на текущую выгрузку | `src/materials.js`, `tools/materials.*.test.mjs` | 1 673 листа, 1 442 кромки, 578 фурнитуры; поиск по типу/группе/толщине |
-| **M1** | индекс всех типов: `materialById`, `materialGroups`, `materialFields`, `searchMaterials({type,group,q,thick})`; не ломать `sheetRows/searchSheets` | `src/materials.js` | UI и скрипты получают лист/кромку/фурнитуру без дублирования |
-| **M2** | единый `openMaterialPicker({type, initial, title})`: дерево типов/групп, поиск, толщина, ширина, цвет, превью текстуры, возврат объекта значения | новый `src/material-picker.js`; `src/mateditor.js` использует его | «Заменить материал» и свойства скрипта работают одним окном; нет литералов цветов |
-| **M3** | свойства: `NewMaterial/NewButt` получают полный набор полей; `SetActive` пишет цвет/текстуру в новую панель; превью в строке | `properties.js`, `writing.js`, `property-panel.js` | новая панель после `SetActive` имеет толщину/имя/артикул/цвет/текстуру; XML round-trip |
-| **M4** | API-скрипты: `materialData.Choose*` открывают picker (асинхронный мост), `Create*` отдаёт полный объект, `SetupObjectMaterial` меняет толщину при флаге; `panel.Material`/`MaterialName` | `writing.js`, `runtime.js` | `Изменение параметров материала.js`, `Excel_to_Bazis.js`, `Текущая кромка…` без заглушек |
-| **M5** | текстуры: `PARAM_TEXTURE` (14 полей), масштаб/поворот/смещение, кэш, fallback цвет; превью | `tools/mat-tex.mjs`, `mattex.js`, `build.js`, `store/tex-cache.js` | текстура на панели совпадает с Базисом по масштабу/углу; нет файла → цвет |
-| **M6** | (решение) живой Firebird/редактирование/копии в проект/optimistic-concurrency | `tools/`, `src/mateditor.js` | отдельный этап после ответа пользователя (§8) |
+- `tools/furn-export.mjs` читает **`Fasteners.config`** из
+  `#_Крепеж и фурнитура` (не старый `public/furniture.json`).
+- Пересчитать `stats`: 57 / 500 / 106 / 848.
+- Добавить `key`, `source.path`, `group.class`, `aliases`.
+- Тест: экспорт из фикстуры даёт ровно те же counts; старый JSON не
+  используется.
 
-### Фурнитура
+**Приёмка:** `public/furniture.json` содержит 57 групп и 500 позиций; в отчёте
+нет «33/267».
 
-| этап | содержание | файлы | приёмка |
-|---|---|---|---|
-| **F0** | пересчитать `stats`; собрать `public/furniture-files.json`: `File → {rel, size, hash, source}` из библиотек фурнитуры; инструмент `tools/furn-files.mjs`; проверка 12 позиций + 200 scheme-файлов | `tools/furn-files.mjs`, `public/furniture-files.json` | 0 «неизвестных» файлов у 12 позиций; отчёт missing по 200 схемам |
-| **F1** | браузерный загрузчик `.f3d/.fr3d` через `readB3dSync`/`readB3dSmart`; нормализация шаблона, кэш, лимит размера | новый `src/furn/library.js` | `loadFurnitureFile(file)` отдаёт узлы/габарит; повторный вызов из кэша |
-| **F2** | мост `TFurnitureInfo`: `fastenerId/file → info`; `fastenerOperations.MountFurniture(info, params)`; `Mount/Mount1` создают узел и отверстия; `FindDatumMode` | `src/furn/mount.js`, `writing.js`, `runtime.js` | `Установка ножек.js`, `Кухонные шкафчики.js`, `Шкаф Даната4.js` создают крепёж; `fast`/`holes` в дереве; E2E скриншот |
-| **F3** | свойства: picker возвращает `{fastenerId, FileName, params,...}`; `NewFurniture.Value` — реальный info; параметры схемы в панели | `property-panel.js`, `furn/ui.js`, `properties.js` | `Aventos HF`/`Труба` с выбранной фурнитурой не падают; XML Load/Save сохраняет info |
-| **F4** | `apply_scheme`: `findJoints` → `planScheme` → placement по `PrimStep/AdditStep/Start/EndIndent/table`; `check_conflicts` (G5), `CheckIntersection` | `src/furn/placement.js`, `src/mcp/tools.js` | на контрольном шкафу число/позиции крепежа совпадают с эталоном; конфликт петля↔ящик даёт ошибку |
-| **F5** | G1b: разбор поставщицких `.config` (Hettich Sensys/WingLine) → позиции с dims/формами; связать с 201 схемами | `tools/furn-export.mjs`, `tools/furn-link.mjs`, новый парсер | у 201 схемы есть resolved-позиции или явный `unresolved`; отчёт покрытия |
-| **F6** | MCP: `list_furniture_files`, `mount_furniture`, `apply_scheme`, `check_conflicts`; документация и тесты | `src/mcp/tools.js`, `tools/viewer-mcp.mjs` | агент может выбрать → смонтировать → проверить по uid |
+### F1. Семантика `Param`/`Plane`/`Elements` (1–2 дня)
 
-### Порядок и зависимости
+- Выгрузить `Param` и `Additional furniture.Param` как `components[]`:
+  `{ name, class, path, dims, form }`.
+- Сохранить `StartIndent.Fix`, `EndIndent`, `CheckIntersection`.
+- Нормализовать `Plane1/Plane2.Fastener` в `planes[]`.
+- `Elements` → `aliases[]`.
+- `Table` — без изменений; `Type` — режим схемы.
 
-1. **F0 + M1 + M2** — можно параллельно; это снимает «слепой» выбор.
-2. **F1** зависит от F0; **F2** — от F1.
-3. **M3/F3** — после M2/F2; это точка входа пользователя.
-4. **F4** — после F2; **M5** — параллельно F4.
-5. **F5** — отдельная ветка данных, не блокирует F2–F4.
-6. **M6** — только после решения по живому Firebird.
+**Приёмка:** у «Евровинт + Шкант -32» видны 2 компонента, формы обоих, `Fix`,
+`CheckIntersection=true`; у петли — `Plane1/2`.
+
+### F2. `info` и роли (1 день)
+
+- `src/furn/info.js`: `roleOf` (дополнить классы 10/11), `buildInfo`,
+  `mergeOverrides`, `validateInfo`.
+- `data/furniture-info.overrides.json` — ручные `meaning`/`install`/`checks`.
+- `public/furniture-info.json` — итог.
+- `tools/furn-info.mjs` — генерация/проверка покрытия (у каждой позиции есть
+  `role`, `mount.panels`, `drilling` или `unknown`).
+
+**Приёмка:** `describe_furniture` по 5 позициям (конфирмат, шкант, минификс,
+петля, ручка) отдаёт осмысленный `meaning`/`mount`; `confidence` не врёт.
+
+### F3. Каталог и выбор (1–2 дня)
+
+- `src/furn/ui.js`: фильтры `role/class/type`, поиск по `aliases`, карточка
+  `info`, состав схемы, `Param`, предупреждения.
+- `ChooseFurnitureInfo`/`ChooseFurniture` в runtime — асинхронный мост к UI.
+- `NewFurniture.Value` — объект с `Mount/Mount1`.
+- `Properties` picker возвращает `key`, а не только имя.
+
+**Приёмка:** в свойствах `NewFurniture('Петли')` выбирается позиция из
+актуального каталога; схема показывает состав/количество; `Mount1` — функция.
+
+### F4. Монтаж одной позиции (2–3 дня)
+
+- `src/furn/mount.js`: `fastenerInfo(fastener, params)` →
+  `{ FileName, Params, FindDatumMode }`.
+- `MountFurniture(info, params)`:
+  - `panel1/panel2` — из `MountParams`;
+  - `basePlane/basePoint/boxSize/rotationAngle` — из выбора;
+  - создаёт `TFastener` (узел `fastener`) и отверстия на панелях;
+  - `fast` UID на отверстиях, обратная связь `FindConnectedFasteners`;
+  - если есть `.f3d` — геометрия; если нет — только параметрические отверстия
+    (это нормально, не ошибка).
+- `Mount/Mount1` в `Action.Properties` вызывает этот мост.
+- `ReplaceFurniture(uid)` — замена с сохранением позиции/поворота, удаление
+  старых отверстий по `fast`, одна запись истории.
+- Точечная синхронизация сцены (`buildNode`), без `buildAllBrep`.
+
+**Приёмка:** `Установка ножек.js`, `Кухонные шкафчики.js`,
+`Шкаф Даната4.js` создают крепёж и отверстия; `fast` есть; undo/redo
+возвращает; `Труба.js` падает не из-за монтажа.
+
+### F5. Схемы и стыки (2–3 дня)
+
+- `findJoints` → `contact` → `planScheme` → `apply_scheme`.
+- Раскладка по `StartIndent/EndIndent/PrimStep/AdditStep/table`; `Type=1/2`.
+- `CheckIntersection` (G5), проверка `MinLength/MinWidth/Thick1/Thick2`.
+- `reverseFace` и «сменить базу».
+- `apply_scheme` создаёт `fast`-узлы и отверстия; `fast` UID; один history.
+
+**Приёмка:** на контрольном шкафу число/позиции крепежа совпадают с эталоном;
+петля под ящиком/полкой даёт ошибку.
+
+### F6. `.f3d/.fr3d` и визуал (1–2 дня)
+
+- `public/furniture-files.json` из библиотек; `src/furn/library.js` грузит
+  `.f3d/.fr3d` через `readB3dSync` (проверено).
+- Кэш, лимит размера, fallback: без файла — fastener без меша, но с отверстиями.
+- Визуал: `fastener` узел + `fast` связи; не рисовать дублирующие цилиндры.
+
+**Приёмка:** Camar/Sensys/TIP-ON открываются; нет файла — монтаж не падает.
+
+### F7. Поставщики и MCP (2–4 дня)
+
+- Разбор Hettich `.config` (G1b) — отдельная ветка данных; до неё `unresolved`.
+- MCP `describe/recommend/mount/check` + `apply_scheme`.
+- `validate_scheme` использует `info` и `Param`, а не только имя.
+
+### F8. Тесты/корпус
+
+- `tools/furn.catalog.test.mjs`: 57/500/106, forms, info coverage.
+- unit `tests/mount`: `TFurnitureInfo`/`MountParams` → holes, `fast`.
+- E2E: выбор → монтаж → замена → undo; скриншоты.
+- battle corpus: не хуже 209/52; целевые скрипты зелёные.
 
 ---
 
-## 7. Тесты и измерения
+## 8. Порядок и зависимости
+
+1. **F0 → F1 → F2** — данные и смысл; без этого UI будет врать.
+2. **F3** — каталог/выбор (можно параллельно F2 при готовом F1).
+3. **F4** — монтаж одной позиции (главный прирост).
+4. **F5** — схемы/стыки (после F4).
+5. **F6** — геометрия `.f3d` (параллельно F5).
+6. **F7** — поставщики/MCP.
+7. **M0/M1** — параллельно F0; E0/E1 — параллельно F2; **E2/E3** — после F4,
+   потому что 3D-кромки и 3D-фурнитура используют один слой выбора/сцены.
+
+**Материалы/кромки не ждут фурнитуру**, но кромочный каталог (E0) требует
+M0. Поэтому разумный спринт: **M0 + F0 + F1**, затем **F2 + F3**, затем
+**F4 + E2**.
+
+---
+
+## 9. Тесты и измерения
 
 | проверка | чем |
 |---|---|
-| материалы: типы/поля/поиск/толщины | новый `tools/materials.catalog.test.mjs` на `public/db/materials.json` |
-| picker: фильтр типа, возврат полного объекта | DOM-тест `linkedom` или Playwright |
-| текстуры: имя/ё/дефис/путь/цвет | `mattex` unit + `tools/mat-tex.mjs --no-copy` |
-| фурнитура: stats, роли, схемы, таблицы | `tools/furn.catalog.test.mjs` (или текущие тесты) |
-| файлы: `furniture-files.json` покрывает 12 позиций | `tools/furn-files.mjs --check` |
-| `.f3d/.fr3d`: чтение и шаблон | unit на `Навеска CAMAR 807…fr3d`, `TIP-ON…f3d` |
-| Mount: трансформация/панели/отверстия | unit + E2E `Кухонные шкафчики.js`, `Шкаф Даната4.js` |
-| базовая регрессия скриптов | `node tools/scripts.battle-all.mjs` — не хуже **209/52** |
-| E2E UI | панель свойств, picker, `#info` restore, нет console errors |
+| FDB: 4 958/1 862/1 698/820/578 | `tools/materials.fdb.test.mjs` через `isql` или фикстуру |
+| кромка: ширина/толщина/`LABEL_EDGE` | unit на `LITE_MAIN.FDB` |
+| текстуры: `PARAM_1` цвет, `PARAM_11/12` размер | unit на 3 материалах |
+| `Fasteners.config`: 57/500/106/848 | `tools/furn-export.test.mjs` |
+| `Param`/`Plane`/`Fix`/`Elements` | snapshot 5 позиций |
+| `info` покрытие | `tools/furn-info.mjs --check` |
+| монтаж: `fast`, holes, undo | unit + E2E |
+| схема: amount/positions/conflicts | `planScheme` + E2E |
+| регрессия | `node tools/scripts.battle-all.mjs` — не хуже 209/52 |
 
 ---
 
-## 8. Риски и решения
+## 10. Риски
 
 | риск | решение |
 |---|---|
-| `.f3d/.fr3d` большие/битые | ленивая загрузка, лимит, fallback: fastener без геометрии + журнал |
-| нет файла у 255 позиций | каталог показывает «файл не подключён», Mount создаёт только запись/отверстия по dims, не падает |
-| 201 схема поставщика не разрешена | F5 отдельно; до неё `unresolved` в отчёте, не выдумывать dims |
-| снимок материалов стареет | M6 (Firebird/редактор) или явная кнопка «обновить выгрузку» |
-| права на папки фурнитуры | File System Access / манифест, запрос до запуска (как `fsNeeds`) |
-| текстуры с другими корнями | каталог корней + `resolveTexture` по имени, отчёт missing |
-| правила «сколько петель на дверь» отсутствуют | не выдумывать: F4 использует только данные схемы; правила — отдельный документ от пользователя |
-| две системы схем (G8) | показывать `sourceFile`/`duplicateOf`, не склеивать молча |
+| `Fasteners.config` изменится / JSON устарел | `source.hash` + `stamp`; при старте показывать «каталог устарел» |
+| `Param` есть не у всех | fallback на `dims`/`Plane*`; если нет — `info.confidence=assumption` и монтаж только по имени/файлу |
+| у 12/500 есть `.f3d` | монтаж не зависит от файла: отверстия по `Param`; файл — только визуал |
+| схемы поставщиков не разрешены | `positions[].position=null`, `unresolved`; не выдумывать формы |
+| `StartIndent.Fix` потерян | F1: выгружать `{Value,Fix}`; тест на «Евровинт» |
+| `Elements` — не алиасы, а состав | проверить на 10 записях; если состав — вынести в `components`, не `aliases` |
+| agent info субъективна | `confidence`, overrides, ревью пользователя; не выдавать догадку за факт |
+| материал FDB меняется | M0 с `hash`; M6 — живой Firebird |
+| кромка/ширина хардкод | E0/M3: только `MATERIAL_ADVANCE` |
 
 ---
 
-## 9. Что нужно от пользователя
+## 11. Что нужно от пользователя
 
-1. **Корни библиотек** `.f3d/.fr3d` и текстур (для манифеста и `texServer`).
-2. **Живой Firebird** или подтверждение, что достаточно JSON-снимка.
-3. **Правила фабрики**: петли на дверь по высоте, блокировки ящиков/полок,
-   допустимые зазоры, приоритет схем (G8).
-4. **Поставщицкие каталоги** (Hettich `.config` и др.) — можно ли их разбирать
-   и хранить выгрузку.
-5. Нужны ли **редактирование базы** и **копии материалов в проект** (M6) или
-   достаточно выбора/применения.
+1. Подтвердить **`LITE_MAIN.FDB`** как единственный источник материалов и
+   разрешить пересобрать `public/db/materials.json` (4 958 строк).
+2. Подтвердить **`Fasteners.config`** как основной каталог (57/500/106), а
+   внешние Hettich-схемы — вторичные/позже.
+3. Дать **правила применения** (сколько петель на дверь, блокировки ящиков/
+   полок, зазоры) — без них `meaning.blocks`/`checks` будут `assumption`.
+4. Разрешить хранить **`info` overrides** в репозитории (`data/`) или только в
+   пользовательском профиле.
+5. Подтвердить, нужна ли **геометрия `.f3d`** в 3D или достаточно
+   параметрических отверстий и упрощённого меша.
 
 ---
 
-## 10. Ближайший коммит (рекомендация)
+## 12. Ближайший коммит
 
-1. `M1` — индекс материалов всех типов + тесты.
-2. `F0` — `furniture-files.json` + пересчёт stats.
-3. `F1` — `src/furn/library.js` и чтение `.fr3d`.
-4. `F2` — `Mount/Mount1`/`MountFurniture` на одном реальном файле.
-5. `M2/F3` — единый picker и свойства.
-6. `F4` — `apply_scheme` + `check_conflicts`.
-7. `M5` — параметры текстур.
-8. `F5`/`M6` — по ответам пользователя.
+1. **F0** — пересобрать `public/furniture.json` из реального `Fasteners.config`;
+   добавить `key/source/aliases`.
+2. **F1** — `Param`/`Additional`/`Plane`/`Fix`/`Elements`/`CheckIntersection`.
+3. **F2** — `src/furn/info.js` + `public/furniture-info.json`.
+4. **F3** — каталог по ролям и схемам.
+5. **F4** — `MountFurniture` на одной позиции (конфирмат) + `fast`/holes/undo.
+6. **M0** — `LITE_MAIN.FDB` → `public/db/materials.json`; **E0/E1** — кромки.
+7. **F5/F6** — схемы, `.f3d`, затем M5/E2–E5.

@@ -27,7 +27,8 @@
 | `docs/agents/panels-layout.md` | панели: текущий движок, меню ПКМ из registry, выравнивание иконок/стрелок; dockview проверен и отклонён |
 | `docs/agents/uid.md` | UID — число, ключи objByUid, привязка фурнитура→панель не хранится |
 | `docs/agents/materials.md` | мост материал → текстура (Firebird, bz_materials.json, public/materials-tex.json) |
-| `docs/agents/catalog-plan.md` | аудит и план каталогов материалов/фурнитуры: данные, `.f3d/.fr3d`, `MountFurniture`, поставщики, этапы M0–M6/F0–F6 |
+| `docs/agents/catalog-plan.md` | аудит и план каталогов материалов/фурнитуры: данные, `.f3d/.fr3d`, `MountFurniture`, поставщики, этапы M0–M6/F0–F8 |
+| `docs/agents/edges-plan.md` | кромки: назначение/замена, 3D- и 2D-показ, клик по торцу, каталог кромочных материалов, этапы E0–E7 |
 | `docs/agents/b3d2xml.md` | связь со standalone B3D2XML (реверс, lossless, стороны независимы) |
 | `docs/agents/phases.md` | итог фаз 1–6 |
 | `docs/agents/script-engine.md` | движок скриптов Базиса: фазы Ф0–Ф7, контракты realm/ФС/API/GUI, инварианты, сводка боевого прогона |
@@ -67,6 +68,10 @@
 **Скрипты Базиса:** движок **синхронный**, исполняется в своей области (realm), GUI — VCL-контракт (имена свойств как в Базисе, `Cells[col][row]`, список ComboBox в `.Properties.Items`, `FixedRows` — шапка с нуля); неизвестный API → заглушка с номером фазы; сверление не пересчитывается (§script-engine).
 
 **Материал в API скриптов:** `panel.MaterialName` — полное имя «Имя\rАртикул» (артикул из `matArt`); `panel.Material.Name` — наименование **без** артикула, `panel.Material.Article` — артикул; сеттер `MaterialName` задаёт материал целиком (только имя ⇒ артикул очищается).
+
+**Актуальные базы:** материалы — `Кабанизм/#_База Материалов/LITE_MAIN.FDB` (4 958 строк; кромка — `MATERIAL_ADVANCE`, а не `GROUP_TYPE`); фурнитура — `Кабанизм/#_Крепеж и фурнитура/Fasteners.config` (57 групп / 500 позиций / 106 схем). `public/db/materials.json` и `public/furniture.json` — **снимки** и могут быть устаревшими; сверяйтесь с `docs/agents/catalog-plan.md` §1.
+
+**Кромки:** `cutIndex` (грань) и `clip` обязаны переживать round-trip; `clip` в XML бывает `1` и `true`; `assignButtsTo` не должен подменять `matArt` именем. Полный план — `docs/agents/edges-plan.md`.
 
 **Проверка:** `node tools/b3d-corpus.mjs` · `node tools/b3d-corpus-tree.mjs` · `node tools/b3d-cuts-diff.mjs` · `node tools/b3d-fast-holes.mjs` · `node --test 'tools/*.test.mjs'`.
 

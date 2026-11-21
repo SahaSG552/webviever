@@ -17,7 +17,7 @@ import { planElasticResize } from './b3d/elastic.js';
 import { ElasticHandles } from './elastic-handles.js';
 import { mountDraft3DToolbar as mountDraft3D } from './draft3d/index.js';
 import { quatRot, quatConj } from './b3d/xform.js';
-import { loadFurniture } from './furn/catalog.js';
+import { loadFurniture, fastenerByKey, searchFasteners, fastenerTitle } from './furn/catalog.js';
 import { initMcpApi } from './app/mcp-api.js';
 import { openFurnitureModal } from './furn/ui.js';
 import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
@@ -557,8 +557,9 @@ propertyPanel = createPropertyPanel({
   document,
   onPickMaterial: (item) => openMaterialPicker({ type: '2', title: 'Выбор материала', initial: item.Value }),
   onPickButt: (item) => openMaterialPicker({ type: '3', title: 'Выбор кромки', initial: item.Value }),
-  onPickFurniture: (item) => pickFurniture(item.Value && (item.Value.Name || item.Value.name) ? { name: item.Value.Name || item.Value.name } : {})
-    .then((f) => (f ? { Name: f.fastenerName || '', fastenerId: f.fastenerId, groupName: f.groupName, schemeName: f.schemeName, params: f.params, length: f.length } : null)),
+  onPickFurniture: (item) => pickFurniture(item.Value && (item.Value.Key || item.Value.key) ? { key: item.Value.Key || item.Value.key }
+    : (item.Value && (item.Value.Name || item.Value.name) ? { name: item.Value.Name || item.Value.name } : {}))
+    .then((f) => (f ? { Name: f.fastenerName || '', Key: f.fastenerKey || null, fastenerId: f.fastenerId, groupName: f.groupName, schemeName: f.schemeName, schemeKey: f.schemeKey || null, info: f.info || null, params: f.params, length: f.length } : null)),
   onCancel: () => scriptsRt.cancelAction(),
   onFinish: () => scriptsRt.finishAction(),
   onError: (e, item) => setStats('свойство «' + ((item && item.Name) || '?') + '»: ' + ((e && e.message) || e)),
@@ -3476,7 +3477,17 @@ async function pickFurniture(initial) {
   catch (e) { setStats('каталог фурнитуры недоступен: ' + (e && e.message ? e.message : e)); return null; }
   const st = cat && cat.stats ? cat.stats : null;
   setStats(st ? ('фурнитуры: ' + st.fasteners + ' в ' + st.groups + ' группах, схем: ' + st.schemes) : 'каталог фурнитуры загружен');
-  return openFurnitureModal({ catalog: cat, initial: initial || {} });
+  const init = { ...(initial || {}) };
+  if (!init.fastenerId && cat) {
+    let found = init.key ? fastenerByKey(cat, init.key) : null;
+    if (!found && init.name) {
+      const all = (cat.groups || []).flatMap(g => g.fasteners || []);
+      found = all.find(f => f.name === init.name || fastenerTitle(f) === init.name)
+        || searchFasteners(cat, init.name, '')[0] || null;
+    }
+    if (found) init.fastenerId = found.id;
+  }
+  return openFurnitureModal({ catalog: cat, initial: init });
 }
 
 /** Выделенные детали (для редакторов материалов/кромок/пазов). */

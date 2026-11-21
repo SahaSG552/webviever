@@ -39,6 +39,7 @@ import { writeModelB3d } from '../../b3d/model-writer.js';
 import { readB3dSync } from '../../b3d/readb3d.js';
 import { normalizePath } from '../paths.js';
 import { drillCreated } from '../adopt-drill.js';
+import { mountDrills, mountQuat, mountName, normalizeMountInfo } from '../../furn/mount.js';
 
 const DEFAULT_THICKNESS = 16;
 
@@ -843,9 +844,56 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     },
   };
 
+  /* ---------------- fastenerOperations ---------------- */
+
+  /** `MountFurniture(info, params)` — узел крепежа + отверстия по паспорту info. */
+  function mountFurniture(info, params = {}) {
+    const mi = normalizeMountInfo(info);
+    const p = params && typeof params === 'object' ? params : {};
+    const pos = p.position && typeof p.position === 'object'
+      ? { x: num(p.position.x), y: num(p.position.y), z: num(p.position.z) }
+      : { x: num(p.x), y: num(p.y), z: num(p.z) };
+    const node = {
+      type: 'fastener',
+      name: mountName(mi),
+      uid: ++uidSeq,
+      pos,
+      quat: mountQuat(p.rotationAngle || p.angle),
+      fast: {
+        mat: mountName(mi),
+        art: (mi && (mi.article || mi.key)) || '',
+        info: mi,
+        params: p,
+        drill: mountDrills(mi, p),
+        owner: true,
+      },
+      children: [],
+    };
+    if (!node.fast.drill.length) node.fast.drill = [defaultDrill()];
+    created.push(node);
+    // Панели могут быть уже в модели (Mount(panel1,panel2,...)) — сверлим их
+    // вместе с созданным крепежом тем же движком, что и при загрузке .b3d.
+    const panels = [p.panel1, p.panel2]
+      .map((x) => (x ? model.nodeOfArg(x) : null))
+      .filter((n) => n && n.type === 'panel');
+    try { if (panels.length) drillCreated([node, ...panels]); } catch (e) { /* сверление не роняет монтаж */ }
+    return model.objectOf(node);
+  }
+
+  const fastenerOperations = {
+    MountFurniture: mountFurniture,
+    basePlaneMount: Object.freeze({
+      down: 0, inside: 1, invisible: 2, outside: 3, up: 4, visible: 5,
+    }),
+    datumMode: Object.freeze({
+      box: 0, face: 1, faceButt: 2, faceEdge: 3, faceFace: 4, joint: 5, parallelFaces: 6,
+    }),
+  };
+
   return {
     objects3d,
     panelOperations,
+    fastenerOperations,
     modelIOOperations,
     historyOperations,
     materialData,

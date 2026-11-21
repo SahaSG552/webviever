@@ -11,6 +11,7 @@
 import {
   groupTree, searchFasteners, fastenerById, fastenerTitle, fastenerArticle,
   tableFor, schemesFor, schemeByName, groupNameOf, schemePositions, roleOf, roleTitle,
+  fastenerByKey,
 } from './catalog.js';
 
 // Поля параметров в порядке показа + подписи (как в Базисе).
@@ -62,6 +63,15 @@ const CSS = `
   background:var(--rcad-canvas,#10141a);color:inherit;border:1px solid var(--rcad-border,#333c48);
   border-radius:6px;padding:4px 7px;font:inherit;width:100%}
 .bv-furn-tools input[type=number]{width:96px}
+.bv-furn-tools .bv-furn-filter{display:flex;gap:6px;margin-top:6px}
+.bv-furn-tools .bv-furn-filter select{flex:1}
+.bv-furn-info .bv-furn-kv{display:grid;grid-template-columns:92px 1fr;gap:3px 8px;margin:4px 0}
+.bv-furn-info .bv-furn-kv b{font-weight:500;color:var(--rcad-fg-dim,#9aa4b2)}
+.bv-furn-info ol,.bv-furn-info ul{margin:4px 0 0 16px;padding:0}
+.bv-furn-info li{margin:2px 0;line-height:1.45}
+.bv-furn-badge{display:inline-block;padding:0 5px;border:1px solid var(--rcad-border,#333c48);
+  border-radius:4px;font-size:10px;line-height:16px;color:var(--rcad-fg-dim,#9aa4b2);margin-left:4px}
+.bv-furn-check{color:var(--bv-warn, #d7a84b)}
 .bv-furn-list{flex:1;overflow:auto;padding:4px 6px}
 .bv-furn-row{padding:5px 8px;border-radius:6px;cursor:pointer}
 .bv-furn-row:hover{background:var(--rcad-canvas,#10141a)}
@@ -177,6 +187,7 @@ export function openFurnitureModal(opts = {}) {
     const state = {
       groupId: '',
       query: '',
+      role: '',
       fastener: null,
       scheme: null,
       params: {},
@@ -250,6 +261,24 @@ export function openFurnitureModal(opts = {}) {
       if (first) first.click();
     });
     tools.appendChild(search);
+    const filterRow = el('div', 'bv-furn-filter');
+    const roleSel = el('select');
+    roleSel.title = 'Фильтр по роли';
+    const optAll = el('option', null, 'Все роли');
+    optAll.value = '';
+    roleSel.appendChild(optAll);
+    const roleSet = new Map();
+    for (const g of cat.groups || []) {
+      for (const f of g.fasteners || []) if (f.role && !roleSet.has(f.role)) roleSet.set(f.role, roleTitle(f.role));
+    }
+    for (const [r, title] of [...roleSet].sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'ru'))) {
+      const o = el('option', null, title);
+      o.value = r;
+      roleSel.appendChild(o);
+    }
+    roleSel.addEventListener('change', () => { state.role = roleSel.value; renderList(); });
+    filterRow.appendChild(roleSel);
+    tools.appendChild(filterRow);
     midCol.appendChild(tools);
 
     const list = el('div', 'bv-furn-list');
@@ -257,7 +286,8 @@ export function openFurnitureModal(opts = {}) {
 
     function renderList() {
       list.innerHTML = '';
-      const rows = searchFasteners(cat, state.query, state.groupId);
+      let rows = searchFasteners(cat, state.query, state.groupId);
+      if (state.role) rows = rows.filter(f => f.role === state.role);
       if (!rows.length) {
         list.appendChild(el('div', 'bv-furn-empty', 'Ничего не найдено'));
         return;
@@ -305,6 +335,57 @@ export function openFurnitureModal(opts = {}) {
       return state.scheme || state.fastener;
     }
 
+    /** Паспорт фурнитуры для человека/агента: смысл, монтаж, формы, проверки. */
+    function renderInfoCard(src) {
+      const info = src && src.info;
+      const sec = el('div', 'bv-furn-sec bv-furn-info');
+      sec.appendChild(el('h4', null, 'Паспорт фурнитуры'));
+      if (!info) {
+        sec.appendChild(el('div', 'bv-furn-note', 'Паспорт info отсутствует в каталоге (пересоберите public/furniture.json).'));
+        rightCol.appendChild(sec);
+        return;
+      }
+      const m = info.meaning || {};
+      const mount = info.mount || {};
+      sec.appendChild(el('div', 'bv-furn-note', m.summary || 'Назначение не определено.'));
+      const kv = el('div', 'bv-furn-kv');
+      const addKv = (k, v) => {
+        if (v == null || v === '') return;
+        kv.appendChild(el('b', null, k));
+        kv.appendChild(el('span', null, String(v)));
+      };
+      addKv('Роль', roleTitle(info.role));
+      addKv('Назначение', m.purpose);
+      addKv('Стык', m.joint);
+      addKv('Монтаж', mount.fastType + (mount.panels ? ' · ' + mount.panels + ' панел.' : ''));
+      addKv('Базирование', (mount.datumModes || []).join(', '));
+      addKv('Источник', info.drilling && info.drilling.source);
+      addKv('Достоверность', info.confidence);
+      sec.appendChild(kv);
+      if (info.install && info.install.length) {
+        sec.appendChild(el('div', 'bv-furn-note', 'Порядок установки:'));
+        const ol = el('ol');
+        for (const t of info.install) ol.appendChild(el('li', null, t));
+        sec.appendChild(ol);
+      }
+      if (info.checks && info.checks.length) {
+        sec.appendChild(el('div', 'bv-furn-note', 'Проверки:'));
+        const ul = el('ul');
+        for (const c of info.checks) {
+          const li = el('li', c.level === 'error' ? 'bv-furn-check' : null, c.text);
+          ul.appendChild(li);
+        }
+        sec.appendChild(ul);
+      }
+      const dr = info.drilling || {};
+      const n1 = (dr.panel1 || []).length, n2 = (dr.panel2 || []).length;
+      if (n1 || n2) {
+        sec.appendChild(el('div', 'bv-furn-note',
+          'Формы сверления: ' + n1 + ' на панели 1, ' + n2 + ' на панели 2 (мм)'));
+      }
+      rightCol.appendChild(sec);
+    }
+
     // ── правая колонка: параметры, таблица, схемы ─────────────────────────
     function renderRight() {
       rightCol.innerHTML = '';
@@ -322,6 +403,8 @@ export function openFurnitureModal(opts = {}) {
       headSub.textContent = isScheme
         ? 'схема: ' + (state.scheme.name || '(без имени)')
         : [groupNameOf(cat, src.id), roleTitle(src.role)].filter(Boolean).join(' · ');
+
+      renderInfoCard(src);
 
       // --- параметры ---
       const secP = el('div', 'bv-furn-sec');
@@ -540,9 +623,12 @@ export function openFurnitureModal(opts = {}) {
       const row = typeof state.length === 'number' ? tableFor(src, state.length) : null;
       finish({
         fastenerId: f.id,
+        fastenerKey: f.key || null,
         fastenerName: f.name,
+        info: f.info || null,
         groupName: groupNameOf(cat, f.id),
         schemeName: state.scheme ? state.scheme.name : null,
+        schemeKey: state.scheme ? state.scheme.key || null : null,
         params: clone(state.params) || {},
         length: state.length,
         furnCount: row ? row.furnCount : null,
@@ -559,7 +645,8 @@ export function openFurnitureModal(opts = {}) {
     // ── начальное состояние ────────────────────────────────────────────────
     renderTree();
     renderList();
-    const first = initial.fastenerId ? fastenerById(cat, initial.fastenerId) : null;
+    const first = initial.fastenerId ? fastenerById(cat, initial.fastenerId)
+      : (initial.key ? fastenerByKey(cat, initial.key) : null);
     if (first) {
       state.groupId = '';
       selectFastener(first);

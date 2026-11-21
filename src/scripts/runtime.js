@@ -526,11 +526,40 @@ export function createScriptRuntime(opts = {}) {
     return false;
   }
 
-  /** Фурнитура из свойств: пока параметры передаются в журнал, монтаж — этап 5. */
+  /** Аргументы `.Mount/.Mount1` → `MountParams` (d.ts:10908). */
+  function mountParamsFromArgs(method, args) {
+    const a = Array.isArray(args) ? args : [];
+    const p = {};
+    if (method === 'Mount') {
+      p.panel1 = a[0];
+      p.panel2 = a[1];
+      if (a[2] && typeof a[2] === 'object') p.position = a[2];
+      else p.position = { x: a[2], y: a[3], z: a[4] };
+    } else {
+      p.panel1 = a[0];
+      if (a[1] && typeof a[1] === 'object') {
+        p.position = a[1];
+        p.rotationAngle = a[2];
+      } else {
+        p.position = { x: a[1], y: a[2], z: a[3] };
+        p.rotationAngle = a[4];
+      }
+    }
+    return p;
+  }
+
+  /** Фурнитура из свойств: `NewFurniture.Value.Mount/Mount1` → узел + отверстия. */
   function mountPropertyFurniture(value, method, args) {
-    const title = value && (value.Name || value.name || value.fastenerName) || 'фурнитура';
-    host.log(`${title}.${method}(${(args || []).length} арг.) — монтаж из свойств`);
-    return undefined;
+    const info = value && (value.info || value);
+    const params = mountParamsFromArgs(method, args);
+    try {
+      const node = writing.fastenerOperations.MountFurniture(info, params);
+      if (node) host.log(`${method}: установлена ${value && (value.Name || value.name) || 'фурнитура'}`);
+      return node;
+    } catch (e) {
+      host.warn(`${method}: монтаж не выполнен — ${e && e.message ? e.message : e}`);
+      return undefined;
+    }
   }
 
   /* ---------------- выбор ребра (GetEdge) ----------------
@@ -1002,6 +1031,10 @@ export function createScriptRuntime(opts = {}) {
       NewHoleDrilling: drilling.NewHoleDrilling,
       FindConnectedFasteners: drilling.FindConnectedFasteners,
       holeDrillMode: drilling.holeDrillMode,
+      // F4: монтаж реальной фурнитуры из свойств (`NewFurniture.Value.Mount`).
+      MountFurniture: writing.fastenerOperations.MountFurniture,
+      basePlaneMount: writing.fastenerOperations.basePlaneMount,
+      datumMode: writing.fastenerOperations.datumMode,
       // `CreateFurnitureInfo(filename?)` — объект с информацией о фурнитуре
       // (d.ts:11298-11299, `TFurnitureInfo`: `FileName`/`Params`/`FindDatumMode`).
       CreateFurnitureInfo(filename) {

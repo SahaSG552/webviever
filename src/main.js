@@ -6,6 +6,7 @@ import { parseBazisXml } from './parse.js';
 import { cutProfileName } from './ops/profiles.js';
 import { isB3d, statsFromTree } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
+import { saveB3dBytes, verifyB3dRoundTrip } from './b3d/save.js';
 import { buildScene, buildNode, highlight, selectionMaterial, applyModeProps, shapeFromContour, setDraftVisible, setDraftBaseVisible, draftSelMaterial, applyMaterialTextures } from './build.js';
 import { styleOf, edgePlan, SEL_EDGE_COLOR, modeMaterialProps, applyModePropsTo, kindOfSceneObject, kindOfNode, NODE_KIND } from './viewmodes.js';
 import { collectSceneNodes, cameraOf, sceneSignature, normalizeNode, occludes, xrayMaterialState, applyXrayMaterial } from './xray.js';
@@ -1515,7 +1516,20 @@ function editNode(n, label, mutate) {
     if (selOps.length && pk.length === 1 && pk[0] && pk[0].panel) markOps(pk[0], selOps.map(s => ({ kind: s.kind, i: s.i })));
     else if (pk.length !== 1) clearSelOp();
   };
-  mutate(n);
+  try {
+    mutate(n);
+  } catch (e) {
+    // Правка упала ПОСЛЕ частичного изменения — возвращаем снимок, историю
+    // не пишем: иначе в дереве остался бы «фантомный» результат без undo.
+    Object.assign(n, snapNode);
+    n.panel = JSON.parse(snapPanel);
+    if (snapFeatures) n.features = JSON.parse(JSON.stringify(snapFeatures));
+    else delete n.features;
+    refreshRow(treeEl, n);
+    reshow();
+    logError('правка ' + label, e, (n.artPos || '') + ' ' + (n.name || ''));
+    return;
+  }
   // Снимок «после»: redo должен вернуть изменения, а не просто пересобрать
   // уже откатанный узел (иначе «вперёд» показывает состояние до правки).
   const afterPanel = JSON.stringify(n.panel);
@@ -1787,12 +1801,27 @@ window.__fileops = {
   },
   saveFile: () => {
     if (!currentModel) return;
-    // ПРАВИЛО (согласовано с 2D-сессией, итерация 50): файл model.xml
-    // пишется ТОЛЬКО из 3Д. В 2Д-режиме «Сохранить» только применяет правки
+    // ПРАВИЛО (согласовано с 2D-сессией, итерация 50): файл пишется
+    // ТОЛЬКО из 3Д. В 2Д-режиме «Сохранить» только применяет правки
     // к детали и возвращает в 3Д — файл не трогаем.
     if (sketchMode) { saveFromAnyMode(); return; }
     applySketchEdits();
+    // Формат сохранения — как у открытого документа: .b3d остаётся .b3d,
+    // XML — XML. Иначе правки .b3d-заказа молча уезжали в model.xml.
+    if (isB3dDoc()) writeB3dFile();
+    else writeModelFile();
+  },
+  saveXml: () => {
+    if (!currentModel) return;
+    if (sketchMode) { saveFromAnyMode(); return; }
+    applySketchEdits();
     writeModelFile();
+  },
+  saveB3d: () => {
+    if (!currentModel) return;
+    if (sketchMode) { saveFromAnyMode(); return; }
+    applySketchEdits();
+    writeB3dFile();
   },
   saveChanges: () => saveChanges(false),
   exportDoc,
@@ -1868,6 +1897,8 @@ const cmds = buildCommands({
   view: v => setView(activeCam, controls, v),
   mode: m => window.__viewer.setMode(m),
   saveFile: () => window.__fileops.saveFile(),
+  saveXml: () => window.__fileops.saveXml(),
+  saveB3d: () => window.__fileops.saveB3d(),
   saveChanges: () => window.__fileops.saveChanges(),
   exportDoc: f => window.__fileops.exportDoc(f),
   undo: () => hist.undo(),
@@ -2772,6 +2803,11 @@ renderer.domElement.addEventListener('pointerup', e => {
   }
 });
 
+// Открытый документ — .b3d? (по имени файла; у XML-пути file = *.model.xml)
+function isB3dDoc() {
+  return !!(currentModel && /\.b3d$/i.test(String(currentModel.file || currentName || '')));
+}
+
 // записать текущую модель в файл (без применения правок 2D-режима)
 function writeModelFile() {
   if (!currentModel) return;
@@ -2779,6 +2815,55 @@ function writeModelFile() {
   const nm = (currentModel.file || 'model.model.xml').replace(/\.xml$/, '') + '.model.xml';
   downloadBlob(cp1251(xml), 'application/xml', nm.split('\\').pop());
   setStats('Сохранено в файл: ' + nm.split('\\').pop() + ', ' + (xml.length / 1024).toFixed(0) + ' KB');
+}
+
+/**
+ * Записать модель в .b3d.
+ *
+ * Если документ открыт из .b3d и правок нет — отдаём ИСХОДНЫЙ файл
+ * байт-в-байт (импорт == сохранение). Если правки есть — собираем новый
+ * payload тем же writer'ом, затем читаем его нашим ридером и сверяем
+ * панели/крепёж (контур, пазы, кромки, материал, front/tex, мировые рамки,
+ * формы сверления). При расхождении файл не отдаём: лучше ошибка, чем
+ * молчаливая потеря геометрии.
+ */
+function writeB3dFile() {
+  if (!currentModel) return null;
+  const name = baseName() + '.b3d';
+  let res;
+  try {
+    res = saveB3dBytes(currentModel, {
+      template: b3dBuf,
+      journal: hist.journal(),
+      name,
+      dirty: hist.isDirty(),
+    });
+  } catch (e) {
+    console.error('b3d save:', e);
+    setStats('⚠ не удалось сохранить .b3d: ' + (e && e.message ? e.message : e));
+    return null;
+  }
+  if (!res.reused) {
+    let check;
+    try {
+      check = verifyB3dRoundTrip(currentModel, res.bytes);
+    } catch (e) {
+      check = { ok: false, errors: [e && e.message ? e.message : String(e)] };
+    }
+    if (!check.ok) {
+      console.warn('b3d round-trip:', check.errors);
+      setStats('⚠ .b3d: расхождений ' + check.errors.length + ' — сохранение отменено');
+      alert('Не удалось сохранить .b3d без потерь:\n\n' + check.errors.slice(0, 10).join('\n')
+        + (check.errors.length > 10 ? '\n…' : ''));
+      return null;
+    }
+  }
+  downloadBlob(res.bytes, 'application/octet-stream', name);
+  hist.checkpoint();
+  const kb = (res.bytes.length / 1024).toFixed(0);
+  setStats('Сохранено в файл: ' + name + ', ' + kb + ' KB'
+    + (res.reused ? ' (исходный .b3d без изменений)' : ' · round-trip сверен'));
+  return res;
 }
 
 // ── РЕЖИМ ЧЕРТЕЖА ────────────────────────────────────────────────────────────

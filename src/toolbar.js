@@ -763,7 +763,9 @@ export function mountFileToolbar() {
       {
         title: 'Сохранить', icon: 'save',
         items: [
-          { icon: 'save', title: 'Сохранить в файл (model.xml)', onClick: () => ops().saveFile() },
+          { icon: 'save', title: 'Сохранить (формат открытого документа)', onClick: () => ops().saveFile() },
+          { icon: 'save', title: 'Сохранить в файл (.b3d)', onClick: () => ops().saveB3d() },
+          { icon: 'save', title: 'Сохранить в файл (model.xml)', onClick: () => ops().saveXml() },
           { icon: 'save', title: 'Сохранить изменения (снапшот, войдёт в историю)', onClick: () => ops().saveChanges() },
           { icon: 'save', title: 'Как шаблон…', onClick: () => ops().saveTemplate() }
         ]

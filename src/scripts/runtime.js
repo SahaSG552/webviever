@@ -1228,8 +1228,15 @@ export function createScriptRuntime(opts = {}) {
     // (ответы сессии лежат по порядку вызовов).
     pickSession.callIndex = 0;
     folderSession.callIndex = 0;
-    const res = runInRealm(realm, text, path);
-    dirStack.pop();
+    const res = (() => {
+      try {
+        return runInRealm(realm, text, path);
+      } finally {
+        // Исключение realm не должно оставлять чужой каталог в стеке:
+        // следующий скрипт разрешал бы относительные пути не от своей папки.
+        dirStack.pop();
+      }
+    })();
     if (res.ok) {
       if (pickSession.pending) {
         host.warn('выбор ребра прерван скриптом (исключение перехвачено)');

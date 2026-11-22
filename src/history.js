@@ -62,11 +62,25 @@ export function createHistory(container) {
   }
 
   function add(name, doFn, undoFn, meta, apply) {
+    const prevIdx = idx;
+    const prevSaved = savedIdx;
     ops.splice(idx + 1);
     if (savedIdx > idx) savedIdx = -1; // ветка срезала точку сохранения — снова грязно
     ops.push({ name, doFn, undoFn, ...recordMeta(name, meta) });
     idx = ops.length - 1;
-    if (apply) doFn();
+    if (apply) {
+      try {
+        doFn();
+      } catch (e) {
+        // Не оставляем в истории операцию, которая не выполнилась.
+        ops.pop();
+        idx = prevIdx;
+        savedIdx = prevSaved;
+        render();
+        if (cb) cb();
+        throw e;
+      }
+    }
     render();
     if (cb) cb();
   }

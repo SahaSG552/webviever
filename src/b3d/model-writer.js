@@ -8,12 +8,17 @@
 //   форма    — хеш, имя, группа Scale с деталями (позиция, флаги осей, радиус,
 //              глубина, режим сверления) — каталог сверления в ветке корня;
 //   корень   — ребёнок № 4 — ветка модели (инвариант контейнера XBS).
+//
+// При наличии шаблона незнакомые записи не теряются: чертёжные сущности
+// (limits/size3d/auxline/…) и служебные ветки корня переносятся как есть;
+// блоки с панелями не копируются — панели пишутся плоско, иначе были бы дубли.
 
 import { encodeBlob, elemsToPrims, writeB3d } from './writer.js';
 import { parseContainer } from './container.js';
 import { inflateSync } from './inflate.js';
 import { parseRecords } from './records.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
+import { classCodeOf } from './roles.js';
 
 const PANEL_CLASS_CODE = 4002;
 const FASTENER_CLASS_CODE = 3001;
@@ -325,6 +330,70 @@ function templateFront(template) {
   }
 }
 
+/**
+ * Незнакомые записи исходного .b3d, которые writer не синтезирует:
+ *   model — габаритные рамки, вспомогательные линии, профили/тела и т.п.;
+ *   root  — служебные ветки корня (кроме Version/Materials/Header/Model,
+ *           Front и DrillMode — последние две обновляются отдельно).
+ * Без этого правка одной панели теряла чертёжные сущности и тела.
+ */
+/** Есть ли в поддереве панель/крепёж (тогда блок нельзя копировать целиком). */
+function hasModelObject(rec) {
+  const stack = [rec];
+  while (stack.length) {
+    const r = stack.pop();
+    if (!r) continue;
+    const cc = classCodeOf(r);
+    if (cc === PANEL_CLASS_CODE || cc === FASTENER_CLASS_CODE) return true;
+    for (const k of r.kids || []) stack.push(k);
+  }
+  return false;
+}
+
+function templateExtras(template) {
+  const out = { modelOrder: [], root: [] };
+  if (!template || !template.length) return out;
+  try {
+    const c = parseContainer(template);
+    const payload = inflateSync(template, c.payloadStart, c.payloadEnd).data;
+    const root = parseRecords(payload).roots[0];
+    if (!root || !root.kids) return out;
+    const branch = root.kids[MODEL_ROOT_INDEX];
+    for (const rec of (branch && branch.kids) || []) {
+      const cc = classCodeOf(rec);
+      if (cc === PANEL_CLASS_CODE) out.modelOrder.push({ kind: 'panel' });
+      else if (cc === FASTENER_CLASS_CODE) out.modelOrder.push({ kind: 'fastener' });
+      else if (!hasModelObject(rec)) out.modelOrder.push({ kind: 'extra', rec });
+      // Блок с панелями не копируем: writer всё равно пишет панели плоско,
+      // иначе после сохранения получились бы дубли (блок + новая панель).
+    }
+    for (let i = MODEL_ROOT_INDEX + 1; i < root.kids.length; i++) {
+      const rec = root.kids[i];
+      if (rec && (rec.name === 'Front' || rec.name === 'DrillMode')) continue;
+      out.root.push(rec);
+    }
+  } catch (e) { /* повреждённый шаблон — пишем без extras */ }
+  return out;
+}
+
+/** Собрать ветку модели в порядке шаблона: панели/крепёж — новые, прочее — как было. */
+function mergeModelKids(order, panelRecs, fastenerRecs) {
+  const out = [];
+  let pi = 0, fi = 0;
+  for (const item of order || []) {
+    if (item.kind === 'panel') {
+      if (pi < panelRecs.length) out.push(panelRecs[pi++]);
+    } else if (item.kind === 'fastener') {
+      if (fi < fastenerRecs.length) out.push(fastenerRecs[fi++]);
+    } else {
+      out.push(item.rec);
+    }
+  }
+  while (pi < panelRecs.length) out.push(panelRecs[pi++]);
+  while (fi < fastenerRecs.length) out.push(fastenerRecs[fi++]);
+  return out;
+}
+
 function journalRecord(entry) {
   const undoCount = Math.max(0, Number(entry && entry.undoCount) || 0);
   const rw = undoCount ? 10 : Math.max(0, Math.min(255, Number(entry && entry.rw) || 8));
@@ -371,10 +440,11 @@ export function modelToRecords(model, opts = {}) {
     return uid;
   };
 
-  const modelKids = [];
+  const panelRecs = [];
+  const fastenerRecs = [];
   const forms = [];
   const formHashes = new Map();
-  for (const node of panels) modelKids.push(panelRecord(node, nextUid(node), world.get(node)));
+  for (const node of panels) panelRecs.push(panelRecord(node, nextUid(node), world.get(node)));
   for (const node of fasteners) {
     const parts = drillDetails(node).filter((d) => num(d.r) > 0 && Math.abs(num(d.depth)) > 0);
     let hash = 0;
@@ -387,8 +457,11 @@ export function modelToRecords(model, opts = {}) {
         forms.push(formRecord(node.name || 'Form', hash, parts));
       }
     }
-    modelKids.push(fastenerRecord(node, nextUid(node), hash, world.get(node)));
+    fastenerRecs.push(fastenerRecord(node, nextUid(node), hash, world.get(node)));
   }
+  // Незнакомые записи шаблона: сохраняем как есть, а не теряем при правке.
+  const extras = templateExtras(opts.template);
+  const modelKids = mergeModelKids(extras.modelOrder, panelRecs, fastenerRecs);
 
   const branch = { name: 'Model', type: 0, kids: modelKids };
   const article = (model && model.article) || {};
@@ -408,6 +481,7 @@ export function modelToRecords(model, opts = {}) {
     branch,
   ];
   if (forms.length) kids.push({ name: 'DrillMode', type: 0, kids: forms });
+  kids.push(...extras.root);
   appendHistoryJournal(kids, opts);
   while (kids.length <= MODEL_ROOT_INDEX) kids.push({ name: 'Fill', type: 3, v: 0 });
 

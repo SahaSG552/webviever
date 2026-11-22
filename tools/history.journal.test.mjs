@@ -78,3 +78,13 @@ test('history: clear обнуляет журнал', () => {
   hist.clear('Текущее состояние');
   assert.equal(hist.journal().length, 0);
 });
+
+test('history: упавшая операция не остаётся в истории', () => {
+  const hist = mount();
+  hist.record('Скрипт: baseline', () => {}, () => {});
+  const before = hist.idx;
+  assert.throws(() => hist.push('Плохая правка', () => { throw new Error('boom'); }, () => {}), /boom/);
+  assert.equal(hist.idx, before, 'индекс истории не сдвинулся');
+  assert.equal(hist.journal().map((e) => e.name).includes('Плохая правка'), false,
+    'невыполненная операция не попала в журнал');
+});

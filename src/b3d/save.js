@@ -1,0 +1,206 @@
+// src/b3d/save.js — сохранение модели в .b3d и проверка round-trip.
+//
+// Зачем отдельный слой: UI («Сохранить»), движок скриптов и тесты должны
+// получать один и тот же результат. Здесь же — правило «не меняли — отдаём
+// исходные байты» и семантическая сверка «импорт == сохранение» по мировым
+// рамкам панелей/крепежа (writer разворачивает блоки в плоскую ветку модели).
+//
+// Модуль чистый ESM: браузер + node-тесты.
+
+import { writeModelB3d } from './model-writer.js';
+import { readB3dSync } from './readb3d.js';
+import { quatArr, quatMul, quatRot } from './xform.js';
+
+const EPS = 1e-4;
+
+function num(v, d = 0) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+}
+
+function fmt(v) {
+  return Math.abs(v) < 1e-9 ? '0' : String(Math.round(v * 10000) / 10000);
+}
+
+/**
+ * Байты .b3d для модели.
+ *
+ * @param {object} model {root, file, article}
+ * @param {object} [opts]
+ * @param {Uint8Array|null} [opts.template] исходный .b3d (шапка/превью/журнал)
+ * @param {Array|null} [opts.journal] записи истории для Front/CuttingInfo
+ * @param {string} [opts.name] имя для шапки синтезированного контейнера
+ * @param {boolean} [opts.dirty=true] false + template ⇒ исходный файл байт-в-байт
+ * @returns {{bytes: Uint8Array, reused: boolean, panelCount: number|null, fastenerCount: number|null, forms: number|null}}
+ */
+export function saveB3dBytes(model, opts = {}) {
+  const template = opts.template || null;
+  const dirty = opts.dirty !== false;
+  if (template && !dirty) {
+    return {
+      bytes: template,
+      reused: true,
+      panelCount: null,
+      fastenerCount: null,
+      forms: null,
+    };
+  }
+  const res = writeModelB3d(model, {
+    template,
+    header: { name: opts.name || 'model.b3d' },
+    journal: opts.journal || null,
+  });
+  return { ...res, reused: false };
+}
+
+/** Мировые рамки + плоский список объектов — та же конвенция, что у writer. */
+function flatten(root) {
+  const panels = [];
+  const fasteners = [];
+  const walk = (node, parentQ, parentP) => {
+    if (!node || typeof node !== 'object') return;
+    const q = quatMul(parentQ, quatArr(node.quat));
+    const lp = node.pos || {};
+    const p = quatRot(parentQ, [num(lp.x), num(lp.y), num(lp.z)]).map((v, i) => v + parentP[i]);
+    const world = {
+      pos: { x: p[0], y: p[1], z: p[2] },
+      quat: { x: q[0], y: q[1], z: q[2], w: q[3] },
+    };
+    if (node.panel && node.panel.contour) panels.push({ node, world });
+    else if (node.type === 'fastener' || (node.fast && node.fast.drill)) fasteners.push({ node, world });
+    for (const c of node.children || []) walk(c, q, p);
+  };
+  walk(root, [0, 0, 0, 1], [0, 0, 0]);
+  return { panels, fasteners };
+}
+
+function sameNum(errors, tag, a, b, eps = EPS) {
+  if (Math.abs(num(a) - num(b)) > eps) {
+    errors.push(`${tag}: ${fmt(num(a))} → ${fmt(num(b))}`);
+  }
+}
+
+function samePose(errors, tag, a, b) {
+  for (const k of ['x', 'y', 'z']) sameNum(errors, `${tag}.pos.${k}`, a.pos[k], b.pos[k]);
+  for (const k of ['x', 'y', 'z', 'w']) sameNum(errors, `${tag}.quat.${k}`, a.quat[k], b.quat[k], 1e-6);
+}
+
+function sameContour(errors, tag, a, b) {
+  const ea = (a && a.elems) || [];
+  const eb = (b && b.elems) || [];
+  if (ea.length !== eb.length) {
+    errors.push(`${tag}: элементов ${ea.length} → ${eb.length}`);
+    return;
+  }
+  for (let i = 0; i < ea.length; i++) {
+    if (ea[i].t !== eb[i].t) errors.push(`${tag}[${i}]: тип ${ea[i].t} → ${eb[i].t}`);
+  }
+}
+
+function samePanels(errors, a, b) {
+  if (!a || !b) {
+    errors.push('панель отсутствует после перезаписи');
+    return;
+  }
+  const na = a.node, nb = b.node;
+  const tag = `панель «${na.name || ''}»`;
+  if (nb.name !== na.name) errors.push(`${tag}: имя «${na.name}» → «${nb.name}»`);
+  if ((nb.panel.mat || '') !== (na.panel.mat || '')) errors.push(`${tag}: материал`);
+  sameNum(errors, `${tag}.thickness`, na.panel.thickness, nb.panel.thickness);
+  if (na.panel.front !== nb.panel.front) errors.push(`${tag}: front ${na.panel.front} → ${nb.panel.front}`);
+  if (na.panel.tex !== nb.panel.tex) errors.push(`${tag}: tex ${na.panel.tex} → ${nb.panel.tex}`);
+  samePose(errors, tag, a.world, b.world);
+  sameContour(errors, `${tag}.contour`, na.panel.contour, nb.panel.contour);
+
+  const ca = na.panel.cuts || [];
+  const cb = nb.panel.cuts || [];
+  if (ca.length !== cb.length) errors.push(`${tag}: пазов ${ca.length} → ${cb.length}`);
+  for (let i = 0; i < Math.min(ca.length, cb.length); i++) {
+    const x = ca[i], y = cb[i];
+    const ct = `${tag}.паз[${i}]`;
+    if ((y.name || '') !== (x.name || '')) errors.push(`${ct}: имя`);
+    if ((y.sign || '') !== (x.sign || '')) errors.push(`${ct}: знак`);
+    sameNum(errors, `${ct}.thick`, x.thick, y.thick);
+    sameNum(errors, `${ct}.w`, x.w, y.w);
+    sameNum(errors, `${ct}.d`, x.d, y.d);
+    sameContour(errors, `${ct}.prof`, x.prof, y.prof);
+    sameContour(errors, `${ct}.traj`, x.traj, y.traj);
+  }
+
+  const ba = na.panel.butts || [];
+  const bb = nb.panel.butts || [];
+  if (ba.length !== bb.length) errors.push(`${tag}: кромок ${ba.length} → ${bb.length}`);
+  for (let i = 0; i < Math.min(ba.length, bb.length); i++) {
+    const x = ba[i], y = bb[i];
+    const bt = `${tag}.кромка[${i}]`;
+    if ((y.mat || '') !== (x.mat || '')) errors.push(`${bt}: материал`);
+    if ((y.sign || '') !== (x.sign || '')) errors.push(`${bt}: знак`);
+    sameNum(errors, `${bt}.thick`, x.thick, y.thick);
+    sameNum(errors, `${bt}.width`, x.width, y.width);
+    if (num(y.elem) !== num(x.elem)) errors.push(`${bt}: элемент`);
+    if (num(y.cutIndex, -1) !== num(x.cutIndex, -1)) {
+      errors.push(`${bt}: грань ${fmt(num(x.cutIndex, -1))} → ${fmt(num(y.cutIndex, -1))}`);
+    }
+  }
+}
+
+function sameFasteners(errors, a, b) {
+  if (!a || !b) {
+    errors.push('крепёж отсутствует после перезаписи');
+    return;
+  }
+  const na = a.node, nb = b.node;
+  const tag = `крепёж «${na.name || ''}»`;
+  if (nb.name !== na.name) errors.push(`${tag}: имя «${na.name}» → «${nb.name}»`);
+  samePose(errors, tag, a.world, b.world);
+  const da = (na.fast && na.fast.drill) || [];
+  const db = (nb.fast && nb.fast.drill) || [];
+  if (da.length !== db.length) errors.push(`${tag}: деталей формы ${da.length} → ${db.length}`);
+  for (let i = 0; i < Math.min(da.length, db.length); i++) {
+    const x = da[i], y = db[i];
+    const dt = `${tag}.форма[${i}]`;
+    sameNum(errors, `${dt}.r`, x.r, y.r);
+    sameNum(errors, `${dt}.depth`, x.depth, y.depth);
+    if (num(y.axis, -1) !== num(x.axis, -1)) errors.push(`${dt}: ось ${x.axis} → ${y.axis}`);
+    if (num(y.sign, 1) !== num(x.sign, 1)) errors.push(`${dt}: знак ${x.sign} → ${y.sign}`);
+    if (num(y.mode) !== num(x.mode)) errors.push(`${dt}: режим ${x.mode} → ${y.mode}`);
+  }
+}
+
+/**
+ * Прочитать сохранённые байты и сверить семантику с моделью-источником.
+ * Сравниваются все поддерживаемые writer'ом сущности: панели (контур, пазы,
+ * кромки, материал, толщина, front/tex, мировые рамки) и крепёж (форма
+ * сверления + мировые рамки). Крепёж/панели сравниваются по порядку DFS —
+ * writer сохраняет его.
+ *
+ * @returns {{ok: boolean, errors: string[], panels: number, fasteners: number, bytes: number}}
+ */
+export function verifyB3dRoundTrip(model, bytes) {
+  const errors = [];
+  let back;
+  try {
+    back = readB3dSync(bytes).model;
+  } catch (e) {
+    return { ok: false, errors: ['не удалось прочитать сохранённый .b3d: ' + (e && e.message ? e.message : e)], panels: 0, fasteners: 0, bytes: bytes.length };
+  }
+  const A = flatten(model && model.root);
+  const B = flatten(back && back.root);
+  if (A.panels.length !== B.panels.length) {
+    errors.push(`панелей ${A.panels.length} → ${B.panels.length}`);
+  }
+  if (A.fasteners.length !== B.fasteners.length) {
+    errors.push(`крепежа ${A.fasteners.length} → ${B.fasteners.length}`);
+  }
+  const n = Math.min(A.panels.length, B.panels.length);
+  for (let i = 0; i < n; i++) samePanels(errors, A.panels[i], B.panels[i]);
+  const m = Math.min(A.fasteners.length, B.fasteners.length);
+  for (let i = 0; i < m; i++) sameFasteners(errors, A.fasteners[i], B.fasteners[i]);
+  return {
+    ok: errors.length === 0,
+    errors,
+    panels: B.panels.length,
+    fasteners: B.fasteners.length,
+    bytes: bytes.length,
+  };
+}

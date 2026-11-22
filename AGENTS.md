@@ -66,6 +66,8 @@
 
 **Отверстия:** атрибут `fast` (UID крепежа) не теряется при сериализации model.xml.
 
+**Сохранение `.b3d`:** «Сохранить»/Ctrl+S пишут формат открытого документа (`.b3d` → `.b3d`); без правок отдаётся исходный файл байт-в-байт, после правок — writer + `verifyB3dRoundTrip` (панели/крепёж/пазы/кромки/формы). При расхождении выгрузка отменяется (§architecture).
+
 **Скрипты Базиса:** движок **синхронный**, исполняется в своей области (realm), GUI — VCL-контракт (имена свойств как в Базисе, `Cells[col][row]`, список ComboBox в `.Properties.Items`, `FixedRows` — шапка с нуля); неизвестный API → заглушка с номером фазы; сверление не пересчитывается (§script-engine).
 
 **Материал в API скриптов:** `panel.MaterialName` — полное имя «Имя\rАртикул» (артикул из `matArt`); `panel.Material.Name` — наименование **без** артикула, `panel.Material.Article` — артикул; сеттер `MaterialName` задаёт материал целиком (только имя ⇒ артикул очищается).
@@ -74,7 +76,7 @@
 
 **Кромки:** `cutIndex` (грань) и `clip` обязаны переживать round-trip; `clip` в XML бывает `1` и `true`; `assignButtsTo` не должен подменять `matArt` именем. Полный план — `docs/agents/edges-plan.md`.
 
-**Проверка:** `node tools/b3d-corpus.mjs` · `node tools/b3d-corpus-tree.mjs` · `node tools/b3d-cuts-diff.mjs` · `node tools/b3d-fast-holes.mjs` · `node tools/furn-mesh-export.mjs --check` · `node tools/furn.replace.e2e.mjs` · `node tools/scripts.action-pointer.e2e.mjs` · `node --test 'tools/*.test.mjs'`.
+**Проверка:** `node tools/b3d-corpus.mjs` · `node tools/b3d-corpus-tree.mjs` · `node tools/b3d-cuts-diff.mjs` · `node tools/b3d-fast-holes.mjs` · `node --test tools/b3d.save.test.mjs` · `node tools/furn-mesh-export.mjs --check` · `node tools/furn.replace.e2e.mjs` · `node tools/scripts.action-pointer.e2e.mjs` · `node --test 'tools/*.test.mjs'`.
 
 **Граф проекта (graphify):** перед исследованием большой подсистемы — сначала
 `graphify query/explain/affected` по `graphify-out/graph.json`, а не чтение всех файлов

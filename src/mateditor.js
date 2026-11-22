@@ -4,6 +4,7 @@
 // сквозные сохраняются. BREP панели пересобирается, всё — одной записью истории.
 import { icon } from './ui/design/icons.js';
 import { loadMaterials, searchSheets, thickList, rowGet, tcolorCss, groupTree, TYPENAMES } from './materials.js';
+import { loadMaterialMap, resolveMaterial } from './mattex.js';
 
 let modal = null;
 
@@ -27,7 +28,7 @@ export function openMatEditor(nodes, api, options = {}) {
   const q = modal.querySelector('#matq'), th = modal.querySelector('#matth');
   const list = modal.querySelector('.matlist'), warn = modal.querySelector('.matwarn');
   const apply = modal.querySelector('.matapply'), cur = modal.querySelector('.matcur');
-  let db = null, picked = null;
+  let db = null, map = null, picked = null;
   let selType = options.type || '2', selGroup = ''; // дерево: по умолчанию листовые (панели)
   loadMaterials().then(d => {
     db = d;
@@ -36,6 +37,7 @@ export function openMatEditor(nodes, api, options = {}) {
     cur.textContent = 'Сейчас: ' + nodes.map(n => (n.artPos || n.name || '') + ' ' + (n.panel.mat || '') + ' ' + (n.panel.thickness || '')).slice(0, 3).join(' · ') + (nodes.length > 3 ? ' (+' + (nodes.length - 3) + ')' : '');
     render();
   }).catch(() => { list.innerHTML = '<div class="matempty">БД не загрузилась: public/db/materials.json</div>'; });
+  loadMaterialMap().then(m => { map = m; render(); }).catch(() => {});
   const tree = modal.querySelector('.mattree');
   const buildTree = () => {
     tree.innerHTML = '';
@@ -67,7 +69,10 @@ export function openMatEditor(nodes, api, options = {}) {
       d.className = 'matrow' + (picked === r ? ' sel' : '');
       const col = tcolorCss(rowGet(db, r, 'COLOR'));
       d.innerHTML = '<span class="csw"></span><span class="matname"></span><span class="matart"></span><span class="matth"></span>';
-      d.querySelector('.csw').style.background = col;
+      const sw = d.querySelector('.csw');
+      const tex = map ? resolveMaterial(map, rowGet(db, r, 'NAME')) : null;
+      if (tex && tex.url) { sw.style.backgroundImage = 'url("' + tex.url + '")'; sw.style.backgroundSize = 'cover'; }
+      else sw.style.background = col;
       d.querySelector('.matname').textContent = rowGet(db, r, 'NAME') || '';
       d.querySelector('.matart').textContent = rowGet(db, r, 'ARTICLE') || '';
       d.querySelector('.matth').textContent = rowGet(db, r, 'THICKNESS') || '';

@@ -9,14 +9,15 @@
 //                      поддерживается и формат {materials:{…}} (public/materials.json).
 //   --fdb <file.FDB>  чтение базы напрямую через isql (Firebird 2.5 из поставки Базиса):
 //                      MATERIAL ⋈ PARAM_TEXTURE по ID_M; NAME_TEXTURE — путь к файлу,
-//                      PARAM_1 — цвет.
+//                      PARAM_1 — ColorUse, не цвет материала.
 //
 // Путь к текстуре в базе относителен папки текстур, а на диске файлы лежат в других
 // местах ⇒ резолвер по ИМЕНИ ФАЙЛА: сначала точное совпадение относительного пути
 // в корнях, затем поиск по имени файла (регистронезависимо, по всей глубине).
-// Отсутствующий файл — НОРМА: материал помечается hasTexture:false и рисуется цветом.
+// Отсутствующий файл — НОРМА: материал помечается hasTexture:false и рисуется нейтральным фолбэком.
 //
-// Цвет: одно и то же поле Базиса (PARAM_1 = COLOR) хранится числом;
+// Цвет: в legacy DBConvert-снимке COLOR мог быть числом; в FDB PARAM_1 —
+// ColorUse, поэтому для FDB цвет не выдумываем (null → фолбэк рендера).
 //   tcolor — Delphi TColor 0x00BBGGRR (так же, как в src/materials.js и src/build.js),
 //   argb   — упакованный ARGB 0xAARRGGBB (альфа-байт отбрасывается).
 // Формат выбирается ключом --color-format; при величине > 0xFFFFFF определяется как argb.
@@ -234,7 +235,7 @@ export function readFdb(dbFile, opts = {}) {
   const sql =
     'SET LIST OFF;\n' +
     'SET NAMES utf8;\n' +
-    `SELECT trim(trailing from m.NAME_MAT) || '${SEP}' || trim(trailing from coalesce(t.NAME_TEXTURE,'')) || '${SEP}' || coalesce(cast(t.PARAM_1 as varchar(24)),'')\n` +
+    `SELECT trim(trailing from m.NAME_MAT) || '${SEP}' || trim(trailing from coalesce(t.NAME_TEXTURE,'')) || '${SEP}' || ''\n` +
     '  FROM MATERIAL m LEFT JOIN PARAM_TEXTURE t ON m.ID_M = t.ID_M\n' +
     ' ORDER BY 1;\n' +
     'EXIT;\n';
@@ -331,7 +332,9 @@ function parseArgs(argv) {
     if (argv[i] === '--fdb') args.fdb.push(argv[i + 1]);
     if (argv[i] === '--no-copy') args.noCopy = true;
   }
-  args.db = get('--db', DEFAULT_DB);
+  // Явный --fdb = единственный источник, если --db не задан: иначе старый
+  // DBConvert-снимок подмешает устаревшие цвета/имена.
+  args.db = get('--db', args.fdb.length ? null : DEFAULT_DB);
   const rootsArg = get('--roots', null);
   args.roots = rootsArg
     ? rootsArg.split(/[,;]/).map((s) => s.trim()).filter(Boolean)
@@ -402,14 +405,16 @@ function main(argv) {
 
   // ── читаем источники
   const records = [];
-  if (args.db && fs.existsSync(args.db)) {
-    const j = readJsonFile(args.db);
-    const rows = Array.isArray(j.rows) ? readDbConvert(args.db) : readMaterialsDump(args.db);
-    const src = Array.isArray(j.rows) ? 'db' : 'fdb';
-    for (const r of rows) records.push({ ...r, source: src });
-    console.log(`источник ${args.db}: ${rows.length} записей (${src})`);
-  } else {
-    console.error('нет файла выгрузки: ' + args.db);
+  if (args.db) {
+    if (!fs.existsSync(args.db)) {
+      console.error('нет файла выгрузки: ' + args.db);
+    } else {
+      const j = readJsonFile(args.db);
+      const rows = Array.isArray(j.rows) ? readDbConvert(args.db) : readMaterialsDump(args.db);
+      const src = Array.isArray(j.rows) ? 'db' : 'fdb';
+      for (const r of rows) records.push({ ...r, source: src });
+      console.log(`источник ${args.db}: ${rows.length} записей (${src})`);
+    }
   }
   for (const f of args.fdb) {
     const rows = readFdb(f, { fb: args.fb, port: args.port });

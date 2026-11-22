@@ -147,6 +147,7 @@ export function newMaterial(defaults = {}) {
     ARTICLE: '', NAME: '', PRICE: '0.00', ALT_PRICE: '', COEF_EXC: '1.0000',
     COEF_CUT: '1.0000', WEIGHT: '0.000', NOAVAIL: '0', ROUND_MODE: '0.0000',
     MEASURE: 'кв. м', ID_GRM: '', GROUP_NAME: '', GROUP_TYPE: '2',
+    TYPE_NAME: 'Листовой и погонный материалы',
     THICKNESS: '16.00', LENGTH: '2780.00', WIDTH: '2050.00', EDGE_LABEL: '',
     OVERHANG: '0.00', ISTAPE: '0', TEXTURE: '', COLOR: String(0x9aa3b0),
     COMMENT: '', SYNC: '', ...defaults,

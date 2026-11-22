@@ -50,12 +50,12 @@
 ### 1.3 Данные материала кромки (актуальная база)
 
 `E:/Работа/YandexDisk/Bazis8/Кабанизм/#_База Материалов/LITE_MAIN.FDB`,
-тип `TYPE_MATERIAL.NAME_TYPE = 'Кромочный материал'`:
+эффективный тип ветки `GROUP_MATERIAL` = «Кромочный материал»:
 
 | показатель | значение |
 |---|---:|
-| кромочных материалов | **1 698** |
-| все с `MATERIAL_ADVANCE.ISTAPE=1` | **1 698** |
+| кромочных материалов | **2 120** |
+| все с `MATERIAL_ADVANCE.ISTAPE=1` | **2 120** |
 | с непустым `PROFILE_EDGE` | **0** |
 | `GROOVE_EDGE=1` | **0** |
 | ширина ленты | 19 / 22 / 23 / 28 / 35 / 43 мм (не только 19) |
@@ -207,7 +207,7 @@ point}`; `main.js` вызывает `applyEdgeAt(...)`.
 
 | этап | содержание | приёмка |
 |---|---|---|
-| **E0. Контракт и данные** ✅ | `src/materials.js`: `edgeRows/edgeMaterials/edgeMaterialByName/searchEdgeMaterials`; `LABEL_EDGE`/`ARTICLE`/`WIDTH`/`THICKNESS`/`ISTAPE`/`COLOR`/`TEXTURE`; тест `tools/edge-material.test.mjs` | 1 698 кромок; поиск по имени/артикулу; цвет/толщина/ширина приходят из базы |
+| **E0. Контракт и данные** ✅ | `src/materials.js`: `edgeRows/edgeMaterials/edgeMaterialByName/searchEdgeMaterials`; `LABEL_EDGE`/`ARTICLE`/`WIDTH`/`THICKNESS`/`ISTAPE`/`COLOR`/`TEXTURE`; тест `tools/edge-material.test.mjs` | 2 120 кромок; поиск по имени/артикулу; цвет/толщина/ширина приходят из базы |
 | **E1. Целостность** ✅ | `CutIndex` в writer/reader, `Clip` bool (`1/true`), `CutIndex` setter, `matArt/sign` в `assignButtsTo`/`replaceButts`; тесты `tools/edge.e1.test.mjs`, `tools/b3d.write.test.mjs` | save→load сохраняет грань, подрезку и артикул; 0 потерянных кромок |
 | **E2. 3D-показ** ✅ | `src/ops/edge-geometry.js` + `src/edge-view.js`: полосы на торцах, цвет материала, слой `edgeOn` в тулбаре «Виды»; пересобирается только слой, не BREP | кромки видны в 3D; 168 полос на `MEBCOM1221`; скрытие/показ не ломает панель |
 | **E3. 3D-выбор** ✅ | кисть в тулбаре «Редактирование»: hover/клик по видимому торцу (`edgeMeshAt` + окклюзия панелью); клик — назначить/заменить, Alt — снять, Esc/ПКМ — выход; одна запись истории, пересборка только слоя кромок | E2E `tmp/edge-brush.e2e.mjs`: клик меняет материал, undo возвращает; полного `buildAllBrep` нет |

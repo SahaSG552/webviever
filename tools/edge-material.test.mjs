@@ -15,9 +15,9 @@ const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'public', 'db', 'material
 const F = Object.fromEntries(raw.fields.map((x, i) => [x, i]));
 const db = { F, rows: raw.rows, fields: raw.fields };
 
-test('E0: в публикации 1 698 кромочных материалов', () => {
-  assert.equal(edgeRows(db).length, 1698);
-  assert.equal(edgeMaterials(db).length, 1698);
+test('E0: в публикации 2 120 кромочных материалов', () => {
+  assert.equal(edgeRows(db).length, 2120);
+  assert.equal(edgeMaterials(db).length, 2120);
 });
 
 test('E0: ширина/толщина/артикул/цвет приходят из базы', () => {

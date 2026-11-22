@@ -1,5 +1,5 @@
 // materials.js — БД материалов БАЗИС (выгрузка DBConvert/bz_materials.json → public/db/materials.json).
-// Листовые: GROUP_TYPE=2. COLOR — int TColor (decimal), TEXTURE — локальный путь (в веб недоступен).
+// Листовые: GROUP_TYPE=2 (эффективный тип ветки). COLOR — в FDB пуст: PARAM_1 это ColorUse, а не цвет. TEXTURE — локальный путь (в веб недоступен).
 // Локальный редактируемый слой (src/catalog/local.js) накладывается поверх
 // публикации: добавленные/изменённые материалы сразу видны всем экранам.
 import { applyMaterialCatalog, readMaterialCatalog } from './catalog/local.js';
@@ -34,10 +34,12 @@ export function sheetRows(db) {
 
 export function rowGet(db, r, name) { return r[db.F[name]]; }
 
-// int TColor (Delphi 0x00BBGGRR, в БД decimal) → css hex
+// int TColor (Delphi 0x00BBGGRR, в БД decimal) → css hex.
+// Пустое/некорректное значение — нейтральный серый, а не чёрный: в FDB
+// PARAM_1 у всех материалов одинаковый ColorUse, поэтому это не цвет материала.
 export function tcolorCss(v) {
   const n = parseInt(v, 10);
-  if (!Number.isFinite(n)) return '#000000';
+  if (!Number.isFinite(n)) return '#9aa3b0';
   const r = n & 255, g = (n >> 8) & 255, b = (n >> 16) & 255;
   return '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
 }
@@ -54,7 +56,12 @@ export function thickList(db) {
   return [...set].sort((a, b) => parseFloat(a) - parseFloat(b));
 }
 
-export const TYPENAMES = { 2: 'Листовые', 3: 'Кромка', 4: 'Фурнитура', 1: 'Комплекты' };
+export const TYPENAMES = {
+  1: 'Прочие материалы',
+  2: 'Листовой и погонный материалы',
+  3: 'Кромочный материал',
+  4: 'Фурнитура',
+};
 
 // дерево групп как в БАЗИС: тип → группы (ID_GRM + имя)
 export function groupTree(db) {
@@ -62,7 +69,8 @@ export function groupTree(db) {
   for (const r of db.rows) {
     if (r.length <= Math.max(...Object.values(db.F))) continue;
     const t = r[db.F.GROUP_TYPE] || '?', g = r[db.F.ID_GRM] || '?', gn = r[db.F.GROUP_NAME] || '?';
-    if (!types[t]) types[t] = { name: TYPENAMES[t] || ('Тип ' + t), groups: {} };
+    const tn = db.F.TYPE_NAME != null ? r[db.F.TYPE_NAME] : '';
+    if (!types[t]) types[t] = { name: tn || TYPENAMES[t] || ('Тип ' + t), groups: {} };
     if (!types[t].groups[g]) types[t].groups[g] = { name: gn, count: 0 };
     types[t].groups[g].count++;
   }
@@ -123,7 +131,7 @@ export function edgeMaterialOf(db, row) {
     width: parseFloat(g('WIDTH')) || 0,
     overhang: parseFloat(g('OVERHANG')) || 0,
     isTape: g('ISTAPE') === '1',
-    color: Number.isFinite(colorInt) ? tcolorCss(colorInt) : '',
+    color: Number.isFinite(colorInt) ? tcolorCss(colorInt) : '#9aa3b0',
     colorInt: Number.isFinite(colorInt) ? colorInt : null,
     texture: String(g('TEXTURE') || ''),
     group: String(g('GROUP_NAME') || ''),

@@ -33,12 +33,16 @@ export const MATERIAL_FIELDS = [
   'WEIGHT', 'NOAVAIL', 'ROUND_MODE', 'MEASURE', 'ID_GRM', 'GROUP_NAME',
   'GROUP_TYPE', 'THICKNESS', 'LENGTH', 'WIDTH', 'EDGE_LABEL', 'OVERHANG',
   'ISTAPE', 'TEXTURE', 'COLOR', 'COMMENT', 'SYNC',
+  // Поля, которые были в FDB, но терялись в старом снимке DBConvert.
+  'TYPE_NAME', 'HAS_TEXTURE', 'TEXTURE_ORIENTATION', 'COEF_MEASURE', 'PREVIEW',
+  'PROFILE_EDGE', 'GROOVE_EDGE', 'MIN_LENGTH', 'MIN_WIDTH', 'COLOR_USE',
 ];
 
 /** Формат чисел как в прежней выгрузке UI (а не 16 знаков после точки). */
 const NUM_DECIMALS = {
   PRICE: 2, COEF_EXC: 4, COEF_CUT: 4, WEIGHT: 3, ROUND_MODE: 4,
   THICKNESS: 2, LENGTH: 2, WIDTH: 2, OVERHANG: 2, COLOR: 0,
+  COLOR_USE: 0, COEF_MEASURE: 4, MIN_LENGTH: 2, MIN_WIDTH: 2,
 };
 
 function fmtRow(cols) {
@@ -86,9 +90,19 @@ SELECT
   ${f('a.OVERHANG', 'varchar(32)')} || '${SEP}' ||
   ${b('a.ISTAPE')} || '${SEP}' ||
   ${f('t.NAME_TEXTURE', 'varchar(512)')} || '${SEP}' ||
-  ${f('t.PARAM_1', 'varchar(32)')} || '${SEP}' ||
+  '' || '${SEP}' ||
   ${f('m.COMMENT', 'varchar(512)')} || '${SEP}' ||
-  ${f('m.SYNC_EXTERNAL', 'varchar(64)')}
+  ${f('m.SYNC_EXTERNAL', 'varchar(64)')} || '${SEP}' ||
+  ${f('t2.NAME_TYPE', 'varchar(128)')} || '${SEP}' ||
+  ${b('m.HAS_TEXTURE')} || '${SEP}' ||
+  ${f('m.TEXTURE_ORIENTATION', 'varchar(32)')} || '${SEP}' ||
+  ${f('m.COEF_MEASURE', 'varchar(32)')} || '${SEP}' ||
+  ${f('m.PREVIEW', 'varchar(2500)')} || '${SEP}' ||
+  ${f('a.PROFILE_EDGE', 'varchar(250)')} || '${SEP}' ||
+  ${f('a.GROOVE_EDGE', 'varchar(32)')} || '${SEP}' ||
+  ${f('a.MIN_LENGTH', 'varchar(32)')} || '${SEP}' ||
+  ${f('a.MIN_WIDTH', 'varchar(32)')} || '${SEP}' ||
+  ${f('t.PARAM_1', 'varchar(32)')}
 FROM MATERIAL m
 LEFT JOIN GROUP_MATERIAL g ON g.ID_GRM = m.ID_GRM
 LEFT JOIN TYPE_MATERIAL t2 ON t2.ID_TM = g.ID_TM
@@ -96,8 +110,37 @@ LEFT JOIN MATERIAL_ADVANCE a ON a.ID_M = m.ID_M
 LEFT JOIN MEASURE ms ON ms.ID_MS = m.ID_MS
 LEFT JOIN PARAM_TEXTURE t ON t.ID_M = m.ID_M
 ORDER BY m.ID_M;
+SELECT 'G' || '${SEP}' || g.ID_GRM || '${SEP}' || g.ENTRY || '${SEP}' || g.ID_TM
+  FROM GROUP_MATERIAL g ORDER BY g.ID_GRM;
 EXIT;
 `;
+
+export const TYPE_NAMES = {
+  1: 'Прочие материалы',
+  2: 'Листовой и погонный материалы',
+  3: 'Кромочный материал',
+  4: 'Фурнитура',
+};
+
+/**
+ * Группы материалов — дерево. ID_TM у группы может быть «своим» (лист/кромка/
+ * фурнитура), а у вложенной группы — дефолтным 1. Поэтому тип материала берём
+ * по ближайшему предку (включая саму группу) с содержательным типом 2/3/4;
+ * иначе — «прочие» 1. Именно так Базис показывает ветки «Кромочные материалы»
+ * с вложенными «10. Кромки Брамек» и т.п.
+ */
+export function effectiveGroupType(id, groups) {
+  const seen = new Set();
+  let cur = id;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const g = groups.get(cur);
+    if (!g) break;
+    if (g.type === 2 || g.type === 3 || g.type === 4) return g.type;
+    cur = g.entry;
+  }
+  return 1;
+}
 
 /** Прочитать FDB через isql → массив строк. */
 export function readMaterialsFdb(dbFile = DB, opts = {}) {
@@ -120,12 +163,29 @@ export function readMaterialsFdb(dbFile = DB, opts = {}) {
   const raw = fs.readFileSync(outFile, 'utf8');
   try { fs.rmSync(outFile, { force: true }); } catch { /* нет файла */ }
   const rows = [];
-  for (const line of raw.split(/\r?\n/)) {
+  const groups = new Map();
+  for (const rawLine of raw.split(String.fromCharCode(10))) {
+    const line = rawLine.endsWith(String.fromCharCode(13)) ? rawLine.slice(0, -1) : rawLine;
     if (!line.includes(SEP)) continue;
     const cols = line.split(SEP);
+    if (cols[0] === 'G') {
+      if (cols.length < 4) continue;
+      groups.set(Number(cols[1]), { entry: Number(cols[2]) || 0, type: Number(cols[3]) || 1 });
+      continue;
+    }
     if (cols.length < MATERIAL_FIELDS.length) continue;
     if (!cols[0]) continue;
     rows.push(fmtRow(cols.slice(0, MATERIAL_FIELDS.length)));
+  }
+  const iType = MATERIAL_FIELDS.indexOf('GROUP_TYPE');
+  const iTypeName = MATERIAL_FIELDS.indexOf('TYPE_NAME');
+  const iTape = MATERIAL_FIELDS.indexOf('ISTAPE');
+  const iGroup = MATERIAL_FIELDS.indexOf('ID_GRM');
+  for (const row of rows) {
+    const type = effectiveGroupType(Number(row[iGroup]), groups);
+    row[iType] = String(type);
+    row[iTypeName] = TYPE_NAMES[type] || TYPE_NAMES[1];
+    row[iTape] = type === 3 && row[iTape] === '1' ? '1' : '0';
   }
   return rows;
 }
@@ -156,7 +216,7 @@ function main() {
     const byType = {};
     for (const r of rows) byType[r[13]] = (byType[r[13]] || 0) + 1;
     console.log(`Строк: ${db.total}; типы: ${JSON.stringify(byType)}`);
-    const expected = { 1: 820, 2: 1862, 3: 1698, 4: 578 };
+    const expected = { 1: 78, 2: 2182, 3: 2120, 4: 578 };
     const bad = Object.entries(expected).filter(([k, v]) => byType[k] !== v);
     if (bad.length) {
       console.error('Расхождение по типам: ' + bad.map(([k, v]) => `${k}: ${byType[k]} != ${v}`).join(', '));

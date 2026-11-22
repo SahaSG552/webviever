@@ -16,10 +16,10 @@ import {
 } from './local.js';
 
 const TYPES = [
-  ['2', 'Листовые'],
-  ['3', 'Кромка'],
+  ['1', 'Прочие материалы'],
+  ['2', 'Листовой и погонный материалы'],
+  ['3', 'Кромочный материал'],
   ['4', 'Фурнитура'],
-  ['1', 'Комплекты'],
 ];
 
 const FIELDS = [
@@ -48,7 +48,7 @@ function hexToTcolor(hex) {
   return String(r | (g << 8) | (b << 16));
 }
 
-function typeLabel(t) { return TYPENAMES[t] || TYPES.find(x => x[0] === String(t))?.[1] || ('Тип ' + t); }
+function typeLabel(t, name) { return name || TYPENAMES[t] || TYPES.find(x => x[0] === String(t))?.[1] || ('Тип ' + t); }
 
 function download(name, text) {
   const a = document.createElement('a');
@@ -221,7 +221,14 @@ export function openMaterialCatalogEditor(opts = {}) {
         const id = rowId(r);
         const row = el('div', 'bv-cat-row' + (selected === id ? ' sel' : ''));
         const sw = el('span', 'csw');
-        sw.style.background = tcolorCss(get(r, 'COLOR'));
+        const materialName = get(r, 'NAME');
+        const tex = map && materialName ? resolveMaterial(map, materialName) : null;
+        if (tex && tex.url) {
+          sw.style.backgroundImage = 'url("' + tex.url + '")';
+          sw.style.backgroundSize = 'cover';
+        } else {
+          sw.style.background = tcolorCss(get(r, 'COLOR'));
+        }
         row.appendChild(sw);
         const main = el('div', 'bv-cat-rmain');
         main.appendChild(el('div', 'bv-cat-rname', get(r, 'NAME') || '(без имени)'));
@@ -248,6 +255,7 @@ export function openMaterialCatalogEditor(opts = {}) {
       const g = groups().find(x => x.id === selGroup && x.type === type);
       return newMaterial({
         GROUP_TYPE: type,
+        TYPE_NAME: typeLabel(type),
         ID_GRM: g ? g.id : '',
         GROUP_NAME: g ? g.name : '',
         THICKNESS: type === '3' ? '1.00' : '16.00',
@@ -318,7 +326,7 @@ export function openMaterialCatalogEditor(opts = {}) {
       prev.appendChild(sw);
       const box = el('div', 'bv-cat-pv');
       box.appendChild(el('b', null, draft.NAME || '(без имени)'));
-      box.appendChild(el('div', null, [draft.ARTICLE, typeLabel(draft.GROUP_TYPE)].filter(Boolean).join(' · ')));
+      box.appendChild(el('div', null, [draft.ARTICLE, typeLabel(draft.GROUP_TYPE, draft.TYPE_NAME)].filter(Boolean).join(' · ')));
       const bits = [];
       if (draft.THICKNESS) bits.push('толщина ' + draft.THICKNESS + ' мм');
       if (draft.WIDTH) bits.push('ширина ' + draft.WIDTH + ' мм');
@@ -351,7 +359,13 @@ export function openMaterialCatalogEditor(opts = {}) {
       grid.appendChild(field('Наименование', 'NAME', { wide: true }));
       grid.appendChild(field('Артикул', 'ARTICLE'));
       grid.appendChild(field('Группа', 'GROUP_NAME'));
-      grid.appendChild(field('Тип', 'GROUP_TYPE', { options: TYPES }));
+      const typeField = field('Тип', 'GROUP_TYPE', { options: TYPES });
+      grid.appendChild(typeField);
+      typeField.querySelector('select')?.addEventListener('change', () => {
+        draft.TYPE_NAME = typeLabel(draft.GROUP_TYPE);
+        dirty = true;
+        renderList(); renderRight();
+      });
       grid.appendChild(field('Ед. изм.', 'MEASURE'));
       grid.appendChild(field('Толщина, мм', 'THICKNESS'));
       grid.appendChild(field('Ширина, мм', 'WIDTH'));
@@ -381,8 +395,10 @@ export function openMaterialCatalogEditor(opts = {}) {
       g2.appendChild(field('Текстура', 'TEXTURE', { placeholder: 'путь к файлу' }));
       const tape = el('label', 'bv-cat-check');
       const cb = el('input'); cb.type = 'checkbox'; cb.checked = draft.ISTAPE === '1';
+      cb.disabled = draft.GROUP_TYPE !== '3';
+      cb.title = cb.disabled ? 'ISTAPE есть только у кромочного материала' : 'ISTAPE';
       cb.addEventListener('change', () => { draft.ISTAPE = cb.checked ? '1' : '0'; dirty = true; renderPreview(); });
-      tape.append(cb, el('span', null, 'Кромка-лента (ISTAPE)'));
+      tape.append(cb, el('span', null, 'Кромка-лента (ISTAPE, только кромка)'));
       g2.appendChild(tape);
       sec2.appendChild(g2);
       right.appendChild(sec2);
@@ -409,6 +425,7 @@ export function openMaterialCatalogEditor(opts = {}) {
       const g = gs.find(x => x.name === draft.GROUP_NAME && x.type === draft.GROUP_TYPE);
       if (g) draft.ID_GRM = g.id;
       else if (!draft.ID_GRM || !gs.some(x => x.id === draft.ID_GRM)) draft.ID_GRM = 'u_' + Date.now().toString(36);
+      draft.TYPE_NAME = typeLabel(draft.GROUP_TYPE);
       saveMaterial(draft, db && db.stamp);
       invalidateMaterials();
       await reload();

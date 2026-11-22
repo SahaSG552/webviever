@@ -487,6 +487,46 @@ export function createScriptRuntime(opts = {}) {
     return undefined;
   }
 
+  /** Состояние интерактивного `Action` для оверлеев main.js. */
+  function actionViewState() {
+    if (!actionSession || !actionSession.open || actionSession.finished) return { open: false };
+    const st = model.actionPointerState ? model.actionPointerState() : {};
+    return {
+      open: true,
+      point: st.pos || null,
+      hasObject: !!st.hasObject,
+      showPoints: !!st.showPoints,
+      showEdges: !!st.showEdges,
+      hint: model.Action.Hint || '',
+      hasClick: typeof model.Action.OnClick === 'function',
+    };
+  }
+
+  /**
+   * Курсор в 3D: обновить `Action.Pos3`/`Get3DObject` и позвать `OnMove`.
+   * Возвращает состояние оверлея; main рисует точку при `ShowPoints`.
+   */
+  function actionPointer(hit) {
+    if (!model.setActionPointer) return actionViewState();
+    model.setActionPointer(hit && hit.point ? hit.point : null, hit && hit.node ? hit.node : null);
+    if (actionSession && actionSession.open && !actionSession.finished && hit && hit.point) {
+      runActionCallback('OnMove', model.Action.OnMove);
+    }
+    return actionViewState();
+  }
+
+  /** Клик в 3D: `Action.OnClick`. consumed=true — не менять выделение модели. */
+  function actionClick(hit) {
+    if (!model.setActionPointer) return { consumed: false, state: actionViewState() };
+    model.setActionPointer(hit && hit.point ? hit.point : null, hit && hit.node ? hit.node : null);
+    const active = actionSession && actionSession.open && !actionSession.finished;
+    if (!active || typeof model.Action.OnClick !== 'function') {
+      return { consumed: false, state: actionViewState() };
+    }
+    runActionCallback('OnClick', model.Action.OnClick);
+    return { consumed: true, state: actionViewState() };
+  }
+
   /** После тела скрипта: открыть панель, если скрипт позвал Continue или создал свойства. */
   function openActionAfterRun(path) {
     if (!historySession) return false;
@@ -1366,6 +1406,11 @@ export function createScriptRuntime(opts = {}) {
      * Исполнить скрипт. @returns {ok, value, error, suspended, pick, logs}
      */
     run(target) { return runScript(target, true); },
+
+    /** Интерактивный `Action`: курсор и клик из main.js (Get3DObject/Pos3). */
+    actionPointer,
+    actionClick,
+    actionState: actionViewState,
 
     /**
      * Провайдер выбора ребра (вьювер): `({hint, axis, candidates}) => ответ`.

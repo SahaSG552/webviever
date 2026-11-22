@@ -31,13 +31,14 @@
 модели», а **полноценная панель свойств скрипта** (`Action.Properties`) —
 53 скрипта. После неё имеет смысл добирать model/API по остатку отчёта.
 
-**После этапов 1–4:** прогон `tmp/battle-summary-stage34.md` — **209**
-выполнено, **52** с ошибкой, **18** уникальных глобалов. Из пробелов ушли
-`Action.Properties`, `ActiveMaterial`, `ActiveMaterial.Make`, `ftoHorizontal` и
-`ftoVertical`. Остались интерактивные `Action`-события, `AddExtrusion`,
-`BeginParametricBlock`/`AddSymmetry`, `LeftPanel.AddCut`, `Contour.Rounding`
-и остаточные model/API. Глубокий разбор каталогов материалов и фурнитуры —
-`docs/agents/catalog-plan.md`.
+**После этапов 1–5 (2026-11-21):** прогон `--no-probe` —
+**213** выполнено, **48** с ошибкой, **0** уникальных отсутствующих глобалов.
+Из пробелов ушли `Action.Properties`, `ActiveMaterial`, `fto*`, интерактивные
+`Action.OnMove/OnClick/Pos3/ShowPoints/ShowEdges/Get3DObject`, `Contour.Rounding`,
+`Contour.Symmetry`, `UI.dialogs.*`, `cxEditBorderStyle`/`cxCheckBoxState`.
+Остались скрипт-специфичные вещи (COM/Excel, ADODB.ini, пустое выделение,
+отсутствующая папка `Спецификации и фасады_базис`) — не отсутствие API.
+Глубокий разбор каталогов — `docs/agents/catalog-plan.md`.
 
 ## 2. Что уже реализовано и что это меняет
 
@@ -66,13 +67,14 @@
    восстанавливается прежняя панель.
 3. ~~`Properties.Load/Save` XML в формате Базиса~~ — готово, включая
    Load/Save у группы и сохранение незнакомых полей.
-4. ~~Callback-жизненного цикла свойств и `OnFinish`~~ — готово; остались
-   интерактивные `Action.OnMove/OnClick/Pos3/ShowPoints/ShowEdges`.
+4. ~~Callback-жизненного цикла свойств и `OnFinish`~~ — готово;
+   интерактивные `Action.OnMove/OnClick/Pos3/ShowPoints/ShowEdges` — готово.
 5. ~~Базовых материалов/фурнитуры как значений свойств~~ — готово
    (`SetActive`, `ActiveMaterial`, XML, picker'ы); глубокий каталог —
    `catalog-plan.md`.
-6. Интерактивной расстановки (`Action.OnMove/OnClick/Pos3/ShowPoints/
-   ShowEdges/Get3DObject`).
+6. ~~Интерактивной расстановки~~ (`Action.OnMove/OnClick/Pos3/ShowPoints/
+   ShowEdges/Get3DObject`) — готово: точка/объект под курсором, OnMove/OnClick
+   в realm, клик не меняет выделение модели.
 7. ~~Точного требования «папке нужна запись» и миграции read-only доступов~~ —
    готово (этап 1).
 
@@ -426,17 +428,20 @@ fsNeedsDetailed(source) -> [
 > Глубокий разбор каталогов (материалы/фурнитура/файлы `.f3d`, поставщики,
 > правила, монтирование) — отдельный план: `docs/agents/catalog-plan.md`.
 
-### Этап 5. Интерактивная расстановка (M)
+### Этап 5. Интерактивная расстановка ✅
 
 - `Action.Pos3`, `OnMove`, `OnClick`, `ShowPoints`, `ShowEdges`,
-  `Get3DObject`;
-- провайдер точки под курсором в ГСК и подсветка;
-- не сбрасывать открытую операцию при `GetEdge`/`requestFolder`;
-- тесты на `Шкаф Даната4.js` и `Редактирование контура панели.js`.
+  `Get3DObject` — реализованы (`api/model.js`, `runtime.js`, `main.js`).
+- main отдаёт точку/объект под курсором, рисует маркер `ShowPoints`,
+  клик с `OnClick` не меняет выделение модели.
+- Открытая операция не сбрасывается при `GetEdge`/`requestFolder`.
+- Тесты: `tools/scripts.action-interactive.test.mjs`,
+  `tools/scripts.action-pointer.e2e.mjs`; боевые `Шкаф Даната4.js`,
+  `Полки.js`, `Столешница.js` — выполнены.
+- `Contour.Rounding`/`Contour.Symmetry` и `UI.dialogs.*` — в том же этапе.
 
-**Готово, когда:** скрипт с `Action.Commit(); Action.Finish()` и
-`OnMove` вставляет блок/панель в точку клика, повторный запуск не дублирует
-объекты.
+**Приёмка:** скрипт с `Action.Continue()` + `OnMove` получает точку клика,
+`Get3DObject` — панель, `OnClick`+`Finish` закрывает операцию.
 
 ### Этап 6. Остаточные API по отчёту (M)
 
@@ -499,4 +504,4 @@ fsNeedsDetailed(source) -> [
 4. `Action.Properties` + простые контролы + `Action.Continue/Finish`.
 5. `property-panel` в `#info` + восстановление + e2e. **(сделано)**
 6. Материалы/фурнитура/селекторы. **(базовый слой сделан; глубокий каталог — `catalog-plan.md`)**
-7. `Action.OnMove/Pos3/OnClick` и оставшиеся model/API.
+7. ~~`Action.OnMove/Pos3/OnClick`~~ — сделано; остаток — скрипт-специфичный COM/Excel и данные.

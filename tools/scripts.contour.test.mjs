@@ -400,3 +400,39 @@ test('dupContour: глубокая копия с нормализацией ccw 
   assert.equal(copy.elems[3].contour.elems[0].p2.x, 1, 'вложенный список скопирован');
   assert.notEqual(copy.elems[3].contour.elems[0].p2, src.elems[3].contour.elems[0].p2, 'и глубоко');
 });
+
+test('Rounding: скругляет угол, контур остаётся замкнутым, возвращает дугу', () => {
+  const f = factory();
+  const c = f.NewContour();
+  c.AddRectangle(0, 0, 40, 20);
+  const arc = c.Rounding(1, 1, 5);
+  assert.ok(arc && arc.ElType === ELTYPE.arc, 'возвращена дуга для AddButt');
+  assert.equal(c.Count, 5, '4 стороны + дуга');
+  assert.equal(c.IsClosedContour(), true, 'контур замкнут');
+  assert.equal(c.IsCounterClockWise(), true, 'обход сохранён');
+  nearNum(c.ObjLength(), 120 - 2 * 5 + Math.PI * 5 / 2, 1e-6, 'длина с одним скруглением');
+  const a = c.$raw.elems.find(e => e.t === 'arc');
+  nearNum(a.r, 5, 1e-9, 'радиус');
+  assert.equal(a.dir, true, 'CCW-дуга');
+  assert.deepEqual(a.c, { x: 5, y: 5 }, 'центр внутри угла');
+  assert.deepEqual(a.p1, { x: 0, y: 5 }, 'вход из левой стороны');
+  assert.deepEqual(a.p2, { x: 5, y: 0 }, 'выход в нижнюю сторону');
+  assert.equal(c.Rounding(20, 20, 0), null, 'r=0 — no-op');
+});
+
+test('Symmetry: достраивает замкнутый контур отражением относительно прямой', () => {
+  const f = factory();
+  const c = f.NewContour();
+  c.AddRectangle(0, 0, 40, 20);
+  const n = c.Symmetry(0, 0, 1, 0, false);
+  assert.ok(n >= 4, 'есть элементы');
+  assert.equal(c.IsClosedContour(), true, 'контур замкнут');
+  assert.deepEqual(c.Size(), { x: 40, y: 40 }, 'исходник + отражение по X');
+  nearNum(c.$raw.elems.reduce((s, e) => s + (e.t === 'line' ? Math.hypot(e.p2.x - e.p1.x, e.p2.y - e.p1.y) : 0), 0),
+    160, 1e-6, 'периметр 40×40');
+
+  const d = f.NewContour();
+  d.AddRectangle(0, 0, 40, 20);
+  d.Symmetry(0, 0, 0, 1, false);
+  assert.deepEqual(d.Size(), { x: 80, y: 20 }, 'отражение по Y');
+});

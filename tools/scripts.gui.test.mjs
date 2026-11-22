@@ -70,6 +70,26 @@ test('UI.constants: значения (а не функции-заглушки), 
   assert.equal(C.gridOption.rowSelect, 'rowSelect');
   assert.equal(C.gridOption.horzLine, 'horzLine');
   assert.equal(C.mouseButton.left, 'left');
+  assert.equal(C.cxEditBorderStyle.border3D, 'border3D');
+  assert.equal(C.cxEditBorderStyle.borderNone, 'borderNone');
+});
+
+test('UI.dialogs: перечисления и RunMessageDialog/RunYesNoDialog', () => {
+  const rt = makeRuntime({
+    'd.js': `
+      var D = UI.dialogs;
+      system.log('T|' + D.DialogMessageType.confirmation + '/' + D.DialogMessageType.info);
+      system.log('B|' + D.DialogMessageButton.yes + '/' + D.DialogMessageButton.no + '/' + D.DialogMessageResult.yes);
+      system.log('OK|' + D.RunMessageDialog('готово', D.DialogMessageType.info, new Set([D.DialogMessageButton.ok])));
+      system.log('YN|' + D.RunYesNoDialog('выполнить?', D.DialogMessageType.confirmation));
+    `,
+  });
+  const res = rt.run('d.js');
+  assert.equal(res.ok, true, res.error && res.error.message);
+  assert.equal(logsOf(rt).find(t => t.startsWith('T|')), 'T|confirmation/info');
+  assert.equal(logsOf(rt).find(t => t.startsWith('B|')), 'B|yes/no/yes');
+  assert.equal(logsOf(rt).find(t => t.startsWith('OK|')), 'OK|ok');
+  assert.equal(logsOf(rt).find(t => t.startsWith('YN|')), 'YN|false');
 });
 
 // ─────────────────────────────────────────────────────────────── модель

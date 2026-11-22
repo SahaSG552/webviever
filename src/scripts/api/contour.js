@@ -500,6 +500,131 @@ export function createContourFactory(host = {}) {
         return methods.Count;
       },
 
+      /**
+       * `Contour.Symmetry(x1, y1, x2, y2, add)` — достроить контур зеркальной
+       * половиной относительно прямой (x1,y1)-(x2,y2). Боевые скрипты строят
+       * половину профиля/столешницы и зовут `Symmetry(..., false)`; результат —
+       * ОДИН замкнутый контур (объединение исходного и отражения).
+       */
+      Symmetry(a, b, c, d, add) {
+        const p1 = pointArg(a, b);
+        const p2 = pointArg(c, d);
+        const dx = p2.x - p1.x, dy = p2.y - p1.y;
+        const l2 = dx * dx + dy * dy;
+        if (!(l2 > 1e-12)) return methods.Count;
+        const reflect = (p) => {
+          const vx = p.x - p1.x, vy = p.y - p1.y;
+          const k = (dx * vx + dy * vy) / l2;
+          const px = p1.x + k * dx, py = p1.y + k * dy;
+          return { x: 2 * px - p.x, y: 2 * py - p.y };
+        };
+        const mirrorElem = (e) => {
+          if (!e) return e;
+          if (e.t === 'line') return { t: 'line', p1: reflect(e.p1), p2: reflect(e.p2) };
+          if (e.t === 'arc') {
+            const m = { t: 'arc', p1: reflect(e.p1), p2: reflect(e.p2), c: reflect(e.c), dir: !isCcw(e), r: num(e.r) };
+            refreshArcAngles(m);
+            return m;
+          }
+          if (e.t === 'circle') return { t: 'circle', c: reflect(e.c), r: num(e.r) };
+          if (e.t === 'list') return { t: 'list', contour: { ccw: !(e.contour && e.contour.ccw !== false), elems: ((e.contour && e.contour.elems) || []).map(mirrorElem) } };
+          return e;
+        };
+        // Кольца для union: цепи сэмплируем (дуги — ломаной), иначе polygon-clipping
+        // потеряет кривые. Исходник и отражение объединяем в один контур.
+        const rings = [];
+        for (const ch of closedChains(raw.elems)) {
+          const pts = chainPolygon(ch.ch).map(p => [p.x, p.y]);
+          if (pts.length >= 3) rings.push(pts);
+        }
+        if (rings.length) {
+          const mirrored = rings.map(r => r.map(([x, y]) => {
+            const q = reflect({ x, y }); return [q.x, q.y];
+          }));
+          try {
+            const res = polygonClipping.union(rings, mirrored);
+            if (res && res.length) {
+              const out = [];
+              for (const poly of res) for (const ring of poly) out.push(...ringToElems(ring));
+              raw.elems.length = 0;
+              for (const e of out) raw.elems.push(e);
+              return methods.Count;
+            }
+          } catch (e) {
+            if (host.warn) host.warn('Contour.Symmetry: union не удался — ' + (e && e.message));
+          }
+        }
+        // fallback: добавить отражённые элементы (незамкнутые контуры, редкие формы)
+        for (const e of raw.elems.slice()) raw.elems.push(mirrorElem(e));
+        return methods.Count;
+      },
+      /**
+       * `Contour.Rounding(x, y, radius)` — скруглить ближайший к (x,y) угол.
+       * Замер: «Столешница.js» строит прямоугольник и скругляет углы у
+       * координат (1,1)/(Width-1,1)/…; `A1 = C.Rounding(...)` используют как
+       * элемент кромки (`AddButt(L3, A1, L4)`).
+       */
+      Rounding(a, b, c) {
+        const hasThree = typeof c !== 'undefined';
+        const P = hasThree ? { x: num(a), y: num(b) } : pointArg(a);
+        const rad = Math.max(0, num(hasThree ? c : b));
+        if (!(rad > 1e-9)) return null;
+        // ближайшая вершина к запрошенной точке (углы прямоугольника)
+        let v = null, best = Infinity;
+        for (const e of raw.elems) {
+          if (e.t !== 'line') continue;
+          for (const q of [e.p1, e.p2]) {
+            const d = Math.hypot(q.x - P.x, q.y - P.y);
+            if (d < best) { best = d; v = q; }
+          }
+        }
+        if (!v) return null;
+        const incident = [];
+        for (let i = 0; i < raw.elems.length; i++) {
+          const e = raw.elems[i];
+          if (e.t !== 'line') continue;
+          const starts = near(e.p1, v), ends = near(e.p2, v);
+          if (!starts && !ends) continue;
+          const other = starts ? e.p2 : e.p1;
+          const len = Math.hypot(other.x - v.x, other.y - v.y);
+          if (len < 1e-9) continue;
+          incident.push({
+            e, i, starts, ends, len,
+            u: { x: (other.x - v.x) / len, y: (other.y - v.y) / len },
+          });
+        }
+        if (incident.length < 2) return null;
+        // Входящая сторона заканчивается в вершине, исходящая — начинается.
+        let A = incident.find(x => x.ends && !x.starts) || null;
+        let B = incident.find(x => x.starts && !x.ends) || null;
+        if (!A || !B) {
+          incident.sort((p, q) => q.len - p.len);
+          A = incident[0]; B = incident[1];
+        }
+        if (A === B) return null;
+        const r = Math.min(rad, A.len / 2, B.len / 2);
+        const tIn = { x: v.x + A.u.x * r, y: v.y + A.u.y * r };
+        const tOut = { x: v.x + B.u.x * r, y: v.y + B.u.y * r };
+        const dot = Math.max(-1, Math.min(1, A.u.x * B.u.x + A.u.y * B.u.y));
+        const theta = Math.acos(dot);
+        if (theta < 1e-6 || Math.abs(theta - Math.PI) < 1e-6) return null;
+        const bis = { x: A.u.x + B.u.x, y: A.u.y + B.u.y };
+        const bl = Math.hypot(bis.x, bis.y);
+        if (bl < 1e-9) return null;
+        const dist = r / Math.sin(theta / 2);
+        const ctr = { x: v.x + (bis.x / bl) * dist, y: v.y + (bis.y / bl) * dist };
+        // подрезать стороны до касательных точек
+        if (A.ends) A.e.p2 = tIn; else A.e.p1 = tIn;
+        if (B.starts) B.e.p1 = tOut; else B.e.p2 = tOut;
+        // Для CCW-контура дуга идёт от входящей касательной к исходящей против
+        // часовой; для CW — наоборот. Ориентацию берём по площади контура.
+        const ccw = contourArea(raw.elems) >= 0;
+        const arc = { t: 'arc', p1: tIn, p2: tOut, c: ctr, dir: ccw, r };
+        refreshArcAngles(arc);
+        // вставить дугу после входящей стороны (порядок массива не важен — chainElems соберёт)
+        raw.elems.splice(Math.max(A.i, B.i), 0, arc);
+        return wrapElem(arc);
+      },
       AddList(List, Copy) {
         // ВСЕГДА глубокая копия: скрипт зовёт AddList(h.Contour.MakeCopy()) (:1326),
         // но может передать и живой panel.Contour — ссылки на него попали бы в

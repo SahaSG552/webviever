@@ -554,6 +554,7 @@ scriptsRt.onProperties((state) => {
   const el = document.getElementById('info');
   if (!el || !propertyPanel) return;
   if (state.open) { propertyPanel.render(el, state); return; }
+  setActionMarker(null);
   if (!propertyPanel.isOpen) return;
   propertyPanel.close();
   showInfo(infoNode);
@@ -2666,6 +2667,16 @@ let lastCanvasClick = null;
 renderer.domElement.addEventListener('pointermove', e => {
   if (edgeBrush) hoverEdgeBrush(e);
   if (edgePicker.active()) edgePicker.hover({ x: e.clientX, y: e.clientY });
+  // Интерактивный Action: Pos3/Get3DObject + OnMove. Только когда операция
+  // скрипта открыта; иначе маркер сразу снимаем.
+  const aState = scriptsRt.actionState ? scriptsRt.actionState() : null;
+  if (aState && aState.open && !sketchMode && !edgeBrush && !edgePicker.active()) {
+    const hit = pickPointAt(e.clientX, e.clientY);
+    const st = scriptsRt.actionPointer(hit);
+    setActionMarker(st && st.open && st.showPoints ? st.point : null);
+  } else {
+    setActionMarker(null);
+  }
 });
 renderer.domElement.addEventListener('pointerup', e => {
   if (edgeBrush) {
@@ -2683,6 +2694,18 @@ renderer.domElement.addEventListener('pointerup', e => {
     return; // во время GetEdge не менять выделение модели и не открывать меню
   }
   if (sketchMode) return;
+  // Интерактивный Action.OnClick: клик принадлежит скрипту, выделение не меняем.
+  {
+    const aState = scriptsRt.actionState ? scriptsRt.actionState() : null;
+    if (aState && aState.open) {
+      const hit = pickPointAt(e.clientX, e.clientY);
+      const act = scriptsRt.actionClick(hit);
+      if (act && act.consumed) {
+        setActionMarker(act.state && act.state.open && act.state.showPoints ? act.state.point : null);
+        return;
+      }
+    }
+  }
   if (elasticHandles.blockSelect) { lastCanvasClick = { x: e.clientX, y: e.clientY, blocked: 'blockSelect' }; return; }   // тянем ручку ресайза — не выбор
   const moved = Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY);
   if (e.button === 1 && moved <= 4) { showVMenu(e.clientX, e.clientY); return; } // СКМ-клик — выбор проекции (как в БАЗИС)
@@ -4921,6 +4944,30 @@ function pickPointAt(clientX, clientY) {
 let hoverPointMarker = null;
 let hoverFaceMarker = null;
 let hoverEdgeMarker = null;   // подсветка РЕБРА под курсором (основа построения)
+let actionMarker = null;      // точка интерактивного Action (ShowPoints)
+
+/** Маркер точки Action: переиспользуем один меш, не создаём на каждый move. */
+function setActionMarker(point) {
+  if (!point) {
+    if (actionMarker) {
+      scene.remove(actionMarker);
+      actionMarker.geometry.dispose();
+      actionMarker.material.dispose();
+      actionMarker = null;
+    }
+    return;
+  }
+  if (!actionMarker) {
+    const color = token('--bv-accent', '#62d996');
+    actionMarker = new THREE.Mesh(
+      new THREE.SphereGeometry(6, 14, 10),
+      new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 })
+    );
+    actionMarker.renderOrder = 1002;
+    scene.add(actionMarker);
+  }
+  actionMarker.position.set(point.x || 0, point.y || 0, point.z || 0);
+}
 
 function clearDraftHover() {
   if (hoverPointMarker) {

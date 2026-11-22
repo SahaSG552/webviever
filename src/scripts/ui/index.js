@@ -116,7 +116,18 @@ export function createUiApi(opts = {}) {
    * его в панели «Скрипты», а тесты — в `rt.lines()`. `ErrorBox` — в журнал
    * предупреждений (`warn`), `MessageBox` — обычной строкой (`log`).
    */
+  const DIALOG_BUTTONS = Object.freeze({
+    abort: 'abort', all: 'all', cancel: 'cancel', close: 'close',
+    ignore: 'ignore', no: 'no', noToAll: 'noToAll', ok: 'ok',
+    retry: 'retry', yes: 'yes', yesToAll: 'yesToAll',
+  });
   const dialogs = {
+    /** Перечисления API (bazis-api.d.ts:12211-12224). */
+    DialogMessageButton: DIALOG_BUTTONS,
+    DialogMessageResult: DIALOG_BUTTONS,
+    DialogMessageType: Object.freeze({
+      confirmation: 'confirmation', error: 'error', info: 'info', information: 'info', warning: 'warning',
+    }),
     MessageBox(message) {
       const text = message == null ? '' : String(message);
       host.log(`MessageBox: ${text}`);
@@ -149,6 +160,40 @@ export function createUiApi(opts = {}) {
      */
     RunOpenFileDialog() {
       host.warn('RunOpenFileDialog — выбор файла недоступен в браузере');
+      return '';
+    },
+    /**
+     * `RunMessageDialog(message, type, buttons)` — синхронный диалог с набором
+     * кнопок. В браузере: yes/no → `confirm`, остальное → `alert` и первая
+     * доступная кнопка. Возвращаем строку из `DialogMessageResult`.
+     */
+    RunMessageDialog(message, type, buttons) {
+      const set = buttons && typeof buttons.forEach === 'function' ? new Set(buttons) : new Set();
+      const text = message == null ? '' : String(message);
+      if (set.has('yes') || set.has('no')) {
+        const yes = !!nativeDialog('confirm', text);
+        return yes ? 'yes' : 'no';
+      }
+      if (type === 'error') host.warn(`RunMessageDialog: ${text}`);
+      else host.log(`RunMessageDialog: ${text}`);
+      showAlert(text);
+      if (set.has('ok')) return 'ok';
+      if (set.has('close')) return 'close';
+      if (set.has('cancel')) return 'cancel';
+      for (const b of set) return b;
+      return 'ok';
+    },
+    RunYesNoDialog(message, type) {
+      const text = message == null ? '' : String(message);
+      const yes = !!nativeDialog('confirm', text);
+      return yes;
+    },
+    RunDirectorySelectDialog(caption, defaultPath) {
+      host.warn('RunDirectorySelectDialog — выбор папки через requestFolder');
+      return defaultPath == null ? '' : String(defaultPath);
+    },
+    RunSaveFileDialog() {
+      host.warn('RunSaveFileDialog — сохранение через modelIOOperations');
       return '';
     },
   };

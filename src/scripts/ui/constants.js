@@ -29,6 +29,19 @@ export function createUiConstants() {
       dialog: 'dialog',
       none: 'none',
     },
+    /** Состояние чекбокса (cxCheckBox). */
+    cxCheckBoxState: {
+      unchecked: 'unchecked',
+      checked: 'checked',
+      grayed: 'grayed',
+    },
+    /** Стиль рамки редактора (cxEdit): `BorderStyle` в стилях контролов. */
+    cxEditBorderStyle: {
+      borderNone: 'borderNone',
+      borderSingle: 'borderSingle',
+      border3D: 'border3D',
+      borderHot: 'borderHot',
+    },
     /** Стили шрифта (пишутся в `Set`). */
     fontStyle: {
       bold: 'bold',

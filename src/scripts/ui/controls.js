@@ -171,6 +171,13 @@ export class Control {
   get OnExit() { return this.handlers.OnExit || null; }
   set OnExit(fn) { this.handlers.OnExit = fn || null; }
 
+  // Немедленная перерисовка VCL-формы: в DOM всё уже актуально ⇒ no-op.
+  // Замер: «SearchAndReplace20.js»:234 `UserForm1.Repaint()`.
+  Repaint() { this.touch(); return this; }
+  Refresh() { return this.Repaint(); }
+  Update() { return this.Repaint(); }
+  Invalidate() { this.touch(); return this; }
+
   /** Обработчик по имени (для рендерера). */
   handlerFor(name) { return this.handlers[name] || null; }
 }

@@ -206,6 +206,13 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
   let hiSet = null;                 // Set<string> — подсветка (пишет скрипт)
   let actionHint = '';
   let actionFile = null;            // переопределение Action.ModelFilename
+  // Интерактивный режим `Action`: точка/объект под курсором и оверлеи.
+  let actionPos = { x: 0, y: 0, z: 0 };
+  let actionObj = null;
+  let actionShowPoints = false;
+  let actionShowEdges = false;
+  let actionOnMove = null;
+  let actionOnClick = null;
   /** Отмена незакоммиченных изменений (`Action.Cancel`) — подключается движком. */
   let cancelHook = null;
   /** Жизненный цикл операции (`Action.Continue/Finish/Commit`) — движок. */
@@ -1390,7 +1397,28 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
   });
 
   const Hint = (v) => { if (typeof v === 'string') actionHint = v; return actionHint; };
+  /** Обновить состояние интерактивной операции (зовёт движок из main). */
+  function setActionPointer(point, node) {
+    if (point && typeof point === 'object') {
+      actionPos = { x: num(point.x), y: num(point.y), z: num(point.z) };
+    }
+    actionObj = node || null;
+    return actionPos;
+  }
   const Action = merge(Object.create(null), {
+    /** `Action.Pos3` — точка под курсором в ГСК (интерактивный OnMove/OnClick). */
+    get Pos3() { return actionPos; },
+    set Pos3(v) { if (v && typeof v === 'object') actionPos = { x: num(v.x), y: num(v.y), z: num(v.z) }; },
+    /** `Action.Get3DObject()` — объект под курсором (TFurnPanel/TFastener/…). */
+    Get3DObject() { return actionObj ? objectOf(actionObj) : null; },
+    get OnMove() { return actionOnMove; },
+    set OnMove(fn) { actionOnMove = typeof fn === 'function' ? fn : null; },
+    get OnClick() { return actionOnClick; },
+    set OnClick(fn) { actionOnClick = typeof fn === 'function' ? fn : null; },
+    get ShowPoints() { return actionShowPoints; },
+    set ShowPoints(v) { actionShowPoints = !!v; },
+    get ShowEdges() { return actionShowEdges; },
+    set ShowEdges(v) { actionShowEdges = !!v; },
     get ModelFilename() { return actionFile !== null ? actionFile : str(state().file); },
     set ModelFilename(v) { actionFile = str(v); },      // $$FileName читается СРАЗУ (:238-243)
     get Hint() { return Hint; },
@@ -1498,6 +1526,16 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     setCancelHook(fn) { cancelHook = typeof fn === 'function' ? fn : null; },
     /** Подключить жизненный цикл операции (`Continue/Finish/Commit/Cancel`). */
     setActionHooks(hooks) { actionHooks = hooks && typeof hooks === 'object' ? hooks : null; },
+    /** Точка/объект под курсором — для интерактивного `Action.OnMove`. */
+    setActionPointer,
+    actionPointerState() {
+      return {
+        pos: { ...actionPos },
+        hasObject: !!actionObj,
+        showPoints: actionShowPoints,
+        showEdges: actionShowEdges,
+      };
+    },
     // Механизм для Ф2 (`./drilling.js`) — те же помощники, что у Ф1, иначе
     // два словаря обёрток разойдутся (идентичность нужна `Map<TFastener, …>`).
     mkCollection,

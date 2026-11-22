@@ -813,6 +813,14 @@ export function mountEditToolbar() {
       { icon: 'edge', title: 'Кромки (облицовка) деталей', onClick: () => ops().edges() },
       { icon: 'edgeOn', title: 'Кисть кромки: клик по торцу — назначить (Alt — снять)', onClick: () => ops().edgeBrush() },
       { icon: 'furn', title: 'Фурнитура: каталог, схемы крепежа, установка', onClick: () => ops().furniture() },
+      {
+        title: 'Каталоги: база материалов и параметрическая фурнитура',
+        icon: 'folder',
+        items: [
+          { icon: 'material', title: 'Редактор базы материалов…', onClick: () => ops().catalogMaterials() },
+          { icon: 'furniture', title: 'Редактор параметрической фурнитуры…', onClick: () => ops().catalogFurniture() },
+        ],
+      },
       { icon: 'cut', title: 'Пазы и отверстия деталей', onClick: () => ops().cuts() },
       { sep: 1 },
       {

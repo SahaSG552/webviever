@@ -28,6 +28,7 @@
 | `docs/agents/uid.md` | UID — число, ключи objByUid, привязка фурнитура→панель не хранится |
 | `docs/agents/materials.md` | мост материал → текстура (Firebird, bz_materials.json, public/materials-tex.json) |
 | `docs/agents/catalog-plan.md` | аудит и план каталогов материалов/фурнитуры: данные, `.f3d/.fr3d`, `MountFurniture`, поставщики, этапы M0–M6/F0–F8 |
+| `docs/agents/catalog-editors.md` | редакторы каталогов: UI/UX, локальный слой, 2D/3D-предпросмотр фурнитуры, мост в Firebird |
 | `docs/agents/edges-plan.md` | кромки: назначение/замена, 3D- и 2D-показ, клик по торцу, каталог кромочных материалов, этапы E0–E7 |
 | `docs/agents/b3d2xml.md` | связь со standalone B3D2XML (реверс, lossless, стороны независимы) |
 | `docs/agents/phases.md` | итог фаз 1–6 |

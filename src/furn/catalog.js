@@ -1,8 +1,10 @@
 // catalog.js — каталог параметрической фурнитуры Базиса на стороне браузера.
 //
 // Источник: public/furniture.json, который собирает tools/furn-export.mjs из
-// Fasteners.config и файлов «схем крепежа». Модуль чистый ESM, без node:* API:
-// работает и в браузере, и в node-тестах.
+// Fasteners.config и файлов «схем крепежа». Локальный редактор накладывает
+// слой из src/catalog/local.js. Модуль чистый ESM, без node:* API: работает и
+// в браузере, и в node-тестах.
+import { applyFurnitureCatalog } from '../catalog/local.js';
 
 /** Пустой каталог — на случай отсутствующего файла. */
 export function emptyCatalog() {
@@ -143,7 +145,7 @@ export async function loadFurniture(url = '/furniture.json', opts = {}) {
   try {
     const r = await fetch(url, { cache: 'no-cache' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    cat = normalize(await r.json());
+    cat = applyFurnitureCatalog(normalize(await r.json()));
   } catch (e) {
     cat = emptyCatalog();
     cat.error = e && e.message ? String(e.message) : String(e);

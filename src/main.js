@@ -22,6 +22,7 @@ import { loadFurnitureMeshes, meshForFurnitureName } from './furn/meshes.js';
 import { buildFurnitureMesh, setFurnitureVisuals } from './furn/view.js';
 import { initMcpApi } from './app/mcp-api.js';
 import { openFurnitureModal } from './furn/ui.js';
+import { openMaterialCatalogEditor } from './catalog/materials-ui.js';
 import { mountDrills } from './furn/mount.js';
 import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
 import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
@@ -1728,6 +1729,13 @@ window.__editops = {
     openEdgeEditor(ns, edgeEditorApi());
   },
   edgeBrush: () => startEdgeBrush(),
+  catalogMaterials: () => openMaterialCatalogEditor({ onChanged: () => setStats('локальный каталог материалов изменён') }),
+  catalogFurniture: async () => {
+    let cat = null;
+    try { cat = await loadFurniture(); } catch (e) { setStats('каталог фурнитуры недоступен: ' + (e && e.message ? e.message : e)); return; }
+    const res = await openFurnitureModal({ catalog: cat, mode: 'edit', title: 'Редактор параметрической фурнитуры' });
+    setStats(res && res.saved ? 'фурнитура сохранена в локальный каталог' : 'редактор фурнитуры закрыт');
+  },
   furniture: async () => {
     const ns = editTargets();
     const sel = await pickFurniture({});
@@ -1867,6 +1875,8 @@ const cmds = buildCommands({
   brepAll: () => document.getElementById('brepAll').click(),
   brepSel: () => document.getElementById('brepSel').click(),
   matReplace: () => openMatEditor(getSelected().map(findNode).filter(Boolean), matEditorApi()),
+  catalogMaterials: () => window.__editops.catalogMaterials(),
+  catalogFurniture: () => window.__editops.catalogFurniture(),
   help: () => window.__help(lastMouse.x + 6, lastMouse.y + 6)
 });
 const lastMouse = { x: 300, y: 300 };

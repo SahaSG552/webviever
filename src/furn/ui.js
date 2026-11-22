@@ -11,8 +11,12 @@
 import {
   groupTree, searchFasteners, fastenerById, fastenerTitle, fastenerArticle,
   tableFor, schemesFor, schemeByName, groupNameOf, schemePositions, roleOf, roleTitle,
-  fastenerByKey,
+  fastenerByKey, resetFurnitureCache,
 } from './catalog.js';
+import { buildInfo } from './info.js';
+import { loadFurnitureMeshes, meshForFurnitureName } from './meshes.js';
+import { FurniturePreview, previewSource, previewModel } from './preview.js';
+import { saveFurniture, deleteFurniture, newFurniture } from '../catalog/local.js';
 
 // Поля параметров в порядке показа + подписи (как в Базисе).
 const PARAM_FIELDS = [
@@ -39,73 +43,89 @@ const LEAF_LABELS = {
 
 const CSS = `
 .bv-furn{position:fixed;inset:0;z-index:520;display:flex;align-items:center;justify-content:center;
-  background:rgba(0,0,0,.55);font:12px var(--rcad-font-ui,system-ui);color:var(--rcad-ink,#e8eef6)}
-.bv-furn-box{width:min(1120px,95vw);height:min(720px,90vh);display:flex;flex-direction:column;
-  background:var(--rcad-panel,#20242b);border:1px solid var(--rcad-border,#333c48);border-radius:10px;
-  box-shadow:var(--rcad-shadow,0 12px 44px rgba(0,0,0,.55));overflow:hidden}
+  background:var(--bv-overlay);font:12px var(--bv-font-ui);color:var(--bv-ink)}
+.bv-furn-box{width:min(1280px,96vw);height:min(760px,92vh);display:flex;flex-direction:column;
+  background:var(--bv-bg-panel);border:1px solid var(--bv-line-strong);border-radius:10px;
+  box-shadow:var(--bv-shadow-3);overflow:hidden}
 .bv-furn-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 14px;
-  font-weight:600;border-bottom:1px solid var(--rcad-border,#333c48)}
-.bv-furn-head .bv-furn-sub{font-weight:400;color:var(--rcad-fg-dim,#9aa4b2);font-size:11px}
-.bv-furn-x{background:none;border:none;color:var(--rcad-fg-dim,#9aa4b2);font-size:18px;cursor:pointer;line-height:1}
-.bv-furn-x:hover{color:var(--rcad-ink,#e8eef6)}
+  font-weight:600;border-bottom:1px solid var(--bv-line-strong)}
+.bv-furn-head .bv-furn-sub{font-weight:400;color:var(--bv-ink-3);font-size:11px}
+.bv-furn-x{background:none;border:none;color:var(--bv-ink-3);font-size:18px;cursor:pointer;line-height:1}
+.bv-furn-x:hover{color:var(--bv-ink)}
 .bv-furn-body{flex:1;display:flex;min-height:0}
 .bv-furn-col{display:flex;flex-direction:column;min-height:0}
-.bv-furn-tree{width:230px;flex:none;border-right:1px solid var(--rcad-border,#333c48);overflow:auto;padding:6px 4px}
-.bv-furn-mid{flex:1;min-width:220px;border-right:1px solid var(--rcad-border,#333c48)}
-.bv-furn-right{width:390px;flex:none;overflow:auto;padding:10px 12px}
+.bv-furn-tree{width:230px;flex:none;border-right:1px solid var(--bv-line-strong);overflow:auto;padding:6px 4px}
+.bv-furn-mid{flex:1;min-width:220px;border-right:1px solid var(--bv-line-strong)}
+.bv-furn-right{width:470px;flex:none;overflow:auto;padding:10px 12px}
 .bv-furn-node{padding:4px 7px;border-radius:5px;cursor:pointer;white-space:nowrap;overflow:hidden;
-  text-overflow:ellipsis;color:var(--rcad-fg-dim,#9aa4b2)}
-.bv-furn-node:hover{background:var(--rcad-canvas,#10141a);color:var(--rcad-ink,#e8eef6)}
-.bv-furn-node.sel{background:var(--bv-accent-weak, #2c4a66);color:var(--bv-ink, #fff)}
+  text-overflow:ellipsis;color:var(--bv-ink-3)}
+.bv-furn-node:hover{background:var(--bv-bg-sunken);color:var(--bv-ink)}
+.bv-furn-node.sel{background:var(--bv-accent-weak);color:var(--bv-ink)}
 .bv-furn-node .bv-furn-cnt{opacity:.6;margin-left:5px}
-.bv-furn-tools{padding:8px;border-bottom:1px solid var(--rcad-border,#333c48)}
+.bv-furn-tools{padding:8px;border-bottom:1px solid var(--bv-line-strong)}
 .bv-furn-tools input,.bv-furn-tools select,.bv-furn-right input,.bv-furn-right select{
-  background:var(--rcad-canvas,#10141a);color:inherit;border:1px solid var(--rcad-border,#333c48);
+  background:var(--bv-bg-sunken);color:inherit;border:1px solid var(--bv-line-strong);
   border-radius:6px;padding:4px 7px;font:inherit;width:100%}
 .bv-furn-tools input[type=number]{width:96px}
 .bv-furn-tools .bv-furn-filter{display:flex;gap:6px;margin-top:6px}
 .bv-furn-tools .bv-furn-filter select{flex:1}
 .bv-furn-info .bv-furn-kv{display:grid;grid-template-columns:92px 1fr;gap:3px 8px;margin:4px 0}
-.bv-furn-info .bv-furn-kv b{font-weight:500;color:var(--rcad-fg-dim,#9aa4b2)}
+.bv-furn-info .bv-furn-kv b{font-weight:500;color:var(--bv-ink-3)}
 .bv-furn-info ol,.bv-furn-info ul{margin:4px 0 0 16px;padding:0}
 .bv-furn-info li{margin:2px 0;line-height:1.45}
-.bv-furn-badge{display:inline-block;padding:0 5px;border:1px solid var(--rcad-border,#333c48);
-  border-radius:4px;font-size:10px;line-height:16px;color:var(--rcad-fg-dim,#9aa4b2);margin-left:4px}
-.bv-furn-check{color:var(--bv-warn, #d7a84b)}
+.bv-furn-badge{display:inline-block;padding:0 5px;border:1px solid var(--bv-line-strong);
+  border-radius:4px;font-size:10px;line-height:16px;color:var(--bv-ink-3);margin-left:4px}
+.bv-furn-check{color:var(--bv-warn)}
 .bv-furn-list{flex:1;overflow:auto;padding:4px 6px}
 .bv-furn-row{padding:5px 8px;border-radius:6px;cursor:pointer}
-.bv-furn-row:hover{background:var(--rcad-canvas,#10141a)}
-.bv-furn-row.sel{background:var(--bv-accent-weak, #2c4a66)}
+.bv-furn-row:hover{background:var(--bv-bg-sunken)}
+.bv-furn-row.sel{background:var(--bv-accent-weak)}
 .bv-furn-row .bv-furn-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bv-furn-row .bv-furn-a{color:var(--rcad-fg-dim,#9aa4b2);font-size:11px;overflow:hidden;
+.bv-furn-row .bv-furn-a{color:var(--bv-ink-3);font-size:11px;overflow:hidden;
   text-overflow:ellipsis;white-space:nowrap}
-.bv-furn-empty{color:var(--rcad-fg-dim,#9aa4b2);padding:14px;text-align:center}
+.bv-furn-empty{color:var(--bv-ink-3);padding:14px;text-align:center}
 .bv-furn-sec{margin:0 0 10px}
 .bv-furn-sec h4{margin:0 0 6px;font-size:11px;font-weight:600;text-transform:uppercase;
-  letter-spacing:.04em;color:var(--rcad-fg-dim,#9aa4b2)}
+  letter-spacing:.04em;color:var(--bv-ink-3)}
 .bv-furn-fields{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}
 .bv-furn-field{display:flex;flex-direction:column;gap:2px}
-.bv-furn-field label{font-size:10px;color:var(--rcad-fg-dim,#9aa4b2)}
+.bv-furn-field label{font-size:10px;color:var(--bv-ink-3)}
 .bv-furn-field input{width:100%}
 .bv-furn-field.wide{grid-column:1/-1}
 .bv-furn-sub{display:grid;grid-template-columns:repeat(2,1fr);gap:4px 8px;padding:6px;
-  border:1px solid var(--rcad-border,#333c48);border-radius:6px;margin-top:4px}
+  border:1px solid var(--bv-line-strong);border-radius:6px;margin-top:4px}
 .bv-furn-sub .bv-furn-field label{font-size:10px}
-.bv-furn-tbl{max-height:190px;overflow:auto;border:1px solid var(--rcad-border,#333c48);border-radius:6px}
+.bv-furn-tbl{max-height:190px;overflow:auto;border:1px solid var(--bv-line-strong);border-radius:6px}
 .bv-furn-tbl table{width:100%;border-collapse:collapse}
 .bv-furn-tbl th,.bv-furn-tbl td{padding:3px 8px;text-align:right;font-weight:400;
-  border-bottom:1px solid var(--rcad-border,#333c48)}
-.bv-furn-tbl th{position:sticky;top:0;background:var(--rcad-panel,#20242b);color:var(--rcad-fg-dim,#9aa4b2);font-size:10px}
-.bv-furn-tbl tr.cur{background:var(--bv-accent-weak, #2c4a66);color:var(--bv-ink, #fff)}
-.bv-furn-note{font-size:11px;color:var(--rcad-fg-dim,#9aa4b2);margin-top:6px;line-height:1.5}
+  border-bottom:1px solid var(--bv-line-strong)}
+.bv-furn-tbl th{position:sticky;top:0;background:var(--bv-bg-panel);color:var(--bv-ink-3);font-size:10px}
+.bv-furn-tbl tr.cur{background:var(--bv-accent-weak);color:var(--bv-ink)}
+.bv-furn-note{font-size:11px;color:var(--bv-ink-3);margin-top:6px;line-height:1.5}
 .bv-furn-foot{display:flex;align-items:center;gap:10px;padding:9px 14px;
-  border-top:1px solid var(--rcad-border,#333c48)}
-.bv-furn-status{flex:1;color:var(--rcad-fg-dim,#9aa4b2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bv-furn-foot button{background:var(--rcad-canvas,#10141a);color:inherit;
-  border:1px solid var(--rcad-border,#333c48);border-radius:6px;padding:6px 16px;cursor:pointer;font:inherit}
-.bv-furn-foot button:hover{border-color:var(--rcad-accent,var(--bv-accent, #4a90d9))}
-.bv-furn-foot button.primary{background:var(--rcad-accent,var(--bv-accent, #4a90d9));border-color:transparent;color:#fff}
+  border-top:1px solid var(--bv-line-strong)}
+.bv-furn-status{flex:1;color:var(--bv-ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bv-furn-foot button{background:var(--bv-bg-sunken);color:inherit;
+  border:1px solid var(--bv-line-strong);border-radius:6px;padding:6px 16px;cursor:pointer;font:inherit}
+.bv-furn-foot button:hover{border-color:var(--bv-accent)}
+.bv-furn-foot button.primary{background:var(--bv-accent);border-color:transparent;color:var(--bv-accent-ink)}
 .bv-furn-foot button:disabled{opacity:.4;cursor:default}
+.bv-furn-preview{flex:none}
+.bv-furn-right>*{flex:none}
+.bv-prev{border:1px solid var(--bv-line);border-radius:var(--bv-r-sm);margin-bottom:10px;background:var(--bv-bg-sunken);overflow:hidden}
+.bv-prev-tabs{display:flex;align-items:center;gap:2px;padding:4px 6px;border-bottom:1px solid var(--bv-line)}
+.bv-prev-tabs button{background:none;border:1px solid transparent;color:var(--bv-ink-3);border-radius:var(--bv-r-xs);padding:2px 9px;font:inherit;cursor:pointer}
+.bv-prev-tabs button.on{color:var(--bv-ink);border-color:var(--bv-line-strong);background:var(--bv-bg-active)}
+.bv-prev-hint{margin-left:auto;color:var(--bv-ink-4);font-size:var(--bv-fs-xs)}
+.bv-prev-stage{position:relative;height:260px;min-height:180px}
+.bv-prev-2d,.bv-prev-3d{position:absolute;inset:0;width:100%;height:100%}
+.bv-prev-webgl{display:block;width:100%;height:100%}
+.bv-furn-edit{border:1px solid var(--bv-line);border-radius:var(--bv-r-sm);padding:7px;margin-bottom:8px;display:grid;grid-template-columns:1fr 1fr;gap:5px 8px}
+.bv-furn-edit .wide{grid-column:1/-1}
+.bv-furn-btnrow{display:flex;gap:5px;flex-wrap:wrap;margin-top:4px}
+.bv-furn-btnrow button{background:var(--bv-bg-control);border:1px solid var(--bv-line-strong);color:var(--bv-ink-2);border-radius:var(--bv-r-xs);padding:3px 8px;font:inherit;cursor:pointer}
+.bv-furn-btnrow button:hover{color:var(--bv-ink);border-color:var(--bv-accent)}
+.bv-furn-dirty{color:var(--bv-warn)}
 `;
 
 // Порядок полей вложенного объекта плоскости.
@@ -180,10 +200,12 @@ export function openFurnitureModal(opts = {}) {
       if (done) return;
       done = true;
       document.removeEventListener('keydown', onKey, true);
+      try { preview?.dispose(); } catch { /* WebGL уже мог быть потерян */ }
       wrap.remove();
       resolve(val);
     };
 
+    const editMode = opts.mode === 'edit';
     const state = {
       groupId: '',
       query: '',
@@ -191,9 +213,15 @@ export function openFurnitureModal(opts = {}) {
       fastener: null,
       scheme: null,
       params: {},
+      table: [],
+      drilling: { panel1: [], panel2: [] },
       length: null,
+      group: '',
     };
     let countNoteEl = null;   // строка «количество фурнитуры» (обновляется из таблицы)
+    let preview = null;
+    let meshes = null;
+    loadFurnitureMeshes().then(m => { meshes = m; syncPreview(); }).catch(() => {});
 
     const wrap = el('div', 'bv-furn');
     const box = el('div', 'bv-furn-box');
@@ -222,7 +250,7 @@ export function openFurnitureModal(opts = {}) {
     const foot = el('div', 'bv-furn-foot');
     const status = el('span', 'bv-furn-status', '');
     const cancelBtn = el('button', null, 'Отмена');
-    const applyBtn = el('button', 'primary', 'Применить');
+    const applyBtn = el('button', 'primary', editMode ? 'Сохранить' : 'Применить');
     foot.appendChild(status);
     foot.appendChild(cancelBtn);
     foot.appendChild(applyBtn);
@@ -238,6 +266,7 @@ export function openFurnitureModal(opts = {}) {
         const n = el('div', 'bv-furn-node' + (state.groupId === g.id ? ' sel' : ''));
         n.appendChild(document.createTextNode(g.name || '(без имени)'));
         n.appendChild(el('span', 'bv-furn-cnt', String(g.count)));
+        n.title = g.name || '';
         n.title = (g.name || '') + ' — ' + g.count + ' поз.';
         n.addEventListener('click', () => { state.groupId = g.id; renderTree(); renderList(); });
         treeCol.appendChild(n);
@@ -306,10 +335,13 @@ export function openFurnitureModal(opts = {}) {
 
     // ── выбор позиции / схемы ──────────────────────────────────────────────
     function selectFastener(f) {
-      state.fastener = f;
+      state.fastener = clone(f);
       state.scheme = null;
       state.params = clone(f.params) || {};
+      state.table = clone(f.table) || [];
+      state.drilling = drillingOf(f);
       state.length = defaultLength(f);
+      state.group = groupIdOf(f.id);
       renderList();
       renderRight();
     }
@@ -317,9 +349,27 @@ export function openFurnitureModal(opts = {}) {
     function selectScheme(s) {
       state.scheme = s;
       state.params = clone(s.params) || {};
+      state.table = clone(s.table) || [];
+      state.drilling = drillingOf(s);
       const d = defaultLength(s);
       state.length = d;
       renderRight();
+    }
+
+    function groupIdOf(id) {
+      for (const g of cat.groups || []) {
+        if ((g.fasteners || []).some(x => String(x.id) === String(id))) return String(g.id);
+      }
+      return '';
+    }
+
+    function drillingOf(src) {
+      const d = (src && src.info && src.info.drilling) || {};
+      const copy = (list) => (Array.isArray(list) ? list.map(f => ({
+        d: f.d, depth: f.depth, d1: f.d1, d2: f.d2, h: f.h, h1: f.h1, h2: f.h2,
+        x: f.x, y: f.y,
+      })) : []);
+      return { panel1: copy(d.panel1), panel2: copy(d.panel2) };
     }
 
     /** Длина по умолчанию — первая строка таблицы с числом фурнитуры. */
@@ -386,6 +436,161 @@ export function openFurnitureModal(opts = {}) {
       rightCol.appendChild(sec);
     }
 
+    // ── живой предпросмотр ────────────────────────────────────────────────
+    function ensurePreview() {
+      try { preview?.dispose(); } catch { /* ignore */ }
+      const host = el('div', 'bv-furn-preview');
+      rightCol.appendChild(host);
+      preview = new FurniturePreview();
+      preview.mount(host);
+      return preview;
+    }
+
+    function syncPreview() {
+      if (!preview) return;
+      const src = activeSource();
+      if (!src) return;
+      const working = previewSource(src, state.params, state.table, state.drilling);
+      const mesh = editMode ? null : meshForFurnitureName(cat, meshes, src.name || '');
+      const model = previewModel(working, { length: state.length, mesh });
+      preview.update(model, mesh);
+    }
+
+    function renderEditCard(src) {
+      const f = state.fastener;
+      if (!f || state.scheme) {
+        const n = el('div', 'bv-furn-note', state.scheme ? 'Схемы редактируются в исходном файле; здесь меняйте позиции.' : 'Выберите позицию.');
+        rightCol.appendChild(n);
+        return;
+      }
+      const sec = el('div', 'bv-furn-sec');
+      sec.appendChild(el('h4', null, 'Карточка позиции'));
+      const box = el('div', 'bv-furn-edit');
+      const addField = (label, value, onInput, wide) => {
+        const lab = el('label', 'bv-furn-field' + (wide ? ' wide' : ''));
+        lab.appendChild(el('span', null, label));
+        const inp = el('input');
+        inp.value = value == null ? '' : String(value);
+        inp.addEventListener('input', () => { onInput(inp.value); state.dirty = true; });
+        lab.appendChild(inp);
+        box.appendChild(lab);
+        return inp;
+      };
+      const title = fastenerTitle(f);
+      const article = fastenerArticle(f);
+      let titleVal = title, articleVal = article;
+      addField('Наименование', title, v => {
+        titleVal = v;
+        f.name = v + (articleVal ? String.fromCharCode(13) + articleVal : '');
+      }, true);
+      addField('Артикул', article, v => {
+        articleVal = v;
+        f.name = (titleVal || '') + (v ? String.fromCharCode(13) + v : '');
+      });
+      const groupSel = el('select');
+      for (const g of groupTree(cat)) {
+        const o = el('option', null, g.name || '(без имени)'); o.value = String(g.id);
+        groupSel.appendChild(o);
+      }
+      if (state.group) groupSel.value = state.group;
+      groupSel.addEventListener('change', () => { state.group = groupSel.value; state.dirty = true; });
+      const gl = el('label', 'bv-furn-field');
+      gl.appendChild(el('span', null, 'Группа'));
+      gl.appendChild(groupSel);
+      box.appendChild(gl);
+      addField('Класс', f.class, v => { f.class = v === '' ? null : Number(v); f.role = roleOf(f, groupNameOf(cat, f.id)); });
+      addField('Type', f.type, v => { f.type = v === '' ? null : Number(v); });
+      addField('Ключ', f.key || '', () => {}, true);
+      sec.appendChild(box);
+      const row = el('div', 'bv-furn-btnrow');
+      const bNew = el('button', null, '+ Новая');
+      const bDup = el('button', null, 'Дублировать');
+      const bDel = el('button', null, 'Удалить');
+      bNew.addEventListener('click', () => {
+        state.fastener = newFurniture({ class: 1, type: null });
+        state.fastener.name = 'Новая фурнитура';
+        state.params = {};
+        state.table = [];
+        state.drilling = { panel1: [], panel2: [] };
+        state.length = 300;
+        state.scheme = null;
+        state.dirty = true;
+        renderList();
+        renderRight();
+      });
+      bDup.addEventListener('click', () => {
+        const copy = clone(f);
+        copy.key = null; copy.id = null;
+        copy.name = (fastenerTitle(f) || 'Фурнитура') + ' (копия)' + (fastenerArticle(f) ? String.fromCharCode(13) + fastenerArticle(f) : '');
+        state.fastener = newFurniture({ ...copy, key: undefined, id: undefined });
+        state.params = clone(state.params);
+        state.table = clone(state.table);
+        state.drilling = clone(state.drilling);
+        state.dirty = true;
+        renderList();
+        renderRight();
+      });
+      bDel.addEventListener('click', () => {
+        const key = f.key || f.id;
+        if (!key) return;
+        if (!confirm('Удалить «' + (fastenerTitle(f) || '') + '» из локального каталога?')) return;
+        deleteFurniture(key, String(key).startsWith('f_'));
+        for (const g of cat.groups || []) {
+          g.fasteners = (g.fasteners || []).filter(x => String(x.key || x.id) !== String(key));
+        }
+        resetFurnitureCache();
+        state.fastener = null;
+        state.scheme = null;
+        state.params = {};
+        state.table = [];
+        state.drilling = { panel1: [], panel2: [] };
+        state.dirty = false;
+        renderList();
+        renderRight();
+      });
+      row.append(bNew, bDup, bDel);
+      sec.appendChild(row);
+      if (state.dirty) sec.appendChild(el('div', 'bv-furn-note bv-furn-dirty', 'Есть несохранённые изменения'));
+      rightCol.appendChild(sec);
+    }
+
+    function renderDrillingEditor() {
+      const sec = el('div', 'bv-furn-sec');
+      sec.appendChild(el('h4', null, 'Формы сверления (Param/Plane)'));
+      const panels = [['panel1', 'Панель 1'], ['panel2', 'Панель 2']];
+      for (const [key, title] of panels) {
+        const list = state.drilling && state.drilling[key] || [];
+        const row = el('div', 'bv-furn-btnrow');
+        row.appendChild(el('span', 'bv-furn-note', title + ': ' + list.length));
+        const add = el('button', null, '+ форма');
+        add.addEventListener('click', () => {
+          list.push({ d: 5, depth: 10, x: 20 + list.length * 32, y: 0 });
+          state.drilling[key] = list;
+          state.dirty = true;
+          renderRight();
+        });
+        row.appendChild(add);
+        sec.appendChild(row);
+        for (const f of list) {
+          const box = el('div', 'bv-furn-edit');
+          const mk = (label, k, step) => {
+            const lab = el('label', 'bv-furn-field');
+            lab.appendChild(el('span', null, label));
+            const inp = el('input');
+            inp.type = 'number'; inp.step = step || 'any'; inp.value = f[k] == null ? '' : String(f[k]);
+            inp.addEventListener('input', () => { f[k] = inp.value === '' ? null : Number(inp.value); state.dirty = true; syncPreview(); });
+            lab.appendChild(inp); box.appendChild(lab);
+          };
+          mk('X, мм', 'x'); mk('Y, мм', 'y'); mk('Ø, мм', 'd'); mk('Глубина, мм', 'depth');
+          const rm = el('button', 'wide', 'Удалить форму');
+          rm.addEventListener('click', () => { list.splice(list.indexOf(f), 1); state.dirty = true; renderRight(); });
+          box.appendChild(rm);
+          sec.appendChild(box);
+        }
+      }
+      rightCol.appendChild(sec);
+    }
+
     // ── правая колонка: параметры, таблица, схемы ─────────────────────────
     function renderRight() {
       rightCol.innerHTML = '';
@@ -400,10 +605,14 @@ export function openFurnitureModal(opts = {}) {
       applyBtn.disabled = false;
 
       const isScheme = !!state.scheme;
-      headSub.textContent = isScheme
-        ? 'схема: ' + (state.scheme.name || '(без имени)')
-        : [groupNameOf(cat, src.id), roleTitle(src.role)].filter(Boolean).join(' · ');
+      headSub.textContent = editMode
+        ? 'редактор · ' + (fastenerTitle(src) || '(без имени)')
+        : isScheme
+          ? 'схема: ' + (state.scheme.name || '(без имени)')
+          : [groupNameOf(cat, src.id), roleTitle(src.role)].filter(Boolean).join(' · ');
 
+      ensurePreview();
+      if (editMode) renderEditCard(src);
       renderInfoCard(src);
 
       // --- параметры ---
@@ -457,6 +666,7 @@ export function openFurnitureModal(opts = {}) {
       }
       secP.appendChild(fields);
       rightCol.appendChild(secP);
+      if (editMode && !isScheme) renderDrillingEditor();
 
       // --- длина и количество ---
       const secL = el('div', 'bv-furn-sec');
@@ -480,7 +690,7 @@ export function openFurnitureModal(opts = {}) {
       // --- таблица ---
       const secT = el('div', 'bv-furn-sec');
       secT.appendChild(el('h4', null, 'Таблица: длина → количество'));
-      const tbl = (src.table || []).filter(r => r && typeof r.length === 'number');
+      const tbl = (state.table || []).filter(r => r && typeof r.length === 'number');
       if (!tbl.length) {
         secT.appendChild(el('div', 'bv-furn-note', 'Параметрической таблицы нет'));
       } else {
@@ -490,19 +700,40 @@ export function openFurnitureModal(opts = {}) {
         const hr = el('tr');
         hr.appendChild(el('th', null, 'Длина, мм'));
         hr.appendChild(el('th', null, 'Кол-во'));
+        if (editMode) hr.appendChild(el('th', null, ''));
         thead.appendChild(hr);
         table.appendChild(thead);
         const tbody = el('tbody');
         for (const r of tbl) {
           const tr = el('tr');
           tr.dataset.len = String(r.length);
-          tr.appendChild(el('td', null, String(r.length)));
-          tr.appendChild(el('td', null, r.furnCount == null ? '—' : String(r.furnCount)));
+          if (editMode) {
+            for (const key of ['length', 'furnCount']) {
+              const td = el('td');
+              const inp = el('input');
+              inp.type = 'number'; inp.step = 'any'; inp.value = r[key] == null ? '' : String(r[key]);
+              inp.addEventListener('input', () => { r[key] = inp.value === '' ? null : Number(inp.value); state.dirty = true; updateCount(); });
+              td.appendChild(inp); tr.appendChild(td);
+            }
+            const td = el('td');
+            const del = el('button', null, '×');
+            del.title = 'Удалить строку';
+            del.addEventListener('click', () => { state.table.splice(state.table.indexOf(r), 1); state.dirty = true; renderRight(); });
+            td.appendChild(del); tr.appendChild(td);
+          } else {
+            tr.appendChild(el('td', null, String(r.length)));
+            tr.appendChild(el('td', null, r.furnCount == null ? '—' : String(r.furnCount)));
+          }
           tbody.appendChild(tr);
         }
         table.appendChild(tbody);
         boxT.appendChild(table);
         secT.appendChild(boxT);
+      }
+      if (editMode) {
+        const add = el('button', null, '+ Строка таблицы');
+        add.addEventListener('click', () => { state.table.push({ length: state.length || 300, furnCount: 1 }); state.dirty = true; renderRight(); });
+        secT.appendChild(add);
       }
       rightCol.appendChild(secT);
 
@@ -575,7 +806,8 @@ export function openFurnitureModal(opts = {}) {
     function updateCount() {
       const src = activeSource();
       if (!src) return;
-      const row = typeof state.length === 'number' ? tableFor(src, state.length) : null;
+      const srcNow = { ...src, table: state.table };
+      const row = typeof state.length === 'number' ? tableFor(srcNow, state.length) : null;
       if (countNoteEl) {
         countNoteEl.textContent = row
           ? 'Количество фурнитуры: ' + row.furnCount + ' шт. (строка ' + row.length + ' мм)'
@@ -592,6 +824,7 @@ export function openFurnitureModal(opts = {}) {
           }
         }
       });
+      syncPreview();
       renderStatus();
     }
 
@@ -601,11 +834,11 @@ export function openFurnitureModal(opts = {}) {
         status.textContent = cat && cat.error ? 'Каталог не загружен: ' + cat.error : 'Позиция не выбрана';
         return;
       }
-      const src = activeSource();
+      const src = { ...activeSource(), table: state.table };
       const row = typeof state.length === 'number' ? tableFor(src, state.length) : null;
       const bits = [];
       bits.push(fastenerTitle(f) || '(без имени)');
-      const gname = groupNameOf(cat, f.id);
+      const gname = groupNameOf(cat, f.id) || (state.group ? groupTree(cat).find(g => String(g.id) === String(state.group))?.name : '');
       if (gname) bits.push('группа: ' + gname);
       if (state.scheme) bits.push('схема: ' + (state.scheme.name || ''));
       if (typeof state.length === 'number') bits.push('длина: ' + state.length + ' мм');
@@ -619,7 +852,22 @@ export function openFurnitureModal(opts = {}) {
     applyBtn.addEventListener('click', () => {
       const f = state.fastener;
       if (!f) { finish(null); return; }   // ничего не выбрано — отмена без результата
-      const src = activeSource();
+      if (editMode) {
+        f.params = clone(state.params) || {};
+        f.table = clone(state.table) || [];
+        f.planes = [
+          { plane: 'Plane1', class: f.class, fasteners: clone(state.drilling.panel1) || [] },
+          { plane: 'Plane2', class: f.class, fasteners: clone(state.drilling.panel2) || [] },
+        ];
+        f.furniture = [];
+        f.role = roleOf(f, groupNameOf(cat, f.id));
+        try { f.info = buildInfo(f, { groupName: groupNameOf(cat, f.id) }); } catch { /* старый info */ }
+        saveFurniture(f, state.group || groupIdOf(f.id));
+        resetFurnitureCache();
+        finish({ saved: true, fastenerId: f.id, fastenerKey: f.key || null, fastenerName: f.name });
+        return;
+      }
+      const src = { ...activeSource(), table: state.table };
       const row = typeof state.length === 'number' ? tableFor(src, state.length) : null;
       const chosen = state.scheme || f;
       finish({

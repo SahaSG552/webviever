@@ -1,5 +1,9 @@
 // materials.js — БД материалов БАЗИС (выгрузка DBConvert/bz_materials.json → public/db/materials.json).
 // Листовые: GROUP_TYPE=2. COLOR — int TColor (decimal), TEXTURE — локальный путь (в веб недоступен).
+// Локальный редактируемый слой (src/catalog/local.js) накладывается поверх
+// публикации: добавленные/изменённые материалы сразу видны всем экранам.
+import { applyMaterialCatalog, readMaterialCatalog } from './catalog/local.js';
+
 let cache = null;
 
 export async function loadMaterials() {
@@ -9,8 +13,19 @@ export async function loadMaterials() {
   const j = await r.json();
   const F = {};
   j.fields.forEach((f, i) => { F[f] = i; });
-  cache = { F, rows: j.rows || [], stamp: j.stamp || '', total: j.total || 0 };
+  let db = { F, fields: j.fields, rows: j.rows || [], stamp: j.stamp || '', total: j.total || 0, source: j.source || null };
+  try { db = applyMaterialCatalog(db); } catch { /* локальный слой не должен ломать базу */ }
+  cache = db;
   return cache;
+}
+
+/** Сбросить кэш после правки локального слоя. */
+export function invalidateMaterials() { cache = null; }
+
+/** Есть ли локальные правки материалов (для бейджа/меню). */
+export function hasLocalMaterials() {
+  const c = readMaterialCatalog();
+  return Object.keys(c.items).length > 0 || c.deleted.length > 0;
 }
 
 export function sheetRows(db) {

@@ -164,12 +164,42 @@ export function resetFurnitureCache() {
   cacheUrl = null;
 }
 
-/** Дерево групп каталога: [{id, name, class, count}]. */
+/**
+ * Дерево групп каталога: [{id, name, class, count}] в порядке Fasteners.config.
+ * Алфавитная сортировка ломала соответствие каталогу Базиса: группы идут
+ * тематическими блоками (сначала полкодержатели/евровинты, затем схемы и т.д.).
+ */
 export function groupTree(cat) {
   if (!cat || !Array.isArray(cat.groups)) return [];
   return cat.groups
-    .map(g => ({ id: g.id, name: g.name, class: g.class, count: (g.fasteners || []).length }))
-    .sort((a, b) => String(a.name).localeCompare(String(b.name), 'ru'));
+    .map(g => ({ id: g.id, name: g.name, class: g.class, count: (g.fasteners || []).length }));
+}
+
+/**
+ * Верхний уровень дерева каталога: «Все группы» + два осмысленных раздела.
+ * В Fasteners.config группы плоские, но class=13 — это схемы крепежа, а не
+ * позиции фурнитуры. Разделяем их, чтобы левое меню не было одной простынёй.
+ * @returns {Array<{id,name,kind,count,groups:Array}>}
+ */
+export function groupSections(cat) {
+  const groups = groupTree(cat);
+  const all = groups.reduce((n, g) => n + g.count, 0);
+  const hardware = groups.filter(g => Number(g.class) !== 13);
+  const schemes = groups.filter(g => Number(g.class) === 13);
+  const out = [{ id: '', name: 'Все группы', kind: 'all', count: all, groups }];
+  if (hardware.length) {
+    out.push({
+      id: '__hardware', name: 'Фурнитура', kind: 'section',
+      count: hardware.reduce((n, g) => n + g.count, 0), groups: hardware,
+    });
+  }
+  if (schemes.length) {
+    out.push({
+      id: '__schemes', name: 'Схемы крепежа', kind: 'section',
+      count: schemes.reduce((n, g) => n + g.count, 0), groups: schemes,
+    });
+  }
+  return out;
 }
 
 /** Группа по идентификатору. */

@@ -100,7 +100,9 @@ PARAM_13 = angle (0)
 ### 3.1 Факты
 
 `Fasteners.config` — контейнер Базиса без магии BZ85, 345 КБ, **14 929**
-записей, корень `Fasteners` → `Group` (57) → `Fastener` (500).
+записей, корень `Fasteners` → `Group` (57) → `Fastener` (500). Группы в файле
+плоские, поэтому UI показывает их в порядке файла и делит на две ветки:
+«Фурнитура» и «Схемы крепежа» (`Class=13`).
 
 | показатель | значение |
 |---|---:|
@@ -144,7 +146,8 @@ CheckIntersection, CheckIntersectionInsideFurn
 - **`Additional furniture.Param`** — второй компонент (например, шкант рядом с
   евровинтом).
 - **`Plane1/Plane2.Fastener`** — формы для двух плоскостей стыка; у них тоже
-  есть `Class`/`Path`/размеры.
+  есть `Class`/`Path`/размеры. В JSON это `{Class, fasteners:[…]}`, а не
+  `Fastener`, `Fastener#2`, … (раньше дубликаты теряли вложенность).
 - **`StartIndent.Fix`** — флаг «фиксированный отступ»; текущий экспорт его
   **теряет** (`extractParams` берёт только `Value`).
 - **`Elements`** — дополнительные/альтернативные имена (через `\v`), нужны для
@@ -168,13 +171,13 @@ CheckIntersection, CheckIntersectionInsideFurn
 ### 3.4 Что теряет текущий экспорт
 
 `tools/furn-export.mjs` уже выгружает `furniture`, `dims`, `params`, `table`,
-но **не выгружает**:
+но **до F1–F2 не выгружал** (сейчас выгружает):
 
 - `Furniture.Param` / `Additional furniture.Param` (только имя/файл/размер);
 - `Elements` (алиасы);
 - `StartIndent.Fix`;
 - `CheckIntersection`/`CheckIntersectionInsideFurn`;
-- `Plane1/Plane2.Fastener` в нормализованном виде (сейчас `nodeJson` — сырой);
+- `Plane1/Plane2.Fastener` в нормализованном виде (теперь `{Class, fasteners[]}`);
 - `Additional furniture.Name` как отдельный компонент (иногда пустой);
 - стабильный ключ позиции (id `gX-fY` меняется при пересборке);
 - `source.path`, `group.class`, `Elements` для поиска.

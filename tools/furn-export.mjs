@@ -7,7 +7,7 @@
 //   Name, Elements, Color, Path, Class, Type, Thick1, Thick2, HingeOffset,
 //   StartIndent{Value,Fix}, EndIndent{Value}, Table{строка{Length,FurnCount}},
 //   PrimStep, AdditStep, MinWidth, MinLength, Furniture{Name,File,Size{x,y,z},ObjectCache},
-//   Additional furniture{Size{x,y,z}}, Plane1/Plane2{Class,Fastener}, Plane1Holes/Plane2Holes
+//   Additional furniture{Size{x,y,z}}, Plane1/Plane2{Class,Fastener[]}, Plane1Holes/Plane2Holes
 //
 // Выход: public/furniture.json — читается src/furn/catalog.js (браузерный модуль).
 //
@@ -184,6 +184,17 @@ function nodeJson(rec, depth = 0) {
   return o;
 }
 
+/** Плоскость Plane1/Plane2 → {Class, fasteners:[{...}]} (порядок отверстий сохраняется). */
+function planeJson(rec) {
+  if (!rec) return null;
+  const pm = nodeMap(rec);
+  const fastNodes = (rec.kids || []).filter((k) => k.name === 'Fastener');
+  return {
+    Class: num(pm.Class),
+    fasteners: fastNodes.map((f) => nodeJson(f) || {}),
+  };
+}
+
 /** Габарит Size{x,y,z} → {x,y,z} (null, если узла нет). */
 function sizeJson(rec) {
   if (!rec) return null;
@@ -224,7 +235,9 @@ export function extractParams(node) {
       const ind = indentOf(m[f]);
       p[f] = ind.value;
       p[f + 'Fix'] = ind.fix;
-    } else if (f === 'Plane1' || f === 'Plane2' || f === 'Plane1Holes' || f === 'Plane2Holes') {
+    } else if (f === 'Plane1' || f === 'Plane2') {
+      p[f] = planeJson(m[f]);
+    } else if (f === 'Plane1Holes' || f === 'Plane2Holes') {
       p[f] = nodeJson(m[f]);
     } else {
       p[f] = num(m[f]);

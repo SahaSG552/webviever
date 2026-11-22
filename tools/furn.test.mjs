@@ -15,7 +15,7 @@ import path from 'node:path';
 
 import { parseConfigBuffer, buildCatalog, parseSchemeFile, buildNameIndex, resolveSchemePositions, nameKeys, defaultConfigPath } from './furn-export.mjs';
 import {
-  groupTree, searchFasteners, fastenerById, fastenerByKey, tableFor, planCount, schemesFor,
+  groupTree, groupSections, searchFasteners, fastenerById, fastenerByKey, tableFor, planCount, schemesFor,
   schemeByName, groupNameOf, fastenerTitle, fastenerArticle, catalogStats,
   loadFurniture, resetFurnitureCache, schemePositions, schemeApplies, schemeQuantity, roleOf, roleTitle,
 } from '../src/furn/catalog.js';
@@ -82,13 +82,21 @@ const SYNTH = {
 
 // ─────────────────────────── хелперы catalog.js ───────────────────────────
 
-test('groupTree: дерево групп с числом позиций, отсортированное по имени', () => {
+test('groupTree: дерево групп в порядке каталога, с числом позиций', () => {
   const t = groupTree(SYNTH);
   assert.equal(t.length, 2);
   assert.deepEqual(t.map(x => x.name), ['Петли', 'Схемы']);
   assert.equal(t[0].count, 2);
   assert.equal(t[0].class, 4);
   assert.equal(t[0].id, 'g0');
+});
+
+test('groupSections: фурнитура и схемы — отдельные ветки, порядок сохранён', () => {
+  const secs = groupSections(SYNTH);
+  assert.deepEqual(secs.map(x => x.name), ['Все группы', 'Фурнитура', 'Схемы крепежа']);
+  assert.equal(secs[0].count, 3);
+  assert.deepEqual(secs[1].groups.map(g => g.id), ['g0']);
+  assert.deepEqual(secs[2].groups.map(g => g.id), ['g1']);
 });
 
 test('searchFasteners: поиск по имени и по артикулу', () => {
@@ -404,6 +412,12 @@ test('F1: Param/Plane/Fix/CheckIntersection из Fasteners.config', (t) => {
   const withPlanes = cat.groups.flatMap(g => g.fasteners).find(f => f.planes && f.planes.length);
   assert.ok(withPlanes, 'нужна позиция с Plane1/Plane2');
   assert.ok(withPlanes.planes.some(p => p.fasteners.length && p.fasteners[0].d > 0));
+  // Панель — вложенный объект {Class, fasteners[]}, а не плоские Fastener#N.
+  assert.ok(withPlanes.params.Plane1 && Array.isArray(withPlanes.params.Plane1.fasteners),
+    'Plane1 должен быть {Class, fasteners[]}');
+  assert.equal(withPlanes.params.Plane1.fasteners.length,
+    withPlanes.planes.find(p => p.plane === 'Plane1').fasteners.length);
+  assert.ok(!Object.keys(withPlanes.params.Plane1).some(k => k.startsWith('Fastener#')));
 });
 
 test('F0: стабильный key, source и aliases не зависят от порядка', (t) => {
@@ -441,6 +455,8 @@ test('public/furniture.json: актуальный каталог и схемы �
   assert.equal(cat.groups.length, 57);
   assert.equal(cat.schemes.length, 106);
   assert.equal(cat.schemes.filter(s => Array.isArray(s.furniture) && s.furniture.length).length, 106);
+  assert.equal(cat.groups[0].name, 'Полкодержатели (типа FLIPPER) и навески (Camar)',
+    'порядок групп — как в Fasteners.config');
   const groupSchemes = cat.groups.flatMap(g => g.fasteners || []).filter(f => f.class === 13);
   assert.equal(groupSchemes.length, 106);
   assert.ok(groupSchemes.every(s => Array.isArray(s.positions) && s.positions.length && s.positions.every(p => p.position)),

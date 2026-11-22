@@ -11,7 +11,7 @@
 import {
   groupTree, searchFasteners, fastenerById, fastenerTitle, fastenerArticle,
   tableFor, schemesFor, schemeByName, groupNameOf, schemePositions, roleOf, roleTitle,
-  fastenerByKey, resetFurnitureCache,
+  fastenerByKey, resetFurnitureCache, groupSections,
 } from './catalog.js';
 import { buildInfo } from './info.js';
 import { loadFurnitureMeshes, meshForFurnitureName } from './meshes.js';
@@ -29,22 +29,20 @@ const PARAM_FIELDS = [
   ['EndIndent', 'Кон. отступ, мм'],
   ['MinWidth', 'Мин. ширина, мм'],
   ['MinLength', 'Мин. длина, мм'],
-  ['Plane1', 'Плоскость 1'],
-  ['Plane2', 'Плоскость 2'],
-  ['Plane1Holes', 'Отверстия пл. 1'],
-  ['Plane2Holes', 'Отверстия пл. 2'],
 ];
 
-// Подписи вложенных числовых полей плоскостей.
-const LEAF_LABELS = {
-  x: 'X, мм', y: 'Y, мм', z: 'Z, мм', d: 'Ø, мм', h: 'Глуб., мм',
-  d1: 'Ø1, мм', d2: 'Ø2, мм', h1: 'Глуб. 1, мм', h2: 'Глуб. 2, мм',
-};
+// Поля формы сверления в плоскости (панели 1/2). Порядок — как в Базисе.
+const FORM_FIELDS = [
+  ['x', 'X, мм'], ['y', 'Y, мм'], ['z', 'Z, мм'],
+  ['d', 'Ø, мм'], ['depth', 'Глубина, мм'],
+  ['d1', 'Ø1, мм'], ['d2', 'Ø2, мм'],
+  ['h1', 'Глубина 1, мм'], ['h2', 'Глубина 2, мм'],
+];
 
 const CSS = `
 .bv-furn{position:fixed;inset:0;z-index:520;display:flex;align-items:center;justify-content:center;
   background:var(--bv-overlay);font:12px var(--bv-font-ui);color:var(--bv-ink)}
-.bv-furn-box{width:min(1280px,96vw);height:min(760px,92vh);display:flex;flex-direction:column;
+.bv-furn-box{width:min(1460px,97vw);height:min(820px,94vh);display:flex;flex-direction:column;
   background:var(--bv-bg-panel);border:1px solid var(--bv-line-strong);border-radius:10px;
   box-shadow:var(--bv-shadow-3);overflow:hidden}
 .bv-furn-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 14px;
@@ -54,14 +52,22 @@ const CSS = `
 .bv-furn-x:hover{color:var(--bv-ink)}
 .bv-furn-body{flex:1;display:flex;min-height:0}
 .bv-furn-col{display:flex;flex-direction:column;min-height:0}
-.bv-furn-tree{width:230px;flex:none;border-right:1px solid var(--bv-line-strong);overflow:auto;padding:6px 4px}
+.bv-furn-tree{width:300px;flex:none;border-right:1px solid var(--bv-line-strong);overflow:auto;padding:6px 6px}
 .bv-furn-mid{flex:1;min-width:220px;border-right:1px solid var(--bv-line-strong)}
-.bv-furn-right{width:470px;flex:none;overflow:auto;padding:10px 12px}
-.bv-furn-node{padding:4px 7px;border-radius:5px;cursor:pointer;white-space:nowrap;overflow:hidden;
-  text-overflow:ellipsis;color:var(--bv-ink-3)}
+.bv-furn-right{width:520px;flex:none;overflow:auto;padding:10px 14px}
+.bv-furn-node{display:flex;align-items:flex-start;gap:6px;padding:5px 8px;border-radius:5px;cursor:pointer;
+  color:var(--bv-ink-3);line-height:1.3}
 .bv-furn-node:hover{background:var(--bv-bg-sunken);color:var(--bv-ink)}
 .bv-furn-node.sel{background:var(--bv-accent-weak);color:var(--bv-ink)}
-.bv-furn-node .bv-furn-cnt{opacity:.6;margin-left:5px}
+.bv-furn-node.child{padding-left:24px}
+.bv-furn-name{flex:1;min-width:0;overflow-wrap:anywhere}
+.bv-furn-node .bv-furn-cnt{flex:none;opacity:.6;margin-left:auto}
+.bv-furn-section{display:flex;align-items:center;gap:6px;margin-top:8px;padding:6px 8px 5px;
+  border-top:1px solid var(--bv-line);color:var(--bv-ink-2);font-weight:600;cursor:pointer;user-select:none}
+.bv-furn-section:first-child{border-top:none;margin-top:0}
+.bv-furn-section:hover{color:var(--bv-ink)}
+.bv-furn-section .bv-furn-cnt{margin-left:auto;font-weight:400;opacity:.6}
+.bv-furn-section svg{flex:none;opacity:.7}
 .bv-furn-tools{padding:8px;border-bottom:1px solid var(--bv-line-strong)}
 .bv-furn-tools input,.bv-furn-tools select,.bv-furn-right input,.bv-furn-right select{
   background:var(--bv-bg-sunken);color:inherit;border:1px solid var(--bv-line-strong);
@@ -125,11 +131,19 @@ const CSS = `
 .bv-furn-btnrow{display:flex;gap:5px;flex-wrap:wrap;margin-top:4px}
 .bv-furn-btnrow button{background:var(--bv-bg-control);border:1px solid var(--bv-line-strong);color:var(--bv-ink-2);border-radius:var(--bv-r-xs);padding:3px 8px;font:inherit;cursor:pointer}
 .bv-furn-btnrow button:hover{color:var(--bv-ink);border-color:var(--bv-accent)}
+.bv-furn-plane-head{display:flex;align-items:center;gap:7px;margin:8px 0 4px;padding-top:6px;border-top:1px solid var(--bv-line)}
+.bv-furn-plane-head b{font-weight:600}
+.bv-furn-plane-head .bv-furn-cnt{margin-left:auto;color:var(--bv-ink-3)}
+.bv-furn-form{border:1px solid var(--bv-line);border-radius:var(--bv-r-sm);padding:6px;margin:4px 0;background:var(--bv-bg-sunken)}
+.bv-furn-form-head{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--bv-ink-3);margin-bottom:4px}
+.bv-furn-form-head button{margin-left:auto;background:none;border:none;color:var(--bv-ink-3);cursor:pointer;padding:0 3px}
+.bv-furn-form-head button:hover{color:var(--bv-warn)}
+.bv-furn-form-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:4px 8px}
+.bv-furn-form-grid .bv-furn-field label{font-size:10px}
+.bv-furn-form-grid input:disabled{opacity:.8}
 .bv-furn-dirty{color:var(--bv-warn)}
 `;
 
-// Порядок полей вложенного объекта плоскости.
-const LEAF_ORDER = ['x', 'y', 'z', 'd', 'h', 'd1', 'd2', 'h1', 'h2', 'Class'];
 
 let styleAdded = false;
 function ensureStyle() {
@@ -153,31 +167,6 @@ function clone(v) {
 }
 
 import { icon } from '../ui/design/icons.js';
-
-/** Записать значение по пути «A.B.C» в объект (создавая промежуточные объекты). */
-function setPath(obj, path, value) {
-  const parts = path.split('.');
-  let o = obj;
-  for (let i = 0; i < parts.length - 1; i++) {
-    if (!o[parts[i]] || typeof o[parts[i]] !== 'object') o[parts[i]] = {};
-    o = o[parts[i]];
-  }
-  o[parts[parts.length - 1]] = value;
-}
-
-/** Числовые листья объекта (для редактора плоскостей). */
-function numericLeaves(obj, prefix, depth, out) {
-  if (!obj || typeof obj !== 'object' || depth > 2) return out;
-  for (const k of Object.keys(obj)) {
-    const v = obj[k];
-    if (v && typeof v === 'object') {
-      numericLeaves(v, prefix ? prefix + '.' + k : k, depth + 1, out);
-    } else if (typeof v === 'number') {
-      out.push({ path: prefix ? prefix + '.' + k : k, key: k, value: v });
-    }
-  }
-  return out;
-}
 
 /**
  * Открыть модальное окно каталога фурнитуры.
@@ -217,6 +206,7 @@ export function openFurnitureModal(opts = {}) {
       drilling: { panel1: [], panel2: [] },
       length: null,
       group: '',
+      collapsed: {},
     };
     let countNoteEl = null;   // строка «количество фурнитуры» (обновляется из таблицы)
     let preview = null;
@@ -259,19 +249,41 @@ export function openFurnitureModal(opts = {}) {
     // ── левая колонка: дерево групп ────────────────────────────────────────
     function renderTree() {
       treeCol.innerHTML = '';
-      const all = el('div', 'bv-furn-node' + (state.groupId === '' ? ' sel' : ''), 'Все группы');
+      const sections = groupSections(cat);
+      const allCount = sections.find(x => x.kind === 'all')?.count || 0;
+      const all = el('div', 'bv-furn-node' + (state.groupId === '' ? ' sel' : ''));
+      all.appendChild(el('span', 'bv-furn-name', 'Все группы'));
+      all.appendChild(el('span', 'bv-furn-cnt', String(allCount)));
+      all.title = 'Все позиции каталога — ' + allCount;
       all.addEventListener('click', () => { state.groupId = ''; renderTree(); renderList(); });
       treeCol.appendChild(all);
-      for (const g of groupTree(cat)) {
-        const n = el('div', 'bv-furn-node' + (state.groupId === g.id ? ' sel' : ''));
-        n.appendChild(document.createTextNode(g.name || '(без имени)'));
+
+      const groupNode = (g, child) => {
+        const n = el('div', 'bv-furn-node' + (state.groupId === g.id ? ' sel' : '') + (child ? ' child' : ''));
+        n.appendChild(el('span', 'bv-furn-name', g.name || '(без имени)'));
         n.appendChild(el('span', 'bv-furn-cnt', String(g.count)));
-        n.title = g.name || '';
         n.title = (g.name || '') + ' — ' + g.count + ' поз.';
         n.addEventListener('click', () => { state.groupId = g.id; renderTree(); renderList(); });
         treeCol.appendChild(n);
+      };
+
+      for (const sec of sections) {
+        if (sec.kind === 'all') continue;
+        const collapsed = !!state.collapsed[sec.id];
+        const head = el('div', 'bv-furn-section');
+        head.innerHTML = icon(collapsed ? 'chevronRight' : 'chevronDown', { size: 12 });
+        head.appendChild(el('span', 'bv-furn-name', sec.name));
+        head.appendChild(el('span', 'bv-furn-cnt', String(sec.count)));
+        head.title = sec.name + ' — ' + sec.count + ' поз.';
+        head.addEventListener('click', () => {
+          state.collapsed[sec.id] = !collapsed;
+          renderTree();
+        });
+        treeCol.appendChild(head);
+        if (collapsed) continue;
+        for (const g of sec.groups) groupNode(g, true);
       }
-      if (!groupTree(cat).length) {
+      if (!sections.length || !allCount) {
         treeCol.appendChild(el('div', 'bv-furn-empty', 'Каталог не загружен'));
       }
     }
@@ -554,39 +566,85 @@ export function openFurnitureModal(opts = {}) {
       rightCol.appendChild(sec);
     }
 
-    function renderDrillingEditor() {
+    function planeClassOf(src, plane) {
+      const p = (src && src.planes || []).find(x => x && x.plane === plane);
+      if (p && p.class != null) return p.class;
+      const v = state.params && state.params[plane] && state.params[plane].Class;
+      return v == null ? null : v;
+    }
+
+    /**
+     * Панели 1/2 и формы сверления. Раньше Plane1/Plane2 рисовались как
+     * «плоский» объект с листьями x/y/d, из-за чего несколько отверстий
+     * схлопывались в один набор полей. Здесь каждая форма — отдельный блок.
+     */
+    function renderPlanes(src) {
       const sec = el('div', 'bv-furn-sec');
-      sec.appendChild(el('h4', null, 'Формы сверления (Param/Plane)'));
-      const panels = [['panel1', 'Панель 1'], ['panel2', 'Панель 2']];
-      for (const [key, title] of panels) {
-        const list = state.drilling && state.drilling[key] || [];
-        const row = el('div', 'bv-furn-btnrow');
-        row.appendChild(el('span', 'bv-furn-note', title + ': ' + list.length));
-        const add = el('button', null, '+ форма');
-        add.addEventListener('click', () => {
-          list.push({ d: 5, depth: 10, x: 20 + list.length * 32, y: 0 });
-          state.drilling[key] = list;
-          state.dirty = true;
-          renderRight();
-        });
-        row.appendChild(add);
-        sec.appendChild(row);
-        for (const f of list) {
-          const box = el('div', 'bv-furn-edit');
-          const mk = (label, k, step) => {
-            const lab = el('label', 'bv-furn-field');
-            lab.appendChild(el('span', null, label));
-            const inp = el('input');
-            inp.type = 'number'; inp.step = step || 'any'; inp.value = f[k] == null ? '' : String(f[k]);
-            inp.addEventListener('input', () => { f[k] = inp.value === '' ? null : Number(inp.value); state.dirty = true; syncPreview(); });
-            lab.appendChild(inp); box.appendChild(lab);
-          };
-          mk('X, мм', 'x'); mk('Y, мм', 'y'); mk('Ø, мм', 'd'); mk('Глубина, мм', 'depth');
-          const rm = el('button', 'wide', 'Удалить форму');
-          rm.addEventListener('click', () => { list.splice(list.indexOf(f), 1); state.dirty = true; renderRight(); });
-          box.appendChild(rm);
-          sec.appendChild(box);
+      sec.appendChild(el('h4', null, 'Панели и формы сверления'));
+      const panels = [
+        ['panel1', 'Панель 1', 'Plane1'],
+        ['panel2', 'Панель 2', 'Plane2'],
+      ];
+      for (const [key, title, plane] of panels) {
+        const list = (state.drilling && state.drilling[key]) || [];
+        const head = el('div', 'bv-furn-plane-head');
+        head.appendChild(el('b', null, title));
+        const cls = planeClassOf(src, plane);
+        if (cls != null) head.appendChild(el('span', 'bv-furn-badge', 'class ' + cls));
+        head.appendChild(el('span', 'bv-furn-cnt', list.length + ' форм'));
+        if (editMode) {
+          const add = el('button', null, '+ форма');
+          add.addEventListener('click', () => {
+            list.push({ x: 20 + list.length * 32, y: 0, d: 5, depth: 10 });
+            state.drilling[key] = list;
+            state.dirty = true;
+            renderRight();
+          });
+          head.appendChild(add);
         }
+        sec.appendChild(head);
+        if (!list.length) {
+          sec.appendChild(el('div', 'bv-furn-note', 'Форм сверления нет'));
+          continue;
+        }
+        list.forEach((form, i) => {
+          const box = el('div', 'bv-furn-form');
+          const fh = el('div', 'bv-furn-form-head');
+          fh.appendChild(el('span', null, 'Форма ' + (i + 1)));
+          if (editMode) {
+            const rm = el('button', null, '×');
+            rm.title = 'Удалить форму';
+            rm.addEventListener('click', () => {
+              list.splice(list.indexOf(form), 1);
+              state.drilling[key] = list;
+              state.dirty = true;
+              renderRight();
+            });
+            fh.appendChild(rm);
+          }
+          box.appendChild(fh);
+          const grid = el('div', 'bv-furn-form-grid');
+          for (const [k, label] of FORM_FIELDS) {
+            const have = form[k] != null;
+            if (!editMode && !have && !['x', 'y', 'd', 'depth'].includes(k)) continue;
+            const field = el('div', 'bv-furn-field');
+            field.appendChild(el('label', null, label));
+            const inp = el('input');
+            inp.type = 'number';
+            inp.step = 'any';
+            inp.value = have ? String(form[k]) : '';
+            inp.disabled = !editMode;
+            inp.addEventListener('input', () => {
+              form[k] = inp.value === '' ? null : Number(inp.value);
+              state.dirty = true;
+              syncPreview();
+            });
+            field.appendChild(inp);
+            grid.appendChild(field);
+          }
+          box.appendChild(grid);
+          sec.appendChild(box);
+        });
       }
       rightCol.appendChild(sec);
     }
@@ -623,50 +681,22 @@ export function openFurnitureModal(opts = {}) {
         const val = state.params ? state.params[key] : null;
         const field = el('div', 'bv-furn-field');
         field.appendChild(el('label', null, label));
-        if (val && typeof val === 'object') {
-          // плоскость: числовые листья вложенного объекта
-          const leaves = numericLeaves(val, '', 0, []);
-          leaves.sort((a, b) => {
-            const ia = LEAF_ORDER.indexOf(a.key), ib = LEAF_ORDER.indexOf(b.key);
-            return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-          });
-          const sub = el('div', 'bv-furn-sub');
-          for (const lf of leaves) {
-            const sf = el('div', 'bv-furn-field');
-            sf.appendChild(el('label', null, LEAF_LABELS[lf.key] || lf.key));
-            const inp = el('input');
-            inp.type = 'number';
-            inp.step = 'any';
-            inp.value = String(lf.value);
-            inp.addEventListener('input', () => {
-              const v = inp.value === '' ? null : Number(inp.value);
-              setPath(state.params, key + '.' + lf.path, v);
-              updateCount();
-            });
-            sf.appendChild(inp);
-            sub.appendChild(sf);
-          }
-          if (!leaves.length) sub.appendChild(el('div', 'bv-furn-note', 'нет числовых полей'));
-          field.appendChild(sub);
-          field.classList.add('wide');
-        } else {
-          const inp = el('input');
-          inp.type = 'number';
-          inp.step = 'any';
-          if (typeof val === 'number') inp.value = String(val);
-          else inp.placeholder = 'нет в файле';
-          inp.addEventListener('input', () => {
-            const v = inp.value === '' ? null : Number(inp.value);
-            if (state.params) state.params[key] = v;
-            updateCount();
-          });
-          field.appendChild(inp);
-        }
+        const inp = el('input');
+        inp.type = 'number';
+        inp.step = 'any';
+        if (typeof val === 'number') inp.value = String(val);
+        else inp.placeholder = 'нет в файле';
+        inp.addEventListener('input', () => {
+          const v = inp.value === '' ? null : Number(inp.value);
+          if (state.params) state.params[key] = v;
+          updateCount();
+        });
+        field.appendChild(inp);
         fields.appendChild(field);
       }
       secP.appendChild(fields);
       rightCol.appendChild(secP);
-      if (editMode && !isScheme) renderDrillingEditor();
+      if (!isScheme) renderPlanes(src);
 
       // --- длина и количество ---
       const secL = el('div', 'bv-furn-sec');
@@ -853,11 +883,24 @@ export function openFurnitureModal(opts = {}) {
       const f = state.fastener;
       if (!f) { finish(null); return; }   // ничего не выбрано — отмена без результата
       if (editMode) {
+        // Сырые формы сохраняем: редактируются только поля формы, а Name/Path/
+        // Color/Class не должны пропадать при сохранении.
+        const rawParams = clone(f.params) || {};
+        const mergeForms = (oldList, newList) => (newList || []).map((form, i) => ({
+          ...((oldList && oldList[i]) || {}),
+          ...form,
+        }));
+        const p1Class = (rawParams.Plane1 && rawParams.Plane1.Class != null) ? rawParams.Plane1.Class : f.class;
+        const p2Class = (rawParams.Plane2 && rawParams.Plane2.Class != null) ? rawParams.Plane2.Class : f.class;
+        const p1Forms = mergeForms(rawParams.Plane1 && rawParams.Plane1.fasteners, state.drilling.panel1);
+        const p2Forms = mergeForms(rawParams.Plane2 && rawParams.Plane2.fasteners, state.drilling.panel2);
         f.params = clone(state.params) || {};
         f.table = clone(state.table) || [];
+        f.params.Plane1 = { Class: p1Class, fasteners: p1Forms };
+        f.params.Plane2 = { Class: p2Class, fasteners: p2Forms };
         f.planes = [
-          { plane: 'Plane1', class: f.class, fasteners: clone(state.drilling.panel1) || [] },
-          { plane: 'Plane2', class: f.class, fasteners: clone(state.drilling.panel2) || [] },
+          { plane: 'Plane1', class: p1Class, fasteners: clone(state.drilling.panel1) || [] },
+          { plane: 'Plane2', class: p2Class, fasteners: clone(state.drilling.panel2) || [] },
         ];
         f.furniture = [];
         f.role = roleOf(f, groupNameOf(cat, f.id));

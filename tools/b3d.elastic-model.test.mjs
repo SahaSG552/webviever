@@ -868,29 +868,25 @@ test('СЖАТИЕ СИЛЬНЕЕ СЕКЦИИ: доля ограничена, �
 });
 
 
-test('РЕСАЙЗ ПАНЕЛИ ПРИ −90°: локальная сторона не путается с мировой', () => {
-  // Панель повернута на −90° вокруг Z: локальная X смотрит в мир −Y.
-  // Манипулятор отдаёт МИРОВУЮ сторону; план обязан перевести её в ЛОКАЛЬНУЮ,
-  // иначе при отрицательном направлении оси тянется противоположная грань.
-  const mk = () => {
+test('РЕСАЙЗ ПАНЕЛИ ПРИ ±90°: мировые сторона и delta переводятся в локальную СК', () => {
+  // Контур живёт в локальных X/Y, а манипулятор передаёт мировые axis/side/delta.
+  const check = ({ quat, axis, side, delta, expected0, expected1, label }) => {
     const p = panel(1, 'Повернутая', { x: 0, y: 0, z: 0 }, rect(0, 0, 100, 40));
-    p.quat = qZm90;
-    return node({ type: 'model', uid: 100, children: [p] });
+    p.quat = quat;
+    const root = node({ type: 'model', uid: 100, children: [p] });
+    const plan = planPanelResizeModel(root, { uid: 1, axis, delta, side });
+    assert.ok(plan, `${label}: план построен`);
+    applyElasticPlanModel(root, plan);
+    const bb = contourBBox(root.children[0].panel.contour);
+    assert.ok(Math.abs(bb.x0 - expected0) < 1e-6, `${label}: min=${bb.x0}`);
+    assert.ok(Math.abs(bb.x1 - expected1) < 1e-6, `${label}: max=${bb.x1}`);
   };
 
-  const maxRoot = mk();
-  const maxPlan = planPanelResizeModel(maxRoot, { uid: 1, axis: 1, delta: 50, side: 0 });
-  assert.ok(maxPlan, 'план для дальней грани построен');
-  applyElasticPlanModel(maxRoot, maxPlan);
-  let bb = contourBBox(maxRoot.children[0].panel.contour);
-  assert.equal(bb.x0, 0, 'неподвижная min-грань осталась на месте');
-  assert.ok(Math.abs(bb.x1 - 150) < 1e-6, `max-грань выросла: ${bb.x1}`);
-
-  const minRoot = mk();
-  const minPlan = planPanelResizeModel(minRoot, { uid: 1, axis: 1, delta: -50, side: 1 });
-  assert.ok(minPlan, 'план для ближней грани построен');
-  applyElasticPlanModel(minRoot, minPlan);
-  bb = contourBBox(minRoot.children[0].panel.contour);
-  assert.ok(Math.abs(bb.x0 + 50) < 1e-6, `min-грань выросла: ${bb.x0}`);
-  assert.equal(bb.x1, 100, 'неподвижная max-грань осталась на месте');
+  // −90° Z: local X → world −Y; local Y → world +X.
+  check({ quat: qZm90, axis: 1, side: 0, delta: -50, expected0: 0, expected1: 150, label: '−90° max наружу' });
+  check({ quat: qZm90, axis: 1, side: 1, delta: 50, expected0: -50, expected1: 100, label: '−90° min наружу' });
+  check({ quat: qZm90, axis: 1, side: 0, delta: 50, expected0: 0, expected1: 50, label: '−90° max внутрь' });
+  check({ quat: qZm90, axis: 1, side: 1, delta: -50, expected0: 50, expected1: 100, label: '−90° min внутрь' });
+  // +90° Z: local X → world +Y — знак delta уже не инвертируется.
+  check({ quat: { x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2 }, axis: 1, side: 1, delta: 50, expected0: 0, expected1: 150, label: '+90° max наружу' });
 });

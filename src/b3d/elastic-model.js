@@ -1022,10 +1022,14 @@ export function planPanelResizeModel(root, opts = {}) {
   const localLen = li === 0 ? cb.x1 - cb.x0 : cb.y1 - cb.y0;
   if (!(localLen > 1e-6)) return null;
   // side от манипулятора — МИРОВАЯ сторона; контуру нужна ЛОКАЛЬНАЯ.
-  const localSide = a[li] >= 0 ? side : 1 - side;
+  const axisSign = a[li] >= 0 ? 1 : -1;
+  const localSide = axisSign > 0 ? side : 1 - side;
+  // delta тоже задана в МИРОВОМ направлении. Переводим знак в локальную СК;
+  // без этого при повороте на ±90° сторона уже верна, но рост становится сжатием.
+  const localDelta = delta * axisSign;
   const k = localSide === 1
-    ? (localLen + delta) / localLen
-    : (localLen - delta) / localLen;
+    ? (localLen + localDelta) / localLen
+    : (localLen - localDelta) / localLen;
   if (!(k > 1e-6)) return null;
   const sc = panelScaleAboutEdge(item, axis, k, localSide);
   if (!sc) return null;             // ось = толщина: панель не растягивается

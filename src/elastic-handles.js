@@ -154,6 +154,8 @@ export class ElasticHandles {
     this.info = null;
     this.blockSelect = false;
     this.frame = null;      // рамка габарита (предпросмотр)
+    this.handleScale = 1;   // масштаб рычагов/ручек под размер объекта
+    this.ghost = null;      // полупрозрачный фантом при перемещении/повороте
     this.cornerMeshes = [];
     this.faceHandles = [];
     this.baseBox = null;    // исходный габарит (для предпросмотра)
@@ -206,6 +208,7 @@ export class ElasticHandles {
     this.cornerMeshes = [];
     this.faceHandles = [];
     this.baseBox = null;
+    this._ghostEnd();
   }
 
   hide() {
@@ -287,6 +290,10 @@ export class ElasticHandles {
     this.baseBox = { min: min.slice(), max: max.slice() };
     const c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
     const size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+    const diag = Math.hypot(size[0], size[1], size[2]);
+    // Рычаги и ручки масштабируем ВМЕСТЕ с габаритом: у мелкой фурнитуры
+    // gumball не должен быть крупнее самого объекта и закрывать его.
+    const k = this.handleScale = Math.max(0.28, Math.min(1, diag / 320));
     const isBlock = node.type === 'block';
 
     // ── ЛСК ОБЪЕКТА: оси манипулятора = локальные оси узла (в мире).
@@ -324,25 +331,30 @@ export class ElasticHandles {
       for (let i = 0; i < 3; i++) {
         const a = AXES[i];
         const dir = this.axisDirs[i];
-        const len = AXIS_MOVE_LEN;
+        const len = AXIS_MOVE_LEN * k;
+        const tipOff = 9 * k;
         const qq = new THREE.Quaternion().setFromUnitVectors(up, dir);
-        const m = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, len, 10), mat(a.color));
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(3 * k, 3 * k, len, 10), mat(a.color));
         m.renderOrder = 999;
         m.quaternion.copy(qq);
-        const tip = new THREE.Mesh(new THREE.ConeGeometry(7, 18, 12), mat(a.color));
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(7 * k, 18 * k, 12), mat(a.color));
         tip.renderOrder = 999;
         tip.quaternion.copy(qq);
         const start = new THREE.Vector3(anchor[0], anchor[1], anchor[2]);
         const mid = start.clone().addScaledVector(dir, len / 2);
         const end = start.clone().addScaledVector(dir, len);
         m.position.copy(mid);
-        tip.position.copy(end.clone().addScaledVector(dir, 7));
-        this.group.add(m); this.group.add(tip);
+        tip.position.copy(end.clone().addScaledVector(dir, tipOff));
+        const hit = new THREE.Mesh(new THREE.CylinderGeometry(Math.max(6, 3 * k), Math.max(6, 3 * k), len, 8), mat(a.color, 0));
+        hit.renderOrder = 999;
+        hit.quaternion.copy(qq);
+        hit.position.copy(mid);
+        this.group.add(m); this.group.add(tip); this.group.add(hit);
         const it = {
-          kind: 'axis', mesh: m, axis: i, base: start.toArray(),
+          kind: 'axis', mesh: m, hitMesh: hit, axis: i, base: start.toArray(),
           dir: dir.toArray(),                        // направление в системе группы
           worldDir: this.localAxes[i].toArray(),     // направление в МИРЕ (перетаскивание)
-          len, localAxis: i,
+          len, tipOff, localAxis: i,
         };
         this.items.push(it);
         this.items.push({ ...it, mesh: tip, tip: true });
@@ -361,25 +373,32 @@ export class ElasticHandles {
     for (let i = 0; i < 3; i++) {
       const a = AXES[i];
       const dir = this.axisDirs[i];
-      const len = Math.max(30, Math.min(size[i] * AXIS_LEN, 400));
+      const len = Math.max(28, Math.min(size[i] * AXIS_LEN, 400));
+      const tipOff = 9 * k;
       const qq = new THREE.Quaternion().setFromUnitVectors(up, dir);
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, len, 10), mat(a.color));
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(3 * k, 3 * k, len, 10), mat(a.color));
       m.renderOrder = 999;
       m.quaternion.copy(qq);
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(7, 18, 12), mat(a.color));
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(7 * k, 18 * k, 12), mat(a.color));
       tip.renderOrder = 999;
       tip.quaternion.copy(qq);
       const start = new THREE.Vector3(anchor[0], anchor[1], anchor[2]);
       const mid = start.clone().addScaledVector(dir, len / 2);
       const end = start.clone().addScaledVector(dir, len);
       m.position.copy(mid);
-      tip.position.copy(end.clone().addScaledVector(dir, 7));
-      this.group.add(m); this.group.add(tip);
+      tip.position.copy(end.clone().addScaledVector(dir, tipOff));
+      // Невидимая зона захвата толще видимого стержня: у мелких объектов
+      // тонкую ось иначе невозможно поймать мышью, не утолщая сам gumball.
+      const hit = new THREE.Mesh(new THREE.CylinderGeometry(Math.max(6, 3 * k), Math.max(6, 3 * k), len, 8), mat(a.color, 0));
+      hit.renderOrder = 999;
+      hit.quaternion.copy(qq);
+      hit.position.copy(mid);
+      this.group.add(m); this.group.add(tip); this.group.add(hit);
       const it = {
-        kind: 'axis', mesh: m, axis: i, base: start.toArray(),
+        kind: 'axis', mesh: m, hitMesh: hit, axis: i, base: start.toArray(),
         dir: dir.toArray(),                       // направление в системе группы
         worldDir: this.localAxes[i].toArray(),    // направление в МИРЕ (перетаскивание)
-        len, localAxis: i,
+        len, tipOff, localAxis: i,
       };
       this.items.push(it);
       this.items.push({ ...it, mesh: tip, tip: true });
@@ -394,7 +413,7 @@ export class ElasticHandles {
     for (let i = 0; i < 3; i++) {
       // радиус — в габаритах стрелки своей оси (нижняя граница 18 мм, иначе
       // кольцо вылезало за короткую стрелку)
-      const R = Math.max(18, Math.min(axisLen[i] * 0.92, 320));
+      const R = Math.min(axisLen[i] * 0.92, Math.max(18 * k, 8));
       const ring = this.makeRing(i, anchor, R, this.axisDirs[i]);
       this.group.add(ring.visible);
       this.group.add(ring.grab);
@@ -434,7 +453,7 @@ export class ElasticHandles {
     // 4. Угловые точки
     for (let i = 0; i < 8; i++) {
       const p = [i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]];
-      const m = new THREE.Mesh(new THREE.BoxGeometry(9, 9, 9), mat(0xffc857));
+      const m = new THREE.Mesh(new THREE.BoxGeometry(9 * k, 9 * k, 9 * k), mat(0xffc857));
       m.position.set(p[0], p[1], p[2]);
       m.renderOrder = 999;
       this.group.add(m);
@@ -521,7 +540,7 @@ export class ElasticHandles {
     mesh.renderOrder = 997;
     mesh.position.set(pos[0], pos[1], pos[2]);
     // манипулятор грани: небольшой квадрат в плоскости грани
-    const s = 16;
+    const s = 16 * (this.handleScale || 1);
     const hv = [];
     for (const q of [[-s, -s], [s, -s], [s, s], [-s, s]]) {
       const p = [0, 0, 0];
@@ -571,7 +590,7 @@ export class ElasticHandles {
     const offset = [0, 0, 0];
     offset[u] = size[u] * 0.12;      // половина квадрата сечения
     offset[v] = size[v] * 0.12;      // угол квадрата — вне оси перемещения
-    const s = 15;
+    const s = 15 * (this.handleScale || 1);
     const hv = [];
     for (const q of [[-s, -s], [s, -s], [s, s], [-s, s]]) {
       const p = [0, 0, 0];
@@ -625,9 +644,10 @@ export class ElasticHandles {
    */
   makeRing(axis, center, R, dir) {
     const color = AXES[axis].color;
-    const vis = new THREE.Mesh(new THREE.TorusGeometry(R, RING_TUBE, 6, 72), mat(color, 0.6));
+    const k = this.handleScale || 1;
+    const vis = new THREE.Mesh(new THREE.TorusGeometry(R, RING_TUBE * k, 6, 72), mat(color, 0.6));
     vis.renderOrder = 999;
-    const grab = new THREE.Mesh(new THREE.TorusGeometry(R, RING_GRAB, 4, 32), mat(color, 0));
+    const grab = new THREE.Mesh(new THREE.TorusGeometry(R, Math.max(6, RING_GRAB * k), 4, 32), mat(color, 0));
     grab.renderOrder = 999;
     // Кольцо по умолчанию лежит в плоскости XY (ось Z) — поворачиваем под нужную ось.
     // ВАЖНО: dir может прийти как THREE.Vector3, а не как массив: Vector3 не
@@ -684,6 +704,77 @@ export class ElasticHandles {
     if (this.baseBox) this.setPreviewBBox(this.baseBox);
   }
 
+  // ─────────────────────────── фантом перемещения/поворота ───────────────────
+
+  /**
+   * Полупрозрачная копия выделенного объекта в мировых координатах.
+   * Нужна, чтобы при перетаскивании оси/кольца видеть, КУДА придёт объект,
+   * пока сама модель ещё стоит на месте (как в БАЗИС).
+   */
+  _ghostBegin(pivot) {
+    if (this.ghost || !pivot) return;
+    const getObject = this.opts.getObject;
+    if (!getObject) return;
+    const node = this.node;
+    const uids = (node && Array.isArray(node.uids)) ? node.uids : (node && node.uid != null ? [node.uid] : []);
+    const sources = uids.map((u) => getObject(u)).filter(Boolean);
+    if (!sources.length) return;
+
+    const fill = new THREE.MeshBasicMaterial({
+      color: 0x4a90d9, transparent: true, opacity: 0.28,
+      depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+    });
+    const edge = new THREE.LineBasicMaterial({
+      color: 0x9fd0ff, transparent: true, opacity: 0.75, depthTest: false,
+    });
+    const g = new THREE.Group();
+    g.name = 'gumball-ghost';
+    g.renderOrder = 1001;
+    const p = new THREE.Vector3(pivot[0], pivot[1], pivot[2]);
+    const inv = new THREE.Matrix4().makeTranslation(-p.x, -p.y, -p.z);
+    for (const src of sources) {
+      src.updateWorldMatrix(true, true);
+      const c = src.clone(true);
+      // фантом не должен тащить служебные overlay-операции/ошибки выделения
+      const drop = [];
+      c.traverse((o) => {
+        if (o.userData && (o.userData.op || o.userData.issue || o.userData.panelSel || o.userData.furnitureEdge)) drop.push(o);
+        if (o.isMesh) o.material = fill;
+        else if (o.isLine || o.isLineSegments || o.isLineLoop) o.material = edge;
+      });
+      for (const o of drop) if (o.parent) o.parent.remove(o);
+      c.matrixAutoUpdate = false;
+      c.matrix.copy(src.matrixWorld).premultiply(inv);
+      c.matrixWorldNeedsUpdate = true;
+      g.add(c);
+    }
+    g.position.copy(p);
+    this.ghost = g;
+    this.ghostBase = p.clone();
+    this.ghostMats = [fill, edge];
+    this.scene.add(g);
+  }
+
+  _ghostTranslate(delta) {
+    if (!this.ghost) return;
+    this.ghost.position.copy(this.ghostBase || this.ghost.position).add(delta);
+  }
+
+  _ghostRotate(pivot, axis, angle) {
+    if (!this.ghost) return;
+    this.ghost.position.set(pivot[0], pivot[1], pivot[2]);
+    this.ghost.quaternion.setFromAxisAngle(axis, angle);
+  }
+
+  _ghostEnd() {
+    if (!this.ghost) return;
+    if (this.ghost.parent) this.ghost.parent.remove(this.ghost);
+    for (const m of this.ghostMats || []) if (m && m.dispose) m.dispose();
+    this.ghost = null;
+    this.ghostMats = null;
+    this.ghostBase = null;
+  }
+
   // ─────────────────────────── выбор манипулятора ───────────────────────────
 
   pick(e) {
@@ -702,7 +793,7 @@ export class ElasticHandles {
       // грань выбирается и по прозрачному кваду плоскости, и по белой ручке:
       // иначе луч, прошедший через квад, цеплял ось в центре блока.
       // маркер плоскости ловится по своей зоне захвата (planeGrab).
-      const it = this.items.find(x => x.mesh === h.object || x.quad === h.object || x.planeGrab === h.object);
+      const it = this.items.find(x => x.mesh === h.object || x.hitMesh === h.object || x.quad === h.object || x.planeGrab === h.object);
       if (it) mapped.push({ it, quad: it.quad === h.object });
     }
     // ПРИОРИТЕТ ПИКА.
@@ -828,7 +919,10 @@ export class ElasticHandles {
       parts.push({ kind: 'axis', axis: ax, plane: pl, start: p0, dir: proj, base, av });
     }
     if (!parts.length) return;
-    this.drag = { item: it, parts, moved: false };
+    const pivot = it.kind === 'rotate'
+      ? this.toWorld(it.center).toArray()
+      : (this.anchor ? this.anchor.slice() : this.toWorld(it.mesh.position.toArray()).toArray());
+    this.drag = { item: it, parts, moved: false, ghostPivot: pivot };
   }
 
   onPointerMove(e) {
@@ -868,6 +962,12 @@ export class ElasticHandles {
         }
         d.angle = acc;
         d.item.newAngle = d.angle;
+        this._ghostBegin(d.ghostPivot);
+        if (this.ghost) {
+          const ax = new THREE.Vector3(p.dir[0], p.dir[1], p.dir[2]).normalize();
+          if (this.ghostBase === null) this.ghostBase = new THREE.Vector3(...d.ghostPivot);
+          this._ghostRotate(d.ghostPivot, ax, d.angle);
+        }
         this.showValue(this.rotLabel(d), c.toArray());
         continue;
       }
@@ -893,13 +993,21 @@ export class ElasticHandles {
         // стрелка тянется вдоль ЛОКАЛЬНОЙ оси объекта
         const dirv = new THREE.Vector3().fromArray(d.item.dir);
         const b = new THREE.Vector3().fromArray(d.item.base);
-        const off = d.item.tip ? (d.item.len || 0) + 7 : (d.item.len || 0) / 2;
+        const off = d.item.tip ? (d.item.len || 0) + (d.item.tipOff || 7) : (d.item.len || 0) / 2;
         d.item.mesh.position.copy(b).addScaledVector(dirv, off + dist);
       } else {
         d.item.mesh.position.setComponent(p.axis, newVal);
       }
       d.item.newVals = d.item.newVals || {};
       d.item.newVals[p.axis] = newVal;
+      // фантом перемещения: объект-призрак едет за стрелкой/гранью
+      if (d.item.kind === 'axis') {
+        this._ghostBegin(d.ghostPivot);
+        if (this.ghost) {
+          if (this.ghostBase === null) this.ghostBase = new THREE.Vector3(...d.ghostPivot);
+          this._ghostTranslate(p.dir.clone().multiplyScalar(dist));
+        }
+      }
       this.showValue(this.dragLabel(d), this.toWorld(d.item.mesh.position.toArray()).toArray());
     }
     if (!any) return;
@@ -993,6 +1101,7 @@ export class ElasticHandles {
     if (!this.drag) { this.blockSelect = false; return; }
     const d = this.drag;
     this.drag = null;
+    this._ghostEnd();
     this.dom.style.cursor = '';
     this.hideValue();
     setTimeout(() => { this.blockSelect = false; }, 0);

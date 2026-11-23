@@ -28,6 +28,7 @@ import { openMaterialCatalogEditor } from './catalog/materials-ui.js';
 import { mountDrills } from './furn/mount.js';
 import { redrillFastener } from './scripts/adopt-drill.js';
 import { validateFurniture } from './furn/validate.js';
+import { isFastenerScheme, schemeInfo, layoutScheme, schemeOffsets } from './furn/scheme.js';
 import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
 import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { createHistory } from './history.js';
@@ -1132,23 +1133,56 @@ function pickedNodes() {
 
 // выделение хранит «чистые» uid (что кликнули); расширение — только для 3D-подсветки.
 // Иначе Shift-диапазон ломается: anchor после expansion указывал в глубину.
+function fastenersInSubtree(node, out = []) {
+  if (!node) return out;
+  if (node.type === 'fastener') out.push(node);
+  for (const c of node.children || []) fastenersInSubtree(c, out);
+  return out;
+}
+
+/** Схемы крепежа, привязанные к панели (их fastener-ы сверлят эту панель). */
+function schemesOfPanel(panel) {
+  if (!panel || !panel.panel || !currentModel) return [];
+  const root = currentModel.root;
+  const out = new Map();
+  for (const h of panel.panel.holes || []) {
+    if (h.fast == null) continue;
+    const f = findNode(h.fast);
+    if (!f || f.type !== 'fastener') continue;
+    const p = findParent(root, f.uid);
+    if (p && isFastenerScheme(p)) out.set(String(p.uid), p);
+  }
+  return [...out.values()];
+}
+
 /**
- * «Выделять фурнитуру вместе с панелями» (кнопка в структуре, по умолчанию
- * выключено). Добавляет к выбранным панелям крепёж, чьи отверстия лежат на
- * этих панелях; тогда перемещение панели тянет и фурнитуру с присадкой.
+ * «Выделять фурнитуру вместе с панелями».
+ *
+ * Схемы крепежа (блоки из fastener-ов) прикреплены к панели всегда: при
+ * переносе панели едет СХЕМА, а не отдельные fastener-ы. Одиночный крепёж
+ * (не входящий в схему) добавляется только при включённом тумблере.
  */
 function withPanelFurniture(uids) {
-  if (localStorage.getItem('bv.selFurniture') !== '1') return uids;
   const out = new Set((uids || []).map(String));
+  if (localStorage.getItem('bv.selFurniture') !== '1') return [...out];
   for (const uid of [...out]) {
     const n = findNode(uid);
     if (!n || !n.panel) continue;
+    const schemes = schemesOfPanel(n);
+    const inScheme = new Set();
+    for (const s of schemes) {
+      out.add(String(s.uid));
+      for (const f of fastenersInSubtree(s)) inScheme.add(String(f.uid));
+    }
+    // одиночный крепёж, не входящий в схему (старое поведение тумблера)
     for (const h of n.panel.holes || []) {
-      if (h.fast == null) continue;
+      if (h.fast == null || inScheme.has(String(h.fast))) continue;
       const f = findNode(h.fast);
       if (f && f.type === 'fastener') out.add(String(f.uid));
     }
-    for (const c of n.children || []) if (c.type === 'fastener') out.add(String(c.uid));
+    for (const c of n.children || []) {
+      if (c.type === 'fastener' && !inScheme.has(String(c.uid))) out.add(String(c.uid));
+    }
   }
   return [...out];
 }
@@ -1535,14 +1569,20 @@ function editNode(n, label, mutate) {
   // позиции/имени должна работать и переживать undo. Для фурнитуры после
   // переноса пересчитывается её присадка (panel.holes с h.fast).
   if (!n.panel) {
+    const schemeNode = isFastenerScheme(n);
     const own = () => {
       const out = {};
-      for (const k of Object.keys(n)) if (k !== 'children') out[k] = JSON.parse(JSON.stringify(n[k]));
+      for (const k of Object.keys(n)) {
+        // схема меняет состав fastener-ов (добавление/удаление при ресайзе) —
+        // для неё история обязана сохранять и children.
+        if (k !== 'children' || schemeNode) out[k] = JSON.parse(JSON.stringify(n[k]));
+      }
       return out;
     };
     const before = own();
     const rebuild = async () => {
       if (n.type === 'fastener') refreshFastenerHoles(n);
+      else if (isFastenerScheme(n)) refreshSchemeFurniture(n);
       else rebuildNodeObject(n);
       refreshRow(treeEl, n);
       refreshFeatureRows(treeEl, n, treeApi);
@@ -2012,6 +2052,7 @@ document.addEventListener('keydown', e => {
 // ── 3D-ручки ресайза эластичного блока ───────────────────────────────────
 const elasticHandles = new ElasticHandles(scene, {
   getCamera: () => activeCam,
+  getObject: (uid) => objByUid.get(uk(uid)),
   onResize: (node, axes) => handleElasticResize(node, axes),
   onMove: (node, delta) => handleElasticMove(node, delta),
   onRotate: (node, rot) => handleElasticRotate(node, rot),
@@ -2404,6 +2445,73 @@ function updateElasticHandlesMulti(sel) {
   });
 }
 
+/** Крепёж, затронутый планом ресайза: сам внутри блока или его отверстия на панелях блока. */
+function fastenersAffectedByPlans(root, plans) {
+  const ids = new Set();
+  for (const plan of plans || []) {
+    for (const item of (plan && plan.tree ? plan.tree.nodes : []) || []) {
+      const n = item.node;
+      if (!n) continue;
+      if (n.type === 'fastener' && n.fast && Array.isArray(n.fast.drill) && n.fast.drill.length) {
+        ids.add(String(n.uid));
+      }
+      if (isFastenerScheme(n)) {
+        for (const f of fastenersInSubtree(n)) ids.add(String(f.uid));
+      }
+      for (const h of (n.panel && n.panel.holes) || []) {
+        if (h.fast != null) ids.add(String(h.fast));
+      }
+    }
+  }
+  if (!ids.size) return [];
+  const out = [];
+  const walk = (n) => {
+    if (ids.has(String(n.uid)) && n.type === 'fastener'
+        && n.fast && Array.isArray(n.fast.drill) && n.fast.drill.length) out.push(n);
+    for (const c of n.children || []) walk(c);
+  };
+  walk(root);
+  return out;
+}
+
+/**
+ * После упругого ресайза блока пересчитать присадку всех затронутых крепежей.
+ * Ресайз двигает панели и фурнитуру, но отверстия — производные: без этого
+ * они остаются на старом месте (жалоба: «сместил фурнитуру — отверстия стоят»).
+ */
+/** Переразложить схемы, попавшие в план ресайза, под новую длину блока. */
+function relayoutSchemesInPlans(root, plans, offsetsByScheme) {
+  const set = new Map();
+  for (const plan of plans || []) {
+    for (const item of (plan && plan.tree ? plan.tree.nodes : []) || []) {
+      const n = item.node;
+      if (n && isFastenerScheme(n)) set.set(String(n.uid), n);
+    }
+  }
+  for (const [uid, n] of set) {
+    const offs = offsetsByScheme && offsetsByScheme[uid];
+    layoutScheme(root, n, offs ? { offsetsByUid: offs } : {});
+  }
+  return set.size;
+}
+
+/** Снять относительные offset-ы деталей схем ДО упругого ресайза. */
+function captureSchemeOffsetsInPlans(plans) {
+  const out = {};
+  for (const plan of plans || []) {
+    for (const item of (plan && plan.tree ? plan.tree.nodes : []) || []) {
+      const n = item.node;
+      if (n && isFastenerScheme(n)) out[String(n.uid)] = schemeOffsets(n);
+    }
+  }
+  return out;
+}
+
+function redrillPlansFurniture(root, plans) {
+  const fasters = fastenersAffectedByPlans(root, plans);
+  return fasters.length ? redrillFastenerBatch(root, fasters) : 0;
+}
+
 /**
  * Ресайз по манипулятору.
  * axes: [{axis, delta, side}] — знаковое смещение вдоль мировой оси и сторона
@@ -2430,16 +2538,23 @@ async function handleElasticResize(node, axes) {
     if (plan) plans.push({ plan, axis: a.axis, delta, isMin });
   }
   if (!plans.length) return;
-  const snap = snapshotElasticPlans(plans.map(p => p.plan));
-  for (const p of plans) applyElasticPlanModel(root, p.plan);
+  const planList = plans.map(p => p.plan);
+  const snap = snapshotElasticPlans(planList);
+  const schemeOffsetsBefore = captureSchemeOffsetsInPlans(planList);
+  const applyAll = () => {
+    for (const p of planList) applyElasticPlanModel(root, p);
+    relayoutSchemesInPlans(root, planList, schemeOffsetsBefore);
+    redrillPlansFurniture(root, planList);
+  };
+  applyAll();
   const reselect = () => {
-    applyPlansToScene(plans.map(p => p.plan));   // ТОЧЕЧНО: только изменённые узлы
+    applyPlansToScene(planList);   // ТОЧЕЧНО: только изменённые узлы
     const a2 = findNode(node.uid);
     if (a2) { selectByUids([uk(a2.uid)]); updateElasticHandles(a2); }
   };
   const names = plans.map(p => AXIS_NAME[p.axis] + (p.delta > 0 ? '+' : '') + p.delta).join(', ');
   histOp('Ресайз блока: ' + (node.name || node.uid) + ' ' + names,
-    () => { restoreElasticTree(snap); for (const p of plans) applyElasticPlanModel(root, p.plan); reselect(); },
+    () => { restoreElasticTree(snap); applyAll(); reselect(); },
     () => { restoreElasticTree(snap); reselect(); });
   setStats('ресайз: ' + names);
 }
@@ -2462,8 +2577,11 @@ function applyDrivingDimension(node, value) {
     return false;
   }
   const snap = snapshotElasticPlans([plan.plan]);
+  const schemeOffsetsBefore = captureSchemeOffsetsInPlans([plan.plan]);
   const applyAll = () => {
     applyElasticPlanModel(currentModel.root, plan.plan);
+    relayoutSchemesInPlans(currentModel.root, [plan.plan], schemeOffsetsBefore);
+    redrillPlansFurniture(currentModel.root, [plan.plan]);
     // значение размера пересчитано движком (фактическая длина меряемого отрезка)
     const upd = (plan.plan.dims || []).find(d => String(d.uid) === String(node.uid));
     if (upd && node.body) {
@@ -2621,7 +2739,14 @@ async function handleElasticMove(node, delta) {
     local.applyQuaternion(q.invert());
   }
   const before = node.pos ? { ...node.pos } : { x: 0, y: 0, z: 0 };
-  const holeSnap = snapHoles(panelsOfFastener(node.uid));
+  // Если двигается ПАНЕЛЬ — вместе с ней едут прикреплённые СХЕМЫ КРЕПЕЖА
+  // (блоки с fastener-ами), а не отдельные fastener-ы.
+  const schemes = node.panel ? schemesOfPanel(node) : [];
+  const schemeBefore = schemes.map(s => ({ node: s, pos: s.pos ? { ...s.pos } : { x: 0, y: 0, z: 0 } }));
+  const fasters = schemes.flatMap(s => fastenersInSubtree(s));
+  const snapPanels = new Set(panelsOfFastener(node.uid));
+  for (const f of fasters) for (const p of panelsOfFastener(f.uid)) snapPanels.add(p);
+  const holeSnap = snapHoles([...snapPanels]);
   const apply = () => {
     node.pos = {
       x: round3(before.x + local.x),
@@ -2629,13 +2754,30 @@ async function handleElasticMove(node, delta) {
       z: round3(before.z + local.z),
     };
     syncNodeTransform(objByUid.get(uk(node.uid)), node);   // ТОЧЕЧНО: только трансформ
-    refreshFastenerHoles(node);                            // присадка едет вместе с фурнитурой
+    if (schemes.length) {
+      for (const s of schemeBefore) {
+        s.node.pos = {
+          x: round3((s.pos.x || 0) + local.x),
+          y: round3((s.pos.y || 0) + local.y),
+          z: round3((s.pos.z || 0) + local.z),
+        };
+        syncNodeTransform(objByUid.get(uk(s.node.uid)), s.node);
+      }
+      redrillFastenerBatch(currentModel.root, fasters, { rebuildFast: false });
+      for (const s of schemes) rebuildNodeObject(s);
+    } else {
+      refreshFastenerHoles(node);                          // присадка едет вместе с фурнитурой
+    }
     const a2 = findNode(node.uid);
     if (a2) { selectByUids([uk(a2.uid)]); updateElasticHandles(a2); }
   };
   const revert = () => {
     node.pos = { ...before };
     syncNodeTransform(objByUid.get(uk(node.uid)), node);
+    for (const s of schemeBefore) {
+      s.node.pos = { ...s.pos };
+      syncNodeTransform(objByUid.get(uk(s.node.uid)), s.node);
+    }
     restoreFastenerHoles(holeSnap);
   };
   histOp('Переместить: ' + (node.name || node.uid), apply, revert);
@@ -3607,14 +3749,20 @@ function resizeElasticBlockTo(node, axis, size) {
   const plan = planElasticResizeModel(root, { blockUid: node.uid, axis, delta, autoPlanes: 'target' });
   if (!plan) { setStats('ресайз не применим'); return false; }
   const snap = snapshotElasticPlans([plan]);
-  applyElasticPlanModel(root, plan);
+  const schemeOffsetsBefore = captureSchemeOffsetsInPlans([plan]);
+  const applyAll = () => {
+    applyElasticPlanModel(root, plan);
+    relayoutSchemesInPlans(root, [plan], schemeOffsetsBefore);
+    redrillPlansFurniture(root, [plan]);
+  };
+  applyAll();
   const reselect = () => {
     applyPlansToScene([plan]);                     // ТОЧЕЧНО: только изменённые узлы
     const n2 = findNode(node.uid);
     if (n2) { selectByUids([uk(n2.uid)]); updateElasticHandles(n2); showInfo(n2); }
   };
   histOp('Размер блока ' + (node.name || node.uid) + ' ' + AXIS_NAME[axis] + ': ' + round3(size) + ' мм',
-    () => { restoreElasticTree(snap); applyElasticPlanModel(root, plan); reselect(); },
+    () => { restoreElasticTree(snap); applyAll(); reselect(); },
     () => { restoreElasticTree(snap); reselect(); });
   setStats('размер блока по ' + AXIS_NAME[axis] + ': ' + round3(size) + ' мм');
   return true;
@@ -3716,6 +3864,56 @@ function refreshFastenerHoles(node) {
   for (const p of panels) rebuildNodeObject(p);
   rebuildNodeObject(node);   // цвет рёбер тела — по свежему _fastHealth
   return panels;
+}
+
+/** Убрать отверстия, чей владелец-fastener больше не существует (после схемы). */
+function pruneOrphanFastHoles(root) {
+  const ids = new Set();
+  const walkFast = (n) => {
+    if (n.type === 'fastener' && n.uid != null) ids.add(String(n.uid));
+    for (const c of n.children || []) walkFast(c);
+  };
+  walkFast(root);
+  const walkPanel = (n) => {
+    if (n.panel && Array.isArray(n.panel.holes)) {
+      n.panel.holes = n.panel.holes.filter(h => h.fast == null || ids.has(String(h.fast)));
+    }
+    for (const c of n.children || []) walkPanel(c);
+  };
+  walkPanel(root);
+}
+
+/** Пакетный пересчёт присадки: один validate + точечная пересборка панелей. */
+function redrillFastenerBatch(root, fasters, opts = {}) {
+  const uniq = [...new Map((fasters || []).map(f => [String(f.uid), f])).values()]
+    .filter(f => f && f.type === 'fastener' && f.fast && Array.isArray(f.fast.drill) && f.fast.drill.length);
+  if (!uniq.length) return 0;
+  const panels = new Set();
+  for (const f of uniq) {
+    redrillFastener(root, f.uid);
+    for (const p of panelsOfFastener(f.uid)) panels.add(p);
+  }
+  validateFurniture(root);
+  for (const p of panels) rebuildNodeObject(p);
+  if (opts.rebuildFast !== false) for (const f of uniq) rebuildNodeObject(f);
+  return uniq.length;
+}
+
+/** Пересчитать схему после правки её состава/положения. */
+function refreshSchemeFurniture(node) {
+  if (!node || !isFastenerScheme(node)) return 0;
+  pruneOrphanFastHoles(currentModel.root);
+  const n = redrillFastenerBatch(currentModel.root, fastenersInSubtree(node), { rebuildFast: false });
+  rebuildNodeObject(node);
+  return n;
+}
+
+/** Локальные координаты схемы после изменения размера/состава. */
+function relayoutScheme(root, node, opts = {}) {
+  if (!node || !isFastenerScheme(node)) return null;
+  const res = layoutScheme(root, node, opts);
+  if (res) refreshSchemeFurniture(node);
+  return res;
 }
 
 /** Вернуть отверстия панелей из снимка (откат переноса/поворота). */
@@ -3882,6 +4080,24 @@ function showInfo(n) {
       if (s.x > 0 && s.y > 0 && s.z > 0) { gs = { x: +s.x.toFixed(1), y: +s.y.toFixed(1), z: +s.z.toFixed(1) }; src = 'BREP'; }
     }
     h += secRow('Габариты (' + src + ')') + row('Длина × Ширина × Толщина', gs.x + ' × ' + gs.y + ' × ' + gs.z + ' мм');
+  }
+  if (isFastenerScheme(n)) {
+    const si = schemeInfo(n);
+    if (si) {
+      const names = [...new Set((n.children || []).filter(c => c.type === 'fastener').map(c => c.name).filter(Boolean))];
+      h += secRow('Схема крепежа');
+      h += row('Основной крепёж', esc(si.mainName || '—'));
+      h += row('Состав', esc(names.join(' · ')));
+      h += row('Отступ от начала', nk('scheme.offsetStart', Math.round(si.offsetStart * 10) / 10, 'nin-num'));
+      h += row('Отступ от конца', nk('scheme.offsetEnd', Math.round(si.offsetEnd * 10) / 10, 'nin-num'));
+      h += row('Шаг (макс.)', nk('scheme.step', Math.round(si.step * 10) / 10, 'nin-num'));
+      h += row('Режим шага', '<select class="nin" data-nk="scheme.stepMode">'
+        + '<option value="equal"' + (si.stepMode === 'equal' ? ' selected' : '') + '>равные доли</option>'
+        + '<option value="grid32"' + (si.stepMode === 'grid32' ? ' selected' : '') + '>кратно 32 мм</option>'
+        + '</select>');
+      h += row('Количество', si.count + ' (авто по длине)');
+      h += row('Длина схемы', Math.round(si.span.length * 10) / 10 + ' мм по ' + 'XYZ'[si.axis]);
+    }
   }
   if (p) {
     h += secRow('Материал') + row('Наименование', esc(p.mat || ''));
@@ -4463,10 +4679,61 @@ function refreshPanelOpsHighlight() {
   else markOps(null);
 }
 
+/** Параметр схемы крепежа: отступы, шаг, режим — с переразложением и историей. */
+function commitSchemeField(n, field, value) {
+  if (!n || !isFastenerScheme(n)) return;
+  const label = field === 'offsetStart' ? 'Схема: отступ от начала'
+    : field === 'offsetEnd' ? 'Схема: отступ от конца'
+      : field === 'step' ? 'Схема: шаг'
+        : field === 'stepMode' ? 'Схема: режим шага'
+          : 'Схема: ' + field;
+  editNode(n, label + ' → ' + value, nn => {
+    nn.scheme = { ...(nn.scheme || {}) };
+    if (field === 'stepMode') nn.scheme.stepMode = value === 'grid32' ? 'grid32' : 'equal';
+    else nn.scheme[field] = Math.max(0, Number(value) || 0);
+    layoutScheme(currentModel.root, nn, {});
+  });
+}
+
+/** Перенос панели из свойств: вместе с ней едут прикреплённые схемы крепежа. */
+function editPanelPosWithSchemes(n, ax, val) {
+  if (!n || !n.panel) return;
+  const schemes = schemesOfPanel(n);
+  if (!schemes.length) {
+    editNode(n, 'Позиция ' + ax + ' → ' + val, nn => { nn.pos = nn.pos || { x: 0, y: 0, z: 0 }; nn.pos[ax] = val; });
+    return;
+  }
+  const root = currentModel.root;
+  const beforePos = n.pos ? { ...n.pos } : { x: 0, y: 0, z: 0 };
+  const schemeBefore = schemes.map(s => ({ node: s, pos: s.pos ? { ...s.pos } : { x: 0, y: 0, z: 0 } }));
+  const fasters = schemes.flatMap(s => fastenersInSubtree(s));
+  const panels = new Set([n]);
+  for (const f of fasters) for (const p of panelsOfFastener(f.uid)) panels.add(p);
+  const holeSnap = snapHoles([...panels]);
+  const delta = Number(val) - (Number(beforePos[ax]) || 0);
+  const apply = () => {
+    n.pos = { ...(n.pos || {}), [ax]: Number(val) };
+    for (const s of schemeBefore) {
+      s.node.pos = { ...(s.node.pos || {}), [ax]: (Number(s.pos[ax]) || 0) + delta };
+    }
+    redrillFastenerBatch(root, fasters, { rebuildFast: false });
+    rebuildNodeObject(n);
+    for (const s of schemes) rebuildNodeObject(s);
+  };
+  const revert = () => {
+    n.pos = { ...beforePos };
+    for (const s of schemeBefore) s.node.pos = { ...s.pos };
+    restoreFastenerHoles(holeSnap);
+    rebuildNodeObject(n);
+    for (const s of schemes) rebuildNodeObject(s);
+  };
+  histOp('Позиция панели ' + 'XYZ'[ax] + ' → ' + val + ' (со схемами)', apply, revert);
+}
+
 // inline-правка свойств: change → editNode (история + пересборка BREP)
 function bindPropEdit(el, n) {
   const num = v => { const x = parseFloat(String(v).replace(',', '.')); return Number.isFinite(x) ? x : null; };
-  el.querySelectorAll('input.nin').forEach(inp => {
+  el.querySelectorAll('input.nin, select.nin').forEach(inp => {
     inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') showInfo(n); });
     inp.addEventListener('change', () => {
       const k = inp.dataset.nk;
@@ -4476,7 +4743,10 @@ function bindPropEdit(el, n) {
         if (val == null && inp.classList.contains('nin-num')) { showInfo(n); return; }
         if (k.startsWith('pos.')) {
           const ax = k.slice(4);
-          editNode(n, 'Позиция ' + ax + ' → ' + val, nn => { nn.pos = nn.pos || { x: 0, y: 0, z: 0 }; nn.pos[ax] = val; });
+          if (n.panel) editPanelPosWithSchemes(n, ax, val);
+          else editNode(n, 'Позиция ' + ax + ' → ' + val, nn => { nn.pos = nn.pos || { x: 0, y: 0, z: 0 }; nn.pos[ax] = val; });
+        } else if (k.startsWith('scheme.')) {
+          commitSchemeField(n, k.slice(7), val);
         } else if (k.startsWith('p.')) {
           const f = k.slice(2);
           editNode(n, 'Панель: ' + f + ' → ' + val, nn => {

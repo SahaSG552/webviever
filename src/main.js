@@ -8,6 +8,7 @@ import { isB3d, statsFromTree } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
 import { saveB3dBytes, verifyB3dRoundTrip } from './b3d/save.js';
 import { buildScene, buildNode, highlight, selectionMaterial, applyModeProps, shapeFromContour, setDraftVisible, setDraftBaseVisible, draftSelMaterial, applyMaterialTextures } from './build.js';
+import { frameSelectionMaterial } from './furn/view.js';
 import { styleOf, edgePlan, SEL_EDGE_COLOR, modeMaterialProps, applyModePropsTo, kindOfSceneObject, kindOfNode, NODE_KIND } from './viewmodes.js';
 import { collectSceneNodes, cameraOf, sceneSignature, normalizeNode, occludes, xrayMaterialState, applyXrayMaterial } from './xray.js';
 import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, meshOf, syncSceneTree, stampSceneSignatures } from './scene-sync.js';
@@ -25,6 +26,8 @@ import { initMcpApi } from './app/mcp-api.js';
 import { openFurnitureModal } from './furn/ui.js';
 import { openMaterialCatalogEditor } from './catalog/materials-ui.js';
 import { mountDrills } from './furn/mount.js';
+import { redrillFastener } from './scripts/adopt-drill.js';
+import { validateFurniture } from './furn/validate.js';
 import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
 import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { createHistory } from './history.js';
@@ -279,7 +282,13 @@ function refreshEdges(mesh) {
 function applyViewMode() {
   if (!modelGroup) return;
   modelGroup.traverse(o => {
-    if (o.userData.op) return;               // overlay-операции живут со своими материалами
+    if (o.userData.op || o.userData.issue) return; // overlay/ошибки живут со своими материалами
+    // Фурнитура в выделении — заливка граней; в остальных режимах материал
+    // ведёт себя как обычный объёмный объект.
+    if (o.userData.furnitureFrame) {
+      if (o.userData.origMat) o.material = frameSelectionMaterial();
+      return;
+    }
     const mt = o.material;
     if (!mt) return;
     // ЕДИНОЕ ПРАВИЛО (src/viewmodes.js → modeMaterialProps): режим задаёт
@@ -731,6 +740,14 @@ const treeApi = {
     setVisOp(allNodes().filter(n => !cover.has(String(n.uid))), false);
   },
   onSelMode: deep => { selDeep = deep; },
+  onFurnMode: on => {
+    const sel = getSelected().filter(uid => {
+      const n = findNode(uid);
+      return n && n.type !== 'fastener';
+    });
+    if (sel.length) selectByUids(sel);
+    else if (!on) selectByUids(getSelected());
+  },
   onSetEdgeColor: (n, v) => {
     // цвет РЁБЕР элемента из таблицы структуры (в «Грани»/«Каркас»; лица — материал из БД)
     const before = n.edgeColor || '';
@@ -1115,9 +1132,31 @@ function pickedNodes() {
 
 // выделение хранит «чистые» uid (что кликнули); расширение — только для 3D-подсветки.
 // Иначе Shift-диапазон ломается: anchor после expansion указывал в глубину.
+/**
+ * «Выделять фурнитуру вместе с панелями» (кнопка в структуре, по умолчанию
+ * выключено). Добавляет к выбранным панелям крепёж, чьи отверстия лежат на
+ * этих панелях; тогда перемещение панели тянет и фурнитуру с присадкой.
+ */
+function withPanelFurniture(uids) {
+  if (localStorage.getItem('bv.selFurniture') !== '1') return uids;
+  const out = new Set((uids || []).map(String));
+  for (const uid of [...out]) {
+    const n = findNode(uid);
+    if (!n || !n.panel) continue;
+    for (const h of n.panel.holes || []) {
+      if (h.fast == null) continue;
+      const f = findNode(h.fast);
+      if (f && f.type === 'fastener') out.add(String(f.uid));
+    }
+    for (const c of n.children || []) if (c.type === 'fastener') out.add(String(c.uid));
+  }
+  return [...out];
+}
+
 // opts.silent — не перерендеривать #info: клик по строке обработки не должен убивать
 // dblclick (первый клик иначе уничтожает элемент → второй клик мимо).
 function selectByUids(uids, opts) {
+  uids = withPanelFurniture(uids);
   const meshes = [];
   for (const u of uids) {
     for (const x of expandUid(u)) {
@@ -1125,7 +1164,7 @@ function selectByUids(uids, opts) {
       if (!o) continue;
       if (o.isMesh) meshes.push(o);
       else o.traverse(d => {
-        if (d.userData.op) return;                    // overlay-операции не подсвечиваем
+        if (d.userData.op || d.userData.issue) return; // overlay-операции/ошибки не подсвечиваем
         if (d.isMesh) meshes.push(d);
         else if (d.userData.draft) meshes.push(d);    // ЧЕРТЁЖНЫЙ узел (линия/спрайт)
       });
@@ -1139,6 +1178,7 @@ function selectByUids(uids, opts) {
   treeHighlight(treeEl, uids);
   for (const u of uids) revealUid(treeEl, u); // выбор на канвасе раскрывает структуру
   refreshHiddenBox();
+  refreshPanelOpsHighlight();
   // выделение сменилось — манипулятор обязан переехать (иначе gumball
   // появлялся только после правки/пересборки сцены)
   refreshElasticHandles();
@@ -1468,6 +1508,7 @@ async function applyMaterial(nodes, pickedRow, db) {
     // маркер обработки — по новым данным после rebuild (правка координат/толщины/undo)
     if (selOps.length && pk.length === 1 && pk[0] && pk[0].panel) markOps(pk[0], selOps.map(s => ({ kind: s.kind, i: s.i })));
     else if (pk.length !== 1) clearSelOp();
+    else refreshPanelOpsHighlight();
   };
   histOp('Материал: ' + nodes.length + ' пн. → ' + (mat.name || mat.art), async () => {
     for (const it of items) {
@@ -1489,7 +1530,42 @@ async function applyMaterial(nodes, pickedRow, db) {
 
 // правка одной панели: mutate снапшот → пересборка BREP → reshow; undo через JSON-снапшот panel+узла
 function editNode(n, label, mutate) {
-  if (!n || !n.panel) return;
+  if (!n) return;
+  // Не-панель (фурнитура, блок, размер): у неё нет BREP-панели, но правка
+  // позиции/имени должна работать и переживать undo. Для фурнитуры после
+  // переноса пересчитывается её присадка (panel.holes с h.fast).
+  if (!n.panel) {
+    const own = () => {
+      const out = {};
+      for (const k of Object.keys(n)) if (k !== 'children') out[k] = JSON.parse(JSON.stringify(n[k]));
+      return out;
+    };
+    const before = own();
+    const rebuild = async () => {
+      if (n.type === 'fastener') refreshFastenerHoles(n);
+      else rebuildNodeObject(n);
+      refreshRow(treeEl, n);
+      refreshFeatureRows(treeEl, n, treeApi);
+    };
+    const reshow = () => {
+      const pk = pickedNodes();
+      showInfo(pk.length === 1 ? pk[0] : (pk.length ? pk : null));
+      refreshPanelOpsHighlight();
+      refreshElasticHandles();
+    };
+    try { mutate(n); }
+    catch (e) {
+      Object.assign(n, JSON.parse(JSON.stringify(before)));
+      rebuild(); reshow();
+      logError('правка ' + label, e, (n.artPos || '') + ' ' + (n.name || ''));
+      return;
+    }
+    const after = own();
+    const apply = async () => { Object.assign(n, JSON.parse(JSON.stringify(after))); await rebuild(); reshow(); };
+    const revert = async () => { Object.assign(n, JSON.parse(JSON.stringify(before))); await rebuild(); reshow(); };
+    histOp(label, apply, revert);
+    return;
+  }
   const o = objByUid.get(String(n.uid));
   const ms = [];
   if (o) { if (o.isMesh) ms.push(o); else o.traverse(d => { if (d.isMesh) ms.push(d); }); }
@@ -1515,6 +1591,7 @@ function editNode(n, label, mutate) {
     // маркер обработки — по новым данным после rebuild (правка координат/undo)
     if (selOps.length && pk.length === 1 && pk[0] && pk[0].panel) markOps(pk[0], selOps.map(s => ({ kind: s.kind, i: s.i })));
     else if (pk.length !== 1) clearSelOp();
+    else refreshPanelOpsHighlight();
   };
   try {
     mutate(n);
@@ -2143,6 +2220,13 @@ function refreshElasticHandles() {
     // ВЫБРАНЫ ОБРАБОТКИ-ОТВЕРСТИЯ (одна или несколько одной панели) —
     // манипулятор на bbox выделенных сверлений (см. updateElasticHandlesForHolesOp).
     if (gumballState.on && n.panel && selOps.length && selOps.every(s => s.kind === 'hole')) {
+      const linked = selOps.some(s => (n.panel.holes || [])[s.i] && (n.panel.holes || [])[s.i].fast != null);
+      if (linked) {
+        opGumball = null;
+        elasticHandles.hide();
+        setStats('отверстие принадлежит фурнитуре — перемещайте крепёж, а не отверстие');
+        return;
+      }
       updateElasticHandlesForHolesOp(n, selOps);
       return;
     }
@@ -2220,6 +2304,7 @@ function updateElasticHandlesForHolesOp(n, ops) {
 function handleHoleMove(n, idx, delta) {
   const h = (n.panel.holes || [])[idx];
   if (!h || !delta) return;
+  if (h.fast != null) { setStats('отверстие принадлежит фурнитуре — перемещайте крепёж'); return; }
   const frame = modelWorldFrame(currentModel.root, n.uid);
   const q = frame ? frame.quat : [0, 0, 0, 1];
   const local = quatRot(quatConj(q), [delta.x, delta.y, delta.z]);
@@ -2245,6 +2330,8 @@ function handleHoleMove(n, idx, delta) {
  */
 function handleHolesMove(n, idxs, delta) {
   if (!n || !idxs || !idxs.length || !delta) return;
+  idxs = idxs.filter((i) => n.panel.holes[i] && n.panel.holes[i].fast == null);
+  if (!idxs.length) { setStats('отверстия принадлежат фурнитуре — перемещайте крепёж'); return; }
   const frame = modelWorldFrame(currentModel.root, n.uid);
   const q = frame ? frame.quat : [0, 0, 0, 1];
   const local = quatRot(quatConj(q), [delta.x, delta.y, delta.z]);
@@ -2461,6 +2548,7 @@ async function handleElasticRotate(node, rot) {
     pos: node.pos ? { ...node.pos } : { x: 0, y: 0, z: 0 },
     quat: node.quat ? { ...node.quat } : null,
   };
+  const holeSnap = snapHoles(panelsOfFastener(node.uid));
   const reselect = () => {
     syncNodeTransform(objByUid.get(uk(node.uid)), node);   // ТОЧЕЧНО: только трансформ
     const a2 = findNode(node.uid);
@@ -2470,10 +2558,14 @@ async function handleElasticRotate(node, rot) {
     node.pos = { ...plan.pos };
     node.quat = { ...plan.quat };
     reselect();
+    refreshFastenerHoles(node);
+    reselect();
   };
   const revert = () => {
     node.pos = { ...before.pos };
     if (before.quat) node.quat = { ...before.quat };
+    reselect();
+    restoreFastenerHoles(holeSnap);
     reselect();
   };
   const deg = Math.round(angle * 180 / Math.PI * 10) / 10;
@@ -2494,6 +2586,8 @@ async function handleElasticMove(node, delta) {
   if (Array.isArray(node.uids) && node.uids.length) {
     const list = node.uids.map(findNode).filter(Boolean);
     const before = list.map(n => ({ n, pos: n.pos ? { ...n.pos } : { x: 0, y: 0, z: 0 } }));
+    const panels = [...new Set(list.flatMap(n => panelsOfFastener(n.uid)))];
+    const holeSnap = snapHoles(panels);
     const apply = () => {
       for (const b of before) {
         b.n.pos = {
@@ -2501,6 +2595,7 @@ async function handleElasticMove(node, delta) {
         };
         syncNodeTransform(objByUid.get(uk(b.n.uid)), b.n);   // ТОЧЕЧНО: только трансформ
       }
+      for (const b of before) refreshFastenerHoles(b.n);
       refreshElasticHandles();
     };
     const revert = () => {
@@ -2508,6 +2603,7 @@ async function handleElasticMove(node, delta) {
         b.n.pos = { ...b.pos };
         syncNodeTransform(objByUid.get(uk(b.n.uid)), b.n);
       }
+      restoreFastenerHoles(holeSnap);
       refreshElasticHandles();
     };
     histOp('Сдвиг выделения', apply, revert);
@@ -2525,6 +2621,7 @@ async function handleElasticMove(node, delta) {
     local.applyQuaternion(q.invert());
   }
   const before = node.pos ? { ...node.pos } : { x: 0, y: 0, z: 0 };
+  const holeSnap = snapHoles(panelsOfFastener(node.uid));
   const apply = () => {
     node.pos = {
       x: round3(before.x + local.x),
@@ -2532,10 +2629,15 @@ async function handleElasticMove(node, delta) {
       z: round3(before.z + local.z),
     };
     syncNodeTransform(objByUid.get(uk(node.uid)), node);   // ТОЧЕЧНО: только трансформ
+    refreshFastenerHoles(node);                            // присадка едет вместе с фурнитурой
     const a2 = findNode(node.uid);
     if (a2) { selectByUids([uk(a2.uid)]); updateElasticHandles(a2); }
   };
-  const revert = () => { node.pos = { ...before }; syncNodeTransform(objByUid.get(uk(node.uid)), node); };
+  const revert = () => {
+    node.pos = { ...before };
+    syncNodeTransform(objByUid.get(uk(node.uid)), node);
+    restoreFastenerHoles(holeSnap);
+  };
   histOp('Переместить: ' + (node.name || node.uid), apply, revert);
   setStats('перемещение: ' + Math.round(delta.length() * 10) / 10 + ' мм');
 }
@@ -2546,6 +2648,7 @@ async function handleElasticMove(node, delta) {
  */
 function rebuildScene() {
   if (!currentModel) return;
+  validateFurniture(currentModel.root);
   // Новый документ (Создать/Закрыть) начинается с modelGroup = null — выше
   // был ранний выход, и сцена скрипта, построившего панели в пустом документе,
   // не собиралась вовсе: «панели построены», а канвас пуст.
@@ -2568,6 +2671,7 @@ function rebuildScene() {
 function syncSceneModel(root) {
   if (!currentModel || !root) return false;
   currentModel.root = root;
+  validateFurniture(root);
   currentModel.stats = statsFromTree(root);
   if (!modelGroup) { rebuildScene(); return true; }
   const res = syncSceneTree(root, modelGroup, objByUid);
@@ -3598,6 +3702,43 @@ function stripFastHoles(panels, uid) {
 }
 
 /**
+ * Пересчитать присадку крепежа после переноса/поворота — отверстия принадлежат
+ * фурнитуре (`h.fast`), а не панели. Снимаем её прежние записи и заново
+ * прогоняем fast.drill по новой мировой рамке узла; затронутые панели
+ * пересобираются точечно (BREP с новым вычитанием), сцена целиком не трогается.
+ */
+function refreshFastenerHoles(node) {
+  if (!node || !node.fast || !Array.isArray(node.fast.drill) || !node.fast.drill.length) return [];
+  const panels = panelsOfFastener(node.uid);
+  if (!panels.length) return [];
+  redrillFastener(currentModel.root, node.uid);
+  validateFurniture(currentModel.root);
+  for (const p of panels) rebuildNodeObject(p);
+  rebuildNodeObject(node);   // цвет рёбер тела — по свежему _fastHealth
+  return panels;
+}
+
+/** Вернуть отверстия панелей из снимка (откат переноса/поворота). */
+function restoreFastenerHoles(snapshot) {
+  const fastIds = new Set();
+  for (const s of snapshot || []) {
+    s.node.panel.holes = JSON.parse(JSON.stringify(s.holes));
+    for (const h of s.node.panel.holes) if (h.fast != null) fastIds.add(String(h.fast));
+  }
+  // откат вернул прежние формы — снимаем отметку «потеряны при переносе»
+  for (const id of fastIds) {
+    const f = findNode(id);
+    if (f) delete f._lostParts;
+  }
+  validateFurniture(currentModel.root);
+  for (const id of fastIds) {
+    const f = findNode(id);
+    if (f) rebuildNodeObject(f);
+  }
+  for (const s of snapshot || []) rebuildNodeObject(s.node);
+}
+
+/**
  * Заменить крепёж: сохранить позицию/поворот, снять старые отверстия по
  * `fast`, просверлить новые по паспорту выбранной позиции. ОДНА запись истории.
  */
@@ -3719,6 +3860,12 @@ function showInfo(n) {
   h += row('Имя', nk('name', n.name)) + row('Позиция', nk('artPos', n.artPos)) + row('Обозначение', nk('desig', n.desig));
   h += row('Тип объекта', esc(n.type || '') + (n.furnType ? ' / ' + esc(n.furnType) : ''));
   h += row('Видимый', isHidden(n.visible) ? 'Нет' : 'Да');
+  const fh = n._fastHealth;
+  if (fh) {
+    const mark = fh.status === 'error' ? '✕ ' : fh.status === 'warning' ? '! ' : '✓ ';
+    h += secRow('Проверка установки') + row('Статус', mark + esc(fh.text));
+    if (fh.parts) h += row('Форм сверления', fh.holes + ' / ' + fh.parts + ' (отверстий / форм)');
+  }
   if (n.panel && n.panel.matColor) {
     const mc = tcolorHex(n.panel.matColor);
     h += row('Цвет материала', '<span class="csw" style="background:' + mc + '"></span> ' + mc);
@@ -3739,6 +3886,9 @@ function showInfo(n) {
   if (p) {
     h += secRow('Материал') + row('Наименование', esc(p.mat || ''));
     if (p.matArt) h += row('Артикул', p.matArt);
+    const hs = (p.holes || []).map(h => h._health).filter(Boolean);
+    const he = hs.filter(x => x.status === 'error').length, hw = hs.filter(x => x.status === 'warning').length;
+    if (he || hw) h += row('Проверка присадки', (he ? '✕ ' + he + ' ошиб. ' : '') + (hw ? '! ' + hw + ' предупр.' : ''));
     h += row('Толщина', nk('p.thickness', p.thickness, 'nin-num')) + row('Направление текстуры', nk('p.tex', p.tex, 'nin-num')) + row('Лицевая сторона', nk('p.front', p.front, 'nin-num'));
     h += '<tr><td class="label"></td><td class="value"><button id="matReplaceBtn">Заменить…</button></td></tr>';
     if (p.butts && p.butts.length) {
@@ -4255,7 +4405,7 @@ function pickHoleAt(n, ray) {
 }
 
 // выделить набор операций узла: одна группа-оверлей, у каждого объекта — своя видимость по стороне камеры
-function markOps(n, ops) {
+function markOps(n, ops, style) {
   if (sketchMode) return;
   if (opOverlay) {
     if (opOverlay.parent) opOverlay.parent.remove(opOverlay);
@@ -4267,11 +4417,24 @@ function markOps(n, ops) {
   const o = objByUid.get(String(n.uid));
   const mesh = o && (o.isMesh ? o : (o.children || []).find(c => c.isMesh));
   if (!mesh) return;
+  const panelSel = style === 'panel';
+  const selFill = panelSel ? new THREE.MeshBasicMaterial({
+    color: token('--bv-accent', '#4a90d9'), side: THREE.DoubleSide, transparent: true, opacity: 0.45,
+    depthWrite: false, depthTest: false,
+  }) : null;
+  const selLine = panelSel ? new THREE.LineBasicMaterial({
+    color: token('--bv-accent', '#4a90d9'), transparent: true, opacity: 0.95, depthTest: false,
+  }) : null;
   const grp = new THREE.Group();
   for (const { kind, i } of ops) {
     const obj = buildOpObj(n, kind, i, mesh);
     if (!obj) continue;
-    obj.traverse(c => { c.renderOrder = 999; c.userData.op = { node: n, kind, idx: i }; });
+    obj.traverse(c => {
+      c.renderOrder = 999;
+      if (panelSel && c.material) c.material = c.isLine ? selLine : selFill;
+      c.userData.op = { node: n, kind, idx: i };
+      if (panelSel) c.userData.panelSel = true;
+    });
     grp.add(obj);
   }
   if (!grp.children.length) return;
@@ -4281,6 +4444,23 @@ function markOps(n, ops) {
 
 function markOp(n, kind, idx) {
   markOps(n, kind != null && idx != null && idx >= 0 ? [{ kind, i: idx }] : []);
+}
+
+/** Все обработки панели (отверстия + пазы/выборки) — для подсветки панели. */
+function allPanelOps(n) {
+  if (!n || !n.panel) return [];
+  const out = [];
+  (n.panel.holes || []).forEach((_, i) => out.push({ kind: 'hole', i }));
+  (n.panel.cuts || []).forEach((_, i) => out.push({ kind: 'cut', i }));
+  return out;
+}
+
+/** Панель выделена — показать её отверстия/пазы/выборки гранями выделения. */
+function refreshPanelOpsHighlight() {
+  if (selOps.length) return; // выбрана конкретная строка — её подсветит markOps
+  const panels = getSelected().map(findNode).filter(n => n && n.panel);
+  if (panels.length === 1) markOps(panels[0], allPanelOps(panels[0]), 'panel');
+  else markOps(null);
 }
 
 // inline-правка свойств: change → editNode (история + пересборка BREP)
@@ -4339,6 +4519,8 @@ function bindPropEdit(el, n) {
   el.querySelectorAll('td.opside').forEach(td => {
     td.addEventListener('click', () => {
       const i = +td.dataset.hi;
+      const h = (n.panel.holes || [])[i];
+      if (h && h.fast != null) { setStats('сторона отверстия задаётся фурнитурой — измените её форму сверления'); return; }
       editNode(n, 'Отв. #' + (i + 1) + ': сторона → ' + (td.textContent.trim() === '1' ? '2' : '1'), nn => {
         flipHoleSide(nn.panel.holes[i], nn.panel.thickness);
       });
@@ -4350,6 +4532,20 @@ function bindPropEdit(el, n) {
       const i = +(isCut ? btn.dataset.oi : btn.dataset.hi);
       const arr = isCut ? n.panel.cuts : n.panel.holes;
       const nm = isCut ? (arr[i].name || arr[i].sign || '#' + (i + 1)) : ('#' + (i + 1) + ' Ø' + (arr[i].d || ''));
+      const h = !isCut ? arr[i] : null;
+      if (h && h.fast != null) {
+        // Удаление отверстия фурнитуры = удаление соответствующей формы
+        // сверления у владельца; иначе redrill вернёт его обратно.
+        const fastNode = findNode(h.fast);
+        const part = Number.isInteger(h._part) ? h._part : -1;
+        if (fastNode && fastNode.fast && fastNode.fast.drill && fastNode.fast.drill[part]) {
+          editNode(fastNode, 'Удалить форму сверления: ' + (fastNode.name || ''), nn => {
+            nn.fast.drill.splice(part, 1);
+          });
+          setTimeout(() => { if (findNode(n.uid)) selectByUids([String(n.uid)]); }, 0);
+        } else setStats('не найдена форма сверления этого отверстия');
+        return;
+      }
       editNode(n, (isCut ? 'Удалить паз ' : 'Удалить отв. ') + nm, nn => {
         (isCut ? nn.panel.cuts : nn.panel.holes).splice(i, 1);
       });
@@ -4403,6 +4599,28 @@ function commitOpCell(n, td, v) {
     }
   } else {
     const h = n.panel.holes[i];
+    if (h && h.fast != null) {
+      // Отверстие — производное фурнитуры: правим её форму сверления.
+      // Глубина/диаметр/режим меняют и фурнитуру, и отверстие; координаты
+      // двигаются только вместе с крепежом.
+      const fastNode = findNode(h.fast);
+      const part = Number.isInteger(h._part) ? h._part : -1;
+      const form = fastNode && fastNode.fast && fastNode.fast.drill && fastNode.fast.drill[part];
+      if (!form) { setStats('не найдена форма сверления этого отверстия'); showInfo(n); return; }
+      if (f === 'x' || f === 'y' || f === 'z') {
+        setStats('координата отверстия задаётся положением фурнитуры — перемещайте крепёж');
+        showInfo(n);
+        return;
+      }
+      editNode(fastNode, 'Фурнитура ' + (fastNode.name || '') + ': ' + f + ' → ' + v, nn => {
+        const d = nn.fast.drill[part];
+        if (f === 'd') d.r = v / 2;
+        else if (f === 'depth') d.depth = Math.abs(v) || d.depth;
+        else if (f === 'mode') d.mode = Number(v);
+      });
+      setTimeout(() => { if (findNode(n.uid)) selectByUids([String(n.uid)]); }, 0);
+      return;
+    }
     if (f === 'mode') {
       editNode(n, 'Отв. #' + (i + 1) + ': режим → ' + v, nn => { nn.panel.holes[i].mode = String(v); });
     } else {
@@ -4648,6 +4866,7 @@ function loadModel(model, name) {
       }
     }
   }
+  validateFurniture(model.root);
   modelGroup = buildScene(model, scene);
   modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
   stampSceneSignatures(modelGroup);

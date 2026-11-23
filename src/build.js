@@ -6,7 +6,7 @@ import { loadMaterialMap, resolveMaterial } from './mattex.js';
 import { textureUrlSoft } from './store/tex-cache.js';
 import { MODE_STYLE } from './viewmodes.js';
 import { buildEdgeLayer } from './edge-view.js';
-import { buildFurnitureMesh, furnitureMeshForName } from './furn/view.js';
+import { buildFurnitureMesh, buildFastenerFrame, buildHoleIssueOverlay, furnitureMeshForName, frameSelectionMaterial } from './furn/view.js';
 
 const matCache = new Map();
 const texCache = new Map();
@@ -680,6 +680,11 @@ export function buildNode(n, parent) {
     // полосы кромок — отдельный слой (не BREP), строится из panel.butts
     const edges = buildEdgeLayer(n.panel, n);
     if (edges) o.add(edges);
+    // проблемные отверстия (валидация фурнитуры) — красный/янтарный контур
+    for (const h of (n.panel.holes || [])) {
+      const issue = buildHoleIssueOverlay(h, n.panel.thickness);
+      if (issue) o.add(issue);
+    }
   } else if (n.type === 'extrusion' && n.body) {
     const mesh = extrudeMesh(n.body.contour, n.body.thick, matFromColor(n.body.matColor, 0xb8a89a));
     if (mesh) { mesh.userData.node = n; o.add(mesh); }
@@ -697,6 +702,12 @@ export function buildNode(n, parent) {
     const entry = furnitureMeshForName(n.name || (n.fast && n.fast.mat) || '');
     const fm = entry ? buildFurnitureMesh(entry, n) : null;
     if (fm) o.add(fm);
+    else {
+      // Меша нет (большинство позиций .b3d) — но фурнитура должна быть видна,
+      // выделяема и двигаема: проволочный каркас по записям fast.drill.
+      const frame = buildFastenerFrame(n);
+      if (frame) o.add(frame);
+    }
   } else if (n.type === 'importmesh') {
     // треугольников в выгрузке нет — аккуратный сплошной габарит вместо прозрачного артефакта
     const b = boxFromG(n, new THREE.MeshStandardMaterial({ color: 0x9aa3b0, roughness: 0.6, metalness: 0.3 }));
@@ -776,7 +787,7 @@ export function highlight(obj, mode) {
   // текущим режимом, иначе объект остаётся в старом режиме (рентген/каркас)
   if (window.__picked && window.__picked.length) {
     for (const p of window.__picked) {
-      if (p.userData.op) continue; // overlay-операции не участвуют в подсветке
+      if (p.userData.op || p.userData.issue) continue; // overlay/ошибки не участвуют в подсветке
       if (p.userData.draft) {
         // ЧЕРТЁЖНЫЙ узел: возвращаем ЕГО собственный материал (у каждого узла
         // он свой) — общий материал на тип красил бы все узлы сразу.
@@ -785,13 +796,13 @@ export function highlight(obj, mode) {
         continue;
       }
       const orig = p.userData.origMat;
-      if (orig) { p.material = orig; applyModeProps(orig, modeName, false); }
+      if (orig) { p.material = orig; if (!orig.userData || !orig.userData.furnitureFrame) applyModeProps(orig, modeName, false); }
       delete p.userData.origMat;
     }
   }
   window.__picked = arr;
   for (const o of arr) {
-    if (o.userData.op) continue; // оверлей операции не подсвечиваем никогда
+    if (o.userData.op || o.userData.issue) continue; // оверлей операции/ошибки не подсвечиваем
     if (o.userData.draft) {
       // свой материал выделения на каждый чертёжный узел
       if (!o.userData.origMat) o.userData.origMat = o.material;
@@ -800,7 +811,9 @@ export function highlight(obj, mode) {
     }
     if (o.material !== sel) {
       o.userData.origMat = o.material;
-      o.material = sel;
+      // Каркас фурнитуры остаётся каркасом и в выделении (иначе клик по
+      // проволочной фурнитуре превращал её в сплошной цилиндр поверх панели).
+      o.material = o.userData.furnitureFrame ? frameSelectionMaterial() : sel;
     }
   }
 }

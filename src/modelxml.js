@@ -41,6 +41,7 @@ function serContour(c, ind, tag) {
 function holeAttrs(h) {
   let s = '';
   for (const k in h) {
+    if (k.startsWith('_')) continue;   // служебные: _part, _health, _lostParts
     if (DERIVED.has(k) && k !== 'fast') continue;
     const v = h[k];
     if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') s += A(k, v);

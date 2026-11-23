@@ -42,18 +42,18 @@ let blockSeq = 0;         // авто-имя нового блока: «Блок
 
 /**
  * Фурнитура-сверление (параметрическое): узел фурнитуры, несущий только
- * записи fast.drill. Её содержимое после адаптации живёт ВЛОЖЕННЫМ в панели
- * (panel.holes, см. scripts/adopt-drill.js), поэтому в структуре она не
- * показывается отдельной сущностью — только в статус-строке и в модели.
+ * записи fast.drill. Это НЕ «отверстие» и не отдельная операция: узел —
+ * владелец присадки, а panel.holes с его `fast` — производные отверстия.
+ * Поэтому узел остаётся в структуре и в сцене (каркас), даже если меша нет.
  */
 export function isDrillFastener(c) {
   return !!c && c.type === 'fastener' && c.fast && Array.isArray(c.fast.drill)
     && c.fast.drill.length > 0 && !c.body;
 }
 
-/** Обход дерева (дети узла, показываемые в структуре): фурнитура-сверления — мимо. */
+/** Обход дерева: параметрическая фурнитура — такая же сущность, как панель. */
 function walkableChildren(node) {
-  return (node.children || []).filter((c) => !isDrillFastener(c));
+  return (node.children || []);
 }
 
 // ── ПЕРЕТАСКИВАНИЕ В СТРУКТУРЕ (drag & drop) ───────────────────────────────
@@ -114,6 +114,7 @@ export function renderTree(root, container, api, keepOpen) {
     '<button id="texpand" title="Развернуть всё">' + icon('expandAll') + '</button>' +
     '<button id="tcollapse" title="Свернуть всё">' + icon('collapseAll') + '</button>' +
     '<button id="tseldeep" title="Выделение: блок целиком (вкл) или отдельные элементы">' + icon('selectBlock') + '</button>' +
+    '<button id="tfurn" title="Выделять фурнитуру вместе с панелями (по умолчанию — панель без фурнитуры)">' + icon('furniture') + '</button>' +
     '<button id="tcols" title="Видимость колонок">' + icon('columns') + '</button>' +
     '<button id="tnewblock" title="Создать блок из выделенного">' + icon('blockNew') + '</button>' +
     '<button id="texplode" title="Разрушить выделенный блок">' + icon('blockExplode') + '</button>' +
@@ -133,6 +134,22 @@ export function renderTree(root, container, api, keepOpen) {
     localStorage.setItem('bv.selDeep', deep ? '0' : '1');
     paintDeep();
     if (api.onSelMode) api.onSelMode(!deep);
+  });
+  const furnBtn = tools.querySelector('#tfurn');
+  const paintFurn = () => {
+    const on = localStorage.getItem('bv.selFurniture') === '1';
+    furnBtn.classList.toggle('on', on);
+    furnBtn.title = on
+      ? 'Выделять фурнитуру вместе с панелями: вкл. Клик — панель без фурнитуры'
+      : 'Выделять фурнитуру вместе с панелями: выкл. Клик — вместе с фурнитурой';
+  };
+  paintFurn();
+  furnBtn.addEventListener('click', ev => {
+    ev.stopPropagation();
+    const on = localStorage.getItem('bv.selFurniture') === '1';
+    localStorage.setItem('bv.selFurniture', on ? '0' : '1');
+    paintFurn();
+    if (api.onFurnMode) api.onFurnMode(!on);
   });
   const colBtn = tools.querySelector('#tcols');
   colBtn.addEventListener('click', ev => {

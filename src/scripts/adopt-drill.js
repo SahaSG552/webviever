@@ -31,29 +31,31 @@ const quatOfNode = (n) => {
  * Возвращает { panels: [{node, q, p}], parts: [{uid, part, p, q, p0}] } —
  * входные данные drillHoles (§drilling).
  */
-function collectDrillInput(node, parentQ, parentP, out) {
+function collectDrillInput(node, parentQ, parentP, out, onlyUid) {
   const q = quatMul(parentQ, quatOfNode(node));
   const pos = node.pos || {};
   const p = quatRot(parentQ, [pos.x || 0, pos.y || 0, pos.z || 0]).map((v, i) => v + parentP[i]);
   if (node.type === 'panel' && node.panel) {
     out.panels.push({ node, q, p });
   }
-  if (node.type === 'fastener' && node.fast && Array.isArray(node.fast.drill)) {
-    for (const d of node.fast.drill) {
-      if (!d || !(d.r > 0) || !(Math.abs(d.depth || 0) > 0)) continue;
+  if (node.type === 'fastener' && node.fast && Array.isArray(node.fast.drill)
+      && (!onlyUid || String(node.uid) === String(onlyUid))) {
+    node.fast.drill.forEach((d, partIndex) => {
+      if (!d || !(d.r > 0) || !(Math.abs(d.depth || 0) > 0)) return;
       const flags = [0, 0, 0];
       if (d.axis === 0 || d.axis === 1 || d.axis === 2) flags[d.axis] = d.sign >= 0 ? 1 : -1;
       out.parts.push({
         uid: node.uid,
         name: node.name,
         part: { r: d.r, depth: d.depth, mode: d.mode || 0, flags },
+        partIndex,
         p: quatRot(q, [d.x || 0, d.y || 0, d.z || 0]).map((v, i) => v + p[i]),
         q,
         p0: p.slice(),
       });
-    }
+    });
   }
-  for (const c of node.children || []) collectDrillInput(c, q, p, out);
+  for (const c of node.children || []) collectDrillInput(c, q, p, out, onlyUid);
   return out;
 }
 
@@ -64,6 +66,49 @@ function collectDrillInput(node, parentQ, parentP, out) {
  * Опасностей нет: drillHoles пишет только panel.node.panel.holes.
  * Возвращает число панелей, получивших записи отверстий.
  */
+/**
+ * Пересчитать отверстия ОДНОГО крепежа после его переноса/поворота.
+ *
+ * Отверстия — не самостоятельные сущности: они принадлежат фурнитуре
+ * (`h.fast === node.uid`) и должны ехать вместе с ней. Снимаем прежние
+ * записи этого uid со всех панелей и заново прогоняем ту же геометрию
+ * сверления из `fast.drill` по новой мировой рамке узла.
+ *
+ * @returns {number} число панелей, у которых изменился набор отверстий
+ */
+export function redrillFastener(root, uid) {
+  if (!root || uid === undefined || uid === null) return 0;
+  const id = String(uid);
+  const out = { panels: [], parts: [] };
+  collectDrillInput(root, [0, 0, 0, 1], [0, 0, 0], out, id);
+  if (!out.parts.length || !out.panels.length) return 0;
+  const beforeParts = new Set();
+  let changed = 0;
+  for (const pl of out.panels) {
+    const holes = pl.node.panel.holes || [];
+    for (const h of holes) if (h.fast != null && String(h.fast) === id) beforeParts.add(h._part);
+    const before = holes.length;
+    pl.node.panel.holes = holes.filter((h) => h.fast == null || String(h.fast) !== id);
+    if (pl.node.panel.holes.length !== before) changed++;
+  }
+  // append: не затираем отверстия ДРУГИХ крепежей на тех же панелях
+  drillHoles(out.panels, out.parts, { append: true });
+  const afterParts = new Set();
+  for (const pl of out.panels) {
+    for (const h of pl.node.panel.holes || []) if (h.fast != null && String(h.fast) === id) afterParts.add(h._part);
+  }
+  const lost = [...beforeParts].filter((p) => !afterParts.has(p));
+  let fnode = null;
+  const find = (n) => {
+    if (fnode) return;
+    if (String(n.uid) === id) { fnode = n; return; }
+    for (const c of n.children || []) find(c);
+  };
+  find(root);
+  if (fnode) fnode._lostParts = lost;
+  return changed;
+}
+
 export function drillCreated(nodes) {
   const list = Array.isArray(nodes) ? nodes : [nodes];
   if (!list.length) return 0;

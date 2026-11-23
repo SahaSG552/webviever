@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { meshForFurnitureName } from './meshes.js';
+import { holeCylinder } from '../ops/edit.js';
 
 const matCache = new Map();
 let visualIndex = null;
@@ -48,6 +49,152 @@ function hardwareMaterial(groupName) {
   });
   matCache.set(key, m);
   return m;
+}
+
+
+/** Материал тела фурнитуры: показываем ГРАНИ, а не сетку-каркас. */
+function frameMaterial() {
+  if (matCache.has('frame')) return matCache.get('frame');
+  const m = new THREE.MeshStandardMaterial({
+    color: cssToken('--bv-ink-3', '#9aa3b0'),
+    roughness: 0.62,
+    metalness: 0.55,
+    side: THREE.DoubleSide,
+  });
+  matCache.set('frame', m);
+  return m;
+}
+
+/** Выделение фурнитуры — обычная заливка, без проволочной сетки. */
+export function frameSelectionMaterial() {
+  if (matCache.has('frame-sel')) return matCache.get('frame-sel');
+  const m = new THREE.MeshStandardMaterial({
+    color: cssToken('--bv-accent', '#4a90d9'),
+    emissive: cssToken('--bv-accent', '#225577'),
+    roughness: 0.4,
+    metalness: 0.25,
+    side: THREE.DoubleSide,
+  });
+  matCache.set('frame-sel', m);
+  return m;
+}
+
+/** Тонкие рёбра поверх граней — чтобы форма читалась без меш-сетки. */
+function edgeMaterial() {
+  if (matCache.has('frame-edge')) return matCache.get('frame-edge');
+  const m = new THREE.LineBasicMaterial({
+    color: cssToken('--bv-ink-5', '#4b5563'),
+    transparent: true,
+    opacity: 0.8,
+    depthWrite: false,
+  });
+  matCache.set('frame-edge', m);
+  return m;
+}
+
+function issueEdgeMaterial(status) {
+  const key = status === 'error' ? 'frame-edge-error' : 'frame-edge-warn';
+  if (matCache.has(key)) return matCache.get(key);
+  const m = new THREE.LineBasicMaterial({
+    color: status === 'error' ? cssToken('--bv-danger', '#ff6b6b') : cssToken('--bv-warn', '#e6c26a'),
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+  });
+  matCache.set(key, m);
+  return m;
+}
+
+/**
+ * Условное ТЕЛО параметрической фурнитуры.
+ *
+ * В .b3d у крепежа нет меша (геометрия лежит в библиотеке .fr3d), зато есть
+ * записи fast.drill: ось/радиус/глубина каждой детали. Рисуем по ним
+ * сплошные цилиндры с рёбрами — видны ГРАНИ, а не сетка из треугольников.
+ * Фурнитура остаётся выбираемой и двигаемой, но не дублирует отверстия:
+ * отверстия — вычитания в BREP панели.
+ * Если деталей сверления нет (крышечка, кронштейн), показываем небольшой
+ * маркер в точке установки.
+ */
+export function buildFastenerFrame(node) {
+  if (!node) return null;
+  const g = new THREE.Group();
+  g.name = 'furniture-body';
+  g.userData.furnitureFrame = true;
+  g.userData.node = node;
+  const mat = frameMaterial();
+  const health = node._fastHealth && node._fastHealth.status;
+  const edgeMat = (health === 'error' || health === 'warning') ? issueEdgeMaterial(health) : edgeMaterial();
+  const drills = (node.fast && Array.isArray(node.fast.drill)) ? node.fast.drill : [];
+  const up = new THREE.Vector3(0, 1, 0);
+
+  const addPart = (geo, position, quaternion) => {
+    const part = new THREE.Group();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData.furnitureFrame = true;
+    mesh.userData.node = node;
+    mesh.position.copy(position);
+    mesh.quaternion.copy(quaternion);
+    part.add(mesh);
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 22), edgeMat);
+    edges.userData.furnitureEdge = true;
+    edges.position.copy(position);
+    edges.quaternion.copy(quaternion);
+    part.add(edges);
+    g.add(part);
+  };
+
+  let drew = 0;
+  for (const d of drills) {
+    const r = Math.abs(Number(d && d.r) || 0);
+    const depth = Math.abs(Number(d && d.depth) || 0);
+    if (!(r > 0) || !(depth > 0)) continue;
+    const axis = (d.axis === 0 || d.axis === 1 || d.axis === 2) ? d.axis : 2;
+    const sign = d.sign < 0 ? -1 : 1;
+    const geo = new THREE.CylinderGeometry(r, r, depth, 20, 1, false);
+    geo.translate(0, depth / 2, 0);                  // основание — в точке входа
+    const dir = new THREE.Vector3(axis === 0 ? sign : 0, axis === 1 ? sign : 0, axis === 2 ? sign : 0);
+    const quat = new THREE.Quaternion().setFromUnitVectors(up, dir);
+    addPart(geo, new THREE.Vector3(Number(d.x) || 0, Number(d.y) || 0, Number(d.z) || 0), quat);
+    drew++;
+  }
+  if (!drew) {
+    const size = 8;
+    addPart(new THREE.BoxGeometry(size, size, size), new THREE.Vector3(0, 0, 0), new THREE.Quaternion());
+  }
+  return g;
+}
+
+
+/**
+ * Контур проблемного отверстия: ошибка — красный, предупреждение — янтарный.
+ * Это НЕ тело фурнитуры: подсвечивается именно геометрия присадки, которая
+ * вышла за панель / не сформировалась, чтобы её было видно в модели.
+ */
+export function buildHoleIssueOverlay(h, thickness) {
+  const st = h && h._health && h._health.status;
+  if (st !== 'error' && st !== 'warning') return null;
+  const c = holeCylinder(h, thickness);
+  if (!(c.r > 0) || !(c.depth > 0)) return null;
+  const color = st === 'error' ? cssToken('--bv-danger', '#ff6b6b') : cssToken('--bv-warn', '#e6c26a');
+  const mat = new THREE.MeshBasicMaterial({
+    color, wireframe: true, transparent: true, opacity: 0.95,
+    depthWrite: false, depthTest: true,
+  });
+  const geo = new THREE.CylinderGeometry(c.r, c.r, c.depth, 18, 1, false);
+  geo.translate(0, c.depth / 2, 0);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.userData.issue = true;
+  mesh.renderOrder = 1000;
+  mesh.position.set(c.entry.x, c.entry.y, c.entry.z);
+  const dir = new THREE.Vector3(c.dir.x, c.dir.y, c.dir.z);
+  if (dir.lengthSq() < 1e-9) dir.set(0, 0, 1);
+  dir.normalize();
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+  const g = new THREE.Group();
+  g.userData.issue = true;
+  g.add(mesh);
+  return g;
 }
 
 /**

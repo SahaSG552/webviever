@@ -1,6 +1,6 @@
-// tools/tree.drillfastener.test.mjs — фурнитура-сверления не выводятся
-// отдельными сущностями в структуре модели: их содержимое после адаптации
-// живёт ВЛОЖЕННЫМ в панель (panel.holes, scripts/adopt-drill.js).
+// tools/tree.drillfastener.test.mjs — параметрическая фурнитура-сверления
+// остаётся отдельной сущностью структуры: она владеет присадкой (panel.holes
+// с её `fast`), видна каркасом и должна выбираться/двигаться.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderTree, isDrillFastener } from '../src/tree.js';
@@ -25,7 +25,7 @@ const model = {
   ],
 };
 
-test('структура: фурнитура-сверления не показываются, настоящая фурнитура и панели показываются', async () => {
+test('структура: параметрическая фурнитура-сверление показывается наравне с панелями', async () => {
   const dom = await makeDom();
   if (!dom) return;
   global.document = dom.document;
@@ -44,5 +44,5 @@ test('структура: фурнитура-сверления не показ�
   const labels = [...cont.querySelectorAll('li.tnode .tlabel')].map((x) => x.textContent);
   assert.ok(labels.some((t) => t.includes('Фасад')), 'панель показана');
   assert.ok(labels.some((t) => t.includes('Петля')), 'настоящая фурнитура показана');
-  assert.ok(!labels.some((t) => t.includes('Крепеж 900013')), 'сверление-фурнитура — не отдельная сущность');
+  assert.ok(labels.some((t) => t.includes('Крепеж 900013')), 'фурнитура-сверление — отдельная сущность-владелец отверстий');
 });

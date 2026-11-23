@@ -882,7 +882,11 @@ function drillHoles(panels, parts, rules) {
         if (c) holes.push(c);
       }
     }
-    if (holes.length) panel.node.panel.holes = holes;
+    if (holes.length) {
+      panel.node.panel.holes = R.append
+        ? (panel.node.panel.holes || []).concat(holes)
+        : holes;
+    }
   }
 }
 
@@ -1140,6 +1144,7 @@ function mkHole(rel, dx, dy, dz, fp, z0, depth, rest) {
     src: 'engine',
     fast: fp.uid,
     name: fp.name,
+    _part: fp.partIndex,
   };
 }
 
@@ -1385,12 +1390,14 @@ export function collectModel(roots, opts = {}) {
       if (parts && parts.length) {
         const uid = uidOf(rec);
         const fName = nameOf(rec, type);
-        for (const part of parts) {
+        parts.forEach((part, partIndex) => {
           const wp = quatRot(q, [part.x, part.y, part.z]).map((v, i) => v + p[i]);
           // p0 — мировое положение крепежа (начало его СК): движок сверления
           // строит сверло по ОСИ детали, а точка крепления задаёт грань входа.
-          fastParts.push({ uid, name: fName, part, p: wp, q, p0: p.slice() });
-        }
+          // partIndex — обратная связь отверстия с fast.drill[partIndex]:
+          // правка глубины/диаметра отверстия меняет форму фурнитуры.
+          fastParts.push({ uid, name: fName, part, partIndex, p: wp, q, p0: p.slice() });
+        });
       }
     }
     const node = plainNode(rec, classmap, plan);

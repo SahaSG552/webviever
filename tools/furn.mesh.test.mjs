@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseMeshBlob, isCutoutGroup, parseFurnitureMesh } from '../src/furn/mesh.js';
 import { furnitureFileForName, meshForFile, meshForFurnitureName } from '../src/furn/meshes.js';
-import { buildFurnitureMesh } from '../src/furn/view.js';
+import { buildFurnitureMesh, buildFastenerFrame, frameSelectionMaterial } from '../src/furn/view.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const meshes = JSON.parse(fs.readFileSync(path.join(ROOT, 'public', 'furniture-meshes.json'), 'utf8'));
@@ -57,4 +57,25 @@ test('F6: разбор реального .fr3d даёт только объём
   assert.ok(mesh && mesh.triangles > 0);
   assert.ok(mesh.groups.every(g => !g.cutout));
   assert.ok(mesh.cutoutGroups.some(g => /Вырез/i.test(g.name)), 'вырез распознан и отброшен');
+});
+
+test('F6: без меша фурнитура видна гранями по fast.drill', () => {
+  const node = {
+    uid: 2, type: 'fastener', name: 'Эксцентрик 16/34',
+    fast: { drill: [
+      { x: 0, y: 0, z: 0, r: 7.5, depth: 13, axis: 2, sign: 1 },
+      { x: 0, y: 0, z: 0, r: 2.5, depth: 13, axis: 0, sign: -1 },
+    ] },
+  };
+  const g = buildFastenerFrame(node);
+  assert.ok(g && g.children.length === 2);
+  assert.equal(g.userData.furnitureFrame, true);
+  assert.ok(g.children.every(c => c.children[0].userData.furnitureFrame && c.children[0].userData.node === node));
+  assert.ok(g.children.every(c => c.children.some(x => x.isMesh && !x.material.wireframe)), 'грани, а не проволочная сетка');
+  assert.ok(g.children.every(c => c.children.some(x => x.isLineSegments)), 'рёбра поверх граней');
+  assert.ok(g.children.every(c => c.children[0].geometry.getAttribute('position').count > 0));
+  // фурнитура без формы сверления тоже должна быть видна/выбираема
+  const marker = buildFastenerFrame({ uid: 3, type: 'fastener', name: 'Крышечка', fast: { drill: [] } });
+  assert.ok(marker && marker.children.length === 1);
+  assert.equal(frameSelectionMaterial().wireframe, false, 'выделение — заливка граней');
 });

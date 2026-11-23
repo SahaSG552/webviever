@@ -8,6 +8,7 @@
 // Модуль чистый ESM: браузер + node-тесты.
 
 import { writeModelB3d } from './model-writer.js';
+import { writeTemplateB3d } from './template-save.js';
 import { readB3dSync } from './readb3d.js';
 import { quatArr, quatMul, quatRot } from './xform.js';
 
@@ -45,12 +46,13 @@ export function saveB3dBytes(model, opts = {}) {
       forms: null,
     };
   }
-  const res = writeModelB3d(model, {
-    template,
-    header: { name: opts.name || 'model.b3d' },
-    journal: opts.journal || null,
-  });
-  return { ...res, reused: false };
+  const res = template
+    ? writeTemplateB3d(model, template, { journal: opts.journal || null })
+    : writeModelB3d(model, {
+      header: { name: opts.name || 'model.b3d' },
+      journal: opts.journal || null,
+    });
+  return { ...res, forms: res.forms ?? null, reused: false };
 }
 
 /** Мировые рамки + плоский список объектов — та же конвенция, что у writer. */

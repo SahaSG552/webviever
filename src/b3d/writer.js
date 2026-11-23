@@ -147,10 +147,17 @@ export function buildNameTable(roots) {
 /* ---------------- записи ---------------- */
 
 /** Запись в файл: { name, type, v?, raw?, kids? } (см. шапку модуля). */
-function encodeRecord(rec, table, out) {
+function encodeRecord(rec, table, out, keepIdx = false) {
   // Журнал Базиса использует анонимные записи (0xFFFFFFFF); пустое имя в
-  // остальных ветках по-прежнему означает 'ID' (индекс 0).
-  out.u32(Number.isFinite(rec.nameIndex) ? (rec.nameIndex >>> 0) : table.idx(rec.name));
+  // остальных ветках по-прежнему означает 'ID' (индекс 0). keepIdx — только
+  // для сериализации поверх исходного пула; в новой таблице старый индекс
+  // указывал бы на другое имя.
+  const nameIdx = Number.isFinite(rec.nameIndex)
+    ? (rec.nameIndex >>> 0)
+    : (keepIdx && Number.isFinite(rec.idx) && rec.idx >= 0
+      ? (rec.idx >>> 0)
+      : table.idx(rec.name));
+  out.u32(nameIdx);
   out.u32((rec.kids || []).length);
   out.u8(rec.type);
   switch (rec.type) {
@@ -169,7 +176,70 @@ function encodeRecord(rec, table, out) {
     case 9: out.u64(rec.v === undefined || rec.v === null ? 0 : rec.v); break;
     default: break;
   }
-  for (const k of rec.kids || []) encodeRecord(k, table, out);
+  for (const k of rec.kids || []) encodeRecord(k, table, out, keepIdx);
+}
+
+/**
+ * Payload с СОХРАНЕНИЕМ исходного пула имён: существующие записи пишутся со
+ * своими прежними индексами, новые имена дописываются в конец пула. Нужен для
+ * сохранения .b3d поверх шаблона: Базис не должен видеть переиндексированный
+ * пул (в боевых файлах есть «анонимные» индексы за границей пула).
+ */
+export function serializeRecordsWithPool(roots, poolBytes, poolNames) {
+  const original = Array.isArray(poolNames) ? poolNames.slice() : [];
+  const names = original.slice();
+  let maxAnon = names.length - 1;
+  const all = [];
+  const stack0 = [...(roots || [])];
+  while (stack0.length) {
+    const rec = stack0.pop();
+    if (!rec) continue;
+    all.push(rec);
+    if (!(typeof rec.name === 'string' && rec.name)) {
+      const idx = Number(rec.idx);
+      if (Number.isFinite(idx) && idx >= 0 && idx < 1000000 && idx > maxAnon) maxAnon = idx;
+    }
+    for (const k of rec.kids || []) stack0.push(k);
+  }
+  // Новые имена дописываем ПОСЛЕ максимального «анонимного» индекса, чтобы
+  // не переинтерпретировать служебные ссылки за границей исходного пула.
+  const needed = [...new Set(all.filter((r) => typeof r.name === 'string' && r.name)
+    .map((r) => r.name).filter((n) => !original.includes(n)))];
+  const appendFrom = needed.length ? Math.max(names.length, maxAnon + 1) : names.length;
+  while (names.length < appendFrom) names.push('_pad_' + names.length);
+  const ensure = (name) => {
+    let i = names.indexOf(name);
+    if (i < 0) { i = names.length; names.push(name); }
+    return i;
+  };
+  for (const rec of all) {
+    if (typeof rec.name === 'string' && rec.name) {
+      const idx = Number(rec.idx);
+      if (!(idx >= 0 && idx < names.length && names[idx] === rec.name)) rec.idx = ensure(rec.name);
+    } else {
+      const idx = Number(rec.idx);
+      rec.idx = Number.isFinite(idx) && idx >= 0 && idx < 1000000 ? idx : 0xffffffff;
+    }
+  }
+
+  const added = names.slice(original.length);
+  let extra = 0;
+  for (const n of added) extra += 4 + n.length;
+  const pool = new Uint8Array(poolBytes.length + extra);
+  pool.set(poolBytes, 0);
+  new DataView(pool.buffer).setUint32(0, 8 + names.length, true);
+  let at = poolBytes.length;
+  for (const n of added) {
+    const b = asciiBytes(n);
+    new DataView(pool.buffer).setUint32(at, b.length, true); at += 4;
+    pool.set(b, at); at += b.length;
+  }
+
+  const out = new ByteWriter(pool.length + 4096);
+  out.bytes(pool);
+  const table = { idx: () => 0 };
+  for (const r of roots || []) encodeRecord(r, table, out, true);
+  return out.done();
 }
 
 /** Payload записи дерева: пул имён + записи в DFS-порядке. */
@@ -412,30 +482,32 @@ const K512 = [
   0x4cc5d4becb3e42b6n, 0x597f299cfc657e2an, 0x5fcb6fab3ad6faecn, 0x6c44198c4a475817n,
 ];
 
-const rotr = (x, n) => ((x >>> n) | (x << (64n - n))) & MASK64;
+const rotr = (x, n) => ((x >> n) | (x << (64n - n))) & MASK64;
 
-/** SHA-512 (FIPS 180-4) — хвост файла .b3d. */
+/** SHA-512 (FIPS 180-4) — хвост файла .b3d. Блок 128 байт, длина 128 бит. */
 export function sha512(data) {
   const H = [
     0x6a09e667f3bcc908n, 0xbb67ae8584caa73bn, 0x3c6ef372fe94f82bn, 0xa54ff53a5f1d36f1n,
     0x510e527fade682d1n, 0x9b05688c2b3e6c1fn, 0x1f83d9abfb41bd6bn, 0x5be0cd19137e2179n,
   ];
   const len = data.length;
-  const total = Math.ceil((len + 1 + 16) / 64) * 64;
+  const total = Math.ceil((len + 1 + 16) / 128) * 128;
   const msg = new Uint8Array(total);
   msg.set(data);
   msg[len] = 0x80;
   const dv = new DataView(msg.buffer);
-  dv.setBigUint64(total - 8, BigInt(len) * 8n);
+  const bits = BigInt(len) * 8n;
+  dv.setBigUint64(total - 16, bits >> 64n);
+  dv.setBigUint64(total - 8, bits & MASK64);
 
   const w = new Array(80);
-  for (let b = 0; b < total; b += 64) {
+  for (let b = 0; b < total; b += 128) {
     for (let i = 0; i < 16; i++) w[i] = dv.getBigUint64(b + i * 8);
     for (let i = 16; i < 80; i++) {
       const x = w[i - 15];
       const y = w[i - 2];
-      const s0 = rotr(x, 1n) ^ rotr(x, 8n) ^ (x >>> 7n);
-      const s1 = rotr(y, 19n) ^ rotr(y, 61n) ^ (y >>> 6n);
+      const s0 = rotr(x, 1n) ^ rotr(x, 8n) ^ (x >> 7n);
+      const s1 = rotr(y, 19n) ^ rotr(y, 61n) ^ (y >> 6n);
       w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & MASK64;
     }
     let [a, bb, c, d, e, f, g, h] = H;

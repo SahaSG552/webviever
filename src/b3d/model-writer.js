@@ -394,7 +394,7 @@ function mergeModelKids(order, panelRecs, fastenerRecs) {
   return out;
 }
 
-function journalRecord(entry) {
+export function journalRecord(entry) {
   const undoCount = Math.max(0, Number(entry && entry.undoCount) || 0);
   const rw = undoCount ? 10 : Math.max(0, Math.min(255, Number(entry && entry.rw) || 8));
   const at = Number(entry && entry.at) || Date.now();

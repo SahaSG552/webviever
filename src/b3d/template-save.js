@@ -1,0 +1,594 @@
+// template-save.js — сохранение .b3d ПОВЕРХ исходного контейнера.
+//
+// Правило совместимости: НЕ пересобирать файл с нуля. Оригинальный payload
+// (все ветки корня: DrillMode, Front, Model, служебные поля) остаётся на своих
+// местах; меняются только листья записей, соответствующих объектам модели.
+// Имена полей тоже оригинальные: Базис связывает свойства по именам, а не по
+// порядку, поэтому синтезировать 'Name'/'Mat'/'Height' нельзя.
+//
+// Хвост файла — SHA-512(тело ‖ salt8), salt из LibKernel3D.dll. Без него
+// Базис считает файл повреждённым (проверено на боевых .b3d).
+
+import { parseContainer } from './container.js';
+import { inflateSync } from './inflate.js';
+import { parseRecords, parsePool } from './records.js';
+import { serializeRecordsWithPool, deflateSync, sha512 } from './writer.js';
+import {
+  objectType, childListKid, nameKid, posKid, materialKid, uidOf,
+  frontTexCarriers, frontTexOf, edgeListKid, contourBlob, opsKid, edgeOf,
+} from './roles.js';
+import { journalRecord } from './model-writer.js';
+import { contourFromPrims } from './adapter.js';
+import { decodeBlob } from './geom.js';
+
+const B3D_SALT = Uint8Array.from([0x8d, 0xba, 0x57, 0x08, 0xcc, 0x5e, 0x4d, 0xfe]);
+const MODEL_ROOT_INDEX = 4;
+
+const num = (v, d = 0) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const str = (v) => (v === undefined || v === null ? '' : String(v));
+
+function sameBytes(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function samePrims(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i];
+    if (x.t !== y.t) return false;
+    for (const k of ['x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r']) {
+      if (Math.abs(num(x[k]) - num(y[k])) > 1e-7) return false;
+    }
+    if (!!x.dir !== !!y.dir) return false;
+  }
+  return true;
+}
+
+/** Строки записи после имени (для artPos/desig — та же роль, что в buildPanel). */
+function stringsAfterName(rec) {
+  const nk = nameKid(rec);
+  const kids = rec.kids || [];
+  const from = nk ? kids.indexOf(nk) + 1 : 0;
+  return kids.slice(from).filter((k) => k.type === 6);
+}
+
+function numericLeafs(rec) {
+  return (rec.kids || []).filter((k) => (k.type === 3 || k.type === 4 || k.type === 5 || k.type === 10)
+    && typeof k.v === 'number');
+}
+
+/** Лист UID (первое числовое поле после имени, исключая позицию). */
+function uidKid(rec) {
+  const kids = rec.kids || [];
+  const nk = nameKid(rec);
+  const pk = posKid(rec);
+  const start = nk ? kids.indexOf(nk) + 1 : 0;
+  for (let i = start; i < kids.length; i++) {
+    const k = kids[i];
+    if (k === pk || k === nk) continue;
+    if (k.type === 4 && typeof k.v === 'number') return k;
+  }
+  return null;
+}
+
+function patchPos(rec, node) {
+  const pk = posKid(rec);
+  if (!pk || !node.pos) return;
+  const fields = (pk.kids || []).filter((k) => (k.type === 5 || k.type === 10) && typeof k.v === 'number');
+  const vals = [num(node.pos.x), num(node.pos.y), num(node.pos.z)];
+  for (let i = 0; i < Math.min(3, fields.length); i++) {
+    // Адаптер округляет позицию панели до 3 знаков; если это только
+    // округление, исходное значение НЕ перезаписываем.
+    if (Math.abs(num(fields[i].v) - vals[i]) > 0.001) fields[i].v = vals[i];
+  }
+}
+
+function patchName(rec, node) {
+  const nk = nameKid(rec);
+  if (!nk) return;
+  const old = str(nk.v);
+  const base = old.split('\r')[0];
+  const wanted = str(node.name);
+  if (node.type === 'fastener') {
+    if (wanted === base) return;
+    const art = node.artPos != null && node.artPos !== '' ? str(node.artPos) : (old.includes('\r') ? old.split('\r')[1] : '');
+    nk.v = art ? `${wanted}\r${art}` : wanted;
+  } else if (wanted !== old) {
+    nk.v = wanted;
+  }
+}
+
+
+function patchPanel(rec, node, roots, carriers) {
+  const p = node.panel || {};
+  patchName(rec, node);
+  patchPos(rec, node);
+
+  // artPos / desig — строки после имени; меняем только существующие листья.
+  const strings = stringsAfterName(rec);
+  const mk = materialKid(rec);
+  const numeric = strings.filter((s) => /^-?\d+(\.\d+)?$/.test(String(s.v)) && s !== mk);
+  const words = strings.filter((s) => !/^-?\d+(\.\d+)?$/.test(String(s.v)) && s !== mk);
+  if (node.artPos != null && node.artPos !== '' && numeric[0]) numeric[0].v = str(node.artPos);
+  if (node.desig != null && node.desig !== '') {
+    if (numeric[1] && numeric[1] !== mk) numeric[1].v = str(node.desig);
+    else if (words[0] && words[0] !== mk) words[0].v = str(node.desig);
+  }
+
+  if (mk && p.mat !== undefined) {
+    const mat = str(p.mat);
+    const art = str(p.matArt);
+    const full = art && !/[\r\n]/.test(mat) ? `${mat}\r${art}` : mat;
+    if (full !== String(mk.v || '')) mk.v = full;
+  }
+  // толщина — первое число 1..200 после материала
+  if (mk && p.thickness !== undefined) {
+    const kids = rec.kids || [];
+    const mi = kids.indexOf(mk);
+    for (let i = mi + 1; i < kids.length; i++) {
+      const k = kids[i];
+      if ((k.type === 5 || k.type === 10) && typeof k.v === 'number' && k.v > 0 && k.v <= 200) {
+        if (Math.abs(k.v - num(p.thickness, k.v)) > 1e-6) k.v = num(p.thickness, k.v);
+        break;
+      }
+    }
+  }
+
+  patchFrontTex(rec, node, carriers);
+  patchContour(rec, node);
+  patchCuts(rec, node);
+  patchButts(rec, node);
+}
+
+function findTexAngle(rec) {
+  const mk = materialKid(rec);
+  const kids = rec.kids || [];
+  const from = mk ? kids.indexOf(mk) + 1 : 0;
+  for (let i = from; i < kids.length; i++) {
+    const k = kids[i];
+    if ((k.type === 5 || k.type === 10) && typeof k.v === 'number'
+      && Math.abs(Math.abs(k.v) - Math.PI / 2) < 1e-4) return k;
+  }
+  return null;
+}
+
+function patchFrontTex(rec, node, carriers) {
+  const p = node.panel || {};
+  const cur = frontTexOf(rec, carriers);
+  const wantFront = p.front === undefined || p.front === null ? 2 : num(p.front, 2);
+  const wantTex = p.tex === undefined || p.tex === null ? 0 : num(p.tex, 0);
+  const kids = rec.kids || [];
+  const mk = materialKid(rec);
+  const insertAt = mk ? kids.indexOf(mk) + 1 : kids.length;
+  const byName = (name) => (name ? kids.find((k) => k.name === name && k.type === 3) : null);
+
+  if (carriers.front && wantFront !== cur.front) {
+    let leaf = byName(carriers.front);
+    if (wantFront === 0 || wantFront === 1) {
+      if (leaf) leaf.v = wantFront;
+      else kids.splice(insertAt, 0, { name: carriers.front || 'Front', type: 3, v: wantFront, kids: [] });
+    } else if (leaf) {
+      kids.splice(kids.indexOf(leaf), 1);
+    }
+  }
+  if (carriers.tex && wantTex !== cur.tex) {
+    let leaf = byName(carriers.tex);
+    const angle = findTexAngle(rec);
+    if (wantTex === 1) {
+      if (leaf) leaf.v = 1;
+      else if (angle) angle.v = Math.PI / 2;
+      else kids.splice(insertAt, 0, { name: 'TexAngle', type: 5, v: Math.PI / 2, kids: [] });
+    } else if (wantTex === 2) {
+      if (leaf) leaf.v = 2;
+      else kids.splice(insertAt, 0, { name: carriers.tex || 'Tex', type: 3, v: 2, kids: [] });
+      if (angle) kids.splice(kids.indexOf(angle), 1);
+    } else {
+      if (leaf) kids.splice(kids.indexOf(leaf), 1);
+      if (angle) kids.splice(kids.indexOf(angle), 1);
+    }
+  }
+}
+
+function patchContour(rec, node) {
+  const p = node.panel || {};
+  const cb = contourBlob(rec);
+  if (!cb || !cb.field) return;
+  const elems = (p.contour && p.contour.elems) || [];
+  if (elems.some((e) => e && e.t === 'list')) return;   // вложенные контуры не выражаются blob'ом
+  const prims = elems.length ? elemsToPrimsLocal(elems) : [];
+  if (!prims.length) return;
+  if (samePrims(cb.prims, prims)) return;
+  const fieldRec = (rec.kids || []).find((k) => k.type === 7 && k.name === cb.field);
+  if (!fieldRec) return;
+  fieldRec.raw = encodeBlobLocal(prims);
+}
+
+// encodeBlob/elemsToPrims из writer.js импортируются ниже — локальные ссылки,
+// чтобы не дублировать логику (объявлены через function hoisting).
+import { encodeBlob, elemsToPrims as elemsToPrimsLocal } from './writer.js';
+const encodeBlobLocal = encodeBlob;
+
+/** Под-объект параметров паза — та же структурная эвристика, что cutParams(). */
+function paramsRecOf(op) {
+  const cands = ((op && op.kids) || []).filter((k) => k.type === 0
+    && (k.kids || []).some((x) => x.type === 3 && typeof x.v === 'number'));
+  if (!cands.length) return null;
+  return cands.find((k) => (k.kids || [])[0] && (k.kids || [])[0].type === 3) || cands[0];
+}
+
+function setByNameOrIndex(kids, name, type, value, index) {
+  let k = kids.find((x) => x.name === name && (type === undefined || x.type === type));
+  if (!k && index !== undefined) {
+    const same = kids.filter((x) => type === undefined || x.type === type || (type === 5 && x.type === 10));
+    k = same[index];
+  }
+  if (!k) return;
+  if (typeof value === 'number') {
+    if (Math.abs(num(k.v) - value) > 1e-9) k.v = value;
+  } else if (String(k.v == null ? '' : k.v) !== value) {
+    k.v = value;
+  }
+}
+
+function patchCutParams(op, cut) {
+  const pr = paramsRecOf(op);
+  if (!pr) return;
+  const kids = pr.kids || [];
+  if (cut.ptype !== undefined) setByNameOrIndex(kids, 'Type', 3, num(cut.ptype) & 0xff);
+  if (cut.pname !== undefined) setByNameOrIndex(kids, 'Name', 6, str(cut.pname));
+  if (cut.psign !== undefined) setByNameOrIndex(kids, 'Sign', 6, str(cut.psign));
+  if (cut.signformula !== undefined) setByNameOrIndex(kids, 'SignFormula', 6, str(cut.signformula));
+  if (cut.d !== undefined) setByNameOrIndex(kids, 'Depth', 5, num(cut.d), 0);
+  if (cut.w !== undefined) setByNameOrIndex(kids, 'Width', 5, num(cut.w), 1);
+  if (cut.off !== undefined) setByNameOrIndex(kids, 'Offset', 5, num(cut.off), 2);
+  if (cut.off2 !== undefined) setByNameOrIndex(kids, 'Offset2', 5, num(cut.off2), 3);
+  if (cut.ang !== undefined) setByNameOrIndex(kids, 'Angle', 5, num(cut.ang), 4);
+  if (cut.r !== undefined) setByNameOrIndex(kids, 'Radius', 5, num(cut.r), 5);
+  if (cut.frag !== undefined) setByNameOrIndex(kids, 'Frag', 6, str(cut.frag));
+}
+
+function patchCut(op, cut) {
+  const kids = op.kids || [];
+  const nameField = nameKid(op);
+  if (nameField && cut.name !== undefined && String(nameField.v) !== str(cut.name)) nameField.v = str(cut.name);
+  const strings = kids.filter((k) => k.type === 6 && k !== nameField);
+  if (strings[0] && cut.sign !== undefined && String(strings[0].v) !== str(cut.sign)) strings[0].v = str(cut.sign);
+  const u8 = kids.find((k) => k.type === 3 && typeof k.v === 'number');
+  if (u8 && cut.type !== undefined && u8.v !== (num(cut.type) & 0xff)) u8.v = num(cut.type) & 0xff;
+  const flt = kids.find((k) => (k.type === 5 || k.type === 10) && typeof k.v === 'number');
+  if (flt && cut.thick !== undefined && Math.abs(flt.v - num(cut.thick)) > 1e-9) flt.v = num(cut.thick);
+  const bool = kids.find((k) => k.type === 1 || k.type === 2);
+  if (bool && cut.front !== undefined) {
+    const want = !!num(cut.front);
+    if ((bool.type === 2) !== want) bool.type = want ? 2 : 1;
+  }
+  patchCutGeometry(op, cut);
+  patchCutParams(op, cut);
+}
+
+/** Перекодировать prof/traj паза только если геометрия реально изменилась.
+ *  Обе стороны приводятся к одной форме (blob → contour → prims), иначе
+ *  нетронутый паз перекодировался бы из-за округлений адаптера. */
+function patchCutGeometry(op, cut) {
+  const blobs = (op.kids || []).filter((k) => k.type === 7 && k.raw);
+  for (const [key, fieldHint] of [['prof', ['Prof', 'Profile']], ['traj', ['Traj', 'Trajectory']]]) {
+    const c = cut[key];
+    const elems = (c && c.elems) || [];
+    if (!elems.length) continue;
+    const rec = blobs.find((b) => fieldHint.includes(b.name))
+      || (key === 'prof' ? blobs[0] || null : blobs[1] || null);
+    if (!rec) continue;
+    const want = elemsToPrimsLocal(elems);
+    let cur;
+    try { cur = decodeBlob(rec.raw); } catch { continue; }
+    const canon = elemsToPrimsLocal(contourFromPrims(cur).elems);
+    if (samePrims(canon, want)) continue;
+    rec.raw = encodeBlobLocal(want);
+  }
+}
+
+function cutKey(rec) {
+  const kids = rec.kids || [];
+  const nk = nameKid(rec);
+  const name = String(nk && nk.v != null ? nk.v : '');
+  const u8 = kids.find((k) => k.type === 3 && typeof k.v === 'number');
+  const flt = kids.find((k) => (k.type === 5 || k.type === 10) && typeof k.v === 'number');
+  if (!nk && !u8 && !flt) return null;
+  return `${name}|${u8 ? u8.v : ''}|${flt ? num(flt.v) : ''}`;
+}
+
+function patchCuts(rec, node) {
+  const cuts = (node.panel && node.panel.cuts) || [];
+  const box = opsKid(rec);
+  if (!box) return;
+  const recs = (box.kids || []).filter((k) => k.type === 0);
+  // Одинаковое число — сопоставляем по порядку (самый частый случай).
+  if (recs.length === cuts.length) {
+    for (let i = 0; i < cuts.length; i++) patchCut(recs[i], cuts[i]);
+    return;
+  }
+  // Удаление/вставка: ключ паза = имя + u8-тип + толщина.
+  const buckets = new Map();
+  for (const r of recs) {
+    const key = cutKey(r);
+    if (key === null) continue;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(r);
+  }
+  const used = new Set();
+  for (const c of cuts) {
+    const key = `${str(c.name)}|${num(c.type) & 0xff}|${num(c.thick)}`;
+    const list = buckets.get(key) || [];
+    const r = list.find((x) => !used.has(x));
+    if (!r) continue;
+    used.add(r);
+    patchCut(r, c);
+  }
+  // Лишние распознанные пазы — удалённые пользователем. Записи без ключа
+  // (не разобрались адаптером) не трогаем.
+  box.kids = (box.kids || []).filter((k) => k.type !== 0 || !cutKey(k) || used.has(k));
+}
+
+function patchButt(br, b) {
+  const kids = br.kids || [];
+  const strs = kids.filter((k) => k.type === 6);
+  const mat = str(b.mat);
+  const art = str(b.matArt);
+  if (strs[0]) {
+    const full = art && !/[\r\n]/.test(mat) ? `${mat}\r${art}` : mat;
+    if (String(strs[0].v || '') !== full) strs[0].v = full;
+  }
+  if (strs[1] && String(strs[1].v || '') !== str(b.sign)) strs[1].v = str(b.sign);
+  const nums = kids.filter((k) => (k.type === 3 || k.type === 4 || k.type === 5 || k.type === 10) && typeof k.v === 'number');
+  const vals = [b.thick, b.width, b.elem, b.over, b.allow, b.cutIndex];
+  for (let i = 0; i < Math.min(nums.length, vals.length); i++) {
+    if (vals[i] === undefined || vals[i] === null) continue;
+    if (Math.abs(num(nums[i].v) - num(vals[i])) > 1e-9) nums[i].v = num(vals[i]);
+  }
+  const bool = kids.find((k) => k.type === 1 || k.type === 2);
+  if (bool && b.clip !== undefined) {
+    const want = !!b.clip;
+    if ((bool.type === 2) !== want) bool.type = want ? 2 : 1;
+  }
+}
+
+function patchButts(rec, node) {
+  const butts = (node.panel && node.panel.butts) || [];
+  const list = edgeListKid(rec);
+  if (!list) return;
+  const recs = (list.kids || []).filter((k) => k.type === 0);
+  if (recs.length === butts.length) {
+    for (let i = 0; i < butts.length; i++) patchButt(recs[i], butts[i]);
+    return;
+  }
+  // Удаление кромки: ключ ребра = грань (cutIndex) + элемент контура (elem).
+  const bucket = new Map();
+  for (const r of recs) {
+    const b = edgeOf(r);
+    if (!b || b.elem === undefined) continue;
+    const key = `${b.cutIndex}|${b.elem}`;
+    if (!bucket.has(key)) bucket.set(key, []);
+    bucket.get(key).push(r);
+  }
+  const used = new Set();
+  for (const b of butts) {
+    const list2 = bucket.get(`${b.cutIndex ?? -1}|${b.elem}`) || [];
+    const r = list2.find((x) => !used.has(x));
+    if (!r) continue;
+    used.add(r);
+    patchButt(r, b);
+  }
+  list.kids = (list.kids || []).filter((k) => k.type !== 0 || !edgeOf(k) || used.has(k));
+}
+
+/** UID-лист ровно по правилу roles.uidOf (первое число после имени, не позиция). */
+function uidField(rec) {
+  const kids = rec.kids || [];
+  const nk = nameKid(rec);
+  const pk = posKid(rec);
+  const start = nk ? kids.indexOf(nk) + 1 : 0;
+  for (let i = start; i < kids.length; i++) {
+    const k = kids[i];
+    if (k === pk || k === nk) continue;
+    if (typeof k.v === 'number' && (k.type === 3 || k.type === 4 || k.type === 5 || k.type === 10)) return k;
+  }
+  return null;
+}
+
+function cloneRec(rec) {
+  if (!rec) return rec;
+  return {
+    name: rec.name,
+    idx: rec.idx,
+    nameIndex: rec.nameIndex,
+    type: rec.type,
+    v: rec.v,
+    raw: rec.raw,
+    kids: (rec.kids || []).map(cloneRec),
+  };
+}
+
+function patchOne(rec, node, roots, carriers) {
+  if (node.type === 'panel') { patchPanel(rec, node, roots, carriers); return; }
+  if (node.type === 'fastener') { patchFastener(rec, node); return; }
+  patchName(rec, node);
+  patchPos(rec, node);
+}
+
+function patchFastener(rec, node) {
+  patchName(rec, node);
+  patchPos(rec, node);
+}
+
+/** Все объектные записи ветки модели — в том же порядке, что узлы адаптера. */
+function collectObjectRecords(branch) {
+  const out = [];
+  const walk = (rec, parentRec, parentKids) => {
+    const type = objectType(rec);
+    if (type) out.push({ rec, type, parentRec, parentKids });
+    const lk = childListKid(rec);
+    if (lk) for (const k of lk.kids || []) walk(k, rec, lk.kids);
+  };
+  for (const k of branch.kids || []) walk(k, branch, branch.kids);
+  return out;
+}
+
+function collectNodes(root) {
+  const out = [];
+  const walk = (n) => {
+    if (n.type !== 'model') out.push(n);
+    for (const c of n.children || []) walk(c);
+  };
+  walk(root);
+  return out;
+}
+
+function posKey(pos) {
+  return [pos && pos.x, pos && pos.y, pos && pos.z].map((v) => Math.round(Number(v || 0) * 1000) / 1000).join(',');
+}
+
+function recKey(entry) {
+  const rec = entry.rec || entry;
+  const type = entry.type || objectType(rec) || '?';
+  const uid = uidOf(rec);
+  if (uid !== undefined && uid !== null) return type + ':u:' + uid;
+  const name = String((nameKid(rec) || {}).v || '').split('\r')[0];
+  const pk = posKid(rec);
+  return type + ':n:' + name + ':' + (pk ? posKey(posComponentsLite(pk)) : '');
+}
+
+function nodeKey(node) {
+  if (node.uid !== undefined && node.uid !== null) return node.type + ':u:' + node.uid;
+  return node.type + ':n:' + String(node.name || '').split('\r')[0] + ':' + posKey(node.pos);
+}
+
+function posComponentsLite(pk) {
+  const kids = (pk && pk.kids) || [];
+  const f = (n) => kids.find((x) => x.name === n);
+  const rx = f('Rx'), ry = f('Ry'), rz = f('Rz');
+  if (rx && ry && rz) return { x: rx.v, y: ry.v, z: rz.v };
+  const n = kids.filter((x) => typeof x.v === 'number').slice(0, 3);
+  return { x: n[0] && n[0].v, y: n[1] && n[1].v, z: n[2] && n[2].v };
+}
+
+function patchRootExtras(rootRec, model) {
+  const kids = rootRec.kids || [];
+  for (const k of kids) {
+    if (!k || k.type !== 0) continue;
+    if (k.name === 'Header') {
+      const nk = nameKid(k);
+      if (nk && model.name) nk.v = str(model.name);
+    }
+  }
+}
+
+/** Дописать журнал в существующую ветку Front (не создавая новую). */
+function appendJournal(rootRec, journal) {
+  if (!Array.isArray(journal) || !journal.length) return;
+  const front = (rootRec.kids || []).find((k) => k && k.name === 'Front');
+  if (!front) return;
+  let ci = (front.kids || []).find((k) => k && k.name === 'CuttingInfo');
+  if (!ci) { ci = { name: 'CuttingInfo', type: 0, kids: [] }; front.kids.push(ci); }
+  ci.kids = (ci.kids || []).concat(journal.map(journalRecord));
+}
+
+/**
+ * Сохранить модель поверх исходного .b3d.
+ * @returns {{bytes: Uint8Array, panelCount: number, fastenerCount: number}}
+ */
+export function writeTemplateB3d(model, template, opts = {}) {
+  if (!template || !template.length) throw new Error('нет шаблона .b3d');
+  const c = parseContainer(template);
+  const inf = inflateSync(template, c.payloadStart, c.payloadEnd);
+  const parsed = parseRecords(inf.data);
+  const roots = parsed.roots;
+  const rootRec = roots[0];
+  if (!rootRec || !rootRec.kids || rootRec.kids.length <= MODEL_ROOT_INDEX) {
+    throw new Error('в шаблоне нет ветки модели (ребёнок № 4)');
+  }
+  const branch = rootRec.kids[MODEL_ROOT_INDEX];
+  const records = collectObjectRecords(branch);
+  const nodes = collectNodes(model.root);
+  const carriers = frontTexCarriers(roots);
+  const recMap = new Map();
+  for (const entry of records) {
+    const k = recKey(entry);
+    if (!recMap.has(k)) recMap.set(k, entry.rec);
+  }
+  const nodeToRec = new Map();
+  const matched = new Set();
+  const added = [];
+  let panels = 0, fasteners = 0;
+  for (const node of nodes) {
+    const rec = recMap.get(nodeKey(node));
+    if (!rec) { added.push(node); continue; }
+    matched.add(rec);
+    patchOne(rec, node, roots, carriers);
+    nodeToRec.set(node, rec);
+    if (node.type === 'panel') panels++;
+    else if (node.type === 'fastener') fasteners++;
+  }
+
+  // Удалённые объекты: записи, оставшиеся без пары.
+  const remove = new Set(records.map((x) => x.rec).filter((r) => !matched.has(r)));
+  if (remove.size) {
+    const prune = (rec) => {
+      rec.kids = (rec.kids || []).filter((k) => !remove.has(k));
+      for (const k of rec.kids) prune(k);
+    };
+    prune(branch);
+  }
+
+  // Добавленные объекты: клонировать запись того же типа (оригинальные имена
+  // полей) и вставить в список родителя.
+  if (added.length) {
+    const parentOf = new Map();
+    const walkParent = (n, parent) => {
+      parentOf.set(n, parent);
+      for (const c of n.children || []) walkParent(c, n);
+    };
+    for (const c of model.root.children || []) walkParent(c, model.root);
+    for (const node of added) {
+      const parent = parentOf.get(node);
+      let target = null;
+      if (!parent || parent.type === 'model') target = branch.kids;
+      else {
+        const pr = nodeToRec.get(parent);
+        const lk = pr && childListKid(pr);
+        target = lk ? lk.kids : (pr ? pr.kids : null);
+      }
+      const tpl = records.find((x) => x.type === node.type);
+      if (!target || !tpl) continue;
+      const copy = cloneRec(tpl.rec);
+      patchOne(copy, node, roots, carriers);
+      const uf = uidField(copy);
+      if (uf && Number.isFinite(Number(node.uid))) uf.v = Number(node.uid);
+      target.push(copy);
+      nodeToRec.set(node, copy);
+    }
+  }
+  patchRootExtras(rootRec, model);
+  appendJournal(rootRec, opts.journal);
+
+  const pool = parsePool(inf.data);
+  const poolBytes = inf.data.subarray(0, pool.end);
+  const payload = serializeRecordsWithPool(roots, poolBytes, pool.names);
+  const z = deflateSync(payload);
+  const prefix = template.subarray(0, c.payloadStart);
+  const body = new Uint8Array(prefix.length + z.length);
+  body.set(prefix, 0); body.set(z, prefix.length);
+  const hadTail = inf.streamEnd > 0 && (template.length - inf.streamEnd === 64);
+  if (!hadTail) return { bytes: body, panelCount: panels, fastenerCount: fasteners };
+  const salted = new Uint8Array(body.length + B3D_SALT.length);
+  salted.set(body, 0); salted.set(B3D_SALT, body.length);
+  const tail = sha512(salted);
+  const out = new Uint8Array(body.length + tail.length);
+  out.set(body, 0); out.set(tail, body.length);
+  return { bytes: out, panelCount: panels, fastenerCount: fasteners };
+}

@@ -36,6 +36,7 @@
 // Модуль — чистый ESM без node:-API: работает и в браузере, и в node-тестах.
 
 import { writeModelB3d } from '../../b3d/model-writer.js';
+import { saveB3dBytes } from '../../b3d/save.js';
 import { readB3dSync } from '../../b3d/readb3d.js';
 import { normalizePath } from '../paths.js';
 import { drillCreated } from '../adopt-drill.js';
@@ -490,14 +491,18 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     SaveModelToFile(path) {
       try {
         const st = state();
-        const res = writeModelB3d(
-          { root: sceneTree(), file: st.file || '', article: st.article || null },
-          {
-            header: { name: fileName() },
-            template: host.modelTemplate ? host.modelTemplate() : null,
-            journal: host.historyJournal ? host.historyJournal() : null,
-          },
-        );
+        const template = host.modelTemplate ? host.modelTemplate() : null;
+        const res = template
+          ? saveB3dBytes({ root: sceneTree(), file: st.file || '', article: st.article || null }, {
+              template,
+              dirty: true,
+              name: fileName(),
+              journal: host.historyJournal ? host.historyJournal() : null,
+            })
+          : writeModelB3d(
+              { root: sceneTree(), file: st.file || '', article: st.article || null },
+              { header: { name: fileName() } },
+            );
         if (host.writeFileBytes) {
           host.writeFileBytes(path, res.bytes);
         }

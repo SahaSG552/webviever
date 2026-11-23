@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 import { readB3dSync } from '../src/b3d/readb3d.js';
 import { saveB3dBytes, verifyB3dRoundTrip } from '../src/b3d/save.js';
+import { sha512 } from '../src/b3d/writer.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SAMPLES = path.resolve(HERE, '..', 'public', 'samples');
@@ -78,4 +79,107 @@ test('save: правка панели не теряет чертёжные су�
   const types = back.root.children.map((n) => n.type);
   assert.equal(types.filter((t) => t === 'limits').length, 1, 'габаритная рамка сохранена');
   assert.equal(types.filter((t) => t === 'auxline').length, 2, 'вспомогательные линии сохранены');
+});
+
+
+function flatten(nodes, out = []) {
+  for (const n of nodes || []) {
+    out.push(n);
+    flatten(n.children, out);
+  }
+  return out;
+}
+
+function panelNames(model) {
+  return flatten(model.root.children || [])
+    .filter((n) => n.type === 'panel')
+    .map((n) => n.name);
+}
+
+test('save: dirty без правок не меняет ни одной записи (Test.b3d)', () => {
+  const src = sample('Test.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d', journal: [] });
+  const a = flatten(readB3dSync(src).model.root.children);
+  const b = flatten(readB3dSync(res.bytes).model.root.children);
+  assert.equal(b.length, a.length, 'число узлов не изменилось');
+  for (let i = 0; i < a.length; i++) {
+    assert.equal(b[i].type, a[i].type, `тип узла ${i}`);
+    assert.equal(b[i].name, a[i].name, `имя узла ${i}`);
+    assert.equal(b[i].uid, a[i].uid, `uid узла ${i}`);
+    assert.deepEqual(b[i].pos, a[i].pos, `позиция узла ${i}`);
+  }
+});
+
+test('save: правка панели не переставляет ветки корня (Test.b3d)', () => {
+  const src = sample('Test.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  const before = model.root.children.map((n) => n.type + ':' + (n.children || []).length);
+  const panel = model.root.children.find((n) => n.type === 'panel');
+  assert.ok(panel);
+  panel.name += ' (rename)';
+  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d' });
+  const back = readB3dSync(res.bytes).model;
+  const after = back.root.children.map((n) => n.type + ':' + (n.children || []).length);
+  assert.deepEqual(after, before, 'порядок и состав детей корня сохранены');
+});
+
+test('save: хвост SHA-512 тела пересчитан (Test.b3d)', () => {
+  const src = sample('Test.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d' });
+  assert.equal(res.bytes.length - src.length >= -64, true);
+  const len = res.bytes.length;
+  const tail = res.bytes.subarray(len - 64);
+  const body = res.bytes.subarray(0, len - 64);
+  const salt = Uint8Array.from([0x8d, 0xba, 0x57, 0x08, 0xcc, 0x5e, 0x4d, 0xfe]);
+  const salted = new Uint8Array(body.length + salt.length);
+  salted.set(body, 0);
+  salted.set(salt, body.length);
+  assert.deepEqual(Buffer.from(tail), Buffer.from(sha512(salted)), 'хвостовой хеш корректен');
+});
+
+test('save: удаление панели убирает её и не трогает соседей', () => {
+  const src = sample('Test.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  const all = flatten(model.root.children);
+  const panel = all.find((n) => n.type === 'panel');
+  assert.ok(panel);
+  const drop = panel.uid;
+  const walk = (n) => {
+    if (!n.children) return false;
+    const i = n.children.indexOf(panel);
+    if (i >= 0) { n.children.splice(i, 1); return true; }
+    return n.children.some(walk);
+  };
+  assert.equal(walk(model.root), true);
+  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d' });
+  const check = verifyB3dRoundTrip(model, res.bytes);
+  assert.equal(check.ok, true, check.errors.slice(0, 8).join('\n'));
+  const back = readB3dSync(res.bytes).model;
+  const uids = flatten(back.root.children).filter((n) => n.type === 'panel').map((n) => n.uid);
+  assert.equal(uids.includes(drop), false, 'удалённой панели нет');
+  assert.equal(uids.length, 3, 'остальные три панели на месте');
+});
+
+test('save: добавленная панель появляется в файле', () => {
+  const src = sample('Test.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  const all = flatten(model.root.children);
+  const panel = all.find((n) => n.type === 'panel');
+  assert.ok(panel);
+  const copy = JSON.parse(JSON.stringify(panel));
+  copy.name = panel.name + ' (new)';
+  copy.uid = Math.max(...all.map((n) => Number(n.uid) || 0)) + 1;
+  model.root.children.push(copy);
+  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d' });
+  const check = verifyB3dRoundTrip(model, res.bytes);
+  assert.equal(check.ok, true, check.errors.slice(0, 8).join('\n'));
+  const names = panelNames(readB3dSync(res.bytes).model);
+  assert.equal(names.includes(copy.name), true, 'новая панель сохранена');
 });

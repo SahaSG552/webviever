@@ -1046,7 +1046,7 @@ export function contourBlobOf(rec) {
  * все пазы. Замерено по корпусу: операций ровно столько же, сколько <cut>
  * в эталонном model.xml — 451 на 30 файлов, и контейнер в панели всегда один.
  */
-function opsKid(rec) {
+export function opsKid(rec) {
   let best = null;
   let bestN = 0;
   for (const k of (rec && rec.kids) || []) {
@@ -1163,7 +1163,7 @@ function cutFields(op) {
  * не срабатывает: соединительные линии короче допуска стыковки (0,034 мм),
  * и цепочка собирается не с того конца. Признак ненадёжен — порядок надёжен.
  */
-function splitCutBlobs(blobs) {
+export function splitCutBlobs(blobs) {
   if (blobs.length >= 2) {
     // профиль — первый blob, траектория — второй
     const prof = blobs[0];

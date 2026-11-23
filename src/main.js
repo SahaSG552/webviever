@@ -16,6 +16,7 @@ import { parseContainer, inflatePayload } from './b3d/container.js';
 import { parseRecords } from './b3d/records.js';
 import { toViewerModel } from './b3d/adapter.js';
 import { planElasticResize } from './b3d/elastic.js';
+import { planPanelResizeModel } from './b3d/elastic-model.js';
 import { ElasticHandles } from './elastic-handles.js';
 import { mountDraft3DToolbar as mountDraft3D } from './draft3d/index.js';
 import { quatRot, quatConj } from './b3d/xform.js';
@@ -1133,6 +1134,10 @@ function pickedNodes() {
 
 // выделение хранит «чистые» uid (что кликнули); расширение — только для 3D-подсветки.
 // Иначе Shift-диапазон ломается: anchor после expansion указывал в глубину.
+function schemeFasteners(node) {
+  return (node && node.children ? node.children : []).filter(c => c && c.type === 'fastener');
+}
+
 function fastenersInSubtree(node, out = []) {
   if (!node) return out;
   if (node.type === 'fastener') out.push(node);
@@ -1588,8 +1593,12 @@ function editNode(n, label, mutate) {
       refreshFeatureRows(treeEl, n, treeApi);
     };
     const reshow = () => {
-      const pk = pickedNodes();
-      showInfo(pk.length === 1 ? pk[0] : (pk.length ? pk : null));
+      // Пересборка заменяет объект в objByUid, а window.__picked хранит СТАРЫЕ
+      // меши — после правки выделение «терялось» и свойства схемы исчезали.
+      // Берём выделение из дерева и переустанавливаем подсветку по uid.
+      const sel = getSelected().map(findNode).filter(Boolean);
+      if (sel.length) selectByUids(sel.map(x => String(x.uid)), { silent: true });
+      showInfo(sel.length === 1 ? sel[0] : (sel.length ? sel : null));
       refreshPanelOpsHighlight();
       refreshElasticHandles();
     };
@@ -2057,6 +2066,7 @@ const elasticHandles = new ElasticHandles(scene, {
   onMove: (node, delta) => handleElasticMove(node, delta),
   onRotate: (node, rot) => handleElasticRotate(node, rot),
   onPlaneMove: (node, pl) => handleElasticPlaneMove(node, pl),
+  snapMove: (node, axis, dist, dir) => snapMoveDelta(node, axis, dist, dir),
 });
 elasticHandles.attach(renderer.domElement);
 window.__elasticHandles = elasticHandles;   // доступ из e2e/отладки
@@ -2066,12 +2076,13 @@ window.__elasticHandles = elasticHandles;   // доступ из e2e/отлад�
 // anchor — опорная точка (якорь) манипулятора: {kind:'center'|'corner'|'face'}.
 // snap — шаг привязки поворота, ° (0 — без привязки).
 const GUM_LS = 'bv.gumball';
-const gumballState = { on: false, anchor: { kind: 'center' }, snap: 0 };
+const gumballState = { on: false, anchor: { kind: 'center' }, snap: 0, planar: true };
 try {
   const v = JSON.parse(localStorage.getItem(GUM_LS) || '{}');
   if (typeof v.on === 'boolean') gumballState.on = v.on;
   if (v.anchor && v.anchor.kind) gumballState.anchor = v.anchor;
   if (v.snap) gumballState.snap = Number(v.snap) || 0;
+  if (typeof v.planar === 'boolean') gumballState.planar = v.planar;
 } catch (e) {}
 function saveGumballState() {
   try { localStorage.setItem(GUM_LS, JSON.stringify(gumballState)); } catch (e) {}
@@ -2093,6 +2104,14 @@ function setGumballSnap(deg) {
   saveGumballState();
   refreshElasticHandles();
 }
+/** Плоскостной ресайз: у блока показываем 4 грани/4 угла по двум большим осям. */
+function setGumballPlanar(on) {
+  gumballState.planar = !!on;
+  saveGumballState();
+  refreshElasticHandles();
+  setStats(gumballState.planar ? 'ресайз: в плоскости панели' : 'ресайз: все оси');
+}
+
 // меню кнопки gumball (выпадающий список вариантов привязки и шага)
 const CORNER_NAMES = [
   '−X −Y −Z', '+X −Y −Z', '−X +Y −Z', '+X +Y −Z',
@@ -2117,6 +2136,11 @@ function gumballMenuItems() {
     out.push({ icon: on ? 'moveOn' : 'move', title: 'Привязка: центр грани ' + FACE_NAMES[i], onClick: () => setGumballAnchor({ kind: 'face', axis: ax, side }) });
   }
   out.push({ sep: 1 });
+  out.push({
+    icon: gumballState.planar ? 'moveOn' : 'move',
+    title: gumballState.planar ? 'Ресайз: только в плоскости' : 'Ресайз: все три оси',
+    onClick: () => setGumballPlanar(!gumballState.planar),
+  });
   for (const s of [0, 15, 45, 90]) {
     out.push({
       icon: gumballState.snap === s ? 'moveOn' : 'move',
@@ -2198,6 +2222,7 @@ function localBoxOfObject(o) {
  * манипуляторы. Для прочих узлов — только перемещение.
  */
 function updateElasticHandles(n) {
+  snapTargetsCache = null;
   opGumball = null;                            // узловой манипулятор — не операционный
   if (sketchMode) { elasticHandles.hide(); return; }
   if (!n || n.uid === undefined || n.uid === null) { elasticHandles.hide(); return; }
@@ -2226,8 +2251,16 @@ function updateElasticHandles(n) {
       || (localBox.max[0] - localBox.min[0]) <= 0 && (localBox.max[1] - localBox.min[1]) <= 0;
     if (bad) localBox = null;
   }
+  // ПЛОСКОСТНОЙ РЕЖИМ: у блока редактируем две наибольшие оси (толщина /
+  // третья ось — через свойства). У панели это всегда локальные X/Y.
+  let resizeAxes = null;
+  if (gumballState.planar && n.type === 'block' && localBox) {
+    const sz = [localBox.max[0] - localBox.min[0], localBox.max[1] - localBox.min[1], localBox.max[2] - localBox.min[2]];
+    resizeAxes = [0, 1, 2].sort((a, b) => sz[b] - sz[a]).slice(0, 2);
+  }
   elasticHandles.show(n, {
     planes,
+    resizeAxes,
     bbox: {
       min: [box.min[0], box.min[1], box.min[2]],
       max: [box.max[0], box.max[1], box.max[2]],
@@ -2532,9 +2565,13 @@ async function handleElasticResize(node, axes) {
     const delta = Number(a.delta);
     if (!delta || !isFinite(delta)) continue;
     const isMin = a.side === 0;
-    const plan = isMin
-      ? planElasticMinResizeModel(root, { blockUid: node.uid, axis: a.axis, delta })
-      : planElasticResizeModel(root, { blockUid: node.uid, axis: a.axis, delta, autoPlanes: 'target' });
+    // Одиночная панель: секущих плоскостей нет — масштабируем её контур
+    // относительно неподвижной грани (в плоскости панели).
+    const plan = (node.panel && node.type !== 'block')
+      ? planPanelResizeModel(root, { uid: node.uid, axis: a.axis, delta, side: a.side })
+      : (isMin
+        ? planElasticMinResizeModel(root, { blockUid: node.uid, axis: a.axis, delta })
+        : planElasticResizeModel(root, { blockUid: node.uid, axis: a.axis, delta, autoPlanes: 'target' }));
     if (plan) plans.push({ plan, axis: a.axis, delta, isMin });
   }
   if (!plans.length) return;
@@ -2544,7 +2581,9 @@ async function handleElasticResize(node, axes) {
   const applyAll = () => {
     for (const p of planList) applyElasticPlanModel(root, p);
     relayoutSchemesInPlans(root, planList, schemeOffsetsBefore);
-    redrillPlansFurniture(root, planList);
+    // одиночную панель масштабируем без пересверливания: иначе присадка
+    // фурнитуры могла быть снята и не восстановлена (отверстия пропадали)
+    if (!planList.every(p => p && p.panel)) redrillPlansFurniture(root, planList);
   };
   applyAll();
   const reselect = () => {
@@ -3965,6 +4004,78 @@ async function replaceFurniture(uid) {
   histOp('Заменить фурнитуру: ' + (sel.fastenerName || '') + ' · отв. ' + nPanels, apply, revert);
 }
 
+/**
+ * Заменить вид крепежа в схеме: основную или вспомогательную роль целиком.
+ * Все fastener-ы роли получают паспорт выбранной позиции и пересверливаются,
+ * схема сохраняет рисунок (offset/шаг), история — одной записью.
+ */
+async function replaceSchemeRole(node, role) {
+  if (!node || !isFastenerScheme(node)) return;
+  const info = schemeInfo(node);
+  if (!info) return;
+  const mainSet = new Set(info.main);
+  const targets = schemeFasteners(node).filter(f => (role === 'main' ? mainSet.has(f) : !mainSet.has(f)));
+  if (!targets.length) {
+    setStats(role === 'main' ? 'в схеме нет основного крепежа' : 'в схеме нет вспомогательного крепежа');
+    return;
+  }
+  const sel = await pickFurniture({ fastenerName: targets[0].name, schemeName: node.scheme && node.scheme.name });
+  if (!sel) return;
+  const root = currentModel.root;
+  const snaps = [];
+  const apply = () => {
+    snaps.length = 0;
+    for (const t of targets) snaps.push(applyFurnitureReplacement(root, t, sel));
+    node.scheme = { ...(node.scheme || {}) };
+    if (role === 'main' && sel.fastenerName) node.scheme.mainName = sel.fastenerName;
+    if (role === 'aux' && sel.fastenerName) node.scheme.auxName = sel.fastenerName;
+    layoutScheme(root, node, {});
+    refreshSchemeFurniture(node);
+    syncSceneModel(root);
+    showInfo(node);
+    setStats('схема: заменён ' + (role === 'main' ? 'основной' : 'вспомогательный') + ' крепёж: ' + (sel.fastenerName || ''));
+  };
+  const revert = () => {
+    for (let i = snaps.length - 1; i >= 0; i--) restoreFurniture(snaps[i]);
+    syncSceneModel(root);
+    showInfo(node);
+  };
+  histOp('Схема: заменить ' + (role === 'main' ? 'основной' : 'вспомогательный') + ' крепёж', apply, revert);
+}
+
+/** Сменить схему из каталога: имя схемы + основной крепёж из её состава. */
+async function replaceSchemeFromCatalog(node) {
+  if (!node || !isFastenerScheme(node)) return;
+  const sel = await pickFurniture({ schemeName: node.scheme && node.scheme.name });
+  if (!sel) return;
+  const info = schemeInfo(node);
+  const mainSet = new Set(info ? info.main : []);
+  const targets = schemeFasteners(node).filter(f => !mainSet.size || mainSet.has(f));
+  const root = currentModel.root;
+  const snaps = [];
+  const apply = () => {
+    snaps.length = 0;
+    if (sel.fastenerName) for (const t of targets) snaps.push(applyFurnitureReplacement(root, t, sel));
+    node.scheme = {
+      ...(node.scheme || {}),
+      name: sel.schemeName || sel.fastenerName || node.scheme?.name || '',
+      key: sel.schemeKey || node.scheme?.key || '',
+    };
+    if (sel.fastenerName) node.scheme.mainName = sel.fastenerName;
+    layoutScheme(root, node, {});
+    refreshSchemeFurniture(node);
+    syncSceneModel(root);
+    showInfo(node);
+    setStats('схема заменена: ' + (sel.schemeName || sel.fastenerName || ''));
+  };
+  const revert = () => {
+    for (let i = snaps.length - 1; i >= 0; i--) restoreFurniture(snaps[i]);
+    syncSceneModel(root);
+    showInfo(node);
+  };
+  histOp('Схема: заменить схему', apply, revert);
+}
+
 /** Удалить крепёж: узел из дерева + его отверстия в панелях. ОДНА запись. */
 function removeFurniture(uid) {
   const node = findNode(uid);
@@ -4085,8 +4196,15 @@ function showInfo(n) {
     const si = schemeInfo(n);
     if (si) {
       const names = [...new Set((n.children || []).filter(c => c.type === 'fastener').map(c => c.name).filter(Boolean))];
+      const opt = (v, label, cur) => '<option value="' + escA(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(label) + '</option>';
+      const mainName = n.scheme && n.scheme.mainName ? n.scheme.mainName : si.mainName;
       h += secRow('Схема крепежа');
-      h += row('Основной крепёж', esc(si.mainName || '—'));
+      if (n.scheme && n.scheme.name) h += row('Схема (каталог)', esc(n.scheme.name));
+      h += row('Основной крепёж', '<select class="nin" data-nk="scheme.mainName">'
+        + names.map(x => opt(x, x, mainName)).join('') + '</select>');
+      h += row('Вспомогательный', '<select class="nin" data-nk="scheme.auxName">'
+        + opt('', '— нет —', (n.scheme && n.scheme.auxName) || '')
+        + names.filter(x => x !== mainName).map(x => opt(x, x, (n.scheme && n.scheme.auxName) || '')).join('') + '</select>');
       h += row('Состав', esc(names.join(' · ')));
       h += row('Отступ от начала', nk('scheme.offsetStart', Math.round(si.offsetStart * 10) / 10, 'nin-num'));
       h += row('Отступ от конца', nk('scheme.offsetEnd', Math.round(si.offsetEnd * 10) / 10, 'nin-num'));
@@ -4095,8 +4213,13 @@ function showInfo(n) {
         + '<option value="equal"' + (si.stepMode === 'equal' ? ' selected' : '') + '>равные доли</option>'
         + '<option value="grid32"' + (si.stepMode === 'grid32' ? ' selected' : '') + '>кратно 32 мм</option>'
         + '</select>');
-      h += row('Количество', si.count + ' (авто по длине)');
+      h += row('Количество', nk('scheme.count', si.countParam == null ? '' : si.countParam, 'nin-num')
+        + ' <span class="hint">пусто = авто (' + si.autoCount + ')</span>');
       h += row('Длина схемы', Math.round(si.span.length * 10) / 10 + ' мм по ' + 'XYZ'[si.axis]);
+      h += '<tr><td class="label"></td><td class="value">'
+        + '<button class="schemeRep" data-role="main">Заменить основной…</button> '
+        + '<button class="schemeRep" data-role="aux">Заменить вспомогательный…</button> '
+        + '<button id="schemeReplace">Сменить схему…</button></td></tr>';
     }
   }
   if (p) {
@@ -4169,6 +4292,9 @@ function showInfo(n) {
   }
   el.querySelectorAll('button.furnRep').forEach(b => b.addEventListener('click', () => replaceFurniture(b.dataset.uid)));
   el.querySelectorAll('button.furnDel').forEach(b => b.addEventListener('click', () => removeFurniture(b.dataset.uid)));
+  el.querySelectorAll('button.schemeRep').forEach(b => b.addEventListener('click', () => replaceSchemeRole(n, b.dataset.role)));
+  const schRep = el.querySelector('#schemeReplace');
+  if (schRep) schRep.addEventListener('click', () => replaceSchemeFromCatalog(n));
   // ЭЛАСТИЧНЫЙ БЛОК: размеры (ресайз через плоскости) и параметры плоскостей.
   const planes0 = n.type === 'block' ? elasticPlanesForInfo(n) : [];
   const bindNum = (inp, apply) => {
@@ -4679,6 +4805,67 @@ function refreshPanelOpsHighlight() {
   else markOps(null);
 }
 
+// ── СТЫКОВКА ПРИ ПЕРЕНОСЕ ────────────────────────────────────────────────
+// Магнит к граням других панелей/блоков вдоль оси переноса. Кэш габаритов
+// строится на один drag (модель во время перетаскивания не меняется).
+let snapTargetsCache = null;
+let snapTargetsCacheRoot = null;
+
+function snapTargetsFor(node) {
+  const root = currentModel && currentModel.root;
+  if (!root) return [];
+  if (snapTargetsCache && snapTargetsCacheRoot === root) return snapTargetsCache;
+  const skip = new Set();
+  const addSub = (n) => { skip.add(String(n.uid)); for (const c of n.children || []) addSub(c); };
+  addSub(node);
+  for (let p = findParent(root, node.uid); p; p = findParent(root, p.uid)) skip.add(String(p.uid));
+  const out = [];
+  const walk = (n, skipped) => {
+    if (!n) return;
+    const sk = skipped || skip.has(String(n.uid));
+    if (!sk && !isHidden(n.visible) && (n.panel || n.type === 'block')) {
+      const b = worldBoxOf(n);
+      if (b) out.push({ uid: n.uid, name: n.name || '', box: b });
+    }
+    for (const c of n.children || []) walk(c, sk);
+  };
+  walk(root, false);
+  snapTargetsCache = out;
+  snapTargetsCacheRoot = root;
+  return out;
+}
+
+/**
+ * Скорректировать смещение вдоль оси так, чтобы ближняя/дальняя грань
+ * перемещаемого объекта встала вплотную к грани другой панели (порог 8 мм).
+ */
+function snapMoveDelta(node, axis, dist, dir) {
+  if (!node || !dir || !currentModel || !currentModel.root) return { dist };
+  const wa = [0, 1, 2].reduce((best, a) => Math.abs(dir[a] || 0) > Math.abs(dir[best] || 0) ? a : best, 0);
+  const coef = Number(dir[wa]) || 0;
+  if (Math.abs(coef) < 0.25) return { dist };   // ось почти в плоскости — не магнитим
+  const box = worldBoxOf(node);
+  if (!box) return { dist };
+  const shift = coef * dist;
+  const prop = [box.min[wa] + shift, box.max[wa] + shift];
+  let best = null;
+  for (const t of snapTargetsFor(node)) {
+    for (const edge of [t.box.min[wa], t.box.max[wa]]) {
+      for (let i = 0; i < 2; i++) {
+        const diff = edge - prop[i];
+        if (Math.abs(diff) <= 8 && (!best || Math.abs(diff) < Math.abs(best.diff))) {
+          best = { diff, edge, name: t.name, i };
+        }
+      }
+    }
+  }
+  if (!best) return { dist: Math.round(dist * 10) / 10 };
+  return {
+    dist: dist + best.diff / coef,
+    snap: (best.i === 0 ? 'min' : 'max') + '→' + Math.round(best.edge * 10) / 10 + (best.name ? ' ' + best.name : ''),
+  };
+}
+
 /** Параметр схемы крепежа: отступы, шаг, режим — с переразложением и историей. */
 function commitSchemeField(n, field, value) {
   if (!n || !isFastenerScheme(n)) return;
@@ -4686,12 +4873,21 @@ function commitSchemeField(n, field, value) {
     : field === 'offsetEnd' ? 'Схема: отступ от конца'
       : field === 'step' ? 'Схема: шаг'
         : field === 'stepMode' ? 'Схема: режим шага'
-          : 'Схема: ' + field;
+          : field === 'count' ? 'Схема: количество'
+            : field === 'mainName' ? 'Схема: основной крепёж'
+              : field === 'auxName' ? 'Схема: вспомогательный крепёж'
+                : 'Схема: ' + field;
   editNode(n, label + ' → ' + value, nn => {
     nn.scheme = { ...(nn.scheme || {}) };
     if (field === 'stepMode') nn.scheme.stepMode = value === 'grid32' ? 'grid32' : 'equal';
-    else nn.scheme[field] = Math.max(0, Number(value) || 0);
-    layoutScheme(currentModel.root, nn, {});
+    else if (field === 'mainName' || field === 'auxName') {
+      if (!value) delete nn.scheme[field];
+      else nn.scheme[field] = value;
+    } else if (field === 'count') {
+      if (value === '' || value == null) delete nn.scheme.count;
+      else nn.scheme.count = Math.max(1, Math.round(Number(value) || 1));
+    } else nn.scheme[field] = Math.max(0, Number(value) || 0);
+    if (field !== 'mainName' && field !== 'auxName') layoutScheme(currentModel.root, nn, {});
   });
 }
 
@@ -4739,7 +4935,8 @@ function bindPropEdit(el, n) {
       const k = inp.dataset.nk;
       if (k) {
         // поля узла/панели
-        const val = inp.classList.contains('nin-num') ? num(inp.value) : inp.value;
+        const isCount = k === 'scheme.count';
+        const val = inp.classList.contains('nin-num') ? (isCount && String(inp.value).trim() === '' ? '' : num(inp.value)) : inp.value;
         if (val == null && inp.classList.contains('nin-num')) { showInfo(n); return; }
         if (k.startsWith('pos.')) {
           const ax = k.slice(4);
@@ -5170,6 +5367,7 @@ function loadModel(model, name) {
     setGumball: on => setGumballOn(on),
     setGumballAnchor: a => setGumballAnchor(a),
     setGumballSnap: d => setGumballSnap(d),
+    setGumballPlanar: on => setGumballPlanar(on),
     setMode: m => {
       if (!['shade', 'edges', 'wire', 'xray'].includes(m)) return;
       viewMode = m;

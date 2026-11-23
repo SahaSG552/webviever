@@ -162,7 +162,7 @@ console.log('· модель загружена:', SAMPLE);
 
 // манипулятор по умолчанию ВЫКЛЮЧЕН (кнопка в панели «Редактирование»)
 // → для e2e включаем явно
-await page.evaluate(() => window.__viewer.setGumball(true));
+await page.evaluate(() => { window.__viewer.setGumball(true); window.__viewer.setGumballPlanar(false); });
 await page.waitForTimeout(400);
 
 // ── 1. выбрать блок с секущими плоскостями ─────────────────────────────────
@@ -871,7 +871,7 @@ else ok('манипулятор очищен при смене проекта');
     await page.waitForTimeout(1400);
   }
   const hOn = await page.evaluate(() => window.__viewer.gumballOn);
-  if (!hOn) await page.evaluate(() => window.__viewer.setGumball(true));
+  if (!hOn) await page.evaluate(() => { window.__viewer.setGumball(true); window.__viewer.setGumballPlanar(false); });
   await page.waitForTimeout(900);
   // зум на МАНИПУЛЯТОР (его мировой габарит со стрелками и кольцами):
 // манипулятор должен целиком быть на экране — иначе кольцо нечем «поймать»

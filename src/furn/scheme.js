@@ -87,6 +87,11 @@ function setPosAxis(f, axis, v) {
 export function schemeMainFasteners(node) {
   const fs = directFasteners(node);
   if (!fs.length) return [];
+  const want = node && node.scheme ? node.scheme.mainName : null;
+  if (want) {
+    const named = fs.filter(f => f.name === want);
+    if (named.length) return named;
+  }
   const score = f => (f.fast && Array.isArray(f.fast.drill)) ? f.fast.drill.length : 0;
   const max = Math.max(...fs.map(score));
   let main = fs.filter(f => score(f) === max);
@@ -111,10 +116,16 @@ export function schemeInfo(node) {
   const offsetStart = Number.isFinite(Number(cfg.offsetStart)) ? Number(cfg.offsetStart) : (first - span.min);
   const offsetEnd = Number.isFinite(Number(cfg.offsetEnd)) ? Number(cfg.offsetEnd) : (span.max - last);
   const curStep = count > 1 ? (last - first) / (count - 1) : 0;
-  const step = Number.isFinite(Number(cfg.step)) && Number(cfg.step) > 0 ? Number(cfg.step) : (curStep > 0 ? curStep : 300);
+  // Без явного «шага» берём не текущий пролёт (иначе 500→700 при шаге 400
+  // количество не менялось), а разумный максимум: не больше 300 мм.
+  const autoStep = curStep > 0 ? Math.min(curStep, 300) : 300;
+  const step = Number.isFinite(Number(cfg.step)) && Number(cfg.step) > 0 ? Number(cfg.step) : autoStep;
+  const countParam = Number.isFinite(Number(cfg.count)) && Number(cfg.count) >= 1 ? Math.round(Number(cfg.count)) : null;
+  const names = [...new Set(directFasteners(node).map(f => f.name).filter(Boolean))];
+  const mainName = sorted[0].name || '';
   return {
-    axis: ax, span, main: sorted, count,
-    mainName: sorted[0].name || '',
+    axis: ax, span, main: sorted, count, countParam, autoCount: count,
+    mainName, auxNames: names.filter(n => n !== mainName),
     offsetStart: Math.max(0, offsetStart),
     offsetEnd: Math.max(0, offsetEnd),
     step, stepMode: cfg.stepMode === 'grid32' ? 'grid32' : 'equal',
@@ -159,9 +170,11 @@ export function schemeTargets(info) {
   const avail = end - start;
   if (!(avail > 0.001)) return [start];
   const maxStep = Math.max(1, Number(step) || 300);
-  let n = Math.max(2, Math.round(avail / maxStep) + 1);
+  const forced = Number.isFinite(Number(info.countParam)) && Number(info.countParam) >= 1 ? Math.round(Number(info.countParam)) : null;
+  let n = forced != null ? Math.max(1, forced) : Math.max(2, Math.round(avail / maxStep) + 1);
   // слишком большой шаг для короткой схемы — оставляем два крепежа по краям
-  if (n < 2) n = 2;
+  if (n < 2 && forced == null) n = 2;
+  if (n === 1) return [start];
   if (stepMode === 'grid32') {
     const raw = avail / (n - 1);
     const st = Math.max(32, Math.round(raw / 32) * 32);

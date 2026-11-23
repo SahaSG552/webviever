@@ -295,6 +295,18 @@ export class ElasticHandles {
     // gumball не должен быть крупнее самого объекта и закрывать его.
     const k = this.handleScale = Math.max(0.28, Math.min(1, diag / 320));
     const isBlock = node.type === 'block';
+    const isPanel = !!node.panel;
+    const resizable = isBlock || isPanel;
+    // Панель масштабируется ТОЛЬКО в своей плоскости: ось толщины — наименьшая.
+    // У блока оси можно ограничить извне через info.resizeAxes.
+    let resizeAxes = [0, 1, 2];
+    if (isPanel) {
+      // Контур панели всегда в локальных X/Y; Z — толщина.
+      resizeAxes = [0, 1];
+    }
+    if (Array.isArray(info.resizeAxes) && info.resizeAxes.length) {
+      resizeAxes = info.resizeAxes.filter(a => a >= 0 && a < 3);
+    }
 
     // ── ЛСК ОБЪЕКТА: оси манипулятора = локальные оси узла (в мире).
     this.localAxes = AXES.map((a) => {
@@ -426,12 +438,12 @@ export class ElasticHandles {
       });
     }
 
-    if (!isBlock) { this.group.visible = true; return; }
+    if (!resizable) { this.group.visible = true; return; }
 
     // 3. Грани bbox: полупрозрачная плоскость + манипулятор (квадрат) в центре
     //    Грань лежит в ЛСК узла ⇒ тянем её вдоль ЛОКАЛЬНОЙ оси (в мире — вдоль
     //    её направления), а движок ресайза получает МИРОВУЮ ось и знак.
-    for (let ax = 0; ax < 3; ax++) {
+    for (const ax of resizeAxes) {
       for (const side of [0, 1]) {
         const pos = [c[0], c[1], c[2]];
         pos[ax] = side ? max[ax] : min[ax];
@@ -451,14 +463,16 @@ export class ElasticHandles {
     }
 
     // 4. Угловые точки
-    for (let i = 0; i < 8; i++) {
-      const p = [i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]];
-      const m = new THREE.Mesh(new THREE.BoxGeometry(9 * k, 9 * k, 9 * k), mat(0xffc857));
+    const cornerCount = 1 << resizeAxes.length;
+    for (let i = 0; i < cornerCount; i++) {
+      const p = [c[0], c[1], c[2]];
+      resizeAxes.forEach((ax, bit) => { p[ax] = ((i >> bit) & 1) ? max[ax] : min[ax]; });
+      const m = new THREE.Mesh(new THREE.BoxGeometry(6 * k, 6 * k, 6 * k), mat(0xffc857));
       m.position.set(p[0], p[1], p[2]);
       m.renderOrder = 999;
       this.group.add(m);
       this.cornerMeshes.push({ mesh: m, corner: p });
-      this.items.push({ kind: 'corner', mesh: m, corner: p, axes: [0, 1, 2], sides: [
+      this.items.push({ kind: 'corner', mesh: m, corner: p, axes: resizeAxes.slice(), sides: [
         p[0] === max[0] ? 1 : 0, p[1] === max[1] ? 1 : 0, p[2] === max[2] ? 1 : 0,
       ] });
     }
@@ -540,7 +554,7 @@ export class ElasticHandles {
     mesh.renderOrder = 997;
     mesh.position.set(pos[0], pos[1], pos[2]);
     // манипулятор грани: небольшой квадрат в плоскости грани
-    const s = 16 * (this.handleScale || 1);
+    const s = 12 * (this.handleScale || 1);
     const hv = [];
     for (const q of [[-s, -s], [s, -s], [s, s], [-s, s]]) {
       const p = [0, 0, 0];
@@ -982,9 +996,16 @@ export class ElasticHandles {
         this.showValue(this.dragLabel(d), this.toWorld(v.toArray()).toArray());
         continue;
       }
-      const dist = cur.clone().sub(p.start).dot(p.dir);
+      let dist = cur.clone().sub(p.start).dot(p.dir);
       if (Math.abs(dist) < 0.01) continue;
       any = true;
+      // СТЫКОВКА: вдоль оси перемещения магнит к граням других панелей/блоков.
+      // Дуги/кольца не трогаем — только перенос; ресайз грани тоже.
+      let snapInfo = null;
+      if (d.item.kind === 'axis' && this.opts.snapMove) {
+        const r = this.opts.snapMove(this.node, d.item.axis, dist, p.av ? p.av.toArray() : d.item.worldDir);
+        if (r && Number.isFinite(r.dist)) { dist = r.dist; snapInfo = r.snap || null; }
+      }
       const newVal = p.base + dist;
       if (d.item.kind === 'plane') {
         // секущая плоскость: двигается САМА плоскость (её параметр), геометрия модели не трогается
@@ -1008,7 +1029,8 @@ export class ElasticHandles {
           this._ghostTranslate(p.dir.clone().multiplyScalar(dist));
         }
       }
-      this.showValue(this.dragLabel(d), this.toWorld(d.item.mesh.position.toArray()).toArray());
+      const lab = this.dragLabel(d) + (snapInfo ? '  ·  стык ' + snapInfo : '');
+      this.showValue(lab, this.toWorld(d.item.mesh.position.toArray()).toArray());
     }
     if (!any) return;
     d.moved = true;
@@ -1026,7 +1048,7 @@ export class ElasticHandles {
     }
     if (it.kind === 'corner') {
       const parts = [];
-      for (let ax = 0; ax < 3; ax++) {
+      for (const ax of (it.axes || [0, 1, 2])) {
         const v = (it.newVals && it.newVals[ax] != null) ? it.newVals[ax] : it.corner[ax];
         parts.push('XYZ'[ax] + (v - it.corner[ax] >= 0 ? '+' : '') + r1(v - it.corner[ax]));
       }
@@ -1085,7 +1107,7 @@ export class ElasticHandles {
     const it = d.item;
     const box = { min: this.baseBox.min.slice(), max: this.baseBox.max.slice() };
     if (it.kind === 'corner') {
-      for (let ax = 0; ax < 3; ax++) {
+      for (const ax of (it.axes || [0, 1, 2])) {
         const v = (it.newVals && it.newVals[ax] != null) ? it.newVals[ax] : it.corner[ax];
         if (it.sides && it.sides[ax] === 1) box.max[ax] = v; else box.min[ax] = v;
       }
@@ -1174,8 +1196,8 @@ export class ElasticHandles {
       return { axis: w, mul: sign, side: sign > 0 ? side : 1 - side };
     };
     if (it.kind === 'corner') {
-      // угол тянет все три свои оси: дельта = сдвиг границы габарита
-      for (let ax = 0; ax < 3; ax++) {
+      // угол тянет свои оси: дельта = сдвиг границы габарита
+      for (const ax of (it.axes || [0, 1, 2])) {
         const v = (it.newVals && it.newVals[ax] != null) ? it.newVals[ax] : it.corner[ax];
         const w = sideWorld(ax, it.sides ? it.sides[ax] : 1);
         axes.push({ axis: w.axis, delta: (v - it.corner[ax]) * w.mul, side: w.side });

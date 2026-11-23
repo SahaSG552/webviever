@@ -34,6 +34,16 @@ test('схема: 700 мм — три точки, кратно 32 мм', () => {
   assert.deepEqual(t, [-650, -362, -74]);
 });
 
+
+test('layoutScheme: явное количество (scheme.count) важнее длины', () => {
+  const root = mkScheme(500, [-450, -50], [50, 50], 300);
+  const block = root.children[0];
+  block.scheme.count = 4;
+  const r = layoutScheme(root, block, {});
+  assert.equal(r.count, 4);
+  assert.deepEqual(block.children.filter(c => c.type === 'fastener').map(f => Math.round(f.pos.z)), [-450, -317, -183, -50]);
+});
+
 test('layoutScheme: рост длины добавляет группу с парной деталью', () => {
   const root = mkScheme(500, [-450, -50]);
   const block = root.children[0];

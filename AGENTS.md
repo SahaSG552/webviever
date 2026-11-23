@@ -24,6 +24,7 @@
 | `docs/agents/front-tex.md` | носитель front/tex панели: u8-поле после строки материала, отсутствие = default (2/0) |
 | `docs/agents/ui-design.md` | дизайн-система: токены, тёмная/светлая тема, грамматика иконок, панели, единый стиль 3D/2D, `@ui-sdk/core` (a11y) |
 | `docs/agents/ui-sdk.md` | интеграция `@ui-sdk/core/web`: что переносим (tree/dialog/collapsible), что оставляем своим (дерево модели, док-панели, VCL-скрипты), пилоты и дизайн-аудит |
+| `docs/agents/manipulator-research.md` | ресерч манипулятора и стыковки (SolidCraft приоритет): view-plane drag, разрешённые оси, snap к граням, readout, план внедрения |
 | `docs/agents/panels-layout.md` | панели: текущий движок, меню ПКМ из registry, выравнивание иконок/стрелок; dockview проверен и отклонён |
 | `docs/agents/uid.md` | UID — число, ключи objByUid, привязка фурнитура→панель не хранится |
 | `docs/agents/materials.md` | мост материал → текстура (Firebird, bz_materials.json, public/materials-tex.json) |
@@ -63,6 +64,8 @@
 **Параллельная линия (`auxline`):** геометрии в файле нет (только `pos`+`quat`); рисуется линией вдоль локальной **Z** с длиной по габариту модели (`src/build.js → auxLineGeometry/auxSpan`), а не маркером 15 мм (§drawing-entities).
 
 **UI:** цвета/метрики — только из `src/ui/design/tokens.css`; иконки — из `src/ui/design/icons.js` (сетка 24, один вес, вторичное — прозрачностью); шапка панели и тулбары берут знак из `PANEL_ICONS`/`ICON_DRAWINGS`; темы `dark`/`light` — через `data-theme` и `theme.js`, без литералов и `prefers-color-scheme` для хрома (§ui-design).
+
+**Манипулятор:** панель ресайзится только в локальных X/Y (Z — толщина); блок — 4 грани/4 угла по двум большим осям (`bv.gumball.planar`, по умолчанию вкл., «все три оси» — в меню). При переносе вдоль оси работает магнит к граням других панелей/блоков (8 мм, подпись «стык»). Ресерч и правила — `docs/agents/manipulator-research.md`.
 
 **Панели:** новая панель — только через `mountPanels()`/`addPanel()`; меню ПКМ строится из `panelMenuEntries()` (registry), отдельный список не заводить. Движок — `src/panels.js`; dockview проверен и отклонён, не возвращать. Иконки в кнопках полос — верхний ряд, стрелки выпадающих списков — нижний; см. §panels-layout.
 

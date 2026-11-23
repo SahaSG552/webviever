@@ -996,6 +996,40 @@ export function planElasticMinResizeModel(root, opts = {}) {
   };
 }
 
+/**
+ * План ресайза ОДИНОЧНОЙ ПАНЕЛИ за грань (side 0=min, 1=max).
+ * Панель не блок: секущих плоскостей у неё нет, поэтому контур
+ * масштабируется относительно неподвижной грани.
+ */
+export function planPanelResizeModel(root, opts = {}) {
+  const axis = axisIndex(opts.axis);
+  const delta = Number(opts.delta || 0);
+  const side = opts.side === 0 ? 0 : 1;
+  if (!delta) return null;
+  const tree = collectElasticModelTree(root, opts.uid, { autoPlanes: false });
+  const item = tree && tree.nodes.find(n => String(n.uid) === String(opts.uid));
+  if (!item || !isPanelNode(item) || !item.bbox) return null;
+  const size = item.bbox.max[axis] - item.bbox.min[axis];
+  if (!(size > 1e-6)) return null;
+  const k = side === 1 ? (size + delta) / size : (size - delta) / size;
+  if (!(k > 1e-6)) return null;
+  const sc = panelScaleAbout(item, axis, k);
+  if (!sc) return null;             // ось = толщина: панель не растягивается
+  const scale = new Map([[String(item.uid), sc]]);
+  const shift = new Map();
+  if (side === 0) {
+    // масштабировали от ближней грани, но неподвижной должна остаться дальняя
+    const eAxis = [0, 0, 0]; eAxis[axis] = 1;
+    const local = quatRot(item.wquatInv, eAxis).map(v => v * delta);
+    shift.set(String(item.uid), local);
+  }
+  return {
+    axis, delta, side, planes: [], scale, shift,
+    grow: new Map(), disp: new Map(), tree: { ...tree, nodes: [item] },
+    panel: true, uid: item.uid,
+  };
+}
+
 // ─────────────────────────── УПРАВЛЯЮЩИЙ РАЗМЕР ───────────────────────────
 
 /**

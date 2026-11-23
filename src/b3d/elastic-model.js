@@ -1013,18 +1013,12 @@ export function planPanelResizeModel(root, opts = {}) {
   if (!(size > 1e-6)) return null;
   const k = side === 1 ? (size + delta) / size : (size - delta) / size;
   if (!(k > 1e-6)) return null;
-  const sc = panelScaleAbout(item, axis, k);
+  const sc = panelScaleAboutEdge(item, axis, k, side);
   if (!sc) return null;             // ось = толщина: панель не растягивается
-  const scale = new Map([[String(item.uid), sc]]);
-  const shift = new Map();
-  if (side === 0) {
-    // масштабировали от ближней грани, но неподвижной должна остаться дальняя
-    const eAxis = [0, 0, 0]; eAxis[axis] = 1;
-    const local = quatRot(item.wquatInv, eAxis).map(v => v * delta);
-    shift.set(String(item.uid), local);
-  }
   return {
-    axis, delta, side, planes: [], scale, shift,
+    axis, delta, side, planes: [],
+    scale: new Map([[String(item.uid), sc]]),
+    shift: new Map(),
     grow: new Map(), disp: new Map(), tree: { ...tree, nodes: [item] },
     panel: true, uid: item.uid,
   };
@@ -1253,6 +1247,29 @@ function panelScaleAbout(item, axis, k) {
   const useU = li === 0 ? 'x' : 'y';
   const sign = a[li] >= 0 ? 1 : -1;
   return { u: useU, sign, k, delta: 0, originShift: 0, mode: 'scale' };
+}
+
+/**
+ * Масштабирование панели относительно НЕПОДВИЖНОЙ грани контура.
+ * side=1 — неподвижна min-грань (двигаем max); side=0 — неподвижна max.
+ * Возвращает mapU в локальных координатах контура, без сдвига узла.
+ */
+function panelScaleAboutEdge(item, axis, k, side) {
+  const e = [0, 0, 0]; e[axis] = 1;
+  const a = quatRot(item.wquatInv, e);
+  const li = dominantAxisIndex(a);
+  if (li === 2) return null;
+  const panel = item.node && item.node.panel;
+  if (!panel || !panel.contour) return null;
+  const bb = contourBBox(panel.contour);
+  const u0 = li === 0 ? bb.x0 : bb.y0;
+  const u1 = li === 0 ? bb.x1 : bb.y1;
+  const useU = li === 0 ? 'x' : 'y';
+  const sign = a[li] >= 0 ? 1 : -1;
+  const mapU = side === 1
+    ? (u) => u0 + (u - u0) * k          // min fixed, max moves
+    : (u) => u1 - (u1 - u) * k;         // max fixed, min moves
+  return { u: useU, sign, mode: 'scale', mapU, delta: 0, originShift: 0 };
 }
 
 /** Масштабирование габарита limits по ближней грани: размеры × k. */

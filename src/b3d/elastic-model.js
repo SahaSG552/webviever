@@ -1011,9 +1011,23 @@ export function planPanelResizeModel(root, opts = {}) {
   if (!item || !isPanelNode(item) || !item.bbox) return null;
   const size = item.bbox.max[axis] - item.bbox.min[axis];
   if (!(size > 1e-6)) return null;
-  const k = side === 1 ? (size + delta) / size : (size - delta) / size;
+  // k — по ЛОКАЛЬНОЙ длине контура: неподвижная грань не «плывёт».
+  const panel = item.node && item.node.panel;
+  if (!panel || !panel.contour) return null;
+  const cb = contourBBox(panel.contour);
+  const e = [0, 0, 0]; e[axis] = 1;
+  const a = quatRot(item.wquatInv, e);
+  const li = dominantAxisIndex(a);
+  if (li === 2) return null;
+  const localLen = li === 0 ? cb.x1 - cb.x0 : cb.y1 - cb.y0;
+  if (!(localLen > 1e-6)) return null;
+  // side от манипулятора — МИРОВАЯ сторона; контуру нужна ЛОКАЛЬНАЯ.
+  const localSide = a[li] >= 0 ? side : 1 - side;
+  const k = localSide === 1
+    ? (localLen + delta) / localLen
+    : (localLen - delta) / localLen;
   if (!(k > 1e-6)) return null;
-  const sc = panelScaleAboutEdge(item, axis, k, side);
+  const sc = panelScaleAboutEdge(item, axis, k, localSide);
   if (!sc) return null;             // ось = толщина: панель не растягивается
   return {
     axis, delta, side, planes: [],

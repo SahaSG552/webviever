@@ -17,6 +17,7 @@ import {
   resolveAutoPlanes,
   modelWorldBBox,
   planDrivingDimensionResize,
+  planPanelResizeModel,
   drivingDimensionOwner,
   planNodeRotate,
   quatAxisAngle,
@@ -866,3 +867,30 @@ test('СЖАТИЕ СИЛЬНЕЕ СЕКЦИИ: доля ограничена, �
     `блок почти не сжался из-за короткой секции: ${bb.max[0] - bb.min[0]}`);
 });
 
+
+test('РЕСАЙЗ ПАНЕЛИ ПРИ −90°: локальная сторона не путается с мировой', () => {
+  // Панель повернута на −90° вокруг Z: локальная X смотрит в мир −Y.
+  // Манипулятор отдаёт МИРОВУЮ сторону; план обязан перевести её в ЛОКАЛЬНУЮ,
+  // иначе при отрицательном направлении оси тянется противоположная грань.
+  const mk = () => {
+    const p = panel(1, 'Повернутая', { x: 0, y: 0, z: 0 }, rect(0, 0, 100, 40));
+    p.quat = qZm90;
+    return node({ type: 'model', uid: 100, children: [p] });
+  };
+
+  const maxRoot = mk();
+  const maxPlan = planPanelResizeModel(maxRoot, { uid: 1, axis: 1, delta: 50, side: 0 });
+  assert.ok(maxPlan, 'план для дальней грани построен');
+  applyElasticPlanModel(maxRoot, maxPlan);
+  let bb = contourBBox(maxRoot.children[0].panel.contour);
+  assert.equal(bb.x0, 0, 'неподвижная min-грань осталась на месте');
+  assert.ok(Math.abs(bb.x1 - 150) < 1e-6, `max-грань выросла: ${bb.x1}`);
+
+  const minRoot = mk();
+  const minPlan = planPanelResizeModel(minRoot, { uid: 1, axis: 1, delta: -50, side: 1 });
+  assert.ok(minPlan, 'план для ближней грани построен');
+  applyElasticPlanModel(minRoot, minPlan);
+  bb = contourBBox(minRoot.children[0].panel.contour);
+  assert.ok(Math.abs(bb.x0 + 50) < 1e-6, `min-грань выросла: ${bb.x0}`);
+  assert.equal(bb.x1, 100, 'неподвижная max-грань осталась на месте');
+});

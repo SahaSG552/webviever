@@ -20,6 +20,7 @@ import {
 import { journalRecord } from './model-writer.js';
 import { contourFromPrims } from './adapter.js';
 import { decodeBlob } from './geom.js';
+import { parseHeader, patchHeaderArticle, serializeHeader } from './header.js';
 
 const B3D_SALT = Uint8Array.from([0x8d, 0xba, 0x57, 0x08, 0xcc, 0x5e, 0x4d, 0xfe]);
 const MODEL_ROOT_INDEX = 4;
@@ -575,18 +576,32 @@ export function writeTemplateB3d(model, template, opts = {}) {
   }
   patchRootExtras(rootRec, model);
   appendJournal(rootRec, opts.journal);
+  // Параметры изделия живут в header-объекте контейнера (не в payload):
+  // Header/Name/ShortSign/OrderName — существующие строковые поля.
+  const header = parseHeader(template, c);
+  const headerBefore = template.subarray(c.headerStart, c.headerEnd);
+  const headerChanged = patchHeaderArticle(header.roots, model.article);
+  const headerBytes = headerChanged ? serializeHeader(header.roots, header.tail) : headerBefore;
 
   const pool = parsePool(inf.data);
   const poolBytes = inf.data.subarray(0, pool.end);
   const payload = serializeRecordsWithPool(roots, poolBytes, pool.names);
-  // Правок в payload нет (например, меняли только параметры изделия, которых
-  // в .b3d не существует) — отдаём исходный контейнер байт-в-байт. Иначе
-  // пересжатие меняет размер файла и «Сохранить» врёт про изменение модели.
-  if (sameBytes(payload, inf.data)) {
+  // Ни payload, ни header не изменились — отдаём исходный контейнер
+  // байт-в-байт. Иначе пересжатие меняет размер файла и «Сохранить» врёт
+  // про изменение модели.
+  if (!headerChanged && sameBytes(payload, inf.data)) {
     return { bytes: template, panelCount: panels, fastenerCount: fasteners };
   }
   const z = deflateSync(payload);
-  const prefix = template.subarray(0, c.payloadStart);
+  let prefix;
+  if (headerChanged) {
+    const head = template.subarray(0, c.headerStart);
+    prefix = new Uint8Array(head.length + headerBytes.length);
+    prefix.set(head, 0);
+    prefix.set(headerBytes, head.length);
+  } else {
+    prefix = template.subarray(0, c.payloadStart);
+  }
   const body = new Uint8Array(prefix.length + z.length);
   body.set(prefix, 0); body.set(z, prefix.length);
   const hadTail = inf.streamEnd > 0 && (template.length - inf.streamEnd === 64);

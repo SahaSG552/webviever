@@ -49,7 +49,7 @@ if (/\.b3d$/i.test(file)) {
   else text = new TextDecoder('utf-8').decode(bytes);
   model = parseBazisXml(text);
 }
-if (!model.file) model.file = basename(file);   // .b3d не несёт <article>
+if (!model.file) model.file = basename(file);   // имя файла для чертежа
 
 /* --- настройки формата --- */
 const patch = {};

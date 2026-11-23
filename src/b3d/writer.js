@@ -158,7 +158,7 @@ function stringRaw(rec) {
 }
 
 /** Запись в файл: { name, type, v?, raw?, kids? } (см. шапку модуля). */
-function encodeRecord(rec, table, out, keepIdx = false) {
+export function encodeRecord(rec, table, out, keepIdx = false) {
   // Журнал Базиса использует анонимные записи (0xFFFFFFFF); пустое имя в
   // остальных ветках по-прежнему означает 'ID' (индекс 0). keepIdx — только
   // для сериализации поверх исходного пула; в новой таблице старый индекс

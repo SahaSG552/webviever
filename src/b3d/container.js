@@ -45,6 +45,9 @@ export function parseContainer(buf) {
   if (payloadStart < 0) throw new Error('zlib-payload не найден');
   return {
     fileFields: table.names,
+    // header-объект: между PNG-превью и zlib-payload; в нём параметры изделия
+    headerStart: from,
+    headerEnd: payloadStart,
     payloadStart,
     payloadEnd,
     tail: buf.subarray(buf.length - TAIL_LEN),   // информационно: хвост есть не во всех файлах

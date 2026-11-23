@@ -208,7 +208,7 @@ export function collectDrawing(model) {
   // нумерация позиций после сбора (Поз — сквозной по всем деталям)
   parts.forEach((p, i) => { p.pos = i + 1; });
 
-  // имя изделия: из <article>, иначе из имени файла (.b3d не несёт article)
+  // имя изделия: из article (XML или header .b3d), иначе из имени файла
   const fileBase = String((model && model.file) || '').split(/[\\/]/).pop()
     .replace(/\.(model\.xml|b3d|xml)$/i, '');
 

@@ -11,6 +11,7 @@ import { parseContainer, inflatePayload } from './container.js';
 import { parseRecords } from './records.js';
 import { toViewerModel } from './adapter.js';
 import { modelFromTree, countersFromExtras } from './readb3d.js';
+import { readHeaderArticle } from './header.js';
 
 self.onmessage = async (ev) => {
   const { id, buf, opts } = ev.data || {};
@@ -19,7 +20,7 @@ self.onmessage = async (ev) => {
     const payload = await inflatePayload(buf, c.payloadStart, c.payloadEnd);
     const tree = parseRecords(payload);
     const { root, extras } = toViewerModel(tree.roots, opts || {});
-    const model = modelFromTree(root, extras);
+    const model = modelFromTree(root, extras, readHeaderArticle(buf, c));
     const stats = countersFromExtras(extras);
     // файл может быть обрезан (поток без хвоста/обрыв записи) — честно предупреждаем
     if (tree.truncated) {

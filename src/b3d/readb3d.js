@@ -12,6 +12,7 @@ import { isB3d, parseContainer, inflatePayloadInfo } from './container.js';
 import { inflateSync } from './inflate.js';
 import { parseRecords } from './records.js';
 import { toViewerModel } from './adapter.js';
+import { readHeaderArticle } from './header.js';
 
 export { isB3d };
 
@@ -19,10 +20,10 @@ export { isB3d };
  * Собрать модель вьюера + счётчики из корня дерева и extras адаптера.
  * Общий помощник для main-потока и воркера — иначе счётчики разъезжаются.
  */
-export function modelFromTree(root, extras) {
+export function modelFromTree(root, extras, article = null) {
   return {
     file: '',
-    article: null,
+    article,
     // счётчики — как у XML-пути (stats в model.stats), чтобы плашка вьюера
     // показывала реальные числа, а не нули
     stats: {
@@ -91,7 +92,7 @@ export async function readB3d(buf, opts = {}) {
     const payload = info.data;
     const tree = parseRecords(payload);
     const { root, extras } = toViewerModel(tree.roots, opts);
-    const model = modelFromTree(root, extras);
+    const model = modelFromTree(root, extras, readHeaderArticle(buf, c));
     const stats = countersFromExtras(extras);
     // файл может быть обрезан (zlib-поток без хвоста/обрыв записи) — читаем
     // что успели, но честно предупреждаем (не молча показываем половину)
@@ -127,7 +128,7 @@ export function readB3dSync(buf, opts = {}) {
     const payload = info.data;
     const tree = parseRecords(payload);
     const { root, extras } = toViewerModel(tree.roots, opts);
-    const model = modelFromTree(root, extras);
+    const model = modelFromTree(root, extras, readHeaderArticle(buf, c));
     const stats = countersFromExtras(extras);
     if (tree.truncated) {
       stats.truncated = true;

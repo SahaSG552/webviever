@@ -4620,31 +4620,31 @@ function loadModel(model, name) {
   hist.clear(); // новая модель — новая история
   for (const c of [...hiddenBoxGroup.children]) { hiddenBoxGroup.remove(c); c.geometry.dispose(); }
   currentModel = model;
-  if (!currentModel.file && name) currentModel.file = name;   // .b3d не несёт <article> — имя из файла
-  // .b3d не хранит <article>: без объекта панель «Параметры изделия» пуста, а
-  // правки уходили в локальную копию `{}` и терялись. Заполняем из имени файла
-  // и обозначения модели — это единственное, что есть в контейнере.
-  const derivedArticle = !currentModel.article || typeof currentModel.article !== 'object';
-  if (derivedArticle) currentModel.article = {};
+  if (!currentModel.file && name) currentModel.file = name;   // имя документа (для .b3d article приходит из header)
+  // .b3d отдаёт article из header-объекта (src/b3d/header.js). Если header пуст
+  // (бывает у рабочих файлов), подставляем имя файла; XML-article не трогаем.
+  if (!currentModel.article || typeof currentModel.article !== 'object') currentModel.article = {};
   {
     const root = currentModel.root || {};
     const a = currentModel.article;
     if (!Array.isArray(root.props)) root.props = [];
     if (!Array.isArray(root.addm)) root.addm = [];
-    // .b3d: <article> в контейнере нет — подставляем имя файла и обозначение
-    // модели. XML-article не трогаем: пусть отсутствующие поля остаются пустыми,
-    // иначе «Test.model» выдаёт себя за код изделия.
-    if (derivedArticle) {
+    const isB3dFile = /\.b3d$/i.test(String(name || currentModel.file || ''));
+    if (isB3dFile) {
       const base = String(name || currentModel.file || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+      const hadName = !!a.name;
       if (base) {
         if (!a.name) a.name = base;
-        if (!a.order) a.order = base;
-        if (!a.shortSign) a.shortSign = base;
-        if (!a.code) a.code = (root.desig && root.desig !== '00') ? root.desig : base;
+        if (!a.order) a.order = a.name;
+        // обозначение/префикс из имени файла — только когда header не дал
+        // вообще ничего (иначе выдуманный код хуже пустого поля).
+        if (!hadName && !a.code) a.code = (root.desig && root.desig !== '00') ? root.desig : base;
+        if (!hadName && !a.shortSign) a.shortSign = base;
       }
       const cached = readArticleCache(name || currentModel.file || '');
       if (cached && typeof cached === 'object') {
-        for (const k of ['name', 'code', 'shortSign', 'order']) if (cached[k]) a[k] = cached[k];
+        // header авторитетнее кэша; кэш добирает только отсутствующие поля
+        for (const k of ['name', 'code', 'shortSign', 'order']) if (cached[k] && !a[k]) a[k] = cached[k];
       }
     }
   }

@@ -45,6 +45,29 @@ test('save: dirty без правок возвращает исходный ко
   assert.equal(Buffer.compare(Buffer.from(res.bytes), Buffer.from(src)), 0, 'байты исходного файла');
 });
 
+test('save: параметры изделия пишутся в header .b3d', () => {
+  const src = sample('Test.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  model.article = { ...model.article, name: 'Изделие-X', order: 'Изделие-X' };
+  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d' });
+  assert.equal(res.reused, false, 'header изменился — файл пересобран');
+  const back = readB3dSync(res.bytes).model;
+  assert.equal(back.article.name, 'Изделие-X', 'имя изделия из header');
+  assert.equal(back.article.order, 'Изделие-X', 'заказ из header');
+});
+
+test('save: правка кода/префикса изделия переживает сохранение', () => {
+  const src = sample('MEBCOM1221.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  model.article = { ...model.article, code: 'ART-001', shortSign: 'АР' };
+  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'MEBCOM1221.b3d' });
+  const back = readB3dSync(res.bytes).model;
+  assert.equal(back.article.code, 'ART-001');
+  assert.equal(back.article.shortSign, 'АР');
+});
+
 test('save: правка панели видна после чтения сохранённого .b3d', () => {
   const src = sample('Test.b3d');
   if (!src) return;

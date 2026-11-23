@@ -1195,9 +1195,13 @@ function withPanelFurniture(uids) {
 // opts.silent — не перерендеривать #info: клик по строке обработки не должен убивать
 // dblclick (первый клик иначе уничтожает элемент → второй клик мимо).
 function selectByUids(uids, opts) {
-  uids = withPanelFurniture(uids);
+  // ВЫДЕЛЕНИЕ ХРАНИТ ТО, ЧТО ВЫБРАЛИ. Фурнитура панели может подсвечиваться
+  // вместе с ней (#tfurn), но фокус/свойства/манипулятор остаются на панели —
+  // иначе панель нельзя тянуть за узловые точки (выбор становился групповым).
+  const selected = [...new Set((uids || []).map(String))];
+  const visual = withPanelFurniture(selected);
   const meshes = [];
-  for (const u of uids) {
+  for (const u of visual) {
     for (const x of expandUid(u)) {
       const o = objByUid.get(uk(x));
       if (!o) continue;
@@ -1211,11 +1215,11 @@ function selectByUids(uids, opts) {
   }
   highlight(meshes);
   if (!(opts && opts.silent)) {
-    const nodes = uids.map(findNode).filter(Boolean);
+    const nodes = selected.map(findNode).filter(Boolean);
     showInfo(nodes.length === 1 ? nodes[0] : (nodes.length ? nodes : null));
   }
-  treeHighlight(treeEl, uids);
-  for (const u of uids) revealUid(treeEl, u); // выбор на канвасе раскрывает структуру
+  treeHighlight(treeEl, selected);
+  for (const u of selected) revealUid(treeEl, u); // выбор на канвасе раскрывает структуру
   refreshHiddenBox();
   refreshPanelOpsHighlight();
   // выделение сменилось — манипулятор обязан переехать (иначе gumball

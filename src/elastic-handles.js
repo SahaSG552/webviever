@@ -808,7 +808,7 @@ export class ElasticHandles {
       // иначе луч, прошедший через квад, цеплял ось в центре блока.
       // маркер плоскости ловится по своей зоне захвата (planeGrab).
       const it = this.items.find(x => x.mesh === h.object || x.hitMesh === h.object || x.quad === h.object || x.planeGrab === h.object);
-      if (it) mapped.push({ it, quad: it.quad === h.object });
+      if (it) mapped.push({ it, quad: it.quad === h.object, visible: it.mesh === h.object });
     }
     // ПРИОРИТЕТ ПИКА.
     // 1) СПЛОШНЫЕ ручки (угол, ось-стрелка, секущая плоскость) — важнее кольца
@@ -820,12 +820,17 @@ export class ElasticHandles {
     //    правила кольцо было невозможно поймать (поворот не работал).
     // 3) Грань — последняя (её квад большой и всегда позади).
     if (mapped.length) {
-      for (const m of mapped) {
+      // СНАЧАЛА ВИДИМЫЕ РУЧКИ. Невидимые «зоны захвата» осей/граней толще
+      // видимых и пересекаются у якоря: при клике по красной стрелке луч мог
+      // первым попасть в невидимую зону другой оси ⇒ «оси перепутаны».
+      const solid = mapped.filter(m => m.visible);
+      const pool = solid.length ? solid : mapped;
+      for (const m of pool) {
         const k = m.it.kind;
         if (k === 'corner' || k === 'axis' || k === 'plane') return m.it;
       }
-      for (const m of mapped) if (m.it.kind === 'rotate') return m.it;
-      return mapped[0].it;
+      for (const m of pool) if (m.it.kind === 'rotate') return m.it;
+      return pool[0].it;
     }
     let best = null, bestD = Infinity;
     const tmp = new THREE.Vector3();

@@ -1824,6 +1824,12 @@ window.__fileops = {
     writeB3dFile();
   },
   saveChanges: () => saveChanges(false),
+  // MCP: байты .b3d без скачивания (тот же buildB3dSave, что у «Сохранить»).
+  b3dBytes: () => {
+    const b = buildB3dSave();
+    if (!b.ok) throw new Error((b.errors || []).slice(0, 10).join('; ') || 'сохранение .b3d отменено');
+    return { name: b.name, bytes: b.bytes, reused: b.reused, check: b.check };
+  },
   exportDoc,
   drawings: () => openDrawingPanel(),
   recent: e => showRecent((e && e.clientX || 100) + 6, (e && e.clientY || 100) + 6),
@@ -2827,8 +2833,21 @@ function writeModelFile() {
  * формы сверления). При расхождении файл не отдаём: лучше ошибка, чем
  * молчаливая потеря геометрии.
  */
-function writeB3dFile() {
-  if (!currentModel) return null;
+function bytesB64(bytes) {
+  const CH = 0x8000;
+  let s = '';
+  for (let i = 0; i < bytes.length; i += CH) {
+    s += String.fromCharCode(...bytes.subarray(i, i + CH));
+  }
+  return btoa(s);
+}
+
+/**
+ * Собрать .b3d для сохранения БЕЗ скачивания (общий путь UI и MCP).
+ * @returns {{ok:boolean, name?:string, bytes?:Uint8Array, reused?:boolean, errors?:string[], check?:object}}
+ */
+function buildB3dSave() {
+  if (!currentModel) return { ok: false, errors: ['нет открытой модели'] };
   const name = baseName() + '.b3d';
   let res;
   try {
@@ -2840,30 +2859,35 @@ function writeB3dFile() {
     });
   } catch (e) {
     console.error('b3d save:', e);
-    setStats('⚠ не удалось сохранить .b3d: ' + (e && e.message ? e.message : e));
-    return null;
+    return { ok: false, errors: [e && e.message ? e.message : String(e)] };
   }
+  let check = null;
   if (!res.reused) {
-    let check;
     try {
       check = verifyB3dRoundTrip(currentModel, res.bytes);
     } catch (e) {
       check = { ok: false, errors: [e && e.message ? e.message : String(e)] };
     }
-    if (!check.ok) {
-      console.warn('b3d round-trip:', check.errors);
-      setStats('⚠ .b3d: расхождений ' + check.errors.length + ' — сохранение отменено');
-      alert('Не удалось сохранить .b3d без потерь:\n\n' + check.errors.slice(0, 10).join('\n')
-        + (check.errors.length > 10 ? '\n…' : ''));
-      return null;
-    }
+    if (!check.ok) return { ok: false, errors: check.errors, check, name, bytes: res.bytes };
   }
-  downloadBlob(res.bytes, 'application/octet-stream', name);
+  return { ok: true, name, bytes: res.bytes, reused: res.reused, check };
+}
+
+function writeB3dFile() {
+  const built = buildB3dSave();
+  if (!built.ok) {
+    const errs = built.errors || ['неизвестная ошибка'];
+    setStats('⚠ .b3d: расхождений ' + errs.length + ' — сохранение отменено');
+    alert('Не удалось сохранить .b3d без потерь:\n\n' + errs.slice(0, 10).join('\n')
+      + (errs.length > 10 ? '\n…' : ''));
+    return null;
+  }
+  downloadBlob(built.bytes, 'application/octet-stream', built.name);
   hist.checkpoint();
-  const kb = (res.bytes.length / 1024).toFixed(0);
-  setStats('Сохранено в файл: ' + name + ', ' + kb + ' KB'
-    + (res.reused ? ' (исходный .b3d без изменений)' : ' · round-trip сверен'));
-  return res;
+  const kb = (built.bytes.length / 1024).toFixed(0);
+  setStats('Сохранено в файл: ' + built.name + ', ' + kb + ' KB'
+    + (built.reused ? ' (исходный .b3d без изменений)' : ' · round-trip сверен'));
+  return { bytes: built.bytes, reused: built.reused };
 }
 
 // ── РЕЖИМ ЧЕРТЕЖА ────────────────────────────────────────────────────────────
@@ -5515,6 +5539,10 @@ initMcpApi({
   guiSetValue: mcpGuiSet,
   uiClickBid: mcpUiClickBid,
   mountScriptsDirHost: (prefix, entries) => scriptsPanel.loadScriptFolderHost(prefix, entries),
+  saveB3d: () => {
+    const b = window.__fileops.b3dBytes();
+    return { ok: true, name: b.name, bytes: b.bytes.length, b64: bytesB64(b.bytes), reused: !!b.reused, check: b.check };
+  },
 });
 // debug hook (ponytail: временно для валидации скетча; убрать после QA)
 window.__sel = uid => selectByUids([String(uid)]);

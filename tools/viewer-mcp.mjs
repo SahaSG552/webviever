@@ -6,7 +6,7 @@
 
 import { WebSocketServer } from 'ws';
 import { createInterface } from 'node:readline';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import nodePath from 'node:path';
 
@@ -86,6 +86,7 @@ const TOOLS = [
   { name: 'get_node', description: 'Полные данные узла (panel/cuts/holes/contour)', inputSchema: { type: 'object', properties: { uid: { type: 'string' } }, required: ['uid'] } },
   { name: 'edit_panel', description: 'Правка panel-полей узла (cuts/holes/thickness…) с пересборкой BREP', inputSchema: { type: 'object', properties: { uid: { type: 'string' }, patch: { type: 'object' } }, required: ['uid', 'patch'] } },
   { name: 'open_sketch', description: 'Открыть 2D-редактор (скетч) панели', inputSchema: { type: 'object', properties: { uid: { type: 'string' }, face: { type: 'string', enum: ['top', 'bottom', 'side'] } }, required: ['uid'] } },
+  { name: 'save_b3d', description: 'Сохранить текущую модель в .b3d (тот же путь, что «Сохранить»): bytes + verify; path — записать файл на диск хоста', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } },
   { name: 'snapshot', description: 'PNG-снимок сцены (base64)', inputSchema: { type: 'object', properties: { w: { type: 'number' }, h: { type: 'number' } } } },
   { name: 'export_step', description: 'Экспорт STEP выделенного/видимого (base64)', inputSchema: { type: 'object', properties: {} } },
   { name: 'export_stl', description: 'Экспорт STL выделенного/видимого (base64)', inputSchema: { type: 'object', properties: {} } },
@@ -236,6 +237,16 @@ function walkDir(dir, base, limit, acc) {
 }
 
 async function runTool(name, args) {
+  if (name === 'save_b3d') {
+    const r = await callViewer('save_b3d', {});
+    const b64 = r && r.b64;
+    if (args && args.path && b64) {
+      const p = nodePath.resolve(String(args.path));
+      writeFileSync(p, Buffer.from(b64, 'base64'));
+      return { ok: true, path: p, bytes: r.bytes, reused: r.reused, check: r.check };
+    }
+    return r;
+  }
   if (name === 'run_script_path') {
     // Файл лежит на диске хоста — сервер сам читает и запускает код во вьювере
     // через run_script: у агента появляется полный прогон без смонтированных папок.

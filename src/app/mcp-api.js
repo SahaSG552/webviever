@@ -26,7 +26,7 @@ export function createMcpApi(d = {}) {
     exportStepWorld, exportMeshWorld, loadText, runtime, loadCatalog,
     rebuildScene, buildAllBrep,
     scriptRun, scriptLogs, guiList, guiClick, guiSetValue, uiClickBid,
-    mountScriptsDirHost,
+    mountScriptsDirHost, saveB3d,
   } = d;
 
   const mcpTools = createMcpTools({
@@ -160,6 +160,10 @@ export function createMcpApi(d = {}) {
       const spec = args && (args.index != null ? args.index : args.text);
       if (!args || !('value' in args)) throw new Error('gui_set: нужно value');
       return guiSetValue(spec, args.value);
+    },
+    saveB3d: () => {
+      if (typeof saveB3d !== 'function') throw new Error('save_b3d недоступен');
+      return saveB3d();
     },
     mountScriptsDirHost: async args => {
       if (typeof mountScriptsDirHost !== 'function') throw new Error('mount_scripts_dir: панель скриптов недоступна');

@@ -146,6 +146,17 @@ export function buildNameTable(roots) {
 
 /* ---------------- записи ---------------- */
 
+const utf16dec = new TextDecoder('utf-16le');
+
+/** Сырые байты строки, если они всё ещё соответствуют значению v. */
+function stringRaw(rec) {
+  if (!rec.raw || rec.raw.byteLength % 2) return null;
+  try {
+    return utf16dec.decode(rec.raw) === (rec.v === undefined || rec.v === null ? '' : String(rec.v))
+      ? rec.raw : null;
+  } catch (e) { return null; }
+}
+
 /** Запись в файл: { name, type, v?, raw?, kids? } (см. шапку модуля). */
 function encodeRecord(rec, table, out, keepIdx = false) {
   // Журнал Базиса использует анонимные записи (0xFFFFFFFF); пустое имя в
@@ -165,8 +176,13 @@ function encodeRecord(rec, table, out, keepIdx = false) {
     case 1: case 2: break;                       // bool — значение закодировано типом
     case 3: out.u8(rec.v | 0); break;
     case 4: out.i32(rec.v | 0); break;
-    case 5: case 10: out.f64(Number(rec.v) || 0); break;
-    case 6: out.utf16(rec.v === undefined || rec.v === null ? '' : rec.v); break;
+    case 5: case 10: out.f64(rec.v === undefined || rec.v === null ? 0 : Number(rec.v)); break;
+    case 6: {
+      const raw = stringRaw(rec);
+      if (raw) { out.u32(raw.length / 2); out.bytes(raw); }
+      else out.utf16(rec.v === undefined || rec.v === null ? '' : rec.v);
+      break;
+    }
     case 7: {
       const raw = rec.raw || new Uint8Array(0);
       out.u32(raw.length);
@@ -227,7 +243,9 @@ export function serializeRecordsWithPool(roots, poolBytes, poolNames) {
   for (const n of added) extra += 4 + n.length;
   const pool = new Uint8Array(poolBytes.length + extra);
   pool.set(poolBytes, 0);
-  new DataView(pool.buffer).setUint32(0, 8 + names.length, true);
+  // В первой u32 payload'а лежит число имён + 9 (8 служебных + сентинел).
+  // Раньше писали 8 + names.length и файл не открывался в Базисе.
+  new DataView(pool.buffer).setUint32(0, 9 + names.length, true);
   let at = poolBytes.length;
   for (const n of added) {
     const b = asciiBytes(n);

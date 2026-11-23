@@ -146,6 +146,8 @@ test('mcpbridge.dispatch: новые op маршрутизируются в API 
   assert.deepEqual(await dispatch('list_schemes', {}, api), { items: [] });
   assert.deepEqual(await dispatch('validate_scheme', { id: 's0' }, api), { applies: { ok: true } });
   assert.deepEqual(calls.map(c => c[0]), ['run_script', 'list_fasteners', 'list_schemes', 'validate_scheme']);
+  const saved = await dispatch('save_b3d', {}, { saveB3d: () => ({ ok: true, bytes: 3, b64: 'AAEC' }) });
+  assert.deepEqual(saved, { ok: true, bytes: 3, b64: 'AAEC' });
   await assert.rejects(() => dispatch('нет_такого', {}, api), /Неизвестный op/);
 });
 
@@ -189,6 +191,8 @@ test('mcp-api: run_script_file / script_logs / GUI-опсы пробрасыва
   assert.deepEqual((await api.guiSetValue({ index: 1, value: '3867' })), { ok: true });
   await assert.rejects(() => api.guiSetValue({ index: 1 }), /нужно value/);
   // mount_scripts_dir_host: b64 → байты → панель (тот же конвейер, что пикер)
+  const apiSave = createMcpApi({ saveB3d: () => ({ ok: true, name: 'x.b3d', b64: 'AAEC' }) });
+  assert.deepEqual(apiSave.saveB3d(), { ok: true, name: 'x.b3d', b64: 'AAEC' });
   const api2 = createMcpApi({
     mountScriptsDirHost: (prefix, entries) => {
       calls.push(['mount', prefix, entries.map(e => ({ rel: e.rel, n: e.bytes.length }))]);

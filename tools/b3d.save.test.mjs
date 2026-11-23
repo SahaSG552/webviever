@@ -15,6 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { readB3dSync } from '../src/b3d/readb3d.js';
 import { saveB3dBytes, verifyB3dRoundTrip } from '../src/b3d/save.js';
 import { sha512 } from '../src/b3d/writer.js';
+import { parseContainer } from '../src/b3d/container.js';
+import { inflateSync } from '../src/b3d/inflate.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SAMPLES = path.resolve(HERE, '..', 'public', 'samples');
@@ -182,4 +184,32 @@ test('save: добавленная панель появляется в файл
   assert.equal(check.ok, true, check.errors.slice(0, 8).join('\n'));
   const names = panelNames(readB3dSync(res.bytes).model);
   assert.equal(names.includes(copy.name), true, 'новая панель сохранена');
+});
+
+
+function inflated(bytes) {
+  const c = parseContainer(bytes);
+  return inflateSync(bytes, c.payloadStart, c.payloadEnd).data;
+}
+
+test('save: dirty без правок оставляет payload байт-в-байт (Test.b3d)', () => {
+  const src = sample('Test.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d' });
+  const a = inflated(src);
+  const b = inflated(res.bytes);
+  assert.equal(b.length, a.length, 'длина payload');
+  assert.equal(Buffer.compare(Buffer.from(b), Buffer.from(a)), 0, 'payload идентичен');
+});
+
+test('save: dirty без правок оставляет payload байт-в-байт (MEBCOM1221.b3d)', () => {
+  const src = sample('MEBCOM1221.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'MEBCOM1221.b3d' });
+  const a = inflated(src);
+  const b = inflated(res.bytes);
+  assert.equal(b.length, a.length, 'длина payload');
+  assert.equal(Buffer.compare(Buffer.from(b), Buffer.from(a)), 0, 'payload идентичен');
 });

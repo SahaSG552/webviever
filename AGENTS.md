@@ -60,11 +60,15 @@
 
 **Видимость:** атрибут `visible` — у каждого узла (`limits` — по bool-полю записи, прочие — `1`).
 
+**Параллельная линия (`auxline`):** геометрии в файле нет (только `pos`+`quat`); рисуется линией вдоль локальной **Z** с длиной по габариту модели (`src/build.js → auxLineGeometry/auxSpan`), а не маркером 15 мм (§drawing-entities).
+
 **UI:** цвета/метрики — только из `src/ui/design/tokens.css`; иконки — из `src/ui/design/icons.js` (сетка 24, один вес, вторичное — прозрачностью); шапка панели и тулбары берут знак из `PANEL_ICONS`/`ICON_DRAWINGS`; темы `dark`/`light` — через `data-theme` и `theme.js`, без литералов и `prefers-color-scheme` для хрома (§ui-design).
 
 **Панели:** новая панель — только через `mountPanels()`/`addPanel()`; меню ПКМ строится из `panelMenuEntries()` (registry), отдельный список не заводить. Движок — `src/panels.js`; dockview проверен и отклонён, не возвращать. Иконки в кнопках полос — верхний ряд, стрелки выпадающих списков — нижний; см. §panels-layout.
 
 **Отверстия:** атрибут `fast` (UID крепежа) не теряется при сериализации model.xml.
+
+**Петли:** формы сверления — из `dims` (`D/H/Y` — чашка, `D2/H2/X2/Y1` — планка), `info.drilling.source = 'dims (hinge)'`; 3D-предпросмотр — две **перпендикулярные** панели, редактор пишет правки в `dims` локального слоя (§furniture-rules 4.3).
 
 **Сохранение `.b3d`:** «Сохранить»/Ctrl+S пишут формат открытого документа (`.b3d` → `.b3d`); без правок отдаётся исходный файл байт-в-байт, после правок — writer + `verifyB3dRoundTrip` (панели/крепёж/пазы/кромки/формы). При расхождении выгрузка отменяется (§architecture).
 
@@ -76,7 +80,7 @@
 
 **Кромки:** `cutIndex` (грань) и `clip` обязаны переживать round-trip; `clip` в XML бывает `1` и `true`; `assignButtsTo` не должен подменять `matArt` именем. Полный план — `docs/agents/edges-plan.md`.
 
-**Проверка:** `node tools/b3d-corpus.mjs` · `node tools/b3d-corpus-tree.mjs` · `node tools/b3d-cuts-diff.mjs` · `node tools/b3d-fast-holes.mjs` · `node --test tools/b3d.save.test.mjs` · `node tools/furn-mesh-export.mjs --check` · `node tools/furn.replace.e2e.mjs` · `node tools/scripts.action-pointer.e2e.mjs` · `node --test 'tools/*.test.mjs'`.
+**Проверка:** `node tools/b3d-corpus.mjs` · `node tools/b3d-corpus-tree.mjs` · `node tools/b3d-cuts-diff.mjs` · `node tools/b3d-fast-holes.mjs` · `node --test tools/b3d.save.test.mjs` · `node --test tools/furn.hinge.test.mjs` · `node tools/furn-mesh-export.mjs --check` · `node tools/furn.replace.e2e.mjs` · `node tools/scripts.action-pointer.e2e.mjs` · `node --test 'tools/*.test.mjs'`.
 
 **Граф проекта (graphify):** перед исследованием большой подсистемы — сначала
 `graphify query/explain/affected` по `graphify-out/graph.json`, а не чтение всех файлов

@@ -8,6 +8,7 @@
 // Модуль чистый ESM: используется и в браузере, и в tools/furn-export.mjs.
 
 import { roleOf, fastenerTitle, fastenerArticle } from './catalog.js';
+import { isHinge, hingeSpec, hingeDrilling } from './hinge.js';
 
 export const INFO_VERSION = 1;
 
@@ -315,9 +316,22 @@ export function buildInfo(fastener, opts = {}) {
     const own = formOf(fastener.drill) || formOf(fastener);
     if (own) compForms.push({ role: 'main', class: fastener.class ?? null, name, form: own });
   }
-  const drillingSource = plane1.length || plane2.length ? 'Plane1/Plane2' : 'Furniture.Param';
-  const panel1 = plane1.length ? plane1 : compForms.map(c => c.form).filter(Boolean);
-  const panel2 = plane2.length ? plane2 : [];
+  let drillingSource = plane1.length || plane2.length ? 'Plane1/Plane2' : 'Furniture.Param';
+  let panel1 = plane1.length ? plane1 : compForms.map(c => c.form).filter(Boolean);
+  let panel2 = plane2.length ? plane2 : [];
+  // Петли: у них нет Plane1/Plane2 и часто пустой Furniture.Param. Формы
+  // лежат в dims (D/H/Y — чашка, D2/H2/X2/Y1 — планка). Подставляем их
+  // только если из Param/Plane не получилось ни одного реального отверстия.
+  const hinge = isHinge(fastener) ? hingeSpec(fastener) : null;
+  const real = (list) => (list || []).some(f => f && num(f.d ?? f.d1) > 0 && num(f.depth ?? f.h) > 0);
+  if (hinge && !real(panel1) && !real(panel2)) {
+    const hd = hingeDrilling(hinge);
+    if (hd.panel1.length || hd.panel2.length) {
+      panel1 = hd.panel1;
+      panel2 = hd.panel2;
+      drillingSource = 'dims (hinge)';
+    }
+  }
   const params = paramsOf(fastener);
   const info = {
     version: INFO_VERSION,
@@ -329,6 +343,9 @@ export function buildInfo(fastener, opts = {}) {
     class: fastener.class != null ? fastener.class : null,
     type: fastener.type != null ? fastener.type : null,
     source: fastener.source || null,
+    // Для петли — разобранные чашка/планка (UI и предпросмотр используют их
+    // напрямую, не пытаясь угадать по Plane1/Plane2).
+    hinge,
     meaning: {
       summary: base.summary,
       purpose: base.purpose,

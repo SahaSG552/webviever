@@ -17,6 +17,7 @@ import { buildInfo } from './info.js';
 import { loadFurnitureMeshes, meshForFurnitureName } from './meshes.js';
 import { FurniturePreview, previewSource, previewModel } from './preview.js';
 import { saveFurniture, deleteFurniture, newFurniture } from '../catalog/local.js';
+import { hingeSpec, hingeDrilling, isHinge, applyHingeDims } from './hinge.js';
 
 // Поля параметров в порядке показа + подписи (как в Базисе).
 const PARAM_FIELDS = [
@@ -37,6 +38,20 @@ const FORM_FIELDS = [
   ['d', 'Ø, мм'], ['depth', 'Глубина, мм'],
   ['d1', 'Ø1, мм'], ['d2', 'Ø2, мм'],
   ['h1', 'Глубина 1, мм'], ['h2', 'Глубина 2, мм'],
+];
+
+// Поля петли: чашка (фасад) и ответная планка (боковина). Порядок — от
+// геометрии к привязке: диаметр → глубина → отступ/межцентровое.
+const HINGE_FIELDS = [
+  ['cup', 'd', 'Чашка: Ø, мм'],
+  ['cup', 'depth', 'Чашка: глубина, мм'],
+  ['cup', 'edge', 'Чашка: от кромки фасада, мм'],
+  ['plate', 'd', 'Планка: Ø отверстия, мм'],
+  ['plate', 'depth', 'Планка: глубина, мм'],
+  ['plate', 'spacing', 'Планка: межцентровое, мм'],
+  ['plate', 'edge', 'Планка: от кромки боковины, мм'],
+  ['pilot', 'd', 'Монтаж: Ø, мм'],
+  ['pilot', 'depth', 'Монтаж: глубина, мм'],
 ];
 
 const CSS = `
@@ -204,6 +219,7 @@ export function openFurnitureModal(opts = {}) {
       params: {},
       table: [],
       drilling: { panel1: [], panel2: [] },
+      hinge: null,
       length: null,
       group: '',
       collapsed: {},
@@ -351,7 +367,8 @@ export function openFurnitureModal(opts = {}) {
       state.scheme = null;
       state.params = clone(f.params) || {};
       state.table = clone(f.table) || [];
-      state.drilling = drillingOf(f);
+      state.hinge = isHinge(f) ? clone(f.info && f.info.hinge || hingeSpec(f)) : null;
+      state.drilling = state.hinge ? hingeDrilling(state.hinge) : drillingOf(f);
       state.length = defaultLength(f);
       state.group = groupIdOf(f.id);
       renderList();
@@ -362,6 +379,7 @@ export function openFurnitureModal(opts = {}) {
       state.scheme = s;
       state.params = clone(s.params) || {};
       state.table = clone(s.table) || [];
+      state.hinge = null;
       state.drilling = drillingOf(s);
       const d = defaultLength(s);
       state.length = d;
@@ -399,7 +417,11 @@ export function openFurnitureModal(opts = {}) {
 
     /** Паспорт фурнитуры для человека/агента: смысл, монтаж, формы, проверки. */
     function renderInfoCard(src) {
-      const info = src && src.info;
+      let info = src && src.info;
+      // Паспорт пересобираем из актуальных данных: в опубликованном JSON он
+      // мог быть сгенерирован старой версией (например, у петли ещё не было
+      // форм из dims). Ошибка генерации не должна ломать карточку.
+      try { info = buildInfo(src, { groupName: groupNameOf(cat, src.id) }) || info; } catch { /* старый info */ }
       const sec = el('div', 'bv-furn-sec bv-furn-info');
       sec.appendChild(el('h4', null, 'Паспорт фурнитуры'));
       if (!info) {
@@ -448,6 +470,45 @@ export function openFurnitureModal(opts = {}) {
       rightCol.appendChild(sec);
     }
 
+    /**
+     * Петля: чашка + ответная планка. Это не дубль Plane1/Plane2 — у петель
+     * их нет, формы лежат в dims. Правки пишутся в dims при сохранении.
+     */
+    function renderHingeCard(src) {
+      if (!state.hinge || !isHinge(src)) return;
+      const sec = el('div', 'bv-furn-sec');
+      sec.appendChild(el('h4', null, 'Петля: чашка и ответная планка'));
+      sec.appendChild(el('div', 'bv-furn-note',
+        '3D: чашка входит в пласть фасада, планка ставится на перпендикулярную боковину. '
+        + 'Позиции — от кромок; диаметр и глубина — в мм.'));
+      const grid = el('div', 'bv-furn-fields');
+      for (const [group, key, label] of HINGE_FIELDS) {
+        const obj = state.hinge[group] || (state.hinge[group] = {});
+        const field = el('div', 'bv-furn-field');
+        field.appendChild(el('label', null, label));
+        const inp = el('input');
+        inp.type = 'number';
+        inp.step = 'any';
+        const val = obj[key];
+        inp.value = val == null ? '' : String(val);
+        inp.placeholder = '0';
+        inp.disabled = !editMode;
+        inp.addEventListener('input', () => {
+          const v = inp.value === '' ? 0 : Number(inp.value);
+          if (!Number.isFinite(v)) return;
+          obj[key] = v;
+          state.hinge[group] = obj;
+          state.drilling = hingeDrilling(state.hinge);
+          state.dirty = true;
+          syncPreview();
+        });
+        field.appendChild(inp);
+        grid.appendChild(field);
+      }
+      sec.appendChild(grid);
+      rightCol.appendChild(sec);
+    }
+
     // ── живой предпросмотр ────────────────────────────────────────────────
     function ensurePreview() {
       try { preview?.dispose(); } catch { /* ignore */ }
@@ -462,7 +523,7 @@ export function openFurnitureModal(opts = {}) {
       if (!preview) return;
       const src = activeSource();
       if (!src) return;
-      const working = previewSource(src, state.params, state.table, state.drilling);
+      const working = previewSource(src, state.params, state.table, state.drilling, state.hinge);
       const mesh = editMode ? null : meshForFurnitureName(cat, meshes, src.name || '');
       const model = previewModel(working, { length: state.length, mesh });
       preview.update(model, mesh);
@@ -523,6 +584,7 @@ export function openFurnitureModal(opts = {}) {
         state.fastener.name = 'Новая фурнитура';
         state.params = {};
         state.table = [];
+        state.hinge = null;
         state.drilling = { panel1: [], panel2: [] };
         state.length = 300;
         state.scheme = null;
@@ -555,6 +617,7 @@ export function openFurnitureModal(opts = {}) {
         state.scheme = null;
         state.params = {};
         state.table = [];
+        state.hinge = null;
         state.drilling = { panel1: [], panel2: [] };
         state.dirty = false;
         renderList();
@@ -672,6 +735,7 @@ export function openFurnitureModal(opts = {}) {
       ensurePreview();
       if (editMode) renderEditCard(src);
       renderInfoCard(src);
+      if (!isScheme) renderHingeCard(src);
 
       // --- параметры ---
       const secP = el('div', 'bv-furn-sec');
@@ -894,6 +958,10 @@ export function openFurnitureModal(opts = {}) {
         const p2Class = (rawParams.Plane2 && rawParams.Plane2.Class != null) ? rawParams.Plane2.Class : f.class;
         const p1Forms = mergeForms(rawParams.Plane1 && rawParams.Plane1.fasteners, state.drilling.panel1);
         const p2Forms = mergeForms(rawParams.Plane2 && rawParams.Plane2.fasteners, state.drilling.panel2);
+        if (state.hinge) {
+          applyHingeDims(f, state.hinge);
+          f.hinge = clone(state.hinge);
+        }
         f.params = clone(state.params) || {};
         f.table = clone(state.table) || [];
         f.params.Plane1 = { Class: p1Class, fasteners: p1Forms };

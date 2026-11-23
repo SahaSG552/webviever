@@ -458,20 +458,39 @@ function dimTextHeight(size) {
   return Math.max(8, Math.min(40, L * 0.045));
 }
 
-/** Параллельная линия: длины в .b3d нет (в эталоне тоже) — короткий маркер. */
-function auxMarkerGeometry() {
-  const L = 15;
-  const pos = [-L, -L, 0, L, L, 0];
+// Длина «параллельной линии» для отрисовки. В .b3d/эталоне её нет: запись
+// несёт только pos+quat, а gmin/gmax = 0. Линия в Базисе бесконечная, поэтому
+// рисуем отрезок вдоль локальной оси Z с запасом по габариту модели.
+let auxSpan = 2000;
+
+/** Габарит модели → длина вспомогательной линии (конечная, но с запасом). */
+function auxSpanOf(root) {
+  const lo = root && root.gmin, hi = root && root.gmax;
+  if (!lo || !hi) return 2000;
+  const dx = Math.abs(Number(hi.x) - Number(lo.x)) || 0;
+  const dy = Math.abs(Number(hi.y) - Number(lo.y)) || 0;
+  const dz = Math.abs(Number(hi.z) - Number(lo.z)) || 0;
+  const max = Math.max(dx, dy, dz);
+  return max > 1 ? Math.max(1000, max * 0.75) : 2000;
+}
+
+/**
+ * Параллельная линия: в файле нет ни длины, ни направления кроме quat.
+ * Ось линии — локальная Z (проверено по quat в Test.b3d: Y90 даёт
+ * горизонталь в плоскости XY, X-90 — вертикаль; ось X дала бы вынос из
+ * плоскости). Центр — в pos, длина — auxSpan, чтобы линия перекрывала модель.
+ */
+function auxLineGeometry() {
+  const L = auxSpan / 2;
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -L, 0, 0, L], 3));
   return geo;
 }
 
 /** Геометрия чертёжного узла (по node.body); null — рисовать нечего. */
 function draftGeometry(n) {
-  // параллельная линия: ни длины, ни геометрии в .b3d нет (в эталоне тоже) —
-  // показываем маркер в точке, чтобы объект был виден в дереве и на сцене
-  if (n.type === 'auxline') return auxMarkerGeometry();
+  // у параллельной линии геометрии в файле нет — строим её из pos+quat
+  if (n.type === 'auxline') return auxLineGeometry();
   const b = n.body;
   if (!b) return null;
   if (n.type === 'limits') return boxEdgesGeometry(b.w || 0, b.h || 0, b.d || 0);
@@ -491,6 +510,7 @@ const DRAFT_TYPES = new Set(['limits', 'size3d', 'line3d', 'contour3d', 'auxline
 
 
 export function buildScene(model, scene) {
+  auxSpan = auxSpanOf(model && model.root);
   const group = new THREE.Group();
   group.name = 'bazis-model';
   if (model.root) buildNode(model.root, group);

@@ -13,6 +13,8 @@
 
 Локальный габарит `limits` = коробка `0..w × 0..h × 0..d`, совпал с этапоном `gmin`/`gmax` 4664/4664. Вырожденные размеры: `w=h=0` → отрезок вдоль Z; `d=0` → прямоугольник в XY.
 
-Реализация: `roles.js` (`limitsDims`/`sizeDims`/`linePoints`/`visibleOf`/`contourBlobOf`); `adapter.js` (`node.body` + `node.visible`); `build.js` (`boxEdgesGeometry`/`sizeLineGeometry`/`contourLinesGeometry`/`auxMarkerGeometry` + `setDraftVisible`).
+Реализация: `roles.js` (`limitsDims`/`sizeDims`/`linePoints`/`visibleOf`/`contourBlobOf`); `adapter.js` (`node.body` + `node.visible`); `build.js` (`boxEdgesGeometry`/`sizeLineGeometry`/`contourLinesGeometry`/`auxLineGeometry` + `setDraftVisible`).
 
-Отображение: кнопка «Чертёж» в тулбаре «Виды»; по умолчанию выключено (в корпусе 4664 рамки). Цвета: рамки — зелёные, размеры — синие, отрезки — оранжевые, контуры — жёлтые. Состояние в `localStorage` (`bv.draft`).
+**Параллельная линия:** раньше рисовался короткий диагональный маркер 15 мм в точке `pos` — из-за этого в .b3d линия выглядела «неправильно». Сейчас `auxLineGeometry` строит отрезок вдоль локальной Z с центром в `pos`, длина `auxSpan` = 0.75 максимального габарита модели (минимум 1000 мм). Кватернион из записи поворачивает линию в нужное положение (в `Test.b3d`: Y90 → горизонталь, X−90 → вертикаль).
+
+Отображение: базовый слой (`limits`, `line3d`, `auxline`) виден всегда, в т.ч. при `visible="0"` — это «каркас» импорта; кнопка «Чертёж» добавляет дополнительный слой (`size3d`, `contour3d`, тексты). Цвета: рамки — зелёные, размеры — синие, отрезки — оранжевые, контуры — жёлтые. Состояние в `localStorage` (`bv.draft`).

@@ -1205,6 +1205,10 @@ export function mountScriptPanel(opts = {}) {
     logLine(ev.kind, ev.text);
     if (ev.kind === 'done') flushToDisk();
   });
+  // Файлы, записанные GUI-обработчиком уже ПОСЛЕ прогона (кнопка «Выгрузить»
+  // в дашборде скрипта): `done` о них не сообщает — панель сохраняет по сигналу.
+  const offOutput = typeof rt.onOutput === 'function' ? rt.onOutput(() => { flushToDisk(); }) : () => {};
+
   const offPick = typeof rt.onPick === 'function' ? rt.onPick(showPick) : () => {};
   if (typeof rt.pickState === 'function') showPick(rt.pickState());
   const offFolder = typeof rt.onFolder === 'function' ? rt.onFolder(showFolder) : () => {};
@@ -1252,6 +1256,6 @@ export function mountScriptPanel(opts = {}) {
     loadScriptFolderHost,
     /** Восстановить доступ к сохранённым папкам. */
     restoreDirectories,
-    dispose() { off(); offPick(); offFolder(); root.remove(); },
+    dispose() { off(); offOutput(); offPick(); offFolder(); root.remove(); },
   };
 }

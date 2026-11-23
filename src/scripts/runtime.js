@@ -65,6 +65,7 @@ export function createScriptRuntime(opts = {}) {
   const listeners = new Set();
   const pickListeners = new Set();   // состояние выбора ребра для вьювера
   const folderListeners = new Set(); // состояние запроса папки для панели
+  const outputListeners = new Set(); // «появились файлы вне прогона» (GUI-кнопки)
   const dirStack = [];
   const scripts = new Map();          // имя → путь в виртуальной ФС
   let comWarned = false;
@@ -165,14 +166,38 @@ export function createScriptRuntime(opts = {}) {
     try { return vfs.put(p, data); } finally { quiet--; }
   };
   const mounts = createMounts({ vfs, host, put: putQuiet, snapshotEnabled: opts.folderCache });
+  // Запись ПОСЛЕ возврата из `run`: обработчики GUI-кнопок исполняются уже без
+  // `dirStack`, поэтому событие `done` о них не узнаёт. Панель по этому сигналу
+  // предлагает «Записать в папку…»/zip (иначе файлы молча остаются в ВФС).
+  let outputNoticeQueued = false;
+  function emitOutput() {
+    for (const fn of outputListeners) { try { fn(); } catch (e) { /* панель не роняет скрипт */ } }
+  }
+  function queueOutputNotice() {
+    if (outputNoticeQueued) return;
+    outputNoticeQueued = true;
+    queueMicrotask(() => {
+      outputNoticeQueued = false;
+      if (!dirStack.length) emitOutput();
+    });
+  }
   vfs.setHooks({
     onWrite: (p, bytes) => {
-      if (!quiet) mounts.markDirty(p, bytes);
+      if (!quiet) {
+        mounts.markDirty(p, bytes);
+        // внутри run файлы заберёт flush по `done`; вне run (GUI-клик) — сигнал.
+        if (!dirStack.length) queueOutputNotice();
+      }
       // честный журнал записи: скрипт пишет и через `fs.writeFileSync`, и через
       // `system.writeTextFile` — одна точка правды (см. honestWrite)
       if (dirStack.length) emit('log', honestWrite(p));
     },
-    onRename: (src, dst) => { if (!quiet) mounts.markRename(src, dst); },
+    onRename: (src, dst) => {
+      if (!quiet) {
+        mounts.markRename(src, dst);
+        if (!dirStack.length) queueOutputNotice();
+      }
+    },
     resolveMissing: (p) => mounts.resolveMissing(p),
   });
 
@@ -1358,6 +1383,10 @@ export function createScriptRuntime(opts = {}) {
 
     /** Подписаться на журнал; возвращает функцию отписки. */
     on(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+
+    /** Появились файлы, записанные вне `run` (GUI-кнопка): панель сохраняет их.
+     *  Возвращает функцию отписки. */
+    onOutput(listener) { outputListeners.add(listener); return () => outputListeners.delete(listener); },
     lines: () => lines.slice(),
     clearLines() { lines.length = 0; },
 

@@ -895,7 +895,19 @@ export class ElasticHandles {
       const origin = this.toWorld(it.mesh.position.toArray());
       const view = new THREE.Vector3();
       cam.getWorldDirection(view);
-      const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(view, origin);
+      // Плоскость угла: у панели — её собственная плоскость (локальные X/Y),
+      // у плоскостного блока — плоскость двух разрешённых осей. Иначе курсор
+      // уходит по нормали, и угол «не следует» за мышью.
+      let normal = view;
+      if (this.localFrame) {
+        const axes = this.info && Array.isArray(this.info.resizeAxes) ? this.info.resizeAxes : null;
+        if (this.node && this.node.panel) normal = this.localAxes[2].clone();
+        else if (axes && axes.length === 2) {
+          const miss = [0, 1, 2].find(a => !axes.includes(a));
+          if (miss != null) normal = this.localAxes[miss].clone();
+        }
+      }
+      const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, origin);
       const p0 = this.hitPlane(pl, e);
       if (!p0) return;
       parts.push({ kind: 'corner', axis: -1, plane: pl, start: p0, base: it.corner.slice() });

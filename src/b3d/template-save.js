@@ -579,6 +579,12 @@ export function writeTemplateB3d(model, template, opts = {}) {
   const pool = parsePool(inf.data);
   const poolBytes = inf.data.subarray(0, pool.end);
   const payload = serializeRecordsWithPool(roots, poolBytes, pool.names);
+  // Правок в payload нет (например, меняли только параметры изделия, которых
+  // в .b3d не существует) — отдаём исходный контейнер байт-в-байт. Иначе
+  // пересжатие меняет размер файла и «Сохранить» врёт про изменение модели.
+  if (sameBytes(payload, inf.data)) {
+    return { bytes: template, panelCount: panels, fastenerCount: fasteners };
+  }
   const z = deflateSync(payload);
   const prefix = template.subarray(0, c.payloadStart);
   const body = new Uint8Array(prefix.length + z.length);

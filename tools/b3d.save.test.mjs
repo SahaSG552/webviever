@@ -36,15 +36,13 @@ test('save: .b3d без правок сохраняется байт-в-байт
   assert.equal(Buffer.compare(Buffer.from(res.bytes), Buffer.from(src)), 0, 'байты совпадают');
 });
 
-test('save: пересобранный Test.b3d проходит round-trip', () => {
+test('save: dirty без правок возвращает исходный контейнер', () => {
   const src = sample('Test.b3d');
   if (!src) return;
   const { model } = readB3dSync(src);
   const res = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d', journal: [] });
-  assert.equal(res.reused, false, 'файл пересобран');
-  const check = verifyB3dRoundTrip(model, res.bytes);
-  assert.equal(check.ok, true, check.errors.join('\n'));
-  assert.equal(check.panels, 4, '4 панели');
+  assert.equal(res.reused, true, 'payload не менялся — вернули шаблон');
+  assert.equal(Buffer.compare(Buffer.from(res.bytes), Buffer.from(src)), 0, 'байты исходного файла');
 });
 
 test('save: правка панели видна после чтения сохранённого .b3d', () => {

@@ -2870,6 +2870,7 @@ function buildB3dSave() {
     }
     if (!check.ok) return { ok: false, errors: check.errors, check, name, bytes: res.bytes };
   }
+  saveArticleCache();
   return { ok: true, name, bytes: res.bytes, reused: res.reused, check };
 }
 
@@ -4521,9 +4522,34 @@ function setupPropColResize(el) {
   });
 }
 
+/** Ключ локального слоя параметров изделия для .b3d (в файле их нет). */
+function articleCacheKey(file) {
+  const f = String(file || '');
+  return /\.b3d$/i.test(f) ? 'bv.article@' + f : '';
+}
+
+function readArticleCache(file) {
+  const key = articleCacheKey(file);
+  if (!key) return null;
+  try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; }
+}
+
+function saveArticleCache() {
+  if (!currentModel) return;
+  const key = articleCacheKey(currentName || currentModel.file || '');
+  if (!key) return;
+  const a = currentModel.article || {};
+  try {
+    localStorage.setItem(key, JSON.stringify({
+      name: a.name || '', code: a.code || '', shortSign: a.shortSign || '', order: a.order || '',
+    }));
+  } catch (e) { /* переполнение LS — не роняем UI */ }
+}
+
 function commitProject(key, v) {
-  const a = (currentModel && currentModel.article) || {};
-  const root = currentModel && currentModel.root;
+  if (!currentModel) return;
+  const a = currentModel.article || (currentModel.article = {});
+  const root = currentModel.root;
   const [kind, idx] = key.split(':');
   const get = () => kind === 'art' ? (a[idx] || '') : kind === 'prop' ? ((root.props[idx] || {}).v || '') : kind === 'addm' ? ((root.addm[idx] || {}).cnt || '') : ((root && root.notes) || '');
   const before = get();
@@ -4535,12 +4561,14 @@ function commitProject(key, v) {
     else if (kind === 'prop') root.props[idx].v = v;
     else if (kind === 'addm') root.addm[idx].cnt = v;
     else if (root) root.notes = v;
+    saveArticleCache();
     showProject(document.getElementById('info'));
   }, () => {
     if (kind === 'art') a[idx] = before;
     else if (kind === 'prop') root.props[idx].v = before;
     else if (kind === 'addm') root.addm[idx].cnt = before;
     else if (root) root.notes = before;
+    saveArticleCache();
     showProject(document.getElementById('info'));
   });
 }
@@ -4593,6 +4621,33 @@ function loadModel(model, name) {
   for (const c of [...hiddenBoxGroup.children]) { hiddenBoxGroup.remove(c); c.geometry.dispose(); }
   currentModel = model;
   if (!currentModel.file && name) currentModel.file = name;   // .b3d не несёт <article> — имя из файла
+  // .b3d не хранит <article>: без объекта панель «Параметры изделия» пуста, а
+  // правки уходили в локальную копию `{}` и терялись. Заполняем из имени файла
+  // и обозначения модели — это единственное, что есть в контейнере.
+  const derivedArticle = !currentModel.article || typeof currentModel.article !== 'object';
+  if (derivedArticle) currentModel.article = {};
+  {
+    const root = currentModel.root || {};
+    const a = currentModel.article;
+    if (!Array.isArray(root.props)) root.props = [];
+    if (!Array.isArray(root.addm)) root.addm = [];
+    // .b3d: <article> в контейнере нет — подставляем имя файла и обозначение
+    // модели. XML-article не трогаем: пусть отсутствующие поля остаются пустыми,
+    // иначе «Test.model» выдаёт себя за код изделия.
+    if (derivedArticle) {
+      const base = String(name || currentModel.file || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+      if (base) {
+        if (!a.name) a.name = base;
+        if (!a.order) a.order = base;
+        if (!a.shortSign) a.shortSign = base;
+        if (!a.code) a.code = (root.desig && root.desig !== '00') ? root.desig : base;
+      }
+      const cached = readArticleCache(name || currentModel.file || '');
+      if (cached && typeof cached === 'object') {
+        for (const k of ['name', 'code', 'shortSign', 'order']) if (cached[k]) a[k] = cached[k];
+      }
+    }
+  }
   modelGroup = buildScene(model, scene);
   modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
   stampSceneSignatures(modelGroup);

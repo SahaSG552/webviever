@@ -52,7 +52,9 @@ export function saveB3dBytes(model, opts = {}) {
       header: { name: opts.name || 'model.b3d' },
       journal: opts.journal || null,
     });
-  return { ...res, forms: res.forms ?? null, reused: false };
+  // writeTemplateB3d возвращает исходный контейнер, если payload не изменился
+  // (правки только в полях, которых в .b3d нет) — это и есть reused.
+  return { ...res, forms: res.forms ?? null, reused: template ? res.bytes === template : false };
 }
 
 /** Мировые рамки + плоский список объектов — та же конвенция, что у writer. */

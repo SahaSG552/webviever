@@ -17,7 +17,8 @@ import {
   objectType, childListKid, nameKid, posKid, materialKid, uidOf,
   frontTexCarriers, frontTexOf, edgeListKid, contourBlob, opsKid, edgeOf,
 } from './roles.js';
-import { journalRecord } from './model-writer.js';
+import { journalRecord } from './journal.js';
+import { findFormCatalog, applyFastenerForm } from './forms.js';
 import { contourFromPrims } from './adapter.js';
 import { decodeBlob } from './geom.js';
 import { parseHeader, patchHeaderArticle, serializeHeader } from './header.js';
@@ -106,7 +107,7 @@ function patchName(rec, node) {
 }
 
 
-function patchPanel(rec, node, roots, carriers) {
+function patchPanel(rec, node, roots, carriers, seedSchema = false) {
   const p = node.panel || {};
   patchName(rec, node);
   patchPos(rec, node);
@@ -141,7 +142,7 @@ function patchPanel(rec, node, roots, carriers) {
     }
   }
 
-  patchFrontTex(rec, node, carriers);
+  patchFrontTex(rec, node, carriers, seedSchema);
   patchContour(rec, node);
   patchCuts(rec, node);
   patchButts(rec, node);
@@ -159,7 +160,7 @@ function findTexAngle(rec) {
   return null;
 }
 
-function patchFrontTex(rec, node, carriers) {
+function patchFrontTex(rec, node, carriers, seedSchema = false) {
   const p = node.panel || {};
   const cur = frontTexOf(rec, carriers);
   const wantFront = p.front === undefined || p.front === null ? 2 : num(p.front, 2);
@@ -177,6 +178,12 @@ function patchFrontTex(rec, node, carriers) {
     } else if (leaf) {
       kids.splice(kids.indexOf(leaf), 1);
     }
+  }
+  // Эталонная схема несёт и строковый TexDir, и u8-носитель (DatumMode):
+  // пишем в оба, чтобы ориентацию прочитал и Базис, и наш ридер.
+  if (seedSchema) {
+    const td = kids.find((k) => k.name === 'TexDir' && k.type === 6);
+    if (td && (wantTex === 1 || wantTex === 2) && String(td.v) !== String(wantTex)) td.v = String(wantTex);
   }
   if (carriers.tex && wantTex !== cur.tex) {
     let leaf = byName(carriers.tex);
@@ -415,16 +422,17 @@ function cloneRec(rec) {
   };
 }
 
-function patchOne(rec, node, roots, carriers) {
-  if (node.type === 'panel') { patchPanel(rec, node, roots, carriers); return; }
-  if (node.type === 'fastener') { patchFastener(rec, node); return; }
+function patchOne(rec, node, roots, carriers, catalog, seedSchema = false) {
+  if (node.type === 'panel') { patchPanel(rec, node, roots, carriers, seedSchema); return; }
+  if (node.type === 'fastener') { patchFastener(rec, node, catalog); return; }
   patchName(rec, node);
   patchPos(rec, node);
 }
 
-function patchFastener(rec, node) {
+function patchFastener(rec, node, catalog) {
   patchName(rec, node);
   patchPos(rec, node);
+  applyFastenerForm(rec, node, catalog);
 }
 
 /** Все объектные записи ветки модели — в том же порядке, что узлы адаптера. */
@@ -489,6 +497,22 @@ function patchRootExtras(rootRec, model) {
   }
 }
 
+/** Имя изделия в header'е контейнера (Header/Thumbnail — строковые поля). */
+function patchHeaderName(roots, name) {
+  const root = roots && roots[0];
+  if (!root || !name) return false;
+  let changed = false;
+  for (const k of root.kids || []) {
+    if (!k || k.type !== 6) continue;
+    if (k.name !== 'Header' && k.name !== 'Thumbnail') continue;
+    if (k.v === name) continue;
+    k.v = name;
+    k.raw = null;
+    changed = true;
+  }
+  return changed;
+}
+
 /** Дописать журнал в существующую ветку Front (не создавая новую). */
 function appendJournal(rootRec, journal) {
   if (!Array.isArray(journal) || !journal.length) return;
@@ -517,6 +541,8 @@ export function writeTemplateB3d(model, template, opts = {}) {
   const records = collectObjectRecords(branch);
   const nodes = collectNodes(model.root);
   const carriers = frontTexCarriers(roots);
+  const formCatalog = findFormCatalog(roots);
+  const formsBefore = formCatalog ? (formCatalog.kids || []).length : 0;
   const recMap = new Map();
   for (const entry of records) {
     const k = recKey(entry);
@@ -530,7 +556,7 @@ export function writeTemplateB3d(model, template, opts = {}) {
     const rec = recMap.get(nodeKey(node));
     if (!rec) { added.push(node); continue; }
     matched.add(rec);
-    patchOne(rec, node, roots, carriers);
+    patchOne(rec, node, roots, carriers, formCatalog, opts.seedSchema);
     nodeToRec.set(node, rec);
     if (node.type === 'panel') panels++;
     else if (node.type === 'fastener') fasteners++;
@@ -567,11 +593,13 @@ export function writeTemplateB3d(model, template, opts = {}) {
       const tpl = records.find((x) => x.type === node.type);
       if (!target || !tpl) continue;
       const copy = cloneRec(tpl.rec);
-      patchOne(copy, node, roots, carriers);
+      patchOne(copy, node, roots, carriers, formCatalog, opts.seedSchema);
       const uf = uidField(copy);
       if (uf && Number.isFinite(Number(node.uid))) uf.v = Number(node.uid);
       target.push(copy);
       nodeToRec.set(node, copy);
+      if (node.type === 'panel') panels++;
+      else if (node.type === 'fastener') fasteners++;
     }
   }
   patchRootExtras(rootRec, model);
@@ -580,7 +608,8 @@ export function writeTemplateB3d(model, template, opts = {}) {
   // Header/Name/ShortSign/OrderName — существующие строковые поля.
   const header = parseHeader(template, c);
   const headerBefore = template.subarray(c.headerStart, c.headerEnd);
-  const headerChanged = patchHeaderArticle(header.roots, model.article);
+  let headerChanged = patchHeaderName(header.roots, opts.headerName);
+  headerChanged = patchHeaderArticle(header.roots, model.article) || headerChanged;
   const headerBytes = headerChanged ? serializeHeader(header.roots, header.tail) : headerBefore;
 
   const pool = parsePool(inf.data);
@@ -589,8 +618,9 @@ export function writeTemplateB3d(model, template, opts = {}) {
   // Ни payload, ни header не изменились — отдаём исходный контейнер
   // байт-в-байт. Иначе пересжатие меняет размер файла и «Сохранить» врёт
   // про изменение модели.
+  const formsAdded = formCatalog ? Math.max(0, (formCatalog.kids || []).length - formsBefore) : 0;
   if (!headerChanged && sameBytes(payload, inf.data)) {
-    return { bytes: template, panelCount: panels, fastenerCount: fasteners };
+    return { bytes: template, panelCount: panels, fastenerCount: fasteners, formsAdded };
   }
   const z = deflateSync(payload);
   let prefix;
@@ -605,11 +635,11 @@ export function writeTemplateB3d(model, template, opts = {}) {
   const body = new Uint8Array(prefix.length + z.length);
   body.set(prefix, 0); body.set(z, prefix.length);
   const hadTail = inf.streamEnd > 0 && (template.length - inf.streamEnd === 64);
-  if (!hadTail) return { bytes: body, panelCount: panels, fastenerCount: fasteners };
+  if (!hadTail) return { bytes: body, panelCount: panels, fastenerCount: fasteners, formsAdded };
   const salted = new Uint8Array(body.length + B3D_SALT.length);
   salted.set(body, 0); salted.set(B3D_SALT, body.length);
   const tail = sha512(salted);
   const out = new Uint8Array(body.length + tail.length);
   out.set(body, 0); out.set(tail, body.length);
-  return { bytes: out, panelCount: panels, fastenerCount: fasteners };
+  return { bytes: out, panelCount: panels, fastenerCount: fasteners, formsAdded };
 }

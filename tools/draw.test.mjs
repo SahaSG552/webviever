@@ -438,6 +438,28 @@ ok(holeMismatch === 0, 'строки таблицы сверления = отв�
   ok(pairs === 0, 'подписи не наезжают друг на друга', pairs + ' пар на ' + sheetsBad + ' листах');
 }
 
+/* --- примечания типа сверления: после цепочки, а не поверх её линии --- */
+{
+  const { textWidth } = await import('../src/draw/scene.js');
+  let notes = 0, under = 0, examples = [];
+  for (const sh of doc.sheets) {
+    if (sh.kind !== 'detail') continue;
+    const dimLines = sh.scene.filter(it => it.t === 'line' && it.tag === 'dimension'
+      && Math.abs(it.y1 - it.y2) < 0.01);
+    for (const n of sh.scene.filter(it => it.t === 'text' && it.dim === 'holeType' && !it.rot)) {
+      notes++;
+      const w = textWidth(n.s, n.size);
+      const lineY = n.y + fmt.detail.dimTextGap + n.size * 0.25;
+      const crossed = dimLines.some(l => Math.abs(l.y1 - lineY) < 0.35
+        && Math.min(l.x2, n.x + w / 2) - Math.max(l.x1, n.x - w / 2) > 0.05);
+      if (crossed) { under++; if (examples.length < 3) examples.push(sh.name + ': ' + n.s); }
+    }
+  }
+  if (notes) ok(under === 0, 'примечания типа сверления стоят после цепочки, а не на её линии',
+    under + ' из ' + notes + (examples.length ? ' — ' + examples.join('; ') : ''));
+  else console.log('  · примечаний типа сверления в образце нет — проверка пропущена');
+}
+
 /* --- SVG --- */
 const svg = renderSvg(doc.sheets[doc.sheets.length - 1]);
 ok(svg.startsWith('<?xml'), 'SVG начинается с XML-декларации');
@@ -451,6 +473,38 @@ if (existsSync(fontPath)) {
   const pdf = await renderPdf(doc.sheets, { font, title: drawingFileName(doc.doc) });
   ok(pdf.length > 20000, 'PDF собран: ' + Math.round(pdf.length / 1024) + ' КБ');
   ok(new TextDecoder('latin1').decode(pdf.slice(0, 8)) === '%PDF-1.7', 'сигнатура PDF');
+
+  // Вертикальные подписи: начало базовой линии должно стоять НА размерной
+  // линии (x сцены), а не быть сдвинутым на половину ширины текста.
+  {
+    const { PDFDocument, decodePDFRawStream } = await import('pdf-lib');
+    const parsed = await PDFDocument.load(pdf);
+    const MM = 72 / 25.4;
+    let checked = 0, shifted = 0, notCentered = 0;
+    for (let pi = 0; pi < parsed.getPageCount(); pi++) {
+      const sheet = doc.sheets[pi];
+      const rotated = sheet ? sheet.scene.filter(it => it.t === 'text' && it.rot) : [];
+      if (!rotated.length) continue;
+      const contents = parsed.getPage(pi).node.Contents();
+      let text = '';
+      for (let ci = 0; ci < contents.size(); ci++) {
+        text += new TextDecoder().decode(decodePDFRawStream(parsed.context.lookup(contents.get(ci))).decode());
+      }
+      const mats = [...text.matchAll(/(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) Tm/g)]
+        .map(m => m.slice(1, 7).map(Number))
+        .filter(m => Math.abs(m[0]) < 1e-3 && Math.abs(m[1] - 1) < 1e-3);
+      if (mats.length !== rotated.length) continue;
+      for (let i = 0; i < mats.length; i++) {
+        const it = rotated[i], m = mats[i];
+        checked++;
+        if (Math.abs(m[4] - it.x * MM) > 0.02) shifted++;
+        if (m[5] > (sheet.height - it.y) * MM - 0.2) notCentered++;
+      }
+    }
+    ok(checked > 0, 'в PDF есть повёрнутые подписи: ' + checked);
+    ok(shifted === 0, 'повёрнутые подписи PDF стоят на своей размерной линии', shifted + ' смещено');
+    ok(notCentered === 0, 'повёрнутые подписи PDF центрированы по линии', notCentered + ' не по центру');
+  }
 } else {
   console.log('  · шрифта нет — PDF не проверяем');
 }

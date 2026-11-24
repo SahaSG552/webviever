@@ -108,15 +108,12 @@ function normalizeFormat(format) {
   for (const kind of Object.keys(LAYOUT_CONTENTS)) {
     const stored = format.layout.templates[kind];
     const resolved = layoutTreeFor(format, kind);
-    if (resolved && stored !== resolved && !layoutTreeHasCells(stored)) format.layout.templates[kind] = resolved;
+    // Пишем нормализованное дерево и для валидных ячеек: так из сохранённого
+    // шаблона уходят пустые children (сериализованный лист), из-за которых
+    // миграция спецификации и редактор теряли ячейки.
+    if (resolved && stored !== resolved) format.layout.templates[kind] = resolved;
   }
   return format;
-}
-
-function layoutTreeHasCells(node) {
-  if (!node || typeof node !== 'object') return false;
-  if (!Array.isArray(node.children)) return true;
-  return node.children.length > 0 && node.children.every(layoutTreeHasCells);
 }
 
 function clone(v) {
@@ -616,7 +613,7 @@ function rebuild() {
   if (!state.model) { state.sheet = null; state.sheets = []; renderPreview(); return; }
   const t0 = performance.now();
   const preserveSheet = !!state.sheet;
-  const drawing = buildDrawing(state.model, state.fmt, { preview: state.snapshot || null, brepMeshes: state.brepMeshes, autoPerspective: false });
+  const drawing = buildDrawing(state.model, state.fmt, { preview: state.snapshot || null, brepMeshes: state.brepMeshes, autoPerspective: false, editor: true });
   state.doc = drawing.doc;
   state.sheets = drawing.sheets;
   const parts = currentParts();
@@ -826,7 +823,7 @@ function buildOverlay(sh) {
   const entries = [];
   for (const [boxKey, box] of Object.entries(boxes)) {
     if (!boxKey.startsWith('cell:') || !box) continue;
-    const node = findLayoutNode(state.fmt.layout?.templates?.[sh.kind], box.cellId);
+    const node = findLayoutNode(layoutTreeFor(state.fmt, sh.kind), box.cellId);
     entries.push({ key: box.cellId, title: node?.content || 'Ячейка', path: '', box });
   }
   let s = '<g class="ov">';
@@ -863,13 +860,15 @@ function renderFlexSheetEditor(paper, sheet) {
   const contentItems = LAYOUT_CONTENTS[kind] || LAYOUT_CONTENTS.detail;
   const labelOf = key => contentItems.find(([value]) => value === key)?.[1] || key || 'Пустая ячейка';
   const cellNodes = [];
-  const visit = node => { if (Array.isArray(node.children)) node.children.forEach(visit); else cellNodes.push(node); };
+  const visit = node => { if (Array.isArray(node.children) && node.children.length) node.children.forEach(visit); else cellNodes.push(node); };
   visit(tree);
   const byId = new Map(cellNodes.map(node => [node.id, node]));
   const cellBoxes = cellNodes.map(node => ({ node, box: sheet.boxes[`cell:${node.id}`] })).filter(item => item.box);
   if (!cellBoxes.length) return;
-  const visibleContent = new Set(Object.keys(sheet.boxes).filter(key => !key.startsWith('cell:') && key !== 'drawing' && key !== 'content'));
-  const used = new Set(cellNodes.map(node => node.content).filter(value => value && visibleContent.has(value)));
+  // Контент считается занятым по дереву, даже если ячейка сейчас пустая и её
+  // нет в sheet.boxes (например, спецификация без строк): иначе он висел бы
+  // в «свободном контенте» и его можно было бы назначить второй раз.
+  const used = new Set(cellNodes.map(node => node.content).filter(Boolean));
   const library = document.createElement('div'); library.className = 'flex-library';
   const libraryTitle = document.createElement('strong');
   libraryTitle.insertAdjacentHTML('afterbegin', icon('plus', { size: 14 }));
@@ -919,7 +918,7 @@ function renderFlexSheetEditor(paper, sheet) {
     overlay.appendChild(cell);
   }
   const subtreeBox = node => {
-    if (!Array.isArray(node.children)) return sheet.boxes[`cell:${node.id}`] || null;
+    if (!Array.isArray(node.children) || !node.children.length) return sheet.boxes[`cell:${node.id}`] || null;
     const children = node.children.map(subtreeBox).filter(Boolean);
     if (!children.length) return null;
     const x = Math.min(...children.map(b => b.x)), y = Math.min(...children.map(b => b.y));
@@ -927,7 +926,7 @@ function renderFlexSheetEditor(paper, sheet) {
     return { x, y, w: right - x, h: bottom - y };
   };
   const addDividers = parent => {
-    if (!Array.isArray(parent.children)) return;
+    if (!Array.isArray(parent.children) || !parent.children.length) return;
     const parentBox = subtreeBox(parent);
     if (!parentBox) return;
     const horizontal = parent.direction !== 'column';
@@ -956,10 +955,9 @@ function renderFlexSheetEditor(paper, sheet) {
     const box = sheet.boxes[`cell:${selected.id}`];
     if (box) {
       const menu = document.createElement('div'); menu.className = 'flex-cell-menu';
-      menu.style.left = `${Math.max(1, Math.min(78, box.x / sheet.width * 100))}%`;
-      const menuY = Math.max(1, Math.min(78, box.y / sheet.height * 100));
-      menu.style.top = `${menuY}%`;
-      if (menuY > 58) menu.style.transform = 'translateY(-100%)';
+      // Меню живёт в левой панели (position: static), а не поверх листа:
+      // координаты ячейки и translateY(-100%) уводили его за пределы окна,
+      // поэтому у нижних ячеек не было видно ни параметров, ни «Удалить».
       menu.addEventListener('pointerdown', ev => ev.stopPropagation());
       menu.addEventListener('click', ev => ev.stopPropagation());
       const title = document.createElement('strong');
@@ -1008,7 +1006,7 @@ function findLayoutParent(tree, id, parent = null) {
 
 function splitSelectedCell(direction) {
   const tree = currentLayoutTree(), selected = findLayoutNode(tree, state.selectedLayoutId);
-  if (!selected || Array.isArray(selected.children)) return;
+  if (!selected || (Array.isArray(selected.children) && selected.children.length)) return;
   const nextId = `${state.sheet.kind}-cell-${Date.now().toString(36)}`;
   setCurrentTemplate(splitLayoutNode(tree, selected.id, direction, nextId));
   state.selectedLayoutId = nextId;
@@ -1065,7 +1063,14 @@ function subtreeFlexBounds(node, boxes) {
   return { x, y, w: right - x, h: bottom - y };
 }
 
-function currentLayoutTree() { return state.fmt.layout?.templates?.[state.sheet?.kind]; }
+function currentLayoutTree() {
+  const kind = state.sheet?.kind;
+  if (!kind) return null;
+  // Для повреждённого/старого шаблона layoutTreeFor отдаёт резервное дерево,
+  // по которому уже построены боксы листа. Редактировать нужно именно его,
+  // иначе выбранной на листе ячейки нет в state.fmt и её нельзя изменить.
+  return layoutTreeFor(state.fmt, kind) || state.fmt.layout?.templates?.[kind] || null;
+}
 function setCurrentTemplate(tree) {
   if (!state.sheet) return;
   setPath(state.fmt, `layout.templates.${state.sheet.kind}`, tree);
@@ -1090,7 +1095,7 @@ function updateSelectedLayoutNode(update) {
 function renderLayoutCellSettings(host) {
   const tree = currentLayoutTree();
   const node = tree && findLayoutNode(tree, state.selectedLayoutId);
-  if (!node || Array.isArray(node.children)) { host.hidden = true; host.innerHTML = ''; return; }
+  if (!node || (Array.isArray(node.children) && node.children.length)) { host.hidden = true; host.innerHTML = ''; return; }
   host.hidden = false; host.innerHTML = '';
   const field = (label, control) => { const row = document.createElement('label'); row.className = 'layout-setting'; row.append(document.createTextNode(label), control); host.appendChild(row); };
   const number = (label, key, min = 0, step = 1) => {

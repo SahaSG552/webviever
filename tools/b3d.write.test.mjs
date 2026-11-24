@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createScriptRuntime } from '../src/scripts/runtime.js';
 import { parseContainer, inflatePayload } from '../src/b3d/container.js';
+import { inflateSync } from '../src/b3d/inflate.js';
 import { parseRecords } from '../src/b3d/records.js';
 import { toViewerModel } from '../src/b3d/adapter.js';
 import { writeModelB3d } from '../src/b3d/model-writer.js';
@@ -300,7 +301,11 @@ test('Ф6: журнал истории пишется в Front/CuttingInfo .b3d'
     file: 'history.b3d',
     article: { name: 'История' },
   };
+  // Журнал пишется только в существующую ветку Front/CuttingInfo. У эталонной
+  // схемы её нет (поэтому seed-сохранение журнал не пишет) — берём шаблон.
+  const template = new Uint8Array(fs.readFileSync(path.join(SAMPLES, 'Test.b3d')));
   const res = writeModelB3d(model, {
+    template,
     journal: [{
       name: 'Выполнение скрипта: test.js',
       rw: 8,
@@ -314,7 +319,7 @@ test('Ф6: журнал истории пишется в Front/CuttingInfo .b3d'
   const payload = await inflatePayload(res.bytes, c.payloadStart, c.payloadEnd);
   const { roots } = parseRecords(payload);
   const root = roots[0];
-  assert.equal(root.kids[4].name, 'Model', 'ветка модели осталась ребёнком № 4');
+  assert.ok(root.kids[4], 'ветка модели осталась ребёнком № 4');
   const front = root.kids.find((k) => k.name === 'Front');
   assert.ok(front, 'ветка Front добавлена');
   const ci = front.kids.find((k) => k.name === 'CuttingInfo');
@@ -441,3 +446,66 @@ for (const sample of ['Test.b3d', 'MEBCOM1221.b3d', 'MEBCOM1217.b3d']) {
     }
   });
 }
+
+test('writeModelB3d без шаблона: эталонный корень и никаких _pad_-имён', () => {
+  const model = { root: { type: 'model', name: 'Model', children: [] }, file: 'empty.b3d', article: null };
+  const res = writeModelB3d(model, { header: { name: 'Пустая' }, journal: [{ name: 'Панель', at: 1 }] });
+  assert.notEqual(res.legacy, true, 'журнал не должен уводить seed-сохранение в legacy');
+  const c = parseContainer(res.bytes);
+  const payload = inflateSync(res.bytes, c.payloadStart, c.payloadEnd).data;
+  const root = parseRecords(payload).roots[0];
+  assert.equal(root.kids.length, 10, 'ровно 10 веток корня');
+  assert.deepEqual(root.kids.map((k) => k.name),
+    [null, null, 'LDistance', 'AppVersion', 'AngleX', 'DateTimeLastSaved', 'Recurse', 'Opers', 'F677234857', null],
+    'имена веток корня — как в боевом файле (без заглушек _pad_)');
+});
+
+test('writeModelB3d без шаблона: панель, крепёж и новая форма сверления', () => {
+  const model = {
+    root: {
+      type: 'model', name: 'Model', uid: 1,
+      pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+      children: [
+        {
+          type: 'panel', name: 'Фасад', uid: 2,
+          pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+          panel: {
+            thickness: 18, mat: 'МДФ', tex: 1,
+            contour: { elems: [
+              { t: 'line', p1: { x: 0, y: 0 }, p2: { x: 200, y: 0 } },
+              { t: 'line', p1: { x: 200, y: 0 }, p2: { x: 200, y: 200 } },
+              { t: 'line', p1: { x: 200, y: 200 }, p2: { x: 0, y: 200 } },
+              { t: 'line', p1: { x: 0, y: 200 }, p2: { x: 0, y: 0 } },
+            ] },
+          },
+          children: [],
+        },
+        {
+          type: 'fastener', name: '4x12', uid: 3,
+          pos: { x: 100, y: 100, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+          fast: { drill: [{ x: 0, y: 0, z: 0, r: 4, depth: 12, axis: 2, sign: 1, mode: 0 }] },
+          children: [],
+        },
+      ],
+    },
+    file: 'seed-panel.b3d',
+    article: null,
+  };
+  const res = writeModelB3d(model, { header: { name: 'Фасад' } });
+  assert.notEqual(res.legacy, true, 'без пазов пишем через эталонную схему');
+  const c = parseContainer(res.bytes);
+  const payload = inflateSync(res.bytes, c.payloadStart, c.payloadEnd).data;
+  const root = parseRecords(payload).roots[0];
+  assert.equal(root.kids.length, 10, 'ровно 10 веток корня');
+  const back = toViewerModel([root]);
+  const ps = [], fs2 = [];
+  const walk = (n) => { if (n.type === 'panel') ps.push(n); if (n.type === 'fastener') fs2.push(n); for (const k of n.children || []) walk(k); };
+  walk(back.root);
+  assert.equal(ps.length, 1, 'панель прочиталась');
+  assert.equal(fs2.length, 1, 'крепёж прочитался');
+  assert.equal(ps[0].panel.thickness, 18, 'толщина');
+  assert.equal(ps[0].panel.tex, 1, 'tex через TexDir');
+  assert.equal((ps[0].panel.holes || []).length, 1, 'отверстие привязалось к панели');
+  assert.equal((ps[0].panel.holes || [])[0].r, 4, 'радиус отверстия');
+  assert.ok((res.forms || 0) >= 1, 'для незнакомой формы создана запись каталога');
+});

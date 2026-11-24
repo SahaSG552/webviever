@@ -32,10 +32,13 @@ function drawText(page, it, ctx) {
   if (!font) return;
   const size = it.size * MM;
   const w = font.widthOfTextAtSize(it.s, size);
-  let x = it.x * MM;
-  if (it.anchor === 'middle') x -= w / 2;
-  else if (it.anchor === 'end') x -= w;
-  const y = (ctx.pageH - it.y) * MM;
+  // Сдвиг выравнивания — ВДОЛЬ повёрнутой базовой линии. Раньше он вычитался
+  // только из X: у вертикальных размеров (rot=-90) текст уезжал влево от
+  // размерной линии и не центрировался по ней после выгрузки в PDF.
+  const rad = it.rot ? -it.rot * Math.PI / 180 : 0;
+  const shift = it.anchor === 'middle' ? -w / 2 : it.anchor === 'end' ? -w : 0;
+  const x = it.x * MM + shift * Math.cos(rad);
+  const y = (ctx.pageH - it.y) * MM + shift * Math.sin(rad);
   const opts = { x, y, size, font, color: hexColor(it.color) };
   if (it.rot) opts.rotate = degrees(-it.rot);
   page.drawText(it.s, opts);

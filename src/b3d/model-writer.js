@@ -14,6 +14,9 @@
 // блоки с панелями не копируются — панели пишутся плоско, иначе были бы дубли.
 
 import { encodeBlob, elemsToPrims, writeB3d } from './writer.js';
+import { journalRecord } from './journal.js';
+import { writeTemplateB3d } from './template-save.js';
+import { SEED_B3D } from './seed.js';
 import { parseContainer } from './container.js';
 import { inflateSync } from './inflate.js';
 import { parseRecords } from './records.js';
@@ -394,24 +397,7 @@ function mergeModelKids(order, panelRecs, fastenerRecs) {
   return out;
 }
 
-export function journalRecord(entry) {
-  const undoCount = Math.max(0, Number(entry && entry.undoCount) || 0);
-  const rw = undoCount ? 10 : Math.max(0, Math.min(255, Number(entry && entry.rw) || 8));
-  const at = Number(entry && entry.at) || Date.now();
-  const stamp = undoCount ? 0n : BigInt(Math.max(0, Math.floor(at))) * 1000000n;
-  const kids = [{ name: 'Rw', type: 3, v: rw }];
-  if (entry && entry.prop) kids.push({ name: 'Prop', type: 2 });
-  kids.push({ name: 'name', type: 6, v: str(entry && entry.name) });
-  if (!undoCount) {
-    kids.push({ name: 'Radius', type: 6, v: str((entry && entry.user) || 'webviewer') });
-    kids.push({ name: 'Axis', type: 6, v: str((entry && entry.author) || 'webviewer') });
-  }
-  kids.push({ name: 'F2649732', type: 9, v: stamp });
-  if (undoCount) kids.push({ name: 'Owner', type: 3, v: undoCount & 0xff });
-  if (entry && Array.isArray(entry.payload)) kids.push(...entry.payload);
-  // В файле запись журнала анонимная: индекс имени 0xFFFFFFFF.
-  return { name: null, nameIndex: 0xffffffff, type: 0, kids };
-}
+export { journalRecord };
 
 /** Добавить/обновить Front/CuttingInfo, не меняя индекс ветки модели. */
 function appendHistoryJournal(kids, opts) {
@@ -494,13 +480,62 @@ export function modelToRecords(model, opts = {}) {
  * @param {object} [opts] {template} — исходный файл, чью шапку сохраняем
  * @returns {{bytes: Uint8Array, panelCount: number, fastenerCount: number, forms: number}}
  */
+/** Есть ли в модели пазы/кромки — данные, которых нет в эталонной схеме. */
+function hasRichGeometry(root) {
+  let found = false;
+  const walk = (n) => {
+    if (found || !n) return;
+    if (n.type === 'panel') {
+      const p = n.panel || {};
+      if ((p.cuts && p.cuts.length) || (p.butts && p.butts.length)) { found = true; return; }
+    }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(root);
+  return found;
+}
+
+/**
+ * Модель → байты файла .b3d.
+ *
+ * БЕЗ шаблона пишем поверх эталонной схемы (seed.js): синтезировать имена
+ * полей нельзя — Базис связывает их по именам. Схема даёт валидную шапку и
+ * контейнер, а панели/крепёж клонируются из неё и патчатся.
+ * Пазы/кромки в схеме не представлены; для них сохраняется прежний
+ * синтетический путь (данные важнее — такой файл откроет наш вьювер).
+ *
+ * @param {object} model модель вьюера {root, file, article}
+ * @param {object} [opts] {template, header, journal}
+ * @returns {{bytes: Uint8Array, panelCount: number, fastenerCount: number, forms: number, legacy?: boolean}}
+ */
 export function writeModelB3d(model, opts = {}) {
-  const res = modelToRecords(model, opts);
-  const bytes = writeB3d({ roots: res.roots, template: opts.template || null });
+  const seed = !opts.template;
+  // Журнал в эталонной схеме писать некуда (нет ветки Front/CuttingInfo),
+  // а открываемость файла важнее истории: для seed журнал просто не пишем.
+  if (seed && hasRichGeometry(model.root)) {
+    const legacy = modelToRecords(model, opts);
+    const bytes = writeB3d({ roots: legacy.roots, header: opts.header || {} });
+    return {
+      bytes,
+      panelCount: legacy.panelCount,
+      fastenerCount: legacy.fastenerCount,
+      forms: legacy.forms,
+      legacy: true,
+    };
+  }
+  const template = opts.template || SEED_B3D;
+  const headerName = (opts.header && opts.header.name) || opts.headerName
+    || (model && model.article && model.article.name)
+    || (seed ? 'Модель' : null);
+  const res = writeTemplateB3d(model, template, {
+    journal: seed ? null : (opts.journal || null),
+    headerName,
+    seedSchema: seed,
+  });
   return {
-    bytes,
+    bytes: res.bytes,
     panelCount: res.panelCount,
     fastenerCount: res.fastenerCount,
-    forms: res.forms,
+    forms: res.formsAdded || 0,
   };
 }

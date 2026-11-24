@@ -306,6 +306,48 @@ const buildFlex = build;
     'таблица фурнитуры не разрывает таблицу панелей');
 }
 
+/* 0.1.36a спецификация — на листах-продолжениях нет пустых ячеек */
+{
+  const { buildSpecSheet } = await imp('src/draw/spec.js');
+  const panel = pos => ({
+    pos, desig: 'П' + pos, name: 'Панель ' + pos, qty: 1,
+    size: { w: 100 + pos, h: 200 }, thickness: 16, material: 'МДФ', matArt: '',
+    node: { panel: { holes: [], cuts: [], butts: [], plastics: [], front: 0 } }
+  });
+  const parts = Array.from({ length: 40 }, (_, i) => panel(i + 1));
+  const profiles = Array.from({ length: 12 }, (_, i) => ({
+    pos: i + 1, desig: 'ПР' + i, name: 'Профиль ' + i, qty: 1,
+    length: 500 + i, width: 20, height: 20, material: 'Алюминий', matArt: ''
+  }));
+  const hardware = Array.from({ length: 12 }, (_, i) => ({
+    name: 'Фурнитура ' + i, artPos: 'H' + i, qty: 1, material: '', article: '', type: 'fastener', drill: 2
+  }));
+  const fmt = mergeFormat(DEFAULT_FORMAT, { paper: 'A5', spec: { groupBy: 'none' } });
+  const sheets = buildSpecSheet({ parts, profiles, hardware }, fmt, { editor: true });
+  ok(sheets.length >= 3, `спецификация разложена на несколько листов (${sheets.length})`);
+  let continuationPages = 0;
+  for (const sheet of sheets) {
+    const has = prefix => sheet.scene.some(it => it.t === 'text' && (it.s || '').startsWith(prefix));
+    const hasPanels = has('Спецификация на панели');
+    const hasProfiles = has('Спецификация на профили');
+    const hasHardware = has('Спецификация на фурнитуру');
+    if (!hasPanels) {
+      continuationPages++;
+      ok(!sheet.boxes['cell:spec'] && !sheet.boxes.spec,
+        'на листе без панелей нет пустой ячейки панелей');
+    }
+    if (!hasProfiles) ok(!sheet.boxes['cell:spec-profiles'] && !sheet.boxes.specProfiles,
+      'на листе без профилей нет пустой ячейки профилей');
+    if (!hasHardware) ok(!sheet.boxes['cell:spec-hardware'] && !sheet.boxes.specHardware,
+      'на листе без фурнитуры нет пустой ячейки фурнитуры');
+    for (const [key, box] of Object.entries(sheet.boxes)) {
+      if (key.startsWith('cell:')) ok(box.content != null && box.h > 0,
+        'в раскладке нет ячейки без контента');
+    }
+  }
+  ok(continuationPages > 0, 'есть листы-продолжения без ячеек предыдущих секций');
+}
+
 /* 0.1.37 спецификация — три самостоятельные ячейки и колонки по значениям */
 {
   const { buildSpecSheet } = await imp('src/draw/spec.js');
@@ -329,9 +371,16 @@ const buildFlex = build;
   const sheets = buildSpecSheet(synth, fmt, {});
   ok(sheets.length >= 1, `спецификация собрана (${sheets.length} лист(ов))`);
   const sheet = sheets[0];
-  ok(!!sheet.boxes['cell:spec'] && !!sheet.boxes['cell:spec-profiles'] && !!sheet.boxes['cell:spec-hardware'],
+  const panelCell = sheet.boxes['cell:spec'];
+  const profileCell = sheet.boxes['cell:spec-profiles'];
+  const hardwareCell = sheet.boxes['cell:spec-hardware'];
+  ok(!!panelCell && !!profileCell && !!hardwareCell,
     'панели, профили и фурнитура занимают три самостоятельные ячейки компоновки');
-  const cell = sheet.boxes['cell:spec'];
+  ok(Math.abs(profileCell.y - (panelCell.y + panelCell.h + 2)) < 0.01,
+    'профили начинаются сразу после таблицы панелей, без пустой ячейки');
+  ok(Math.abs(hardwareCell.y - (profileCell.y + profileCell.h + 2)) < 0.01,
+    'фурнитура начинается сразу после таблицы профилей, без пустой ячейки');
+  const cell = panelCell;
   const inCell = it => it.t === 'text' && it.x >= cell.x - 0.5 && it.y >= cell.y - 0.5
     && it.x <= cell.x + cell.w + 0.5 && it.y <= cell.y + cell.h + 0.5;
   const headTexts = sheet.scene.filter(it => inCell(it) && it.bold && Math.abs(it.size - fmt.text.table) < 1e-6).map(it => it.s);
@@ -342,6 +391,27 @@ const buildFlex = build;
   const a = sheet.scene.find(it => inCell(it) && it.s === 'А');
   const b = sheet.scene.find(it => inCell(it) && it.s === 'Б');
   ok(!!a && !!b && a.y < b.y, 'сортировка по выбранной колонке (длина по возрастанию)');
+}
+
+/* 0.1.37-edit пустые ячейки спецификации остаются доступны в редакторе */
+{
+  const { buildSpecSheet } = await imp('src/draw/spec.js');
+  const panel = {
+    pos: 1, desig: 'А', name: '', qty: 1,
+    size: { w: 100, h: 100 }, thickness: 16, material: 'МДФ', matArt: '',
+    node: { panel: { holes: [], cuts: [], butts: [], plastics: [], front: 0 } }
+  };
+  const doc = { parts: [panel], profiles: [], hardware: [] };
+  const fmt = mergeFormat(DEFAULT_FORMAT, { paper: 'A5' });
+  const print = buildSpecSheet(doc, fmt, {})[0];
+  ok(!print.boxes['cell:spec-hardware'] && !print.boxes['cell:spec-profiles'],
+    'без строк фурнитуры и профилей их ячейки не занимают место на печати');
+  const editor = buildSpecSheet(doc, fmt, { editor: true })[0];
+  const hw = editor.boxes['cell:spec-hardware'], pf = editor.boxes['cell:spec-profiles'];
+  ok(!!hw && hw.w > 0 && hw.h > 0, 'в редакторе ячейка фурнитуры видима и выделяется');
+  ok(!!pf && pf.w > 0 && pf.h > 0, 'в редакторе ячейка профилей видима и выделяется');
+  ok(!!editor.boxes.specHardware && !!editor.boxes.specProfiles,
+    'контент пустых ячеек отдаётся панели параметров');
 }
 
 /* 0.1.37a отверстия в пласть = лицевые + нелицевые + сквозные */
@@ -440,6 +510,37 @@ const buildFlex = build;
   visitAfter(afterDelete);
   ok(!after.includes('specProfiles'),
     'осознанно удалённая ячейка не возвращается при следующей загрузке');
+}
+
+/* 0.1.38b сериализованный лист с пустым children остаётся ячейкой */
+{
+  const old = { id: 'spec-root', direction: 'column', gap: 2, children: [
+    { id: 'spec-header', content: 'header', flex: 0, alignX: 'start', alignY: 'center', children: [] },
+    { id: 'spec', content: 'spec', flex: 1, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start', children: [] }
+  ] };
+  const source = mergeFormat(DEFAULT_FORMAT, { layout: { templates: { spec: old } } });
+  const drawing = buildDrawing(model, source, { editor: true });
+  const tree = layoutTreeFor(source, 'spec');
+  const contents = [];
+  const visit = node => Array.isArray(node?.children) && node.children.length
+    ? node.children.forEach(visit)
+    : contents.push(node?.content);
+  visit(tree);
+  ok(contents.includes('specProfiles') && contents.includes('specHardware'),
+    'миграция видит сериализованные листья с пустым children и добавляет ячейки спецификации');
+  const specSheets = drawing.sheets.filter(sheet => sheet.kind === 'spec');
+  ok(specSheets.some(sheet => sheet.boxes['cell:spec-profiles'])
+    && specSheets.some(sheet => sheet.boxes['cell:spec-hardware']),
+    'у сериализованных ячеек спецификации есть боксы на своих листах');
+  ok(!JSON.stringify(source.layout.templates.spec).includes('"children":[]'),
+    'нормализация убирает пустой children у листьев');
+
+  const safe = removeLayoutNode({ id: 'root', children: [
+    { id: 'a', content: 'header', children: [] },
+    { id: 'b', content: 'spec', children: [] }
+  ] }, 'a');
+  ok(safe.children?.length === 1 && safe.children[0].content === 'spec',
+    'удаление одной сериализованной ячейки не стирает контент соседних');
 }
 
 /* 0.1.4 шапка — отдельная ячейка, сетка контента не сдвигается вниз */

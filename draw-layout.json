@@ -12,7 +12,9 @@
     "enabled": true,
     "mode": "blocks",
     "perspective": true,
+    "view": "default",
     "projection": "axonometric",
+    "hiddenLines": true,
     "azimuth": 26,
     "elevation": 30,
     "fov": 26,
@@ -89,7 +91,9 @@
             "content": "header",
             "flex": 0,
             "alignX": "start",
-            "alignY": "center"
+            "alignY": "center",
+            "priority": 1,
+            "fit": "contain"
           },
           {
             "id": "detail-body",
@@ -109,7 +113,9 @@
                     "flex": 1,
                     "alignX": "center",
                     "alignY": "center",
-                    "grow": "center"
+                    "grow": "center",
+                    "priority": 1,
+                    "fit": "contain"
                   },
                   {
                     "id": "detail-edges",
@@ -118,7 +124,8 @@
                     "alignX": "center",
                     "alignY": "end",
                     "grow": "end",
-                    "fit": "intrinsic"
+                    "fit": "intrinsic",
+                    "priority": 1
                   }
                 ]
               },
@@ -134,7 +141,9 @@
                     "flex": 0,
                     "alignX": "start",
                     "alignY": "start",
-                    "grow": "end"
+                    "grow": "end",
+                    "priority": 1,
+                    "fit": "contain"
                   },
                   {
                     "id": "detail-grooves",
@@ -142,7 +151,9 @@
                     "flex": 0,
                     "alignX": "start",
                     "alignY": "start",
-                    "grow": "end"
+                    "grow": "end",
+                    "priority": 1,
+                    "fit": "contain"
                   }
                 ]
               }
@@ -153,7 +164,9 @@
             "content": "footer",
             "flex": 0,
             "alignX": "start",
-            "alignY": "center"
+            "alignY": "center",
+            "priority": 1,
+            "fit": "contain"
           }
         ]
       },
@@ -167,7 +180,9 @@
             "content": "header",
             "flex": 0,
             "alignX": "start",
-            "alignY": "center"
+            "alignY": "center",
+            "priority": 1,
+            "fit": "contain"
           },
           {
             "id": "overview-body",
@@ -190,7 +205,8 @@
                 "flex": 0,
                 "fit": "intrinsic",
                 "alignX": "end",
-                "alignY": "start"
+                "alignY": "start",
+                "priority": 1
               }
             ]
           }
@@ -206,7 +222,9 @@
             "content": "header",
             "flex": 0,
             "alignX": "start",
-            "alignY": "center"
+            "alignY": "center",
+            "priority": 1,
+            "fit": "contain"
           },
           {
             "id": "assembly-body",
@@ -217,20 +235,23 @@
               {
                 "id": "assembly-view",
                 "content": "view",
-                "flex": 1,
+                "flex": 61.856988851686964,
                 "priority": 3,
                 "fit": "contain",
                 "alignX": "center",
-                "alignY": "center"
+                "alignY": "center",
+                "basis": 0
               },
               {
                 "id": "assembly-positions",
                 "content": "positions",
-                "flex": 1,
+                "flex": 50,
                 "priority": 2,
                 "fit": "intrinsic",
-                "alignX": "end",
-                "alignY": "start"
+                "alignX": "center",
+                "alignY": "center",
+                "grow": "center",
+                "basis": 0
               }
             ]
           }
@@ -246,7 +267,9 @@
             "content": "header",
             "flex": 0,
             "alignX": "start",
-            "alignY": "center"
+            "alignY": "center",
+            "priority": 1,
+            "fit": "contain"
           },
           {
             "id": "title-body",
@@ -286,12 +309,32 @@
             "content": "header",
             "flex": 0,
             "alignX": "start",
-            "alignY": "center"
+            "alignY": "center",
+            "priority": 1,
+            "fit": "contain"
           },
           {
             "id": "spec",
             "content": "spec",
             "flex": 1,
+            "priority": 1,
+            "fit": "intrinsic",
+            "alignX": "start",
+            "alignY": "start"
+          },
+          {
+            "id": "spec-profiles",
+            "content": "specProfiles",
+            "flex": 0,
+            "priority": 1,
+            "fit": "intrinsic",
+            "alignX": "start",
+            "alignY": "start"
+          },
+          {
+            "id": "spec-hardware",
+            "content": "specHardware",
+            "flex": 0,
             "priority": 1,
             "fit": "intrinsic",
             "alignX": "start",
@@ -426,6 +469,7 @@
       "offset": 1,
       "circle": 0.4,
       "arm": 7,
+      "arrow": 3.8,
       "textSize": 3.1,
       "labels": true
     },
@@ -435,6 +479,16 @@
       "radius": 1.2
     },
     "tables": {
+      "blocks": {
+        "columns": [
+          "pos",
+          "name",
+          "size",
+          "positions"
+        ],
+        "sort": "pos",
+        "ascending": true
+      },
       "ops": {
         "columns": [
           "n",
@@ -462,6 +516,36 @@
         "ascending": true
       },
       "spec": {
+        "panelColumns": [
+          "pos",
+          "desig",
+          "name",
+          "qty",
+          "w",
+          "h",
+          "thickness",
+          "material"
+        ],
+        "panelSort": "pos",
+        "panelAscending": true,
+        "profileColumns": [
+          "pos",
+          "name",
+          "material",
+          "qty",
+          "length",
+          "width",
+          "height"
+        ],
+        "profileSort": "pos",
+        "profileAscending": true,
+        "hardwareColumns": [
+          "article",
+          "name",
+          "qty"
+        ],
+        "hardwareSort": "article",
+        "hardwareAscending": false,
         "groupBy": "material"
       },
       "grooves": {
@@ -478,7 +562,8 @@
     },
     "dockTables": true,
     "dockGap": 1.5,
-    "dockSide": "right"
+    "dockSide": "right",
+    "specCellsMigrated": true
   },
   "header": {
     "enabled": true,

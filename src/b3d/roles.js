@@ -1508,6 +1508,13 @@ export function frontTexOf(rec, carriers) {
     const v = u8Value(rec, c.tex);
     if (v !== null) out.tex = v;
   }
+  if (out.tex === 0) {
+    // Запасной носитель: строковый TexDir ("1"/"2"). Нужен, когда u8-носитель
+    // в файле вырожден (все панели одинаковы) — иначе ориентация терялась бы.
+    const td = (rec.kids || []).find((k) => k.name === 'TexDir' && k.type === 6);
+    const v = td ? Number(td.v) : NaN;
+    if (v === 1 || v === 2) out.tex = v;
+  }
   if (out.tex === 0 && texAngleIsQuarterTurn(rec)) out.tex = 1;
   return out;
 }

@@ -74,7 +74,7 @@ export const DEFAULT_LAYOUT_TEMPLATES = {
   ] },
   spec: { id: 'spec-root', direction: 'column', gap: 2, children: [
     { id: 'spec-header', content: 'header', flex: 0, alignX: 'start', alignY: 'center' },
-    { id: 'spec', content: 'spec', flex: 1, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' },
+    { id: 'spec', content: 'spec', flex: 0, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' },
     { id: 'spec-profiles', content: 'specProfiles', flex: 0, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' },
     { id: 'spec-hardware', content: 'specHardware', flex: 0, priority: 1, fit: 'intrinsic', alignX: 'start', alignY: 'start' }
   ] }
@@ -85,12 +85,17 @@ export const DEFAULT_LAYOUT_TEMPLATES = {
  * Добавляем две самостоятельные ячейки (профили, фурнитура) один раз, сохраняя
  * размеры и положение уже настроенной пользователем таблицы панелей.
  */
+/** Лист — это узел без children или с пустым массивом (так лист сериализуется). */
+function layoutLeaf(node) {
+  return !node || !Array.isArray(node.children) || node.children.length === 0;
+}
+
 function migrateSpecTemplate(tree) {
   if (!tree || !Array.isArray(tree.children)) return tree;
   const contents = new Set();
   // Лист сериализуется с пустым children — это ячейка, а не контейнер.
   const collect = node => {
-    if (Array.isArray(node.children) && node.children.length) node.children.forEach(collect);
+    if (!layoutLeaf(node)) node.children.forEach(collect);
     else if (node.content) contents.add(node.content);
   };
   collect(tree);
@@ -108,14 +113,14 @@ function migrateSpecTemplate(tree) {
     if (!Array.isArray(node.children)) return node;
     const children = node.children.map(addAfter);
     if (inserted) return { ...node, children };
-    const index = children.findIndex(child => !Array.isArray(child.children) && child.content === 'spec');
+    const index = children.findIndex(child => layoutLeaf(child) && child.content === 'spec');
     if (index < 0) return { ...node, children };
     // Ставим недостающие ячейки после последней уже существующей spec-ячейки,
     // чтобы не переставлять профили и фурнитуру, если одна из них уже была.
     let at = index;
     while (at + 1 < children.length) {
       const next = children[at + 1];
-      if (Array.isArray(next.children) || !['specProfiles', 'specHardware'].includes(next.content)) break;
+      if (!layoutLeaf(next) || !['specProfiles', 'specHardware'].includes(next.content)) break;
       at++;
     }
     children.splice(at + 1, 0, ...missing.map(item => ({ ...item })));
@@ -168,7 +173,7 @@ export function cloneLayout(value) {
 }
 
 export function pruneLayoutTree(tree, intrinsic) {
-  if (!Array.isArray(tree?.children)) {
+  if (layoutLeaf(tree)) {
     const content = tree?.content;
     if (content == null || ['header', 'footer', 'view', 'scene'].includes(content)) return tree;
     // Дополнительные виды модели всегда остаются в раскладке, как и первый.
@@ -183,14 +188,17 @@ export function pruneLayoutTree(tree, intrinsic) {
 
 export function normalizeLayoutTree(tree, fallback) {
   if (!tree || typeof tree !== 'object') return cloneLayout(fallback);
-  if (Array.isArray(tree.children)) {
+  if (Array.isArray(tree.children) && tree.children.length) {
     const children = tree.children.map((child, i) => normalizeLayoutTree(child, { id: `${tree.id || 'cell'}-${i}`, content: 'scene' }));
     return { ...tree, direction: tree.direction === 'column' ? 'column' : 'row', gap: Math.max(0, Number(tree.gap) || 0), children };
   }
+  // Пустой children — сериализованный лист, а не контейнер: убираем его,
+  // иначе нижележащий код принимает ячейку за контейнер и теряет её.
+  const { children: _emptyChildren, ...leaf } = tree;
   // 'cover' (non-uniform stretch) distorted drawings and let text escape its
   // cell; treat any saved value as proportional fitting.
-  const fit = tree.fit === 'intrinsic' ? 'intrinsic' : 'contain';
-  return { ...tree, content: tree.content == null || tree.content === '' ? null : String(tree.content), flex: Math.max(0, Number(tree.flex) || 0), priority: Math.max(0, Number(tree.priority ?? 1) || 0), fit };
+  const fit = leaf.fit === 'intrinsic' ? 'intrinsic' : 'contain';
+  return { ...leaf, content: leaf.content == null || leaf.content === '' ? null : String(leaf.content), flex: Math.max(0, Number(leaf.flex) || 0), priority: Math.max(0, Number(leaf.priority ?? 1) || 0), fit };
 }
 
 /**
@@ -200,7 +208,7 @@ export function normalizeLayoutTree(tree, fallback) {
 export function layoutFlexTree(tree, area, intrinsic = {}) {
   const boxes = {};
   const natural = node => {
-    if (!Array.isArray(node.children)) return intrinsic[node.content] || { w: 0, h: 0 };
+    if (layoutLeaf(node)) return intrinsic[node.content] || { w: 0, h: 0 };
     const children = node.children.map(natural);
     const gap = Math.max(0, Number(node.gap) || 0);
     if (node.direction === 'column') return {
@@ -319,13 +327,59 @@ export function layoutCellsFor(kind, format, intrinsic, area) {
   return layoutFlexTree(visible, area, intrinsic);
 }
 
-export function applyLayoutTemplate(scene, boxes, kind, format, ranges, area) {
+export function applyLayoutTemplate(scene, boxes, kind, format, ranges, area, opts = {}) {
   const fallback = DEFAULT_LAYOUT_TEMPLATES[kind];
   if (!fallback) return boxes;
-  const tree = layoutTreeFor(format, kind);
+  let tree = layoutTreeFor(format, kind);
   const intrinsic = Object.fromEntries(ranges.filter(range => range.visible !== false).map(range => [range.content, range.source]));
   intrinsic.header = { w: 0, h: format.header?.enabled ? Math.max(0, Number(format.header.height) || 0) : 0 };
   intrinsic.footer = { w: 0, h: format.titleBlock?.enabled ? Math.max(0, Number(format.titleBlock.height) || 0) : 0 };
+  const spec = kind === 'spec';
+  // Спецификация — документный поток: панели, профили и фурнитура идут
+  // вплотную друг за другом, высота ячейки равна её содержимому. Flex здесь
+  // растянул бы ячейку на свободное место листа и оставил пустоту посреди
+  // таблиц. Пустые ячейки (например, оставшиеся после разделения) в потоке
+  // не участвуют, иначе между таблицами появляется пустая полоса.
+  if (spec) {
+    const flow = node => {
+      if (!node || typeof node !== 'object') return null;
+      if (layoutLeaf(node)) {
+        if (!node.content) return null;
+        return ['spec', 'specProfiles', 'specHardware'].includes(node.content)
+          ? { ...node, flex: 0, basis: 0, fit: 'intrinsic' }
+          : node;
+      }
+      const children = node.children.map(flow).filter(Boolean);
+      return children.length ? { ...node, children } : null;
+    };
+    tree = flow(tree) || normalizeLayoutTree(fallback, fallback);
+  }
+  // В редакторе пустые профили/фурнитура всё ещё должны открываться в
+  // параметрах контента, но только на первом листе спецификации и только
+  // если таких строк нет во всей модели. На листах-продолжениях и для
+  // реально существующих секций никаких ячеек-заглушек быть не должно.
+  const placeholders = new Set(opts.placeholderContents || []);
+  if (opts.editor) {
+    const naturalH = node => {
+      if (layoutLeaf(node)) return intrinsic[node.content]?.h || 0;
+      const gap = Math.max(0, Number(node.gap) || 0);
+      return node.children.reduce((sum, child) =>
+        sum + ((Number(child.flex) || 0) > 0 ? 0 : naturalH(child)), 0)
+        + gap * Math.max(0, node.children.length - 1);
+    };
+    const ensure = node => {
+      if (!layoutLeaf(node)) { node.children.forEach(ensure); return; }
+      const content = node?.content;
+      if (content && (!spec || placeholders.has(content)) && !intrinsic[content]) {
+        intrinsic[content] = { w: 40, h: 8 };
+        // Заглушка не должна выталкивать реальные таблицы за лист и вызывать
+        // их принудительное уменьшение: если 8 мм уже не помещаются, ячейка
+        // параметров останется доступной на другом листе/в следующий раз.
+        if (spec && naturalH(tree) > area.h + 0.01) delete intrinsic[content];
+      }
+    };
+    ensure(tree);
+  }
   const visibleTree = pruneLayoutTree(tree, intrinsic) || normalizeLayoutTree(fallback, fallback);
   const cells = layoutFlexTree(visibleTree, area, intrinsic);
   const hidden = ranges.filter(range => range.visible === false || !cells[range.content]);
@@ -343,7 +397,7 @@ export function applyLayoutTemplate(scene, boxes, kind, format, ranges, area) {
     boxes[range.content] = cell;
   }
   const collect = node => {
-    if (Array.isArray(node.children)) node.children.forEach(collect);
+    if (!layoutLeaf(node)) node.children.forEach(collect);
     else if (cells[`cell:${node.id}`]) {
       boxes[`cell:${node.id}`] = cells[`cell:${node.id}`];
       if (node.content && cells[node.content]) boxes[node.content] = cells[node.content];
@@ -365,12 +419,12 @@ export function findLayoutNode(tree, id) {
 
 export function setLayoutContent(tree, id, content) {
   const clear = node => {
-    if (!Array.isArray(node.children)) return node.content === content ? { ...node, content: null } : node;
+    if (layoutLeaf(node)) return node.content === content ? { ...node, content: null } : node;
     return { ...node, children: node.children.map(clear) };
   };
   const place = node => {
-    if (node.id === id && !Array.isArray(node.children)) return { ...node, content: content || null };
-    if (!Array.isArray(node.children)) return node;
+    if (node.id === id && layoutLeaf(node)) return { ...node, content: content || null };
+    if (layoutLeaf(node)) return node;
     return { ...node, children: node.children.map(place) };
   };
   return place(clear(tree));
@@ -379,24 +433,26 @@ export function setLayoutContent(tree, id, content) {
 export function updateLayoutNode(tree, id, update) {
   if (!tree || typeof tree !== 'object') return tree;
   if (tree.id === id) return { ...tree, ...update };
-  if (!Array.isArray(tree.children)) return tree;
+  if (layoutLeaf(tree)) return tree;
   return { ...tree, children: tree.children.map(child => updateLayoutNode(child, id, update)) };
 }
 
 export function splitLayoutNode(tree, id, direction, newId) {
   if (!tree || typeof tree !== 'object') return tree;
-  if (tree.id === id && !Array.isArray(tree.children)) {
+  if (tree.id === id && layoutLeaf(tree)) {
     const parent = { id, direction: direction === 'column' ? 'column' : 'row', gap: 2, flex: Math.max(0.01, Number(tree.flex) || 1), priority: Number(tree.priority ?? 1), basis: 0 };
     const original = { ...tree, id: `${id}-a`, flex: 1, basis: 0 };
     const sibling = { id: newId, content: null, flex: 1, basis: 0, priority: 1, fit: 'contain', alignX: 'center', alignY: 'center', grow: 'center' };
     return { ...parent, children: [original, sibling] };
   }
-  if (!Array.isArray(tree.children)) return tree;
+  if (layoutLeaf(tree)) return tree;
   return { ...tree, children: tree.children.map(child => splitLayoutNode(child, id, direction, newId)) };
 }
 
 export function removeLayoutNode(tree, id) {
-  if (!tree || !Array.isArray(tree.children)) return tree;
+  // Лист (в том числе сериализованный с пустым children) не контейнер:
+  // иначе рекурсия заменила бы его пустой ячейкой и потеряла контент.
+  if (!tree || layoutLeaf(tree)) return tree;
   const children = tree.children.filter(child => child.id !== id).map(child => removeLayoutNode(child, id));
   // Removing the last cell leaves an intentionally empty leaf (content null),
   // not a damaged container: content stays unassigned instead of reappearing.
@@ -407,9 +463,9 @@ export function removeLayoutNode(tree, id) {
 export function appendLayoutNode(tree, parentId, child) {
   if (!tree || typeof tree !== 'object') return tree;
   if (tree.id === parentId) {
-    const parent = Array.isArray(tree.children) ? tree : { ...tree, direction: 'row', gap: 2, children: [] };
+    const parent = layoutLeaf(tree) ? { ...tree, direction: 'row', gap: 2, children: [] } : tree;
     return { ...parent, children: [...parent.children, cloneLayout(child)] };
   }
-  if (!Array.isArray(tree.children)) return tree;
+  if (layoutLeaf(tree)) return tree;
   return { ...tree, children: tree.children.map(node => appendLayoutNode(node, parentId, child)) };
 }

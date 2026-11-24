@@ -104,9 +104,9 @@ export function safeName(s) {
 
 /* ---------------- таблица имён ---------------- */
 
-// Служебные имена пула — как в боевых файлах (LERCOM1053: T X Y Z d q x y z).
-// Индексируемое пространство начинается с 'ID' (records.js → parsePool).
-const SERVICE_NAMES = ['T', 'X', 'Y', 'Z', 'd', 'q', 'x', 'y', 'z'];
+// Служебные имена пула — как в боевых файлах: T X Y Z q x y z (8 штук).
+// Девятое имя в пуле — 'ID'; индексируемое пространство записей начинается с него.
+const SERVICE_NAMES = ['T', 'X', 'Y', 'Z', 'q', 'x', 'y', 'z'];
 const ID_NAME = 'ID';
 
 /**
@@ -204,37 +204,35 @@ export function encodeRecord(rec, table, out, keepIdx = false) {
 export function serializeRecordsWithPool(roots, poolBytes, poolNames) {
   const original = Array.isArray(poolNames) ? poolNames.slice() : [];
   const names = original.slice();
-  let maxAnon = names.length - 1;
   const all = [];
   const stack0 = [...(roots || [])];
   while (stack0.length) {
     const rec = stack0.pop();
     if (!rec) continue;
     all.push(rec);
-    if (!(typeof rec.name === 'string' && rec.name)) {
-      const idx = Number(rec.idx);
-      if (Number.isFinite(idx) && idx >= 0 && idx < 1000000 && idx > maxAnon) maxAnon = idx;
-    }
     for (const k of rec.kids || []) stack0.push(k);
   }
-  // Новые имена дописываем ПОСЛЕ максимального «анонимного» индекса, чтобы
-  // не переинтерпретировать служебные ссылки за границей исходного пула.
+  // Новые имена дописываем в конец пула. Пустых имён-заглушек быть не должно:
+  // они превращали бы «анонимные» индексы (null-записи за границей пула) в
+  // именованные. Такие записи явно помечаем 0xFFFFFFFF — для ридера это null.
   const needed = [...new Set(all.filter((r) => typeof r.name === 'string' && r.name)
     .map((r) => r.name).filter((n) => !original.includes(n)))];
-  const appendFrom = needed.length ? Math.max(names.length, maxAnon + 1) : names.length;
-  while (names.length < appendFrom) names.push('_pad_' + names.length);
   const ensure = (name) => {
     let i = names.indexOf(name);
     if (i < 0) { i = names.length; names.push(name); }
     return i;
   };
+  for (const n of needed) ensure(n);
   for (const rec of all) {
     if (typeof rec.name === 'string' && rec.name) {
       const idx = Number(rec.idx);
       if (!(idx >= 0 && idx < names.length && names[idx] === rec.name)) rec.idx = ensure(rec.name);
-    } else {
+    } else if (needed.length) {
+      // Появились новые имена: анонимный индекс, попавший в их диапазон,
+      // стал бы чужим именем. Оставляем только ссылки внутри исходного пула.
+      // Без новых имён индексы не трогаем — иначе ломается байт-в-байт no-op.
       const idx = Number(rec.idx);
-      rec.idx = Number.isFinite(idx) && idx >= 0 && idx < 1000000 ? idx : 0xffffffff;
+      if (!(idx >= 0 && idx < original.length)) rec.idx = 0xffffffff;
     }
   }
 

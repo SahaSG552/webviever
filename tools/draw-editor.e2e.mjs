@@ -359,8 +359,11 @@ if (await gotoKind('spec')) {
     await page.waitForTimeout(250);
     ok(await page.locator('#layoutCellSettings [data-content-setting="spec.hardware"]').count() === 1,
       'у выбранной ячейки фурнитурной спецификации появляются её настройки');
-    ok(await page.locator('#layoutCellSettings [data-content-setting="layout.tables.spec.hardwareColumns"]').count() === 1,
+    ok(await page.locator('#layoutCellSettings .row[data-path="layout.tables.spec.hardwareColumns"]').count() === 1,
       'в настройках фурнитуры есть выбор колонок');
+    const delBox = await page.locator('#layoutCellSettings button[title="Удалить ячейку"]').boundingBox();
+    ok(!!delBox && delBox.y >= 0 && delBox.y + delBox.height <= 1000,
+      'у нижней ячейки меню параметров не уезжает за пределы окна');
   }
 }
 

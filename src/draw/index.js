@@ -43,9 +43,12 @@ export { SPEC_PANEL_COLS, SPEC_PROFILE_COLS, SPEC_HARDWARE_COLS } from './spec.j
  * @param {object} [opts] {preview: dataURL снимка 3D, parts: [...]}
  */
 export function buildDrawing(model, patch, opts = {}) {
-  // Миграция старого шаблона спецификации должна попасть в ИСХОДНЫЙ формат:
-  // редактор потом ищет ячейки по state.fmt, а не по внутренней копии.
-  if (patch?.layout?.templates?.spec) layoutTreeFor(patch, 'spec');
+  // Миграция и нормализация старого шаблона спецификации должны попасть в
+  // ИСХОДНЫЙ формат: редактор потом ищет ячейки по state.fmt, а не по копии.
+  if (patch?.layout?.templates?.spec) {
+    const specTree = layoutTreeFor(patch, 'spec');
+    if (specTree) patch.layout.templates.spec = specTree;
+  }
   const format = mergeFormat(DEFAULT_FORMAT, patch);
   const doc = collectDrawing(model);
   const sheets = [];

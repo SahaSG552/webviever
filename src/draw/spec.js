@@ -342,26 +342,49 @@ function hasContent(tree, content) {
 function layoutSpecPages(active, format, budget) {
   const titleH = format.text.title * 1.6;
   const rowH = format.text.table * 1.6;
-  const blockH = (sec, count) => titleH + (count && sec.table.cols.length ? rowH * (count + 1) + 4 : 0);
-  const capacity = Math.max(1, Math.floor((budget - titleH - 4) / rowH) - 1);
+  const hasTable = sec => sec.table.cols.length > 0;
+  const blockH = (sec, count) => titleH + (count && hasTable(sec) ? rowH * (count + 1) + 4 : 0);
+  const firstRowH = sec => blockH(sec, 1);
 
   const pages = [];
   let page = null;
-  const place = (sec, rows, cont) => {
-    const gap = page && page.blocks.length ? 2 : 0;
-    if (!page || (page.blocks.length && page.used + gap + blockH(sec, rows.length) > budget + 0.01)) {
-      page = { blocks: [], used: 0 };
-      pages.push(page);
-    }
-    page.blocks.push({ sec, rows, cont });
-    page.used += (page.blocks.length > 1 ? 2 : 0) + blockH(sec, rows.length);
-  };
+  const newPage = () => { page = { blocks: [], used: 0 }; pages.push(page); };
+  const gap = () => page && page.blocks.length ? 2 : 0;
 
   for (const sec of active) {
     const rows = sec.table.rows;
-    if (!rows.length) { place(sec, [], false); continue; }
-    for (let i = 0; i < rows.length; i += capacity) {
-      place(sec, rows.slice(i, i + capacity), i > 0);
+    if (!rows.length || !hasTable(sec)) {
+      if (!page || (page.blocks.length && page.used + gap() + blockH(sec, 0) > budget + 0.01)) newPage();
+      const g = gap();
+      page.blocks.push({ sec, rows: [], cont: false });
+      page.used += g + blockH(sec, 0);
+      continue;
+    }
+    // Секция начинается сразу после предыдущей. Если на текущем листе не
+    // хватает даже на заголовок и одну строку — переносим её на следующий,
+    // а не отдаём весь заранее нарезанный блок целиком.
+    let i = 0;
+    while (i < rows.length) {
+      if (!page) newPage();
+      const last = page.blocks[page.blocks.length - 1];
+      if (last && last.sec === sec) {
+        // В текущем блоке уже есть шапка таблицы: добавляем строку, пока
+        // она помещается в бюджет листа.
+        if (page.used + rowH <= budget + 0.01) {
+          last.rows.push(rows[i++]);
+          page.used += rowH;
+          continue;
+        }
+      } else if (page.used + gap() + firstRowH(sec) <= budget + 0.01) {
+        const g = gap();
+        page.blocks.push({ sec, rows: [rows[i++]], cont: false });
+        page.used += g + firstRowH(sec);
+        continue;
+      }
+      newPage();
+      const cont = i > 0;
+      page.blocks.push({ sec, rows: [rows[i++]], cont });
+      page.used += firstRowH(sec);
     }
   }
   return pages;
@@ -445,6 +468,14 @@ export function buildSpecSheet(doc, format, opts = {}) {
 
   const budget = f0.h - headerH - 6;
   const pages = layoutSpecPages(active, format, budget);
+  // Ячейки-заглушки нужны для настройки пустых секций на глобальном
+  // листе спецификации. В спецификации блока и на листах-продолжениях они
+  // создавали бы пустые полосы между реальными таблицами.
+  const placeholders = [];
+  if (!block) {
+    if (format.spec.profiles && !profiles.length) placeholders.push('specProfiles');
+    if (format.spec.hardware && !hardware.length) placeholders.push('specHardware');
+  }
 
   pages.forEach((page, pi) => {
     const scene = [];
@@ -475,7 +506,10 @@ export function buildSpecSheet(doc, format, opts = {}) {
 
     // штампа на листе спецификации нет
     const boxes = { content: area };
-    applyLayoutTemplate(scene, boxes, 'spec', format, ranges, area);
+    applyLayoutTemplate(scene, boxes, 'spec', format, ranges, area, {
+      editor: !!opts.editor,
+      placeholderContents: placeholders
+    });
     const head = page.blocks[0].sec;
     sheets.push({
       kind: 'spec',

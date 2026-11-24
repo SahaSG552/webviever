@@ -1117,8 +1117,8 @@ function drawDims(scene, content, xf, o, seed) {
     if (ch.dims[ch.dims.length - 1] === last && ch.label) {
       const fs = size * 0.92;
       const lw = textWidth(ch.label, fs);
-      const end = horizontal ? to : to;
-      const labelCenter = end + forward * (lw / 2 + 0.8);
+      const end = forward > 0 ? to : from;
+      const labelCenter = end + forward * (lw / 2 + lay.text);
       const c = horizontal
         ? { x: labelCenter, y: at - lay.text - fs * 0.25 }
         : { x: at - lay.text - fs * 0.25, y: labelCenter };
@@ -1130,15 +1130,15 @@ function drawDims(scene, content, xf, o, seed) {
           ? { size: fs, anchor: 'middle', color: '#111', dim: 'holeType' }
           : { size: fs, anchor: 'middle', color: '#111', rot: -90, dim: 'holeType' });
         ht.mov = true;          // подпись можно сдвинуть вдоль своей линии
+        ht.movDir = forward;    // но только ЗА цепочку, не назад на размер
         scene.push(ht);
         placed.push(b);
-        from = Math.min(from, horizontal ? c.x - (b.x1 - b.x0) / 2 : from);
-        to = Math.max(to, horizontal ? c.x + (b.x1 - b.x0) / 2 : to);
         break;
       }
     }
 
-    // 4. Размерная линия продолжается под текстом подписи, как в БАЗИС.
+    // 4. Размерная линия заканчивается на цепочке: примечание стоит ПОСЛЕ
+    // неё, а не поверх продлённой линии.
     lineWithGaps(from, to, [], at, horizontal);
   }
 
@@ -1214,10 +1214,16 @@ function resolveTextCollisions(scene, area) {
     const step = 0.35;
     // сдвиг ТОЛЬКО вдоль оси подписи (её размерной линии)
     const lim = textWidth(it.s, it.size) + 2.5;
+    // Для примечания операции направление задано явно: только ВПЕРЁД, за
+    // цепочку. Иначе разводка возвращала его на размерную линию.
+    const dir = it.movDir === 1 || it.movDir === -1 ? it.movDir : 0;
     const cands = [];
     for (let d = step; d <= lim; d += step) {
-      cands.push({ dx: vertical ? 0 : d, dy: vertical ? d : 0 });
-      cands.push({ dx: vertical ? 0 : -d, dy: vertical ? -d : 0 });
+      if (dir) cands.push({ dx: vertical ? 0 : d * dir, dy: vertical ? d * dir : 0 });
+      else {
+        cands.push({ dx: vertical ? 0 : d, dy: vertical ? d : 0 });
+        cands.push({ dx: vertical ? 0 : -d, dy: vertical ? -d : 0 });
+      }
     }
     for (const c of cands) {
       const nx = it.x + c.dx, ny = it.y + c.dy;

@@ -20,6 +20,7 @@
 | `docs/agents/bodies.md` | профили (класс 2004) и тело по траектории (класс 2001) |
 | `docs/agents/drawing-entities.md` | чертёжные сущности (limits, size3d, line3d, contour3d, auxline) |
 | `docs/agents/elastic.md` | эластичный блок, секущие плоскости, секционная модель ресайза |
+| `docs/agents/elastic-plan.md` | аудит и план доработки эластичных блоков (ветка feature/elastic, фазы EL0–EL6) |
 | `docs/agents/workers.md` | файлы > 8 МБ в Web Worker, чтение без хвоста (payload до конца файла) |
 | `docs/agents/front-tex.md` | носитель front/tex панели: u8-поле после строки материала, отсутствие = default (2/0) |
 | `docs/agents/ui-design.md` | дизайн-система: токены, тёмная/светлая тема, грамматика иконок, панели, единый стиль 3D/2D, `@ui-sdk/core` (a11y) |

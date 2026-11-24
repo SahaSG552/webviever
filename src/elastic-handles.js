@@ -304,7 +304,8 @@ export class ElasticHandles {
       // Контур панели всегда в локальных X/Y; Z — толщина.
       resizeAxes = [0, 1];
     }
-    if (Array.isArray(info.resizeAxes) && info.resizeAxes.length) {
+    if (Array.isArray(info.resizeAxes)) {
+      // пустой массив — узел НЕ растягивается (комплект фурнитуры): граней нет
       resizeAxes = info.resizeAxes.filter(a => a >= 0 && a < 3);
     }
 
@@ -462,9 +463,10 @@ export class ElasticHandles {
       }
     }
 
-    // 4. Угловые точки
+    // 4. Угловые точки (нет осей ресайза — нет углов: у комплектов фурнитуры
+    //    остаётся только перенос/поворот, тянуть не за что)
     const cornerCount = 1 << resizeAxes.length;
-    for (let i = 0; i < cornerCount; i++) {
+    for (let i = 0; cornerCount > 1 && i < cornerCount; i++) {
       const p = [c[0], c[1], c[2]];
       resizeAxes.forEach((ax, bit) => { p[ax] = ((i >> bit) & 1) ? max[ax] : min[ax]; });
       const m = new THREE.Mesh(new THREE.BoxGeometry(6 * k, 6 * k, 6 * k), mat(0xffc857));

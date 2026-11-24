@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { schemeTargets, isFastenerScheme, schemeInfo, layoutScheme } from '../src/furn/scheme.js';
+import { schemeTargets, isFastenerScheme, schemeInfo, layoutScheme, markSchemes } from '../src/furn/scheme.js';
 
 function mkFast(uid, z, drill = 1) {
   return { type: 'fastener', uid, name: 'Эксцентрик', pos: { x: 0, y: 0, z }, fast: { drill: Array(drill).fill({ depth: 10 }) } };
@@ -58,4 +58,55 @@ test('layoutScheme: рост длины добавляет группу с па�
   assert.deepEqual(main.map(f => f.pos.z), [-650, -350, -50]);
   const added = block.children.filter(c => String(c.uid) === r.added[0]);
   assert.equal(added.length, 1);
+});
+
+test('markSchemes: линейная схема — kind=linear, axis по линии крепежа', () => {
+  const root = mkScheme(500, [-450, -50]);
+  const block = root.children[0];
+  assert.equal(markSchemes(root), 1);
+  assert.equal(block.scheme.kind, 'linear');
+  assert.equal(block.scheme.axis, 2);
+});
+
+test('markSchemes: комплект (петли + ручка) — kind=kit, оси ресайза нет', () => {
+  // «фас»: ручка (0,665,480), петли (433,743,480) и (433,110,480)
+  const block = {
+    type: 'block', uid: 100, name: 'фас', pos: { x: 0, y: 0, z: 0 }, children: [
+      { type: 'fastener', uid: 1, name: 'ручка', pos: { x: 0, y: 665, z: 480 }, fast: { drill: [] } },
+      { type: 'fastener', uid: 2, name: 'петля', pos: { x: 433, y: 743, z: 480 }, fast: { drill: [{ d: 35 }] } },
+      { type: 'fastener', uid: 3, name: 'петля', pos: { x: 433, y: 110, z: 480 }, fast: { drill: [{ d: 35 }] } },
+    ],
+  };
+  const root = { type: 'model', uid: 0, children: [block] };
+  assert.equal(markSchemes(root), 1);
+  assert.equal(block.scheme.kind, 'kit');
+  assert.equal(block.scheme.axis, undefined);
+  // комплект не растягивается — layoutScheme его не трогает
+  const before = block.children.map(f => ({ ...f.pos }));
+  assert.equal(layoutScheme(root, block, {}), null);
+  assert.deepEqual(block.children.map(f => f.pos), before);
+});
+
+test('markSchemes: поперечник крепежа стыка (16/8 мм) — не мешает линейности', () => {
+  // эксцентрик и шкант одного стыка разнесены по толщине панели на 16 мм
+  const block = {
+    type: 'block', uid: 100, name: 'сх', pos: { x: 0, y: 0, z: 0 }, children: [
+      { type: 'fastener', uid: 1, pos: { x: 0, y: 8, z: 39 }, fast: { drill: [{}, {}, {}] } },
+      { type: 'fastener', uid: 2, pos: { x: -16, y: 0, z: 135 }, fast: { drill: [{}, {}] } },
+    ],
+  };
+  const root = { type: 'model', uid: 0, children: [block] };
+  markSchemes(root);
+  assert.equal(block.scheme.kind, 'linear');
+  assert.equal(block.scheme.axis, 2);
+});
+
+test('schemeInfo: разметочная ось (scheme.axis) важнее габарита limits', () => {
+  // «фас»-подобный limits: длиннее поперёк линии крепежа, но ось размечена
+  const root = mkScheme(500, [-450, -50]);
+  const block = root.children[0];
+  markSchemes(root);
+  block.scheme.axis = 0;                      // линия крепежа — по X
+  const info = schemeInfo(block);
+  assert.equal(info.axis, 0);
 });

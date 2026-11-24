@@ -6,6 +6,7 @@ import { parseBazisXml } from './parse.js';
 import { cutProfileName } from './ops/profiles.js';
 import { isB3d, statsFromTree } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
+import { markSchemes } from './furn/scheme.js';
 import { saveB3dBytes, verifyB3dRoundTrip } from './b3d/save.js';
 import { buildScene, buildNode, highlight, selectionMaterial, applyModeProps, shapeFromContour, setDraftVisible, setDraftBaseVisible, draftSelMaterial, applyMaterialTextures } from './build.js';
 import { frameSelectionMaterial } from './furn/view.js';
@@ -2257,10 +2258,16 @@ function updateElasticHandles(n) {
   }
   // ПЛОСКОСТНОЙ РЕЖИМ: у блока редактируем две наибольшие оси (толщина /
   // третья ось — через свойства). У панели это всегда локальные X/Y.
+  // СХЕМА КРЕПЕЖА (linear): ресайз ТОЛЬКО вдоль линии крепежа — грани,
+  // углы и стрелки осей поперёк линии скрыты.
   let resizeAxes = null;
   if (gumballState.planar && n.type === 'block' && localBox) {
     const sz = [localBox.max[0] - localBox.min[0], localBox.max[1] - localBox.min[1], localBox.max[2] - localBox.min[2]];
     resizeAxes = [0, 1, 2].sort((a, b) => sz[b] - sz[a]).slice(0, 2);
+  }
+  if (isFastenerScheme(n)) {
+    const si = schemeInfo(n);
+    if (si) resizeAxes = si.kind === 'kit' ? [] : [si.axis];
   }
   elasticHandles.show(n, {
     planes,
@@ -5298,6 +5305,10 @@ async function attachFurnitureMeshes(model, group) {
 function loadModel(model, name) {
   const t0 = performance.now();
   elasticHandles.hide();   // манипулятор прошлого проекта не должен висеть над новым
+  // Разметка схем крепежа: линейная/комплект — ОДИН раз при импорте,
+  // дальше ось ресайза и раскладка опираются на метку (kind/axis),
+  // а не на эвристику по позициям крепежа.
+  markSchemes(model && model.root);
   const tParse = 0; // парсинг уже выполнен вызывающим (XML-путь) либо входит в сборку (.b3d)
   if (modelGroup) { scene.remove(modelGroup); modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
   highlight(null); showInfo(null);

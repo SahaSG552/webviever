@@ -45,6 +45,7 @@ import { planScheme, layoutScheme } from '../../furn/plan.js';
 import { findJoints, panelsOfModel } from '../../furn/joints.js';
 import { applyFurnitureReplacement } from '../../furn/replace.js';
 import { checkPlacement, bodyRadius, conflictNotes } from '../../furn/placement.js';
+import { markSchemes } from '../../furn/scheme.js';
 import { worldFrame } from '../../geom/world.js';
 
 const DEFAULT_THICKNESS = 16;
@@ -214,6 +215,10 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     const kids = base.children || (base.children = []);
     for (const node of created) kids.push(node);
     adopted.push(...created);
+    // Схемы, созданные скриптом (MountScheme монтирует крепёж стыка
+    // отдельными fastener-ами): размечаем линейность здесь — один раз при
+    // установке, как при импорте файла.
+    try { markSchemes(base); } catch (e) { /* разметка не роняет построение */ }
     const n = created.length;
     created.length = 0;
     return n;
@@ -907,6 +912,7 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
    * установка, чем молчаливое отсутствие).
    */
   function mountScheme(info, params = {}) {
+    const mi = normalizeMountInfo(info);
     const p = params && typeof params === 'object' ? params : {};
     const n1 = p.panel1 ? model.nodeOfArg(p.panel1) : null;
     const n2 = p.panel2 ? model.nodeOfArg(p.panel2) : null;
@@ -936,13 +942,38 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     const safe = positions.map((pos, i) => ({ pos, i })).filter(x => !bad.has(x.i));
     if (!safe.length) return null;
     const out = [];
+    const raws = [];
     for (const { pos } of safe) {
       const node = mountFurniture(info, { ...p, position: pos.point });
       const raw = node && model && model.nodeOfArg ? model.nodeOfArg(node) : null;
       if (raw && raw.fast) {
         raw.fast.placement = { excluded: checks.excluded, conflicts: checks.conflicts, notes: conflictNotes(checks.conflicts) };
       }
+      if (raw) raws.push(raw);
       out.push(node);
+    }
+    // Крепёж одного стыка — СХЕМА: группируем в блок (как в .b3d), чтобы
+    // вьюер видел её как единое целое и размечал линейность при установке
+    // (markSchemes в adoptCreated). Блок прилипает к началу стыка.
+    if (raws.length > 1) {
+      const host = raws[0];
+      const parentPos = host.pos || { x: 0, y: 0, z: 0 };
+      const block = {
+        type: 'block',
+        name: mi && mi.name ? mi.name : (info && info.name) || 'Схема крепежа',
+        uid: ++uidSeq,
+        pos: { ...parentPos },
+        quat: { x: 0, y: 0, z: 0, w: 1 },
+        children: [],
+        visible: true,
+      };
+      // children в ЛСК блока: позиции относительно его pos
+      for (const r of raws) {
+        r.pos = { x: (r.pos?.x || 0) - parentPos.x, y: (r.pos?.y || 0) - parentPos.y, z: (r.pos?.z || 0) - parentPos.z };
+        block.children.push(r);
+      }
+      created.length = created.filter(c => !raws.includes(c));
+      created.push(block);
     }
     return out[0] || null;
   }

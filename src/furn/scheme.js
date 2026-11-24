@@ -36,6 +36,40 @@ export function isFastenerScheme(node) {
   return directFasteners(node).length > 0 && !hasPanel(node);
 }
 
+/**
+ * Разметка схем в модели: каждому блоку-схеме ставится node.scheme.kind:
+ *   • 'linear' — крепёж лежит ВДОЛЬ ОДНОЙ ЛИНИИ (растяжение — только по ней);
+ *   • 'kit'    — без выраженной линии (петли+ручка): не растягивается вовсе.
+ * Линия — ось наибольшего разброса позиций прямых fastener-детей; поперечный
+ * разброс не должен превышать 60 мм (крепёж одного стыка разнесён по толщине
+ * панели: эксцентрик 16 + шкант 8 мм — это поперечник, а не вторая ось).
+ * Вызывается один раз при импорте (.b3d/XML) и после установки схемы —
+ * дальше все проверки опираются на метку, а не на эвристику по позициям.
+ * @returns {number} сколько блоков помечено
+ */
+export function markSchemes(root) {
+  if (!root) return 0;
+  let n = 0;
+  (function walk(node) {
+    if (!node) return;
+    if (isFastenerScheme(node) && !(node.scheme && node.scheme.kind)) {
+      const fs = directFasteners(node);
+      const spread = [0, 1, 2].map(a =>
+        Math.max(...fs.map(f => Number([f.pos?.x, f.pos?.y, f.pos?.z][a]) || 0))
+        - Math.min(...fs.map(f => Number([f.pos?.x, f.pos?.y, f.pos?.z][a]) || 0)));
+      const line = spread.indexOf(Math.max(...spread));
+      const cross = Math.max(...spread.filter((_, i) => i !== line));
+      node.scheme = { ...(node.scheme || {}) };
+      node.scheme.kind = cross <= 60 ? 'linear' : 'kit';
+      if (node.scheme.kind === 'linear') node.scheme.axis = line;
+      else delete node.scheme.axis;
+      n++;
+    }
+    for (const c of node.children || []) walk(c);
+  })(root);
+  return n;
+}
+
 /** Габарит схемы в её ЛСК по limits-детям (pos + body w/h/d). */
 export function schemeSpan(node) {
   if (!node) return null;
@@ -107,12 +141,24 @@ export function schemeInfo(node) {
   const span = schemeSpan(node);
   const main = schemeMainFasteners(node);
   if (!span || !main.length) return null;
-  const ax = span.axis;
+  const cfg = node.scheme || {};
+  let ax = span.axis;
+  if (Number.isInteger(cfg.axis) && cfg.axis >= 0 && cfg.axis < 3) {
+    // ось размечена при импорте (markSchemes): линии крепежа доверяем
+    // больше, чем габариту limits (у «фас» с петлями limits длиннее поперёк)
+    ax = cfg.axis;
+    if (ax !== span.axis) {
+      const ps = directFasteners(node).map(f => posOf(f, ax));
+      span.axis = ax;
+      span.min = Math.min(...ps);
+      span.max = Math.max(...ps);
+      span.length = span.max - span.min;
+    }
+  }
   const sorted = main.slice().sort((a, b) => posOf(a, ax) - posOf(b, ax));
   const count = sorted.length;
   const first = posOf(sorted[0], ax);
   const last = posOf(sorted[count - 1], ax);
-  const cfg = node.scheme || {};
   const offsetStart = Number.isFinite(Number(cfg.offsetStart)) ? Number(cfg.offsetStart) : (first - span.min);
   const offsetEnd = Number.isFinite(Number(cfg.offsetEnd)) ? Number(cfg.offsetEnd) : (span.max - last);
   const curStep = count > 1 ? (last - first) / (count - 1) : 0;
@@ -125,6 +171,7 @@ export function schemeInfo(node) {
   const mainName = sorted[0].name || '';
   return {
     axis: ax, span, main: sorted, count, countParam, autoCount: count,
+    kind: cfg.kind || 'linear',
     mainName, auxNames: names.filter(n => n !== mainName),
     offsetStart: Math.max(0, offsetStart),
     offsetEnd: Math.max(0, offsetEnd),
@@ -199,6 +246,10 @@ export function schemeTargets(info) {
  * @returns {{added:string[],removed:string[],positions:number[],count:number}|null}
  */
 export function layoutScheme(root, node, opts = {}) {
+  // КОМПЛЕКТ (петли + ручка, «фас») не растягивается: у него нет линии,
+  // раскладка сломала бы позиции петель. Возвращаем null — вызывающий
+  // оставляет крепёж как есть.
+  if (node && node.scheme && node.scheme.kind === 'kit') return null;
   const info = schemeInfo(node);
   if (!info) return null;
   const cfg = { ...(node.scheme || {}), ...opts };

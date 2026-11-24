@@ -139,9 +139,14 @@ test('MountFurniture: схема на стыке раскладывает нес
   `, makeCornerFixture());
   assert.equal(res.ok, true, `скрипт упал: ${res.error && res.error.message}`);
   assert.equal(jval(logs, 'OK'), true);
-  const fasteners = rt.writing.sceneTree().children.filter(n => n.type === 'fastener');
+  // Крепёж схемы — ВНУТРИ блока-схемы (как в .b3d): по нему вьюер видит
+  // схему как единое целое и размечает линейность.
+  const block = rt.writing.sceneTree().children.find(n => n.type === 'block');
+  assert.ok(block, 'схема смонтирована блоком');
+  const fasteners = block.children.filter(n => n.type === 'fastener');
   assert.equal(fasteners.length, 3, 'три узла схемы на стыке 200 мм');
-  assert.deepEqual(fasteners.map(n => Math.round(n.pos.y)).sort((a, b) => a - b), [50, 100, 150]);
+  assert.deepEqual(fasteners.map(n => Math.round(n.pos.y + block.pos.y)).sort((a, b) => a - b), [50, 100, 150]);
+  assert.equal(block.scheme.kind, 'linear', 'схема размечена как линейная');
 });
 
 test('ReplaceFurniture: меняет позицию, снимает старые отверстия и сверлит новые', () => {

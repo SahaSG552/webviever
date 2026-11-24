@@ -22,6 +22,7 @@ import { findFormCatalog, applyFastenerForm } from './forms.js';
 import { contourFromPrims } from './adapter.js';
 import { decodeBlob } from './geom.js';
 import { patchElasticPlanes } from './elastic.js';
+import { quatMul, quatRot, quatArr } from './xform.js';
 import { parseHeader, patchHeaderArticle, serializeHeader } from './header.js';
 
 const B3D_SALT = Uint8Array.from([0x8d, 0xba, 0x57, 0x08, 0xcc, 0x5e, 0x4d, 0xfe]);
@@ -80,14 +81,18 @@ function uidKid(rec) {
   return null;
 }
 
-function patchPos(rec, node) {
+function patchPos(rec, node, world) {
   const pk = posKid(rec);
   if (!pk || !node.pos) return;
+  // Ридер берёт позу из первых 3 чисел группы, кват — из последних 4
+  // (roles.js → posComponents/quatOf). Патчим так же: всего до 7 полей.
+  const src = (world && world.pos) || node.pos;
+  const q = (world && world.quat) || node.quat || { x: 0, y: 0, z: 0, w: 1 };
   const fields = (pk.kids || []).filter((k) => (k.type === 5 || k.type === 10) && typeof k.v === 'number');
-  const vals = [num(node.pos.x), num(node.pos.y), num(node.pos.z)];
-  for (let i = 0; i < Math.min(3, fields.length); i++) {
-    // Адаптер округляет позицию панели до 3 знаков; если это только
-    // округление, исходное значение НЕ перезаписываем.
+  const vals = [num(src.x), num(src.y), num(src.z), num(q.x), num(q.y), num(q.z), num(q.w, 1)];
+  for (let i = 0; i < Math.min(7, fields.length); i++) {
+    // Адаптер округляет позу до 3 знаков; если это только округление,
+    // исходное значение НЕ перезаписываем.
     if (Math.abs(num(fields[i].v) - vals[i]) > 0.001) fields[i].v = vals[i];
   }
 }
@@ -108,10 +113,10 @@ function patchName(rec, node) {
 }
 
 
-function patchPanel(rec, node, roots, carriers, seedSchema = false) {
+function patchPanel(rec, node, roots, carriers, seedSchema = false, world) {
   const p = node.panel || {};
   patchName(rec, node);
-  patchPos(rec, node);
+  patchPos(rec, node, world);
 
   // artPos / desig — строки после имени; меняем только существующие листья.
   const strings = stringsAfterName(rec);
@@ -145,8 +150,8 @@ function patchPanel(rec, node, roots, carriers, seedSchema = false) {
 
   patchFrontTex(rec, node, carriers, seedSchema);
   patchContour(rec, node);
-  patchCuts(rec, node);
-  patchButts(rec, node);
+  patchCuts(rec, node, roots);
+  patchButts(rec, node, roots);
 }
 
 function findTexAngle(rec) {
@@ -246,7 +251,29 @@ function setByNameOrIndex(kids, name, type, value, index) {
 }
 
 function patchCutParams(op, cut) {
-  const pr = paramsRecOf(op);
+  let pr = paramsRecOf(op);
+  const hasNums = ['d', 'w', 'off', 'off2', 'ang', 'r'].some((k) => cut[k] !== undefined && Number(cut[k]));
+  const hasStrs = ['pname', 'psign', 'signformula', 'frag'].some((k) => cut[k]);
+  if (!pr && (hasNums || hasStrs || cut.ptype)) {
+    // Под-объекта параметров нет — синтезируем по схеме §cuts: u8 ptype,
+    // строки, затем float-поля (d/w/off/off2/ang/r). Базис читает по
+    // позициям/типам (имена per-file), проверено открытием в Базисе.
+    pr = {
+      name: 'Params', type: 0, kids: [
+        { name: 'Type', type: 3, v: num(cut.ptype) & 0xff },
+        { name: 'Name', type: 6, v: str(cut.pname) },
+        { name: 'Sign', type: 6, v: str(cut.psign) },
+        { name: 'SignFormula', type: 6, v: str(cut.signformula !== undefined ? cut.signformula : cut.psign) },
+        { name: 'Depth', type: 5, v: num(cut.d) },
+        { name: 'Width', type: 5, v: num(cut.w) },
+        { name: 'Offset', type: 5, v: num(cut.off) },
+        { name: 'Offset2', type: 5, v: num(cut.off2) },
+        { name: 'Angle', type: 5, v: num(cut.ang) },
+        { name: 'Radius', type: 5, v: num(cut.r) },
+      ],
+    };
+    op.kids.push(pr);
+  }
   if (!pr) return;
   const kids = pr.kids || [];
   if (cut.ptype !== undefined) setByNameOrIndex(kids, 'Type', 3, num(cut.ptype) & 0xff);
@@ -312,10 +339,23 @@ function cutKey(rec) {
   return `${name}|${u8 ? u8.v : ''}|${flt ? num(flt.v) : ''}`;
 }
 
-function patchCuts(rec, node) {
+function patchCuts(rec, node, roots) {
   const cuts = (node.panel && node.panel.cuts) || [];
-  const box = opsKid(rec);
-  if (!box) return;
+  let box = opsKid(rec);
+  if (!cuts.length) {
+    // пазов в модели нет: существующие операции удаляем, контейнер не создаём
+    if (box) box.kids = (box.kids || []).filter((k) => k.type !== 0);
+    return;
+  }
+  if (!box) {
+    // Контейнера операций в записи нет — клонируем из шаблона паза seed-схемы
+    // (последний ребёнок панели, §cuts). Имена полей per-file, Базис читает
+    // структуру по типам — шаблон из боевой схемы 2026 валиден для любой.
+    const tpl = seedCutTemplate(roots);
+    if (!tpl) return;
+    box = { name: tpl.name, type: 0, kids: [] };
+    rec.kids.push(box);
+  }
   const recs = (box.kids || []).filter((k) => k.type === 0);
   // Одинаковое число — сопоставляем по порядку (самый частый случай).
   if (recs.length === cuts.length) {
@@ -331,17 +371,41 @@ function patchCuts(rec, node) {
     buckets.get(key).push(r);
   }
   const used = new Set();
+  const tplOp = recs[0] || seedCutTemplate(roots);
   for (const c of cuts) {
     const key = `${str(c.name)}|${num(c.type) & 0xff}|${num(c.thick)}`;
     const list = buckets.get(key) || [];
-    const r = list.find((x) => !used.has(x));
-    if (!r) continue;
+    let r = list.find((x) => !used.has(x));
+    if (!r) {
+      // нет пары — паз ДОБАВЛЕН: клонируем шаблонную запись операции
+      if (!tplOp) continue;
+      r = cloneRec(tplOp);
+      box.kids.push(r);
+    }
     used.add(r);
     patchCut(r, c);
   }
   // Лишние распознанные пазы — удалённые пользователем. Записи без ключа
   // (не разобрались адаптером) не трогаем.
   box.kids = (box.kids || []).filter((k) => k.type !== 0 || !cutKey(k) || used.has(k));
+}
+
+/** Шаблон записи паза: первая op-запись дерева (свои записи приоритетнее
+ *  синтетики) либо null. roots — корни payload'а: в seed-схеме шаблонный паз
+ *  лежит в панели-шаблоне, в чужом шаблоне — у любой панели с операциями. */
+function seedCutTemplate(roots) {
+  let found = null;
+  const walk = (rec) => {
+    if (found || !rec) return;
+    const box = opsKid(rec);
+    if (box) {
+      const op = (box.kids || []).find((k) => k.type === 0);
+      if (op) { found = op; return; }
+    }
+    for (const k of rec.kids || []) walk(k);
+  };
+  for (const r of roots || []) walk(r);
+  return found;
 }
 
 function patchButt(br, b) {
@@ -367,10 +431,26 @@ function patchButt(br, b) {
   }
 }
 
-function patchButts(rec, node) {
+function patchButts(rec, node, roots) {
   const butts = (node.panel && node.panel.butts) || [];
-  const list = edgeListKid(rec);
-  if (!list) return;
+  let list = edgeListKid(rec);
+  if (!butts.length) {
+    // кромок в модели нет: существующие записи удаляем, список не создаём
+    if (list) list.kids = (list.kids || []).filter((k) => k.type !== 0);
+    return;
+  }
+  if (!list) {
+    // Списка кромок нет — синтезируем контейнер (структура — по боевой схеме:
+    // type-0 ребёнок панели, каждая кромка — type-0 запись с 2 строками
+    // (материал, знак) и числами толщина/ширина/элемент/over/allow/грань).
+    // Базис читает по типам/позициям, имена полей per-file.
+    list = { name: 'Butts', type: 0, kids: [] };
+    // Кромки идут до контейнера пазов (замер: кромки не последнии только
+    // когда после них пазы) — вставляем перед контейнером операций.
+    const ops = opsKid(rec);
+    const at = ops ? rec.kids.indexOf(ops) : rec.kids.length;
+    rec.kids.splice(at < 0 ? rec.kids.length : at, 0, list);
+  }
   const recs = (list.kids || []).filter((k) => k.type === 0);
   if (recs.length === butts.length) {
     for (let i = 0; i < butts.length; i++) patchButt(recs[i], butts[i]);
@@ -388,8 +468,24 @@ function patchButts(rec, node) {
   const used = new Set();
   for (const b of butts) {
     const list2 = bucket.get(`${b.cutIndex ?? -1}|${b.elem}`) || [];
-    const r = list2.find((x) => !used.has(x));
-    if (!r) continue;
+    let r = list2.find((x) => !used.has(x));
+    if (!r) {
+      // нет пары — кромка ДОБАВЛЕНА: синтезируем запись по боевой схеме
+      r = {
+        name: 'Butt', type: 0, kids: [
+          { name: 'Material', type: 6, v: '' },
+          { name: 'Sign', type: 6, v: '' },
+          { name: 'Thick', type: 5, v: 0 },
+          { name: 'Width', type: 5, v: -1 },
+          { name: 'Elem', type: 4, v: 0 },
+          { name: 'Over', type: 3, v: 0 },
+          { name: 'Allow', type: 3, v: 0 },
+          { name: 'Clip', type: 1 },
+          { name: 'CutIndex', type: 4, v: -1 },
+        ],
+      };
+      list.kids.push(r);
+    }
     used.add(r);
     patchButt(r, b);
   }
@@ -423,11 +519,11 @@ function cloneRec(rec) {
   };
 }
 
-function patchOne(rec, node, roots, carriers, catalog, seedSchema = false, stats = null) {
-  if (node.type === 'panel') { patchPanel(rec, node, roots, carriers, seedSchema); return; }
-  if (node.type === 'fastener') { patchFastener(rec, node, catalog); return; }
+function patchOne(rec, node, roots, carriers, catalog, seedSchema = false, world = null, stats = null) {
+  if (node.type === 'panel') { patchPanel(rec, node, roots, carriers, seedSchema, world); return; }
+  if (node.type === 'fastener') { patchFastener(rec, node, catalog, world); return; }
   patchName(rec, node);
-  patchPos(rec, node);
+  patchPos(rec, node, world);
   if (node.type === 'block' || node.type === 'asm' || node.type === 'asmkit') {
     patchBlockElastic(rec, node, stats);
     return;
@@ -511,9 +607,9 @@ function patchSizeDims(rec, node) {
   }
 }
 
-function patchFastener(rec, node, catalog) {
+function patchFastener(rec, node, catalog, world) {
   patchName(rec, node);
-  patchPos(rec, node);
+  patchPos(rec, node, world);
   applyFastenerForm(rec, node, catalog);
 }
 
@@ -622,6 +718,21 @@ export function writeTemplateB3d(model, template, opts = {}) {
   const branch = rootRec.kids[MODEL_ROOT_INDEX];
   const records = collectObjectRecords(branch);
   const nodes = collectNodes(model.root);
+  // Мировые позиции узлов: записи .b3d хранят МИРОВУЮ позу (как Базис),
+  // node.pos — локальную в родителе (скриптовые модели). Для прочитанных
+  // из .b3d узлов локальная = мировая (родитель — корень).
+  const worlds = new Map();
+  {
+    const walk = (node, pq, pp) => {
+      if (!node || typeof node !== 'object') return;
+      const q = quatMul(pq, quatArr(node.quat));
+      const lp = node.pos || {};
+      const p = quatRot(pq, [num(lp.x), num(lp.y), num(lp.z)]).map((v, i) => v + pp[i]);
+      worlds.set(node, { pos: { x: p[0], y: p[1], z: p[2] }, quat: { x: q[0], y: q[1], z: q[2], w: q[3] } });
+      for (const c of node.children || []) walk(c, q, p);
+    };
+    for (const c of (model.root && model.root.children) || []) walk(c, [0, 0, 0, 1], [0, 0, 0]);
+  }
   const carriers = frontTexCarriers(roots);
   const formCatalog = findFormCatalog(roots);
   const formsBefore = formCatalog ? (formCatalog.kids || []).length : 0;
@@ -641,8 +752,10 @@ export function writeTemplateB3d(model, template, opts = {}) {
     const rec = recMap.get(nodeKey(node));
     if (!rec) { added.push(node); continue; }
     matched.add(rec);
-    patchOne(rec, node, roots, carriers, formCatalog, opts.seedSchema, stats);
-    nodeToRec.set(node, rec);
+    // existing-запись уже лежит в СК своего родителя-записи (блока) и хранит
+    // ЛОКАЛЬНУЮ позу узла; мир тут не нужен — он сдвинул бы панель на позу
+    // блока (проверено MEBCOM1221: «Царга ящ» уезжала на −1083.5).
+    patchOne(rec, node, roots, carriers, formCatalog, opts.seedSchema, null, stats);    nodeToRec.set(node, rec);
     if (node.type === 'panel') panels++;
     else if (node.type === 'fastener') fasteners++;
   }
@@ -667,20 +780,37 @@ export function writeTemplateB3d(model, template, opts = {}) {
     };
     for (const c of model.root.children || []) walkParent(c, model.root);
     for (const node of added) {
-      const parent = parentOf.get(node);
+      let parent = parentOf.get(node);
+      // Предок может не иметь своей записи (ветка Trans и т.п.) — поднимаемся
+      // до первого предка с записью; его список детей и есть цель вставки.
+      while (parent && parent.type !== 'model' && !nodeToRec.has(parent)) {
+        parent = parentOf.get(parent) || null;
+      }
       let target = null;
       if (!parent || parent.type === 'model') target = branch.kids;
       else {
         const pr = nodeToRec.get(parent);
         const lk = pr && childListKid(pr);
-        target = lk ? lk.kids : (pr ? pr.kids : null);
+        // Нет списка детей (панель без вложений) — НЕ пишем в поля записи:
+        // объект-ребёнок без контейнера станет чужим полем. Уровень ветки.
+        target = lk ? lk.kids : branch.kids;
       }
       const tpl = records.find((x) => x.type === node.type);
       if (!target || !tpl) continue;
       const copy = cloneRec(tpl.rec);
-      patchOne(copy, node, roots, carriers, formCatalog, opts.seedSchema, stats);
-      const uf = uidField(copy);
-      if (uf && Number.isFinite(Number(node.uid))) uf.v = Number(node.uid);
+      patchOne(copy, node, roots, carriers, formCatalog, opts.seedSchema, worlds.get(node), stats);
+      if (Number.isFinite(Number(node.uid))) {
+        const uf = uidField(copy);
+        // uid-поле шаблона может быть u8 (малые uid) — большие значения в него
+        // не влезают: вставляем/дублируем int32-поле сразу после имени
+        // (порядковая роль uid: первое int32 после имени).
+        if (uf && (uf.type === 4 || uf.type === 9)) uf.v = Number(node.uid);
+        else {
+          const nk = nameKid(copy);
+          const at = nk ? (copy.kids || []).indexOf(nk) + 1 : 0;
+          (copy.kids || []).splice(at, 0, { name: 'Obj', type: 4, v: Number(node.uid) });
+        }
+      }
       target.push(copy);
       nodeToRec.set(node, copy);
       if (node.type === 'panel') panels++;

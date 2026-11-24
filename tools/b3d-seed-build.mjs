@@ -86,6 +86,42 @@ if (contour) contour.raw = encodeBlob([
   { t: 'line', x1: 0, y1: 100, x2: 0, y2: 0 },
 ]);
 
+// 3a) Шаблон паза (§cuts): контейнер операций — ПОСЛЕДНИЙ ребёнок панели
+// (замер по корпусу: 588/588). Запись операции клонируется патчером
+// patchCuts при добавлении пазов; имена полей — из боевой схемы 2026
+// (АКАН024), Базис интерпретирует структуру по типам, а не по именам.
+const opsBox = (panel.kids || []).find((k) => k.type === 0 && (k.kids || []).length
+  && (k.kids || []).some((g) => g.type === 0 && (g.kids || []).some((f) => f.type === 7 && f.raw)));
+if (!opsBox) {
+  const mkOp = () => ({
+    name: 'Elem', type: 0, kids: [
+      { name: 'Holes', type: 6, v: 'Groove' },
+      { name: 'Model', type: 6, v: 'Groove' },
+      { name: 'MoveX', type: 3, v: 2 },
+      { name: 'Name', type: 4, v: -1 },
+      { name: 'F115177197', type: 5, v: 8 },
+      { name: 'GridSize', type: 7, raw: encodeBlob([
+        { t: 'line', x1: 48, y1: 48, x2: 52, y2: 48 },
+        { t: 'line', x1: 52, y1: 48, x2: 52, y2: 52 },
+        { t: 'line', x1: 52, y1: 52, x2: 48, y2: 52 },
+        { t: 'line', x1: 48, y1: 52, x2: 48, y2: 48 },
+      ]) },
+      { name: 'F1036458349', type: 7, raw: new Uint8Array(4) },
+      { name: 'Thick', type: 1, v: false },
+      { name: 'F118651483', type: 7, raw: new Uint8Array(128) },
+    ],
+  });
+  panel.kids.push({ name: 'MaxY', type: 0, kids: [mkOp()] });
+} else {
+  // контейнер уже есть — оставляем ОДНУ операцию как шаблон
+  opsBox.kids = opsBox.kids.filter((k) => k.type === 0).slice(0, 1);
+  if (opsBox.kids.length) {
+    // переставить в конец панели
+    panel.kids = panel.kids.filter((k) => k !== opsBox);
+    panel.kids.push(opsBox);
+  }
+}
+
 // 4) Крепёж 3x1: ключ формы — из каталога, иначе Базис не найдёт форму.
 fast.name = 'MaxZ';
 set(fast, 'Model', '3x1');

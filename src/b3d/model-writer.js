@@ -480,29 +480,13 @@ export function modelToRecords(model, opts = {}) {
  * @param {object} [opts] {template} — исходный файл, чью шапку сохраняем
  * @returns {{bytes: Uint8Array, panelCount: number, fastenerCount: number, forms: number}}
  */
-/** Есть ли в модели пазы/кромки — данные, которых нет в эталонной схеме. */
-function hasRichGeometry(root) {
-  let found = false;
-  const walk = (n) => {
-    if (found || !n) return;
-    if (n.type === 'panel') {
-      const p = n.panel || {};
-      if ((p.cuts && p.cuts.length) || (p.butts && p.butts.length)) { found = true; return; }
-    }
-    for (const c of n.children || []) walk(c);
-  };
-  walk(root);
-  return found;
-}
-
 /**
  * Модель → байты файла .b3d.
  *
  * БЕЗ шаблона пишем поверх эталонной схемы (seed.js): синтезировать имена
  * полей нельзя — Базис связывает их по именам. Схема даёт валидную шапку и
- * контейнер, а панели/крепёж клонируются из неё и патчатся.
- * Пазы/кромки в схеме не представлены; для них сохраняется прежний
- * синтетический путь (данные важнее — такой файл откроет наш вьювер).
+ * контейнер, а панели/крепёж клонируются из неё и патчатся. Шаблонная
+ * op-запись в seed-панели позволяет добавлять и пазы (patchCuts → cloneRec).
  *
  * @param {object} model модель вьюера {root, file, article}
  * @param {object} [opts] {template, header, journal}
@@ -512,17 +496,6 @@ export function writeModelB3d(model, opts = {}) {
   const seed = !opts.template;
   // Журнал в эталонной схеме писать некуда (нет ветки Front/CuttingInfo),
   // а открываемость файла важнее истории: для seed журнал просто не пишем.
-  if (seed && hasRichGeometry(model.root)) {
-    const legacy = modelToRecords(model, opts);
-    const bytes = writeB3d({ roots: legacy.roots, header: opts.header || {} });
-    return {
-      bytes,
-      panelCount: legacy.panelCount,
-      fastenerCount: legacy.fastenerCount,
-      forms: legacy.forms,
-      legacy: true,
-    };
-  }
   const template = opts.template || SEED_B3D;
   const headerName = (opts.header && opts.header.name) || opts.headerName
     || (model && model.article && model.article.name)

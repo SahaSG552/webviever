@@ -72,6 +72,31 @@ function sameForm(info, want) {
   return !!info && close(info.r, want.r) && close(info.depth, want.depth);
 }
 
+/** Совпадают ли детали формы-записи с желаемыми (позиция/ось/знак/r/глубина). */
+function sameParts(rec, parts) {
+  // детали записи — те же, что читает roles.js formParts: дети Trans с ≥7 числами
+  const trans = kid(rec, 'Trans');
+  const got = [];
+  for (const o of (trans && trans.kids) || []) {
+    const nums = (o.kids || []).filter((k) => [3, 4, 5, 10].includes(k.type) && typeof k.v === 'number');
+    if (nums.length >= 7) got.push(nums.map((k) => num(k.v)));
+  }
+  const real = parts.filter((p) => num(p.r) > 0 && Math.abs(num(p.depth)) > 0);
+  if (got.length !== real.length) return false;
+  for (let i = 0; i < got.length; i++) {
+    const g = got[i];
+    const p = real[i];
+    const flags = [0, 0, 0];
+    const ax = Math.round(num(p.axis, 2));
+    if (ax >= 0 && ax < 3) flags[ax] = num(p.sign, 1) < 0 ? -1 : 1;
+    const vals = [num(p.x), num(p.y), num(p.z), flags[0], flags[1], flags[2], Math.abs(num(p.r)), Math.abs(num(p.depth))];
+    for (let j = 0; j < 8; j++) {
+      if (Math.abs(g[j] - vals[j]) > 1e-3) return false;
+    }
+  }
+  return true;
+}
+
 function setNum(rec, name, value) {
   const k = kid(rec, name);
   if (k && (k.type === 3 || k.type === 4 || k.type === 5 || k.type === 10)) k.v = value;
@@ -116,10 +141,15 @@ export function ensureForm(catalog, want) {
   if (!r || !depth) return null;
   const name = str(want && want.name).split('\r')[0];
   const spec = { r, depth };
-  // 1) Та же геометрия и то же имя — переиспользуем форму.
+  // 1) Та же геометрия, то же имя И те же детали (позиции/оси) — переиспользуем
+  //    форму. Без сверки деталей зеркальные крепежи (левая/правая направляющая)
+  //    ловили бы форму-зеркало с чужими координатами сверления.
+  const wantParts = Array.isArray(want && want.parts) ? want.parts : null;
   for (const rec of catalog.kids) {
     const info = formInfo(rec);
-    if (sameForm(info, spec) && info.name === name) return info.key;
+    if (!sameForm(info, spec) || info.name !== name) continue;
+    if (wantParts && !sameParts(rec, wantParts)) continue;
+    return info.key;
   }
   // 2) Другое имя при той же геометрии — тоже годится геометрически, но
   //    Базис показывает имя формы; поэтому создаём свою (как делает сам Базис).
@@ -139,9 +169,51 @@ export function ensureForm(catalog, want) {
   setNum(rec, 'Color', r);
   setNum(rec, 'Depth', depth);
   const trans = kid(rec, 'Trans');
+  if (trans && Array.isArray(want && want.parts) && want.parts.length > 1) {
+    // N-детальная форма: детали — прямые дети Trans (≥7 чисел каждая;
+    // roles.js formParts). Шаблон даёт одну — клонируем под каждую деталь.
+    const nums = (trans.kids || []).filter((k) =>
+      k.type === 0 && (k.kids || []).filter((x) => typeof x.v === 'number' && [3, 4, 5, 10].includes(x.type)).length >= 7);
+    const tplObjs = nums[0];
+    if (tplObjs) {
+      // удалить лишние существующие, оставить первую как шаблон
+      for (const k of nums.slice(1)) {
+        const i = trans.kids.indexOf(k);
+        if (i >= 0) trans.kids.splice(i, 1);
+      }
+      for (let pi = 1; pi < want.parts.length; pi++) {
+        trans.kids.push(cloneRec(tplObjs));
+      }
+    }
+  }
+  const oIdx = new Map();
   for (const o of (trans && trans.kids) || []) {
-    setNum(o, 'GridSize', r);
-    setNum(o, 'Scale', depth);
+    const part = want && want.parts && want.parts[oIdx.size];
+    // Деталь — 8 чисел по позиции (roles.js formParts): x,y,z, flags[3], r,
+    // depth (+ 9-е — режим сверления). Патчим все, позиции деталей терять нельзя —
+    // от них зависит, куда попадёт сверление в панель.
+    const pr = part ? Math.abs(num(part.r)) : r;
+    const pd = part ? Math.abs(num(part.depth)) : depth;
+    const pm = part ? num(part.mode) : num(want && want.mode);
+    const nums = (o.kids || []).filter((k) => [3, 4, 5, 10].includes(k.type) && typeof k.v === 'number');
+    if (part && nums.length >= 8) {
+      const flags = [0, 0, 0];
+      const ax = Math.round(num(part.axis, 2));
+      if (ax >= 0 && ax < 3) flags[ax] = num(part.sign, 1) < 0 ? -1 : 1;
+      const vals = [num(part.x), num(part.y), num(part.z), flags[0], flags[1], flags[2], pr, pd];
+      for (let i = 0; i < 8; i++) nums[i].v = vals[i];
+    } else {
+      setNum(o, 'GridSize', pr);
+      setNum(o, 'Scale', pd);
+    }
+    // 9-е поле детали — РЕЖИМ СВЕРЛЕНИЯ (DrillMode, u8; §drilling):
+    // 0 — auto, 1 — сквозное, 2 — глухое. Его нет в шаблонных формах —
+    // деталь без 9-го поля не сверлится в панель (это «база» фурнитуры).
+    if (Number.isFinite(pm) && pm > 0) {
+      if (nums.length === 8) o.kids.push({ name: 'Mode', type: 3, v: pm & 0xff });
+      else if (nums.length >= 9 && nums[8].type === 3) nums[8].v = pm & 0xff;
+    }
+    oIdx.set(o, true);
   }
   catalog.kids.push(rec);
   return key;
@@ -154,19 +226,47 @@ export function ensureForm(catalog, want) {
  */
 export function applyFastenerForm(rec, node, catalog) {
   const drills = (node && node.fast && node.fast.drill) || [];
-  if (!drills.length || !catalog) return null;
+  const keyKid = kid(rec, 'DateTime');
+  if (!drills.length) {
+    // Крепёж без деталей формы (крышки/заглушки): сбрасываем ссылку на
+    // форму — иначе клон seed-крепежа тянет за собой 3x1 и «сверлит» панель.
+    if (keyKid && num(keyKid.v)) keyKid.v = 0;
+    return null;
+  }
+  if (!catalog) return null;
   const d = drills[0] || {};
   const r = Math.abs(num(d.r, num(d.d) / 2));
   const depth = Math.abs(num(d.depth));
   if (!r || !depth) return null;
-  const keyKid = kid(rec, 'DateTime');
   const current = keyKid ? num(keyKid.v) : null;
-  for (const form of catalog.kids) {
-    const info = formInfo(form);
-    if (info && info.key === current && sameForm(info, { r, depth })) return current;
-  }
   const name = str(node && node.name).split('\r')[0];
-  const key = ensureForm(catalog, { name, r, depth });
+  // Ранний возврат — только когда у записи уже верная форма: то же имя,
+  // та же геометрия И то же ЧИСЛО деталей (многодетельные формы с зеркальными
+  // крепежами имеют разные позиции деталей — их создаём ниже как свою форму).
+  const single = drills.length === 1;
+  if (single) {
+    for (const form of catalog.kids) {
+      const info = formInfo(form);
+      if (info && info.key === current && info.name === name && sameForm(info, { r, depth })) return current;
+    }
+  }
+  // ВСЕ детали формы: ридер читает детали из детей Trans (каждая — ≥7 чисел),
+  // поэтому N-детальная форма (напр. после NewHole) — N клонов Objs.
+  const parts = drills.map((x) => {
+    const part = { r: Math.abs(num(x.r, num(x.d) / 2)), depth: Math.abs(num(x.depth)), mode: num(x.mode) };
+    if (part.r && part.depth) {
+      // позиция детали и ось/знак — для ensureForm (иначе сверление уедет)
+      part.x = num(x.x); part.y = num(x.y); part.z = num(x.z);
+      if (x.axis !== undefined || x.sign !== undefined) {
+        part.axis = num(x.axis, 2); part.sign = num(x.sign, 1);
+      } else if (Array.isArray(x.flags)) {
+        const ax = x.flags.findIndex((v) => Math.abs(num(v)) > 0.5);
+        part.axis = ax; part.sign = ax >= 0 ? (num(x.flags[ax]) < 0 ? -1 : 1) : 1;
+      }
+    }
+    return part;
+  }).filter((x) => x.r && x.depth);
+  const key = ensureForm(catalog, { name, r, depth, mode: num(d.mode), parts });
   if (key === null) return null;
   if (keyKid) keyKid.v = key;
   return key;

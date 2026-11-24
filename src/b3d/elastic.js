@@ -104,12 +104,15 @@ export function elasticPlanesOf(rec) {
       const nums = kids.filter(isNum);
       const leaf = kids.every((x) => x.type !== 0);
       if (leaf && nums.length === 2 && isF64(nums[0]) && isF64(nums[1])) {
-        out.push({ axis: 0, pos: nums[0].v, recurse: nums[1].v, art: k, cutsKid: nums[0] });
+        // 2 числа ⇒ [позиция, флаг]; ось НЕ сериализуется (всегда X).
+        out.push({ axis: 0, pos: nums[0].v, recurse: nums[1].v, art: k, cutsKid: nums[0], flagKid: nums[1], axisKid: null });
       } else if (leaf && nums.length === 3 && isIntKind(nums[0]) && isF64(nums[1]) && isF64(nums[2])) {
+        // 3 числа ⇒ [ось (int), позиция, флаг].
         const v = nums[0].v | 0;
         out.push({
           axis: v === 1 ? 1 : (v === 2 ? 2 : 0),
           pos: nums[1].v, recurse: nums[2].v, art: k, cutsKid: nums[1],
+          flagKid: nums[2], axisKid: nums[0],
         });
       }
       walk(k, depth + 1);
@@ -117,6 +120,153 @@ export function elasticPlanesOf(rec) {
   };
   walk(rec, 0);
   return out;
+}
+
+// ─────────────────────────── ЗАПИСЬ ПЛОСКОСТЕЙ В .b3d ───────────────────────────
+//
+// Плоскости лежат в СОБСТВЕННЫХ свойствах записи блока «листками» устойчивой
+// формы (2 числа ⇒ позиция+флаг, ось X; 3 числа ⇒ ось+позиция+флаг).
+// Имена полей и контейнеров ПЛЯШУТ от файла к файлу ⇒ при записи мы НЕ
+// синтезируем имена, а работаем с существующими листками:
+//   • правка позиции/оси/флага — прямо в листке;
+//   • новая плоскость — КОПИЯ существующего листка (форма и имена из файла);
+//   • удаление — листок вынимается из контейнера.
+//
+// Ограничение формата: если в записи блока НЕТ ни одного листка-плоскости,
+// плоскость записать НЕЛЬЗЯ (неизвестны имена полей) ⇒ unserializable.
+
+/** Родитель узла в дереве записей (первый, у кого target — ребёнок). */
+export function parentOf(root, target) {
+  if (!root || !target) return null;
+  const stack = [root];
+  while (stack.length) {
+    const r = stack.pop();
+    for (const k of r.kids || []) {
+      if (k === target) return r;
+      if (k && k.kids && k.kids.length) stack.push(k);
+    }
+  }
+  return null;
+}
+
+/** Глубокая копия узла записи (контейнера плоскости). */
+function cloneNode(node) {
+  if (!node) return node;
+  return {
+    name: node.name,
+    idx: node.idx,
+    nameIndex: node.nameIndex,
+    type: node.type,
+    v: node.v,
+    raw: node.raw,
+    kids: (node.kids || []).map(cloneNode),
+  };
+}
+
+/** Числовые поля листка плоскости — в том же порядке, что и при чтении. */
+function planeNums(art) {
+  return ((art && art.kids) || []).filter(isNum);
+}
+
+/**
+ * Записать секущие плоскости блока в запись .b3d.
+ *
+ * @param {object} rec запись блока
+ * @param {Array} want [{axis:0|1|2, pos:мм, recurse}] — в локальной СК владельца
+ * @returns {{changed:boolean, added:number, removed:number, unserializable:number}}
+ */
+export function patchElasticPlanes(rec, want) {
+  const res = { changed: false, added: 0, removed: 0, unserializable: 0 };
+  if (!rec) return res;
+  const cur = elasticPlanesOf(rec);
+  const list = (want || []).filter((p) => p && Number.isFinite(Number(p.pos)));
+  if (!cur.length && !list.length) return res;
+
+  // 1. Попарное сопоставление ПО ПОРЯДКУ: порядок плоскостей в модели
+  //    совпадает с порядком листков в записи (adapter читает их по порядку).
+  //    Плоскость i модели пишется в i-й листок; лишние листки удаляются,
+  //    лишние плоскости добавляются копией существующего листка.
+  const n = Math.min(cur.length, list.length);
+  for (let i = 0; i < n; i++) {
+    const c = cur[i];
+    const w = list[i];
+    const ax = w.axis | 0;
+    const pos = Math.round(Number(w.pos) * 1000) / 1000;
+    const setFlag = () => {
+      if (!c.flagKid || w.recurse == null) return;
+      const rf = Number(w.recurse);
+      if (Number.isFinite(rf) && Math.abs(Number(c.flagKid.v) - rf) > 1e-9) {
+        c.flagKid.v = rf; res.changed = true;
+      }
+    };
+    if (c.axisKid) {
+      // трёхчисловой листок: [ось, позиция, флаг]
+      if (Number(c.axisKid.v) !== ax) { c.axisKid.v = ax; res.changed = true; }
+      if (Math.abs(Number(c.cutsKid.v) - pos) > 6e-4) { c.cutsKid.v = pos; res.changed = true; }
+      setFlag();
+      continue;
+    }
+    // двуxчисловой листок: [позиция, флаг] — ось не сериализуется (только X)
+    if (ax === 0) {
+      if (Math.abs(Number(c.cutsKid.v) - pos) > 6e-4) { c.cutsKid.v = pos; res.changed = true; }
+      setFlag();
+      continue;
+    }
+    // нужна другая ось ⇒ листок заменяем копией трёхчислового
+    const tpl = cur.find((x) => x.axisKid && x !== c);
+    const parent = parentOf(rec, c.art);
+    const at = parent ? (parent.kids || []).indexOf(c.art) : -1;
+    if (!tpl || !parent || at < 0) { res.unserializable++; continue; }
+    const copy = cloneNode(tpl.art);
+    const nums = planeNums(copy);
+    if (nums.length !== 3) { res.unserializable++; continue; }
+    nums[0].v = ax;
+    nums[1].v = pos;
+    if (w.recurse != null) nums[2].v = Number(w.recurse);
+    parent.kids[at] = copy;
+    res.changed = true;
+  }
+
+  // 2. Добавление лишних плоскостей — копией существующего листка.
+  for (let i = n; i < list.length; i++) {
+    const w = list[i];
+    const ax = w.axis | 0;
+    // Шаблон: листок с ОСЬЮ (3 числа) — в него можно положить любую ось;
+    // иначе — любой листок (тогда ось только X).
+    const tpl = cur.find((c) => c.axisKid) || cur[0] || null;
+    if (!tpl) { res.unserializable++; continue; }
+    if (!tpl.axisKid && ax !== 0) { res.unserializable++; continue; }
+    const parent = parentOf(rec, tpl.art);
+    if (!parent) { res.unserializable++; continue; }
+    const copy = cloneNode(tpl.art);
+    const nums = planeNums(copy);
+    const pos = Math.round(Number(w.pos) * 1000) / 1000;
+    if (nums.length === 3) {
+      nums[0].v = ax;
+      nums[1].v = pos;
+      if (w.recurse != null) nums[2].v = Number(w.recurse);
+    } else if (nums.length === 2) {
+      nums[0].v = pos;
+      if (w.recurse != null) nums[1].v = Number(w.recurse);
+    } else {
+      res.unserializable++;
+      continue;
+    }
+    parent.kids.push(copy);
+    res.added++;
+    res.changed = true;
+  }
+
+  // 3. Удаление лишних листков.
+  for (let i = n; i < cur.length; i++) {
+    const parent = parentOf(rec, cur[i].art);
+    const at = parent ? (parent.kids || []).indexOf(cur[i].art) : -1;
+    if (!parent || at < 0) { res.unserializable++; continue; }
+    parent.kids.splice(at, 1);
+    res.removed++;
+    res.changed = true;
+  }
+  return res;
 }
 
 /** Все блоки с плоскостями в дереве модели: [{uid, rec, name, planes}]. */

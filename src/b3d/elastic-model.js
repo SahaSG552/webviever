@@ -830,10 +830,19 @@ function deformSubtree(tree, sets, axis, opts = {}) {
 export function planElasticResizeModel(root, opts = {}) {
   const cfg = Object.assign({}, opts, opts.opts || {});
   const axis = axisIndex(cfg.axis);
-  const delta = Number(cfg.delta || 0);
-  if (!delta) return null;
+  const requested = Number(cfg.delta || 0);
+  if (!requested) return null;
   const tree = collectElasticModelTree(root, cfg.blockUid, { autoPlanes: cfg.autoPlanes });
   if (!tree) return null;
+
+  // ГРАНИЦЫ И ШАГ РАЗМЕРА (sizeMin/sizeMax/sizeStep) — есть только у
+  // model.xml-источника (в .b3d не сериализуются). Кламп по границам и
+  // квантование по шагу — как ограничения инструмента Базиса.
+  const startItem = tree.nodes[0];
+  const lim = elasticAxisLimits(startItem.node, axis, startItem.wq);
+  const cl = clampElasticChange(lim, requested);
+  const delta = cl.change;
+  if (!delta) return null;
 
   const eAxis = [0, 0, 0];
   eAxis[axis] = 1;
@@ -887,7 +896,68 @@ export function planElasticResizeModel(root, opts = {}) {
     }
   }
 
-  return { axis, delta, planes, shift, grow, scale, disp, sets, tree, blockUid: tree.start.uid };
+  return {
+    axis, delta, planes, shift, grow, scale, disp, sets, tree,
+    blockUid: tree.start.uid,
+    requestedDelta: requested,
+    limited: cl.limited,
+    limitReason: cl.reason,
+    limits: lim,
+  };
+}
+
+// ─────────────────────────── ГРАНИЦЫ И ШАГ РАЗМЕРА ───────────────────────────
+
+/**
+ * Ограничения размера блока по мировой оси (sizeMin/sizeMax/sizeStep).
+ *
+ * В API Базиса это «ElasticParameters» (LoadElasticParameters): sizeMin/sizeMax/
+ * sizeStep заданы в ЛОКАЛЬНОЙ системе объекта ⇒ переводим мировую ось в
+ * локальную ось блока и берём текущий ЛОКАЛЬНЫЙ размер.
+ *
+ * @param {object} node узел-блок
+ * @param {number} worldAxis мировая ось ресайза (0|1|2)
+ * @param {Array} wq мировая рамка блока (кватернион)
+ * @returns {null|{localAxis, min, max, step, size}}
+ */
+export function elasticAxisLimits(node, worldAxis, wq) {
+  const el = node && node.elastic;
+  if (!el) return null;
+  const e = [0, 0, 0];
+  e[worldAxis] = 1;
+  const a = quatRot(wq || [0, 0, 0, 1], e);
+  const la = dominantAxisIndex(a);
+  const key = ['x', 'y', 'z'][la];
+  const min = el.min ? Number(el.min[key]) || 0 : 0;
+  const max = el.max ? Number(el.max[key]) || 0 : 0;
+  const step = el.step ? Number(el.step[key]) || 0 : 0;
+  if (!min && !max && !step) return null;
+  const lb = subtreeBBoxLocal(node);
+  const size = (lb.max[la] - lb.min[la]) || 0;
+  return { localAxis: la, min, max, step, size };
+}
+
+/**
+ * Ограничить изменение размера: кламп по [min, max] и квантование по шагу.
+ * @param {null|object} lim результат elasticAxisLimits
+ * @param {number} change изменение размера (положительное — рост)
+ * @returns {{change:number, limited:boolean, reason:string|null}}
+ */
+export function clampElasticChange(lim, change) {
+  if (!lim) return { change, limited: false, reason: null };
+  const { min, max, step, size } = lim;
+  let d = Number(change) || 0;
+  let reason = null;
+  if (min > 0 && d < min - size) { d = min - size; reason = 'min'; }
+  if (max > 0 && d > max - size) { d = max - size; reason = 'max'; }
+  if (step > 0) {
+    const q = Math.round(d / step) * step;
+    if (Math.abs(q - d) > 1e-9) { d = q; reason = reason || 'step'; }
+  }
+  // после квантования — снова в границы
+  if (min > 0 && d < min - size) d = min - size;
+  if (max > 0 && d > max - size) d = max - size;
+  return { change: d, limited: Math.abs(d - Number(change) || 0) > 1e-9, reason };
 }
 
 /**
@@ -945,10 +1015,16 @@ function buildAxisSets(tree, axis, delta) {
  */
 export function planElasticMinResizeModel(root, opts = {}) {
   const axis = axisIndex(opts.axis);
-  const delta = Number(opts.delta || 0);   // > 0 — ближняя грань уходит внутрь
-  if (!delta) return null;
+  const requested = Number(opts.delta || 0);   // > 0 — ближняя грань уходит внутрь
+  if (!requested) return null;
   const tree = collectElasticModelTree(root, opts.blockUid, { autoPlanes: false });
   if (!tree) return null;
+  // ГРАНИЦЫ РАЗМЕРА: тут изменение размера = −delta (сжатие).
+  const startItem = tree.nodes[0];
+  const lim = elasticAxisLimits(startItem.node, axis, startItem.wq);
+  const cl = clampElasticChange(lim, -requested);
+  const delta = -cl.change;
+  if (!delta) return null;
   const eAxis = [0, 0, 0];
   eAxis[axis] = 1;
 
@@ -993,6 +1069,10 @@ export function planElasticMinResizeModel(root, opts = {}) {
     // дальней грани (нужна, чтобы пересчитать размеры внутри блока)
     mapAll: (W) => Pmax + (W - Pmax) * k,
     blockUid: tree.start.uid,
+    requestedDelta: requested,
+    limited: cl.limited,
+    limitReason: cl.reason,
+    limits: lim,
   };
 }
 

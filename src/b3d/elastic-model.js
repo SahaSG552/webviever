@@ -655,19 +655,23 @@ export function modelElasticPlanes(root, uid, opts = {}) {
  * СЕКЦИОННАЯ МОДЕЛЬ ЭЛАСТИЧНОСТИ — так устроена эластичность в Базисе.
  *
  * Секущая плоскость — ГРАНИЦА СЕКЦИИ: блок по оси разбит плоскостями на
- * секции, и при изменении размера блока меняется размер СЕКЦИИ, а блок
- * растягивается/сжимается по секциям.
+ * секции. ЗАМЕР по эталону Базиса (LMZHF673D1 → LMZHF673D1-2, ресайз блока
+ * 290 по X на Δ=+100):
  *
- *   • секция, которую ЗАКАНЧИВАЕТ плоскость p_i, получает долю изменения
- *     размера, задаваемую ВЕСОМ этой плоскости:  d_i = Δ · w_i / Σw;
- *   • хвостовая секция (за последней плоскостью) ЖЁСТКАЯ: её размер не
- *     меняется (документация Базиса: «высота верхней секции … не меняется»);
- *   • каждая секция тянется ПРОПОРЦИОНАЛЬНО: её содержимое растягивается
- *     внутри секции ⇒ плоскости остаются в ПРОПОРЦИЯХ блока и не выходят за
- *     его границы (в т.ч. при сжатии);
+ *   • блок НЕ растягивается пропорционально: материал ПЕРЕД плоскостью
+ *     остаётся на месте (узлы при x=45.97 не сдвинулись ни на миллиметр),
+ *     а материал ЗА плоскостью сдвигается ЦЕЛИКОМ на Δ (узлы за плоскостью
+ *     сдвинулись ровно на +100);
+ *   • значит плоскость — это РАЗРЕЗ, в который ВСТАВЛЯЕТСЯ длина: разрез
+ *     раскрывается на долю плоскости, материал за ним едет вместе с ним;
+ *   • долю изменения размера задаёт ВЕС плоскости: d_i = Δ · w_i / Σw;
  *   • новое положение плоскости: p_i' = p_i + cum_i, cum_i = Σ_{j≤i} d_j —
- *     плоскость едет вместе с материалом ЗА ней (разрыв раскрывается в плоскости);
- *   • суммарное изменение размера блока = Σ d_i = Δ — ровно на введённую величину.
+ *     плоскость едет вместе с материалом ЗА ней;
+ *   • суммарное изменение размера блока = Σ d_i = Δ — ровно на введённую величину;
+ *   • вложенные эластичные блоки «перехватывают» ресайз: внутри них действует
+ *     ИХ плоскость (ближайшая по дереву), а плоскости предков там не вставляют
+ *     (замерено: узел при x=491 внутри вложенного блока с плоскостью 473.7
+ *     сдвинулся на +100, хотя плоскость предка на 526.3 — правее него).
  *
  * Плоскости задаются в МИРОВОЙ системе (переведены из ЛСК владельца при
  * разборе .b3d — см. planeLocalToWorld).
@@ -721,13 +725,14 @@ export function buildAxisSections(planes, near, far, delta) {
     cum += d[i];
     return { ...p, d: d[i], cum, newPos: p.pos + cum };
   });
-  // 5. секции: каждая заканчивается своей плоскостью; хвост — жёсткий
+  // 5. секции: каждая заканчивается своей плоскостью; вставка — В КОНЦЕ секции
   const sections = [];
   for (let i = 0; i < out.length; i++) {
     const start = i === 0 ? near : out[i - 1].pos;
     const newStart = i === 0 ? near : out[i - 1].newPos;
     sections.push({
-      start, end: out[i].pos, len: lens[i], grow: out[i].d, newStart, planeIdx: i,
+      start, end: out[i].pos, len: lens[i], grow: out[i].d,
+      newStart, newEnd: out[i].newPos, planeIdx: i,
     });
   }
   const tailCum = out.length ? out[out.length - 1].cum : 0;
@@ -735,10 +740,27 @@ export function buildAxisSections(planes, near, far, delta) {
   const tailNew = out.length ? out[out.length - 1].newPos : near;
   /**
    * Карта деформации оси: новое положение мировой точки W.
-   * Непрерывна; изломы — в секущих плоскостях. Секции полуинтервалы
-   * [start, end): материал ровно на плоскости принадлежит СЛЕДУЮЩЕЙ секции.
+   *
+   * ВСТАВКА В РАЗРЕЗ (замер по эталону Базиса): материал перед плоскостью
+   * неподвижен, материал за плоскостью сдвинут на её долю. То есть карта —
+   * СТУПЕНЧАТАЯ: излом ровно в секущих плоскостях; длина секций не меняется,
+   * разрыв раскрывается в плоскости.
+   *
+   * Материал ровно на плоскости принадлежит стороне ЗА ней (плоскость едет
+   * вместе с ним — см. newPos).
    */
-  const map = (W) => {
+  const insertMap = (W) => {
+    if (!isFinite(W)) return W;
+    let s = 0;
+    for (const p of out) if (p.pos <= W) s += p.d;
+    return W + s;
+  };
+  /**
+   * РАСТЯЖЕНИЕ СЕКЦИИ — для АВТО-плоскости (виртуальной границы содержимого
+   * блока, когда явных плоскостей нет): блок тянется пропорционально, край
+   * остаётся на месте. Явные плоскости — это РАЗРЕЗЫ, там вставка (insertMap).
+   */
+  const stretchMap = (W) => {
     if (!isFinite(W)) return W;
     if (W < near) return W;                       // до содержимого блока
     for (const s of sections) {
@@ -750,7 +772,12 @@ export function buildAxisSections(planes, near, far, delta) {
     // хвостовая секция (за последней плоскостью) — жёсткая, едет целиком
     return W + tailCum;
   };
-  return { planes: out, sections, near, far, delta, total: cum, map, tailStart, tailNew };
+  const onlyAuto = out.length > 0 && out.every((p) => p.auto);
+  const map = onlyAuto ? stretchMap : insertMap;
+  return {
+    planes: out, sections, near, far, delta, total: cum, map,
+    tailStart, tailNew, mode: onlyAuto ? 'stretch' : 'insert',
+  };
 }
 
 /**
@@ -870,22 +897,25 @@ export function planElasticResizeModel(root, opts = {}) {
   // ── ПОЛОЖЕНИЯ ПЛОСКОСТЕЙ ПОСЛЕ ДЕФОРМАЦИИ.
   //    Плоскость едет вместе с материалом ЗА ней: p' = p + cum.
   //    В модель пишется ЛОКАЛЬНАЯ позиция (в системе владельца) — так плоскости
-  //    хранятся в .b3d и в model.xml.
+  //    хранятся в .b3d и в model.xml. Если сам владелец сдвинулся по этой оси,
+  //    его смещение вычитается (иначе начало и плоскость сдвинулись бы вдвое).
   const planes = [];
   for (const n of tree.nodes) {
     const set = sets.get(n);
     if (!set || set.owner !== n) continue;
+    const ownerDisp = disp.get(String(n.uid)) || 0;
     for (const sp of set.planes) {
       for (const ownIdx of sp.ownIdx) {
         const p = (n.ownPlanes || []).find((x) => x.ownIdx === ownIdx && x.axis === axis);
         const newPos = sp.newPos;
+        const worldShift = newPos - (p ? p.pos : sp.pos) - ownerDisp;
         planes.push({
           uid: n.uid,
           axis,
           pos: p ? p.pos : sp.pos,
           newPos,
           newLocalPos: p && p.localPos != null
-            ? p.localPos + (newPos - (p ? p.pos : sp.pos)) * (p.sign || 1)
+            ? p.localPos + worldShift * (p.sign || 1)
             : newPos,
           auto: !!sp.auto,
           ownIdx,

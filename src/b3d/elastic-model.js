@@ -642,10 +642,14 @@ export function modelElasticPlanes(root, uid, opts = {}) {
   const items = collectSubtree(loc.node, loc.wp, loc.wq);
   for (let i = items.length - 1; i >= 0; i--) items[i].bbox = nodeBBox(items[i], items);
   const autoPlanes = resolveAutoPlanes(r, opts.autoPlanes);
+  // Рамка — СОБСТВЕННАЯ (начало в начале координат блока): позиция плоскости
+  // задана в ЛСК владельца. Рамка родителя (loc.wp) сдвинула бы плоскости
+  // вложенных блоков на позицию их родителя.
+  const frame = { wp: items[0].wp, wq: items[0].wq };
   return elasticPlanesOfNode(loc.node, {
     bbox: items[0].bbox,
     autoPlanes,
-    frame: { wp: loc.wp, wq: loc.wq },
+    frame,
   });
 }
 

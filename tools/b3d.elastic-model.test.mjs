@@ -16,6 +16,7 @@ import {
   contourBBox,
   resolveAutoPlanes,
   modelWorldBBox,
+  modelElasticPlanes,
   planDrivingDimensionResize,
   planPanelResizeModel,
   drivingDimensionOwner,
@@ -844,6 +845,44 @@ test('вложенный блок ПЕРЕХВАТЫВАЕТ ресайз: пл�
   // плоскость вложенного блока едет вместе со своим материалом
   const inner = plan.planes.find((p) => p.uid === 232);
   assert.equal(inner.newPos, 150, 'плоскость вложенного блока: 50 → 150');
+});
+
+test('мировые позиции плоскостей вложенного блока: рамка — СОБСТВЕННАЯ (баг рамки родителя)', () => {
+  // Позиция плоскости задана в ЛСК ВЛАДЕЛЬЦА. Для вложенного блока его
+  // собственная рамка начинается в его pos: мировая позиция плоскости =
+  // pos владельца + локальная позиция. Раньше рамка бралась у РОДИТЕЛЯ —
+  // плоскости вложенных блоков уезжали на позицию родителя (LMZHF673D1:
+  // плоскость блока 292 читалась как 592 вместо 608).
+  const root = node({
+    type: 'model', uid: 1, children: [
+      node({
+        type: 'block', uid: 240, name: 'Внешний',
+        pos: { x: 0, y: 0, z: 0 },
+        elastic: { planes: [{ axis: 0, pos: 100 }] },
+        children: [
+          node({
+            type: 'block', uid: 241, name: 'Вложенный',
+            pos: { x: 16, y: 760, z: 0 },
+            elastic: { planes: [{ axis: 0, pos: 50 }] },
+            children: [
+              panel(242, 'Панель', { x: 0, y: 0, z: 0 }, rect(0, 0, 100, 40)),
+            ],
+          }),
+        ],
+      }),
+    ],
+  });
+
+  const outer = modelElasticPlanes(root, 240);
+  assert.equal(outer.length, 1);
+  assert.equal(outer[0].axis, 0);
+  assert.ok(Math.abs(outer[0].pos - 100) < 1e-9, `плоскость внешнего блока: ${outer[0].pos}`);
+
+  const inner = modelElasticPlanes(root, 241);
+  assert.equal(inner.length, 1);
+  assert.equal(inner[0].axis, 0);
+  assert.ok(Math.abs(inner[0].pos - 66) < 1e-9, `плоскость вложенного блока: ${inner[0].pos} (ждали 66)`);
+  assert.equal(inner[0].localPos, 50, 'локальная позиция сохранена');
 });
 
 test('СЖАТИЕ: плоскости остаются внутри блока и сохраняют порядок', () => {

@@ -3,14 +3,15 @@
 //
 // Для каждого файла корпуса:
 //   1) сохраняем БЕЗ правок — файл должен остаться байт-в-байт (как в UI при
-//      «Сохранить» без изменений);
+//      «Сохранить» без изменений); расхождение — предупреждение (известная
+//      проблема пересборки payload, см. docs/agents/elastic.md);
 //   2) для блока с плоскостями: ресайз +Δ по оси его плоскости, сохранение и
 //      повторное чтение — проверяем, что
-//        • последняя плоскость оси сдвинулась (локальная позиция изменилась
-//          на Δ — знак зависит от ориентации оси владельца);
-//        • размер блока по оси вырос на Δ (либо блок целиком ДО плоскости —
-//          тогда содержимое не меняется);
-//        • число панелей и отверстий с привязкой `fast` не изменилось.
+//        • мировые позиции ВСЕХ секущих плоскостей после перечитки совпали
+//          с планом ресайза (newPos) — т.е. ресайз пережил сохранение;
+//        • мировой габарит блока после перечитки совпал с габаритом модели;
+//        • разрез по оси открылся ровно на Δ (последняя плоскость набора);
+//        • число панелей не изменилось и привязки отверстий (`fast`) целы.
 //
 // СЕМАНТИКА (замер по эталону Базиса LMZHF673D1 → LMZHF673D1-2): секущая
 // плоскость — РАЗРЕЗ, в который вставляется длина; материал перед плоскостью
@@ -32,7 +33,7 @@ const mod = (p) => pathToFileURL(path.join(SRC, p)).href;
 
 const { readB3dSync } = await import(mod('readb3d.js'));
 const { saveB3dBytes } = await import(mod('save.js'));
-const { planElasticResizeModel, applyElasticPlanModel, modelWorldBBox } =
+const { planElasticResizeModel, applyElasticPlanModel, modelWorldBBox, modelElasticPlanes } =
   await import(mod('elastic-model.js'));
 
 const argv = process.argv.slice(2);
@@ -42,6 +43,7 @@ const DELTA = Number(arg('--delta', 25));
 const MAXB = Number(arg('--max-blocks', 4));
 const ONLY = arg('--only', '');
 const VERBOSE = argv.includes('--verbose');
+const TOL = 1e-2;                       // допуск: в .b3d позиции хранятся с 3 знаками
 
 const files = fs.readdirSync(DIR)
   .filter((f) => f.toLowerCase().endsWith('.b3d'))
@@ -118,6 +120,16 @@ function panelCount(model) {
   return n;
 }
 
+/** Разница габаритов по осям. */
+function boxDiff(a, b) {
+  if (!a || !b) return null;
+  const d = [];
+  for (let i = 0; i < 3; i++) {
+    d.push(Math.abs(a.min[i] - b.min[i]), Math.abs(a.max[i] - b.max[i]));
+  }
+  return Math.max(...d);
+}
+
 let problems = 0;
 let checkedFiles = 0;
 let checkedBlocks = 0;
@@ -132,6 +144,9 @@ for (const f of files) {
   try { model = readB3dSync(src).model; } catch (e) { console.log(`${f}: не читается: ${e.message}`); continue; }
   checkedFiles++;
 
+  const blocksBefore = checkedBlocks;
+  const problemsBefore = problems;
+
   // 1) сохранение без правок — должно быть байт-в-байт
   try {
     const res = saveB3dBytes(model, { template: src, dirty: true, name: f });
@@ -142,7 +157,10 @@ for (const f of files) {
   }
 
   const blocks = elasticBlocks(model);
-  if (!blocks.length) continue;
+  if (!blocks.length) {
+    if (VERBOSE) console.log(`${f}: эластичных блоков нет`);
+    continue;
+  }
 
   // 2) ресайз: каждый блок — на СВОЕЙ копии модели (одна ось за раз)
   for (const b of blocks.slice(0, MAXB)) {
@@ -162,6 +180,10 @@ for (const f of files) {
       applyElasticPlanModel(work.root, plan);
       checkedBlocks++;
 
+      // мировые позиции плоскостей после ресайза (из плана) и габарит в памяти
+      const planPlanes = plan.planes.filter((p) => p.axis === axis);
+      const memBox = modelWorldBBox(work.root, wb.uid);
+
       let res;
       try {
         res = saveB3dBytes(work, { template: src, dirty: true, name: f });
@@ -176,40 +198,41 @@ for (const f of files) {
         problems++;
         continue;
       }
+
+      // (а) блок на месте и плоскости пережили сохранение
       const bb2 = elasticBlocks(back).find((x) => String(x.uid) === String(wb.uid));
       if (!bb2) { console.log(`${f}: блок ${wb.uid} потерян при сохранении`); problems++; continue; }
 
-      // (а) плоскости оси: у самой «дальней» плоскости накопленная доля = Δ
-      const onAxis = before.planes.map((p, i) => ({ ...p, i }))
-        .filter((p) => p.axis === axis);
-      if (onAxis.length) {
-        const last = onAxis[onAxis.length - 1];
-        const p1 = bb2.elastic.planes[last.i];
-        if (!p1) { console.log(`${f}: блок ${wb.uid}: плоскость ${last.i} потеряна`); problems++; }
-        else {
-          const d = Math.abs(p1.pos - last.pos);
-          if (Math.abs(d - DELTA) > 0.5) {
-            console.log(`${f}: блок ${wb.uid}: плоскость ${last.i} (ось ${axis}) ${last.pos} → ${p1.pos}`
-              + ` (ждали ±${DELTA})`);
-            problems++;
-          }
-        }
-      }
-      // (б) размер блока по оси
-      const bb2box = modelWorldBBox(back.root, wb.uid);
-      if (bb2box && before.bb) {
-        const grew = bb2box.max[axis] - before.bb.max[axis];
-        const sizeGrew = (bb2box.max[axis] - bb2box.min[axis]) - (before.bb.max[axis] - before.bb.min[axis]);
-        // содержимое целиком ДО плоскости ⇒ не меняется; иначе — рост на Δ
-        const beforeMax = before.bb.max[axis];
-        const crosses = before.bb.min[axis] < beforeMax - 1e-6;
-        if (crosses && Math.abs(sizeGrew - DELTA) > 1) {
-          console.log(`${f}: блок ${wb.uid}: размер по оси ${axis} вырос на ${sizeGrew.toFixed(2)},`
-            + ` ждали ${DELTA} (дальняя грань ${beforeMax} → ${bb2box.max[axis]})`);
+      for (const p of planPlanes) {
+        const got = modelElasticPlanes(back.root, p.uid).find((x) => x.ownIdx === p.ownIdx);
+        if (!got) {
+          console.log(`${f}: блок ${wb.uid}: плоскость ${p.ownIdx} владельца ${p.uid} потеряна`);
+          problems++;
+        } else if (Math.abs(got.pos - p.newPos) > TOL) {
+          console.log(`${f}: блок ${wb.uid}: плоскость ${p.ownIdx} владельца ${p.uid}:`
+            + ` после сохранения ${got.pos.toFixed(3)}, ждали ${p.newPos.toFixed(3)}`);
           problems++;
         }
       }
-      // (в) привязки отверстий целы (сам крепёж мог уехать из панели — это
+
+      // (б) мировой габарит блока после перечитки = габариту модели
+      const backBox = modelWorldBBox(back.root, wb.uid);
+      const dd = boxDiff(memBox, backBox);
+      if (dd != null && dd > TOL) {
+        console.log(`${f}: блок ${wb.uid}: габарит после сохранения отличается на ${dd.toFixed(3)}`);
+        problems++;
+      }
+
+      // (в) разрез по оси открылся ровно на Δ (последняя плоскость набора)
+      if (planPlanes.length) {
+        const maxCut = Math.max(...planPlanes.map((p) => p.newPos - p.pos));
+        if (Math.abs(maxCut - DELTA) > TOL) {
+          console.log(`${f}: блок ${wb.uid}: разрез по оси ${axis} = ${maxCut.toFixed(3)}, ждали ${DELTA}`);
+          problems++;
+        }
+      }
+
+      // (г) привязки отверстий целы (сам крепёж мог уехать из панели — это
       //     законно; теряться не должна ПРИВЯЗКА) и число панелей не изменилось
       const bad = brokenFastLinks(back);
       if (bad.length) {
@@ -222,17 +245,21 @@ for (const f of files) {
         problems++;
       }
       if (VERBOSE) {
-        notes.push(`${f}: блок ${wb.uid} ось ${axis}: плоскости ${before.planes.map((p) => p.pos).join(',')} `
-          + `→ ${bb2.elastic.planes.map((p) => p.pos).join(',')}`);
+        notes.push(`${f}: блок ${wb.uid} ось ${axis}: плоскости `
+          + `${planPlanes.map((p) => `${p.pos.toFixed(1)}→${p.newPos.toFixed(1)}`).join(',')}`);
       }
     }
   }
+  // прогресс: по одному файлу (корпус читается целиком — прогон долгий)
+  console.log(`${f}: блоков с плоскостями ${blocks.length}, ресайзов ${checkedBlocks - blocksBefore},`
+    + ` расхождений ${problems - problemsBefore}`);
 }
 
 console.log('────────────────────────────────────────────');
 console.log(`файлов проверено: ${checkedFiles}, ресайзов проверено: ${checkedBlocks}, расхождений: ${problems}`);
 if (noopDiff.length) {
-  console.log(`файлы, где сохранение без правок меняет байты (${noopDiff.length}): ${noopDiff.join(', ')}`);
+  console.log(`ВНИМАНИЕ: сохранение без правок меняет байты (${noopDiff.length}): ${noopDiff.join(', ')}`);
+  console.log('  (известная проблема пересборки payload, не связана с эластичностью)');
 }
 if (VERBOSE) notes.forEach((n) => console.log('  ' + n));
 process.exit(problems ? 1 : 0);

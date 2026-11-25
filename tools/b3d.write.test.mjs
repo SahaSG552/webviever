@@ -636,3 +636,23 @@ test('Ф6: превью .b3d подменяется кадром модели (�
   assert.deepEqual(Buffer.from(parseContainer(plain.bytes).thumb), Buffer.from(tplThumb),
     'без thumb превью шаблона остаётся как было');
 });
+
+// Скриптовый путь сохранения: в realm движка рендерера нет, кадр отдаёт вьювер
+// через window.__modelPreviewPng — проверяем, что он реально доезжает до файла.
+test('Ф6: SaveModelToFile берёт превью из вьювера (window.__modelPreviewPng)', async () => {
+  const cam = makePreviewPng();
+  const had = 'window' in globalThis;
+  const prev = globalThis.window;
+  globalThis.window = { __modelPreviewPng: (tree) => (tree && tree.root ? cam : null) };
+  try {
+    const r = await buildAndRead(SCENE, 'E:/out/preview-script.b3d');
+    assert.ok(r.bytes && r.bytes.length > 0, 'файл записан');
+    const c = parseContainer(r.bytes);
+    assert.deepEqual(Buffer.from(c.thumb), Buffer.from(cam), 'кадр вьювера в контейнере');
+    const payload = await inflatePayload(r.bytes, c.payloadStart, c.payloadEnd);
+    const { roots } = parseRecords(payload);
+    assert.ok(roots.length > 0, 'payload читается');
+  } finally {
+    if (had) globalThis.window = prev; else delete globalThis.window;
+  }
+});

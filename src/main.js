@@ -3199,7 +3199,16 @@ function modelPreviewPng(modelObj = null) {
   // Кадр по габариту: подбираем расстояние так, чтобы ВСЕ 8 углов габарита
   // влезали в кадр (по описанной сфере широкое изделие выходило за край, а
   // изделие «в рост» — терялось в пустом поле).
-  const dir = new THREE.Vector3(1, 0.72, 1).normalize();
+  // Вытянутое изделие (ряд фасадов/шкаф в линию) с направления 3/4 видно
+  // «в торец» и схлопывается в линию — тогда смотрим вдоль короткой стороны.
+  const dims = box.getSize(new THREE.Vector3());
+  const dir = new THREE.Vector3(1, 0.72, 1);
+  const flat = Math.max(dims.x, dims.z);
+  const thin = Math.min(dims.x, dims.z);
+  if (thin > 0 && flat / thin > 2) {
+    if (dims.x >= dims.z) dir.set(0.28, 0.5, 1); else dir.set(1, 0.5, 0.28);
+  }
+  dir.normalize();
   const rightAxis = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), dir).normalize();
   const upAxis = new THREE.Vector3().crossVectors(dir, rightAxis).normalize();
   const halfV = Math.tan((cam.fov * Math.PI) / 360);

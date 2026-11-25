@@ -21,6 +21,8 @@ import { inflateSync } from '../src/b3d/inflate.js';
 import { parseRecords } from '../src/b3d/records.js';
 import { toViewerModel } from '../src/b3d/adapter.js';
 import { writeModelB3d } from '../src/b3d/model-writer.js';
+import { readB3dSync } from '../src/b3d/readb3d.js';
+import { writeTemplateB3d } from '../src/b3d/template-save.js';
 import { makePreviewPng } from '../src/b3d/writer.js';
 import { selectModelPanels } from '../src/b3d/roles.js';
 import { seedCutTemplate } from '../src/b3d/template-save.js';
@@ -147,6 +149,37 @@ async function buildAndRead(text = SCENE, out = OUT, template = null) {
     model = toViewerModel(roots);
   }
   return { rt, res, logs, bytes, model };
+}
+
+/** Первая запись панели (метка класса 4002 среди прямых детей) в контейнере. */
+function panelRecOf(bytes) {
+  const c = parseContainer(bytes);
+  const payload = inflateSync(bytes, c.payloadStart, c.payloadEnd);
+  const { roots } = parseRecords(payload.data || payload);
+  const isPanel = (r) => (r.kids || []).some((k) => k.type === 4 && k.v === 4002);
+  let hit = null;
+  const walk = (r) => { if (hit) return; if (isPanel(r)) { hit = r; return; } for (const k of r.kids) walk(k); };
+  for (const r of roots) { walk(r); if (hit) break; }
+  return hit;
+}
+
+/** uid-слоты всех записей панелей: 'тип:значение'. */
+function panelUidsOf(bytes) {
+  const c = parseContainer(bytes);
+  const payload = inflateSync(bytes, c.payloadStart, c.payloadEnd);
+  const { roots } = parseRecords(payload.data || payload);
+  const out = [];
+  const isPanel = (r) => (r.kids || []).some((k) => k.type === 4 && k.v === 4002);
+  const walk = (r) => {
+    if (isPanel(r)) {
+      const nk = r.kids.find((k) => k.type === 6);
+      const num = r.kids.slice(nk ? r.kids.indexOf(nk) + 1 : 0).find((k) => typeof k.v === 'number');
+      if (num) out.push(num.type + ':' + num.v);
+    }
+    for (const k of r.kids) walk(k);
+  };
+  for (const r of roots) walk(r);
+  return out;
 }
 
 const built = await buildAndRead();
@@ -637,6 +670,25 @@ test('Ф6: превью .b3d подменяется кадром модели (�
     'без thumb превью шаблона остаётся как было');
 });
 
+
+// Большой uid (скриптовый объект 900001) не влезает в u8-слот, которым Базис
+// пишет малые uid. Раньше в запись ДОПИСЫВАЛОСЬ поле Obj: у панели стало на
+// поле больше, слот остался со старым малым uid — Базис читает поля по
+// порядку, и присадка/пазы такой панели переставали находиться.
+test('Ф6: большой uid панели — в слот записи, без лишнего поля', async () => {
+  const tpl = new Uint8Array(fs.readFileSync(path.join(SAMPLES, 'Test.b3d')));
+  const before = panelRecOf(tpl);
+  const { model } = readB3dSync(tpl);
+  const panel = model.root.children.find((n) => n.type === 'panel');
+  assert.ok(panel, 'в шаблоне есть панель');
+  panel.uid = 900001;
+  const res = writeTemplateB3d(model, tpl, {});
+  const after = panelRecOf(res.bytes);
+  assert.equal(after.kids.length, before.kids.length, 'число полей записи не изменилось');
+  assert.ok(!after.kids.some((k) => k.name === 'Obj'), 'лишнего поля Obj нет');
+  const uids = panelUidsOf(res.bytes);
+  assert.ok(uids.includes('4:900001'), 'uid узла лежит в слоте как int32: ' + uids.join(', '));
+});
 // Скриптовый путь сохранения: в realm движка рендерера нет, кадр отдаёт вьювер
 // через window.__modelPreviewPng — проверяем, что он реально доезжает до файла.
 test('Ф6: SaveModelToFile берёт превью из вьювера (window.__modelPreviewPng)', async () => {

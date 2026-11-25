@@ -547,6 +547,26 @@ function uidField(rec) {
   return null;
 }
 
+
+/**
+ * Записать uid узла в uid-слот записи (первое число после имени).
+ * В файлах Базиса слот бывает u8 (uid < 256) и int32 (uid >= 256) — при
+ * большом uid слот переводится в int32 НА ТОМ ЖЕ месте: дописывать поле
+ * нельзя, Базис читает поля по порядку и запись «съезжает».
+ */
+function writeUid(rec, node) {
+  const uid = Number(node && node.uid);
+  if (!Number.isFinite(uid)) return;
+  const uf = uidField(rec);
+  if (!uf) return;
+  if (uf.type === 3) {
+    // u8-слот трогаем только когда значение реально не влезает: иначе
+    // сохранение без правок переставало быть байт-в-байт.
+    if (uid >= 0 && uid <= 255) { if (uf.v !== uid) uf.v = uid; return; }
+    uf.type = 4;
+  }
+  uf.v = uid;
+}
 function cloneRec(rec) {
   if (!rec) return rec;
   return {
@@ -801,7 +821,9 @@ export function writeTemplateB3d(model, template, opts = {}) {
     // existing-запись уже лежит в СК своего родителя-записи (блока) и хранит
     // ЛОКАЛЬНУЮ позу узла; мир тут не нужен — он сдвинул бы панель на позу
     // блока (проверено MEBCOM1221: «Царга ящ» уезжала на −1083.5).
-    patchOne(rec, node, roots, carriers, formCatalog, opts.seedSchema, null, stats);    nodeToRec.set(node, rec);
+    patchOne(rec, node, roots, carriers, formCatalog, opts.seedSchema, null, stats);
+    writeUid(rec, node);
+    nodeToRec.set(node, rec);
     if (node.type === 'panel') panels++;
     else if (node.type === 'fastener') fasteners++;
   }
@@ -850,11 +872,12 @@ export function writeTemplateB3d(model, template, opts = {}) {
       const copy = cloneRec(tpl.rec);
       patchOne(copy, node, roots, carriers, formCatalog, opts.seedSchema, world, stats);
       if (Number.isFinite(Number(node.uid))) {
-        const uf = uidField(copy);
-        // uid-поле шаблона может быть u8 (малые uid) — большие значения в него
-        // не влезают: вставляем/дублируем int32-поле сразу после имени
-        // (порядковая роль uid: первое int32 после имени).
-        if (uf && (uf.type === 4 || uf.type === 9)) uf.v = Number(node.uid);
+        // uid пишется в СВОЙ слот записи (первое число после имени). Раньше,
+        // когда в слоте стоял u8 (Базис пишет u8, пока uid < 256), при большом
+        // uid ДОПИСЫВАЛОСЬ лишнее поле Obj: слот оставался со старым малым uid
+        // (у всех панелей один и тот же), а полей в записи становилось больше —
+        // Базис читает поля по порядку, и присадка/пазы панели терялись.
+        if (uidField(copy)) writeUid(copy, node);
         else {
           const nk = nameKid(copy);
           const at = nk ? (copy.kids || []).indexOf(nk) + 1 : 0;

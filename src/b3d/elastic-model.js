@@ -918,6 +918,10 @@ export function planElasticResizeModel(root, opts = {}) {
           axis,
           pos: p ? p.pos : sp.pos,
           newPos,
+          // ЛОКАЛЬНЫЕ координаты плоскости (в системе владельца): по ним
+          // плоскость ищется в списке модели и по ним пишется обратно.
+          localPos: p && p.localPos != null ? p.localPos : null,
+          localAxis: p && p.localAxis != null ? p.localAxis : null,
           newLocalPos: p && p.localPos != null
             ? p.localPos + worldShift * (p.sign || 1)
             : newPos,
@@ -1706,11 +1710,17 @@ export function applyElasticPlanModel(root, plan, opts = {}) {
       list2.push({ axis: pl.axis, pos: round3(newPos), weight: planeWeight(pl.weight) });
     } else if (list && list.length) {
       let hit = null;
-      if (pl.ownIdx >= 0 && pl.ownIdx < list.length && axisIndex(list[pl.ownIdx].axis) === pl.axis) {
+      // Плоскость в списке модели — ЛОКАЛЬНАЯ (в системе владельца), а в плане
+      // есть и локальные координаты. Сопоставляем по индексу и локальной оси;
+      // сравнивать мировую позицию с локальной нельзя (у вложенных и повёрнутых
+      // блоков это разные числа ⇒ плоскость не нашлась бы и добавилась лишняя).
+      if (pl.ownIdx >= 0 && pl.ownIdx < list.length
+        && (pl.localAxis == null || axisIndex(list[pl.ownIdx].axis) === pl.localAxis)) {
         hit = list[pl.ownIdx];
       }
-      if (!hit) {
-        hit = list.find((p) => axisIndex(p.axis) === pl.axis && Math.abs((Number(p.pos) || 0) - pl.pos) < 1e-3);
+      if (!hit && pl.localPos != null) {
+        hit = list.find((p) => axisIndex(p.axis) === pl.localAxis
+          && Math.abs((Number(p.pos) || 0) - pl.localPos) < 1e-3);
       }
       if (hit) {
         hit.pos = round3(newPos);
@@ -1726,8 +1736,13 @@ export function applyElasticPlanModel(root, plan, opts = {}) {
       const rec = findRecordByUid(opts.records, pl.uid);
       if (!rec) continue;
       const rp = elasticPlanesOf(rec);
-      let raw = (pl.ownIdx >= 0 && rp[pl.ownIdx] && rp[pl.ownIdx].axis === pl.axis) ? rp[pl.ownIdx] : null;
-      if (!raw) raw = rp.find((x) => x.axis === pl.axis && Math.abs(x.pos - pl.pos) < 1e-3);
+      // В записи позиция плоскости тоже ЛОКАЛЬНАЯ (в системе владельца).
+      let raw = (pl.ownIdx >= 0 && rp[pl.ownIdx]
+        && (pl.localAxis == null || rp[pl.ownIdx].axis === pl.localAxis)) ? rp[pl.ownIdx] : null;
+      if (!raw && pl.localPos != null) {
+        raw = rp.find((x) => x.axis === pl.localAxis && Math.abs(x.pos - pl.localPos) < 1e-3);
+      }
+      if (!raw && pl.ownIdx >= 0 && rp[pl.ownIdx]) raw = rp[pl.ownIdx];
       if (raw && raw.cutsKid) raw.cutsKid.v = round3(newPos);
     }
   }

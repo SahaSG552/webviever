@@ -885,6 +885,38 @@ test('мировые позиции плоскостей вложенного б
   assert.equal(inner[0].localPos, 50, 'локальная позиция сохранена');
 });
 
+test('повёрнутый блок: плоскость обновляется НА МЕСТЕ (локальная ось ≠ мировая)', () => {
+  // У повёрнутого блока локальная ось плоскости не совпадает с мировой ⇒
+  // сопоставление «мировая позиция плана ↔ позиция в модели» не срабатывало:
+  // плоскость не обновлялась, а в модель ДОБАВЛЯЛАСЬ лишняя (SU1586AR,
+  // блок 326: плоскость Z@376.922 ⇒ +25 в локальной Z, без дублей).
+  const qY90 = { x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 };   // +90° вокруг Y
+  const root = node({
+    type: 'model', uid: 1, children: [
+      node({
+        type: 'block', uid: 250, name: 'Повёрнутый',
+        pos: { x: 100, y: 0, z: 0 },
+        quat: qY90,
+        elastic: { planes: [{ axis: 2, pos: 300 }] },   // локальная Z → мировая X
+        children: [
+          panel(251, 'Панель', { x: 0, y: 0, z: 0 }, rect(0, 0, 100, 40)),
+          panel(252, 'Панель2', { x: 0, y: 0, z: 300 }, rect(0, 0, 100, 40)),
+        ],
+      }),
+    ],
+  });
+
+  const plan = planElasticResizeModel(root, { blockUid: 250, axis: 0, delta: 25 });
+  assert.ok(plan);
+  assert.equal(plan.planes.length, 1);
+  assert.equal(plan.planes[0].localAxis, 2, 'локальная ось плоскости — Z');
+  applyElasticPlanModel(root, plan);
+
+  const planes = root.children[0].elastic.planes;
+  assert.equal(planes.length, 1, `плоскостей не добавилось: ${JSON.stringify(planes)}`);
+  assert.ok(Math.abs(planes[0].pos - 325) < 1e-6, `локальная позиция плоскости: ${planes[0].pos}`);
+});
+
 test('СЖАТИЕ: плоскости остаются внутри блока и сохраняют порядок', () => {
   // блок 0..400 (панели 0..150 и 200..400), плоскости X@150 и X@350, Δ = −200
   // ⇒ доли −100 и −100

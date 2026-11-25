@@ -12,7 +12,7 @@
 import { parseContainer } from './container.js';
 import { inflateSync } from './inflate.js';
 import { parseRecords, parsePool } from './records.js';
-import { serializeRecordsWithPool, deflateSync, sha512 } from './writer.js';
+import { serializeRecordsWithPool, deflateSync, sha512, prefixWithThumb } from './writer.js';
 import {
   objectType, childListKid, nameKid, posKid, materialKid, uidOf,
   frontTexCarriers, frontTexOf, edgeListKid, contourBlob, opsKid, edgeOf,
@@ -744,6 +744,11 @@ function appendJournal(rootRec, journal) {
 
 /**
  * Сохранить модель поверх исходного .b3d.
+ * @param {object} model модель вьюера {root, file, article}
+ * @param {Uint8Array} template исходный .b3d (шапка, превью, имена полей)
+ * @param {object} [opts] {journal, headerName, seedSchema, thumb}
+ *   `thumb` — PNG-превью изделия: подменяет картинку шаблона (иначе в файле
+ *   оставалось превью ЧУЖОГО файла — сцена с сохранения бралась из шаблона).
  * @returns {{bytes: Uint8Array, panelCount: number, fastenerCount: number}}
  */
 export function writeTemplateB3d(model, template, opts = {}) {
@@ -881,16 +886,20 @@ export function writeTemplateB3d(model, template, opts = {}) {
   const formsAdded = formCatalog ? Math.max(0, (formCatalog.kids || []).length - formsBefore) : 0;
   const elasticLost = stats.elasticLost || 0;
   const elasticPlanes = stats.elasticPlanes || 0;
-  if (!headerChanged && sameBytes(payload, inf.data)) {
+  const thumb = opts.thumb && opts.thumb.length ? opts.thumb : null;
+  const thumbChanged = !!(thumb && !sameBytes(thumb, c.thumb || new Uint8Array(0)));
+  if (!headerChanged && !thumbChanged && sameBytes(payload, inf.data)) {
     return { bytes: template, panelCount: panels, fastenerCount: fasteners, formsAdded, elasticLost, elasticPlanes };
   }
   const z = deflateSync(payload);
   let prefix;
   if (headerChanged) {
-    const head = template.subarray(0, c.headerStart);
+    const head = thumb ? prefixWithThumb(template, c, thumb, c.headerStart) : template.subarray(0, c.headerStart);
     prefix = new Uint8Array(head.length + headerBytes.length);
     prefix.set(head, 0);
     prefix.set(headerBytes, head.length);
+  } else if (thumb) {
+    prefix = prefixWithThumb(template, c, thumb);
   } else {
     prefix = template.subarray(0, c.payloadStart);
   }

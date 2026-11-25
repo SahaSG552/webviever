@@ -32,6 +32,8 @@ function fmt(v) {
  * @param {Array|null} [opts.journal] записи истории для Front/CuttingInfo
  * @param {string} [opts.name] имя для шапки синтезированного контейнера
  * @param {boolean} [opts.dirty=true] false + template ⇒ исходный файл байт-в-байт
+ * @param {Uint8Array|null} [opts.thumb] PNG-превью изделия (кадр сцены) —
+ *   подменяет превью шаблона, иначе в файле остаётся картинка чужой модели
  * @returns {{bytes: Uint8Array, reused: boolean, panelCount: number|null, fastenerCount: number|null, forms: number|null}}
  */
 export function saveB3dBytes(model, opts = {}) {
@@ -47,10 +49,11 @@ export function saveB3dBytes(model, opts = {}) {
     };
   }
   const res = template
-    ? writeTemplateB3d(model, template, { journal: opts.journal || null })
+    ? writeTemplateB3d(model, template, { journal: opts.journal || null, thumb: opts.thumb || null })
     : writeModelB3d(model, {
       header: { name: opts.name || 'model.b3d' },
       journal: opts.journal || null,
+      thumb: opts.thumb || null,
     });
   // writeTemplateB3d возвращает исходный контейнер, если payload не изменился
   // (правки только в полях, которых в .b3d нет) — это и есть reused.

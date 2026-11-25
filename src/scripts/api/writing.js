@@ -497,17 +497,24 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
       try {
         const st = state();
         const template = host.modelTemplate ? host.modelTemplate() : null;
+        const modelTree = { root: sceneTree(), file: st.file || '', article: st.article || null };
+        // Превью изделия: движок рендерера не имеет — кадр отдаёт вьювер
+        // (window.__modelPreviewPng собирает по дереву скрипта временную сцену).
+        let thumb = null;
+        try {
+          if (typeof window !== 'undefined' && window.__modelPreviewPng) {
+            thumb = window.__modelPreviewPng(modelTree) || null;
+          }
+        } catch (e) { /* без превью файл всё равно годен */ }
         const res = template
-          ? saveB3dBytes({ root: sceneTree(), file: st.file || '', article: st.article || null }, {
+          ? saveB3dBytes(modelTree, {
               template,
               dirty: true,
               name: fileName(),
               journal: host.historyJournal ? host.historyJournal() : null,
+              thumb,
             })
-          : writeModelB3d(
-              { root: sceneTree(), file: st.file || '', article: st.article || null },
-              { header: { name: fileName() } },
-            );
+          : writeModelB3d(modelTree, { header: { name: fileName() }, thumb });
         if (host.writeFileBytes) {
           host.writeFileBytes(path, res.bytes);
         }

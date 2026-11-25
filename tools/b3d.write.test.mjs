@@ -21,6 +21,7 @@ import { inflateSync } from '../src/b3d/inflate.js';
 import { parseRecords } from '../src/b3d/records.js';
 import { toViewerModel } from '../src/b3d/adapter.js';
 import { writeModelB3d } from '../src/b3d/model-writer.js';
+import { makePreviewPng } from '../src/b3d/writer.js';
 import { selectModelPanels } from '../src/b3d/roles.js';
 import { seedCutTemplate } from '../src/b3d/template-save.js';
 import { quatMul, quatRot, quatArr } from '../src/b3d/xform.js';
@@ -608,4 +609,30 @@ test('writeModelB3d без шаблона: панель, крепёж и нов�
   assert.equal((ps[0].panel.holes || []).length, 1, 'отверстие привязалось к панели');
   assert.equal((ps[0].panel.holes || [])[0].r, 4, 'радиус отверстия');
   assert.ok((res.forms || 0) >= 1, 'для незнакомой формы создана запись каталога');
+});
+
+// Превью в контейнере — кадр СОХРАНЯЕМОЙ модели. Раньше брался PNG шаблона,
+// и открытый в БазИСе файл показывал чужую картинку (сцена шаблона).
+test('Ф6: превью .b3d подменяется кадром модели (шаблон и seed)', async () => {
+  const tpl = new Uint8Array(fs.readFileSync(path.join(SAMPLES, 'Test.b3d')));
+  const tplThumb = parseContainer(tpl).thumb;
+  const cam = makePreviewPng();
+  assert.ok(tplThumb && tplThumb.length > cam.length, 'у шаблона своё превью');
+
+  const patched = writeModelB3d(built.model, { template: tpl, thumb: cam });
+  const c1 = parseContainer(patched.bytes);
+  assert.deepEqual(Buffer.from(c1.thumb), Buffer.from(cam), 'превью шаблона заменено');
+  assert.equal(c1.thumbStart - 4 + 4 + cam.length, c1.thumbEnd, 'длина перед PNG = длине PNG');
+  const p1 = await inflatePayload(patched.bytes, c1.payloadStart, c1.payloadEnd);
+  assert.ok(parseRecords(p1).roots.length > 0, 'payload после подмены превью читается');
+
+  const seeded = writeModelB3d(built.model, { thumb: cam });
+  const c2 = parseContainer(seeded.bytes);
+  assert.deepEqual(Buffer.from(c2.thumb), Buffer.from(cam), 'в seed-контейнере наш кадр');
+  const p2 = await inflatePayload(seeded.bytes, c2.payloadStart, c2.payloadEnd);
+  assert.ok(parseRecords(p2).roots.length > 0, 'seed-payload читается');
+
+  const plain = writeModelB3d(built.model, { template: tpl });
+  assert.deepEqual(Buffer.from(parseContainer(plain.bytes).thumb), Buffer.from(tplThumb),
+    'без thumb превью шаблона остаётся как было');
 });

@@ -489,7 +489,7 @@ export function modelToRecords(model, opts = {}) {
  * op-запись в seed-панели позволяет добавлять и пазы (patchCuts → cloneRec).
  *
  * @param {object} model модель вьюера {root, file, article}
- * @param {object} [opts] {template, header, journal}
+ * @param {object} [opts] {template, header, journal, thumb}
  * @returns {{bytes: Uint8Array, panelCount: number, fastenerCount: number, forms: number, legacy?: boolean}}
  */
 export function writeModelB3d(model, opts = {}) {
@@ -504,6 +504,7 @@ export function writeModelB3d(model, opts = {}) {
     journal: seed ? null : (opts.journal || null),
     headerName,
     seedSchema: seed,
+    thumb: opts.thumb || null,
   });
   return {
     bytes: res.bytes,

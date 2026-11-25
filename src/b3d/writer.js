@@ -665,8 +665,28 @@ function encodeFileRecord(rec, out) {
   for (const k of rec.kids || []) encodeFileRecord(k, out);
 }
 
+/**
+ * Префикс контейнера [0..upto) с ПОДМЕНЁННЫМ превью: перед PNG лежит его
+ * u32-длина (LE), поэтому меняем и её. Прочие байты (таблица полей,
+ * header-объект) остаются как в исходном файле.
+ */
+export function prefixWithThumb(buf, c, thumb, upto = c.payloadStart) {
+  if (!thumb || !thumb.length || !(c.thumbStart >= 4) || c.thumbEnd <= c.thumbStart) {
+    return buf.subarray(0, upto);
+  }
+  const lenAt = c.thumbStart - 4;
+  const head = buf.subarray(0, lenAt);
+  const rest = buf.subarray(c.thumbEnd, upto);
+  const out = new Uint8Array(head.length + 4 + thumb.length + rest.length);
+  out.set(head, 0);
+  new DataView(out.buffer, out.byteOffset + head.length, 4).setUint32(0, thumb.length, true);
+  out.set(thumb, head.length + 4);
+  out.set(rest, head.length + 4 + thumb.length);
+  return out;
+}
+
 /** Шапка+таблица+превью+запись файла синтезированного контейнера (без payload). */
-export function synthPrefix(header = {}) {
+export function synthPrefix(header = {}, thumb = null) {
   const out = new ByteWriter(1024);
   out.bytes([0x42, 0x5a, 0x38, 0x35]);     // "BZ85"
   out.bytes([0x01, 0x00, 0x00, 0xff]);
@@ -679,7 +699,7 @@ export function synthPrefix(header = {}) {
   }
   out.u32(0);                               // 21-й слот таблицы — пустой
   out.bytes(PRE_PNG);
-  const png = makePreviewPng();
+  const png = thumb && thumb.length ? thumb : makePreviewPng();
   out.u32(png.length);
   out.bytes(png);
   encodeFileRecord(buildFileHeader(header.name || ''), out);
@@ -694,17 +714,18 @@ export function synthPrefix(header = {}) {
  * @param {Uint8Array} [o.template] исходный файл — его префикс сохраняется
  * @param {Uint8Array} [o.salt] 8 байт соли ⇒ в конец пишется хвост SHA-512
  * @param {object} [o.header] {name} — имя файла для записи уровня ФАЙЛА
+ * @param {Uint8Array} [o.thumb] PNG-превью изделия: подменяет картинку шаблона
  * @returns {Uint8Array} байты файла
  */
-export function writeB3d({ roots, template = null, salt = null, header = {} }) {
+export function writeB3d({ roots, template = null, salt = null, header = {}, thumb = null }) {
   const payload = serializeRecords(roots);
   const z = deflateSync(payload);
   let prefix;
   if (template) {
     const c = parseContainer(template);
-    prefix = template.subarray(0, c.payloadStart);
+    prefix = thumb ? prefixWithThumb(template, c, thumb) : template.subarray(0, c.payloadStart);
   } else {
-    prefix = synthPrefix(header);
+    prefix = synthPrefix(header, thumb);
   }
   const body = new Uint8Array(prefix.length + z.length);
   body.set(prefix, 0);

@@ -52,6 +52,10 @@ export function parseContainer(buf) {
     payloadEnd,
     tail: buf.subarray(buf.length - TAIL_LEN),   // информационно: хвост есть не во всех файлах
     thumb: thumb ? thumb.data : null,
+    // границы превью в файле: чтобы «Сохранить» могло подменить картинку
+    // (писать вместо PNG шаблона свой кадр сцены)
+    thumbStart: thumb ? thumb.start : -1,
+    thumbEnd: thumb ? thumb.end : -1,
   };
 }
 
@@ -195,7 +199,7 @@ function readThumb(buf, from) {
   const iend = findSeq(buf, IEND, start);
   if (iend < 0) return null;
   const end = Math.min(iend + 8, buf.length);
-  return { data: buf.subarray(start, end), end };
+  return { data: buf.subarray(start, end), start, end };
 }
 
 /** Начало zlib-payload: первый корректный zlib-заголовок после from (до limit). */

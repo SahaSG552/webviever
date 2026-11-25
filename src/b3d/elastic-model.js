@@ -642,10 +642,14 @@ export function modelElasticPlanes(root, uid, opts = {}) {
   const items = collectSubtree(loc.node, loc.wp, loc.wq);
   for (let i = items.length - 1; i >= 0; i--) items[i].bbox = nodeBBox(items[i], items);
   const autoPlanes = resolveAutoPlanes(r, opts.autoPlanes);
+  // Рамка — СОБСТВЕННАЯ (начало в начале координат блока): позиция плоскости
+  // задана в ЛСК владельца. Рамка родителя (loc.wp) сдвинула бы плоскости
+  // вложенных блоков на позицию их родителя.
+  const frame = { wp: items[0].wp, wq: items[0].wq };
   return elasticPlanesOfNode(loc.node, {
     bbox: items[0].bbox,
     autoPlanes,
-    frame: { wp: loc.wp, wq: loc.wq },
+    frame,
   });
 }
 
@@ -655,19 +659,23 @@ export function modelElasticPlanes(root, uid, opts = {}) {
  * СЕКЦИОННАЯ МОДЕЛЬ ЭЛАСТИЧНОСТИ — так устроена эластичность в Базисе.
  *
  * Секущая плоскость — ГРАНИЦА СЕКЦИИ: блок по оси разбит плоскостями на
- * секции, и при изменении размера блока меняется размер СЕКЦИИ, а блок
- * растягивается/сжимается по секциям.
+ * секции. ЗАМЕР по эталону Базиса (LMZHF673D1 → LMZHF673D1-2, ресайз блока
+ * 290 по X на Δ=+100):
  *
- *   • секция, которую ЗАКАНЧИВАЕТ плоскость p_i, получает долю изменения
- *     размера, задаваемую ВЕСОМ этой плоскости:  d_i = Δ · w_i / Σw;
- *   • хвостовая секция (за последней плоскостью) ЖЁСТКАЯ: её размер не
- *     меняется (документация Базиса: «высота верхней секции … не меняется»);
- *   • каждая секция тянется ПРОПОРЦИОНАЛЬНО: её содержимое растягивается
- *     внутри секции ⇒ плоскости остаются в ПРОПОРЦИЯХ блока и не выходят за
- *     его границы (в т.ч. при сжатии);
+ *   • блок НЕ растягивается пропорционально: материал ПЕРЕД плоскостью
+ *     остаётся на месте (узлы при x=45.97 не сдвинулись ни на миллиметр),
+ *     а материал ЗА плоскостью сдвигается ЦЕЛИКОМ на Δ (узлы за плоскостью
+ *     сдвинулись ровно на +100);
+ *   • значит плоскость — это РАЗРЕЗ, в который ВСТАВЛЯЕТСЯ длина: разрез
+ *     раскрывается на долю плоскости, материал за ним едет вместе с ним;
+ *   • долю изменения размера задаёт ВЕС плоскости: d_i = Δ · w_i / Σw;
  *   • новое положение плоскости: p_i' = p_i + cum_i, cum_i = Σ_{j≤i} d_j —
- *     плоскость едет вместе с материалом ЗА ней (разрыв раскрывается в плоскости);
- *   • суммарное изменение размера блока = Σ d_i = Δ — ровно на введённую величину.
+ *     плоскость едет вместе с материалом ЗА ней;
+ *   • суммарное изменение размера блока = Σ d_i = Δ — ровно на введённую величину;
+ *   • вложенные эластичные блоки «перехватывают» ресайз: внутри них действует
+ *     ИХ плоскость (ближайшая по дереву), а плоскости предков там не вставляют
+ *     (замерено: узел при x=491 внутри вложенного блока с плоскостью 473.7
+ *     сдвинулся на +100, хотя плоскость предка на 526.3 — правее него).
  *
  * Плоскости задаются в МИРОВОЙ системе (переведены из ЛСК владельца при
  * разборе .b3d — см. planeLocalToWorld).
@@ -721,13 +729,14 @@ export function buildAxisSections(planes, near, far, delta) {
     cum += d[i];
     return { ...p, d: d[i], cum, newPos: p.pos + cum };
   });
-  // 5. секции: каждая заканчивается своей плоскостью; хвост — жёсткий
+  // 5. секции: каждая заканчивается своей плоскостью; вставка — В КОНЦЕ секции
   const sections = [];
   for (let i = 0; i < out.length; i++) {
     const start = i === 0 ? near : out[i - 1].pos;
     const newStart = i === 0 ? near : out[i - 1].newPos;
     sections.push({
-      start, end: out[i].pos, len: lens[i], grow: out[i].d, newStart, planeIdx: i,
+      start, end: out[i].pos, len: lens[i], grow: out[i].d,
+      newStart, newEnd: out[i].newPos, planeIdx: i,
     });
   }
   const tailCum = out.length ? out[out.length - 1].cum : 0;
@@ -735,10 +744,27 @@ export function buildAxisSections(planes, near, far, delta) {
   const tailNew = out.length ? out[out.length - 1].newPos : near;
   /**
    * Карта деформации оси: новое положение мировой точки W.
-   * Непрерывна; изломы — в секущих плоскостях. Секции полуинтервалы
-   * [start, end): материал ровно на плоскости принадлежит СЛЕДУЮЩЕЙ секции.
+   *
+   * ВСТАВКА В РАЗРЕЗ (замер по эталону Базиса): материал перед плоскостью
+   * неподвижен, материал за плоскостью сдвинут на её долю. То есть карта —
+   * СТУПЕНЧАТАЯ: излом ровно в секущих плоскостях; длина секций не меняется,
+   * разрыв раскрывается в плоскости.
+   *
+   * Материал ровно на плоскости принадлежит стороне ЗА ней (плоскость едет
+   * вместе с ним — см. newPos).
    */
-  const map = (W) => {
+  const insertMap = (W) => {
+    if (!isFinite(W)) return W;
+    let s = 0;
+    for (const p of out) if (p.pos <= W) s += p.d;
+    return W + s;
+  };
+  /**
+   * РАСТЯЖЕНИЕ СЕКЦИИ — для АВТО-плоскости (виртуальной границы содержимого
+   * блока, когда явных плоскостей нет): блок тянется пропорционально, край
+   * остаётся на месте. Явные плоскости — это РАЗРЕЗЫ, там вставка (insertMap).
+   */
+  const stretchMap = (W) => {
     if (!isFinite(W)) return W;
     if (W < near) return W;                       // до содержимого блока
     for (const s of sections) {
@@ -750,7 +776,12 @@ export function buildAxisSections(planes, near, far, delta) {
     // хвостовая секция (за последней плоскостью) — жёсткая, едет целиком
     return W + tailCum;
   };
-  return { planes: out, sections, near, far, delta, total: cum, map, tailStart, tailNew };
+  const onlyAuto = out.length > 0 && out.every((p) => p.auto);
+  const map = onlyAuto ? stretchMap : insertMap;
+  return {
+    planes: out, sections, near, far, delta, total: cum, map,
+    tailStart, tailNew, mode: onlyAuto ? 'stretch' : 'insert',
+  };
 }
 
 /**
@@ -830,10 +861,19 @@ function deformSubtree(tree, sets, axis, opts = {}) {
 export function planElasticResizeModel(root, opts = {}) {
   const cfg = Object.assign({}, opts, opts.opts || {});
   const axis = axisIndex(cfg.axis);
-  const delta = Number(cfg.delta || 0);
-  if (!delta) return null;
+  const requested = Number(cfg.delta || 0);
+  if (!requested) return null;
   const tree = collectElasticModelTree(root, cfg.blockUid, { autoPlanes: cfg.autoPlanes });
   if (!tree) return null;
+
+  // ГРАНИЦЫ И ШАГ РАЗМЕРА (sizeMin/sizeMax/sizeStep) — есть только у
+  // model.xml-источника (в .b3d не сериализуются). Кламп по границам и
+  // квантование по шагу — как ограничения инструмента Базиса.
+  const startItem = tree.nodes[0];
+  const lim = elasticAxisLimits(startItem.node, axis, startItem.wq);
+  const cl = clampElasticChange(lim, requested);
+  const delta = cl.change;
+  if (!delta) return null;
 
   const eAxis = [0, 0, 0];
   eAxis[axis] = 1;
@@ -861,22 +901,29 @@ export function planElasticResizeModel(root, opts = {}) {
   // ── ПОЛОЖЕНИЯ ПЛОСКОСТЕЙ ПОСЛЕ ДЕФОРМАЦИИ.
   //    Плоскость едет вместе с материалом ЗА ней: p' = p + cum.
   //    В модель пишется ЛОКАЛЬНАЯ позиция (в системе владельца) — так плоскости
-  //    хранятся в .b3d и в model.xml.
+  //    хранятся в .b3d и в model.xml. Если сам владелец сдвинулся по этой оси,
+  //    его смещение вычитается (иначе начало и плоскость сдвинулись бы вдвое).
   const planes = [];
   for (const n of tree.nodes) {
     const set = sets.get(n);
     if (!set || set.owner !== n) continue;
+    const ownerDisp = disp.get(String(n.uid)) || 0;
     for (const sp of set.planes) {
       for (const ownIdx of sp.ownIdx) {
         const p = (n.ownPlanes || []).find((x) => x.ownIdx === ownIdx && x.axis === axis);
         const newPos = sp.newPos;
+        const worldShift = newPos - (p ? p.pos : sp.pos) - ownerDisp;
         planes.push({
           uid: n.uid,
           axis,
           pos: p ? p.pos : sp.pos,
           newPos,
+          // ЛОКАЛЬНЫЕ координаты плоскости (в системе владельца): по ним
+          // плоскость ищется в списке модели и по ним пишется обратно.
+          localPos: p && p.localPos != null ? p.localPos : null,
+          localAxis: p && p.localAxis != null ? p.localAxis : null,
           newLocalPos: p && p.localPos != null
-            ? p.localPos + (newPos - (p ? p.pos : sp.pos)) * (p.sign || 1)
+            ? p.localPos + worldShift * (p.sign || 1)
             : newPos,
           auto: !!sp.auto,
           ownIdx,
@@ -887,7 +934,68 @@ export function planElasticResizeModel(root, opts = {}) {
     }
   }
 
-  return { axis, delta, planes, shift, grow, scale, disp, sets, tree, blockUid: tree.start.uid };
+  return {
+    axis, delta, planes, shift, grow, scale, disp, sets, tree,
+    blockUid: tree.start.uid,
+    requestedDelta: requested,
+    limited: cl.limited,
+    limitReason: cl.reason,
+    limits: lim,
+  };
+}
+
+// ─────────────────────────── ГРАНИЦЫ И ШАГ РАЗМЕРА ───────────────────────────
+
+/**
+ * Ограничения размера блока по мировой оси (sizeMin/sizeMax/sizeStep).
+ *
+ * В API Базиса это «ElasticParameters» (LoadElasticParameters): sizeMin/sizeMax/
+ * sizeStep заданы в ЛОКАЛЬНОЙ системе объекта ⇒ переводим мировую ось в
+ * локальную ось блока и берём текущий ЛОКАЛЬНЫЙ размер.
+ *
+ * @param {object} node узел-блок
+ * @param {number} worldAxis мировая ось ресайза (0|1|2)
+ * @param {Array} wq мировая рамка блока (кватернион)
+ * @returns {null|{localAxis, min, max, step, size}}
+ */
+export function elasticAxisLimits(node, worldAxis, wq) {
+  const el = node && node.elastic;
+  if (!el) return null;
+  const e = [0, 0, 0];
+  e[worldAxis] = 1;
+  const a = quatRot(wq || [0, 0, 0, 1], e);
+  const la = dominantAxisIndex(a);
+  const key = ['x', 'y', 'z'][la];
+  const min = el.min ? Number(el.min[key]) || 0 : 0;
+  const max = el.max ? Number(el.max[key]) || 0 : 0;
+  const step = el.step ? Number(el.step[key]) || 0 : 0;
+  if (!min && !max && !step) return null;
+  const lb = subtreeBBoxLocal(node);
+  const size = (lb.max[la] - lb.min[la]) || 0;
+  return { localAxis: la, min, max, step, size };
+}
+
+/**
+ * Ограничить изменение размера: кламп по [min, max] и квантование по шагу.
+ * @param {null|object} lim результат elasticAxisLimits
+ * @param {number} change изменение размера (положительное — рост)
+ * @returns {{change:number, limited:boolean, reason:string|null}}
+ */
+export function clampElasticChange(lim, change) {
+  if (!lim) return { change, limited: false, reason: null };
+  const { min, max, step, size } = lim;
+  let d = Number(change) || 0;
+  let reason = null;
+  if (min > 0 && d < min - size) { d = min - size; reason = 'min'; }
+  if (max > 0 && d > max - size) { d = max - size; reason = 'max'; }
+  if (step > 0) {
+    const q = Math.round(d / step) * step;
+    if (Math.abs(q - d) > 1e-9) { d = q; reason = reason || 'step'; }
+  }
+  // после квантования — снова в границы
+  if (min > 0 && d < min - size) d = min - size;
+  if (max > 0 && d > max - size) d = max - size;
+  return { change: d, limited: Math.abs(d - Number(change) || 0) > 1e-9, reason };
 }
 
 /**
@@ -945,10 +1053,16 @@ function buildAxisSets(tree, axis, delta) {
  */
 export function planElasticMinResizeModel(root, opts = {}) {
   const axis = axisIndex(opts.axis);
-  const delta = Number(opts.delta || 0);   // > 0 — ближняя грань уходит внутрь
-  if (!delta) return null;
+  const requested = Number(opts.delta || 0);   // > 0 — ближняя грань уходит внутрь
+  if (!requested) return null;
   const tree = collectElasticModelTree(root, opts.blockUid, { autoPlanes: false });
   if (!tree) return null;
+  // ГРАНИЦЫ РАЗМЕРА: тут изменение размера = −delta (сжатие).
+  const startItem = tree.nodes[0];
+  const lim = elasticAxisLimits(startItem.node, axis, startItem.wq);
+  const cl = clampElasticChange(lim, -requested);
+  const delta = -cl.change;
+  if (!delta) return null;
   const eAxis = [0, 0, 0];
   eAxis[axis] = 1;
 
@@ -993,6 +1107,10 @@ export function planElasticMinResizeModel(root, opts = {}) {
     // дальней грани (нужна, чтобы пересчитать размеры внутри блока)
     mapAll: (W) => Pmax + (W - Pmax) * k,
     blockUid: tree.start.uid,
+    requestedDelta: requested,
+    limited: cl.limited,
+    limitReason: cl.reason,
+    limits: lim,
   };
 }
 
@@ -1592,11 +1710,17 @@ export function applyElasticPlanModel(root, plan, opts = {}) {
       list2.push({ axis: pl.axis, pos: round3(newPos), weight: planeWeight(pl.weight) });
     } else if (list && list.length) {
       let hit = null;
-      if (pl.ownIdx >= 0 && pl.ownIdx < list.length && axisIndex(list[pl.ownIdx].axis) === pl.axis) {
+      // Плоскость в списке модели — ЛОКАЛЬНАЯ (в системе владельца), а в плане
+      // есть и локальные координаты. Сопоставляем по индексу и локальной оси;
+      // сравнивать мировую позицию с локальной нельзя (у вложенных и повёрнутых
+      // блоков это разные числа ⇒ плоскость не нашлась бы и добавилась лишняя).
+      if (pl.ownIdx >= 0 && pl.ownIdx < list.length
+        && (pl.localAxis == null || axisIndex(list[pl.ownIdx].axis) === pl.localAxis)) {
         hit = list[pl.ownIdx];
       }
-      if (!hit) {
-        hit = list.find((p) => axisIndex(p.axis) === pl.axis && Math.abs((Number(p.pos) || 0) - pl.pos) < 1e-3);
+      if (!hit && pl.localPos != null) {
+        hit = list.find((p) => axisIndex(p.axis) === pl.localAxis
+          && Math.abs((Number(p.pos) || 0) - pl.localPos) < 1e-3);
       }
       if (hit) {
         hit.pos = round3(newPos);
@@ -1612,8 +1736,13 @@ export function applyElasticPlanModel(root, plan, opts = {}) {
       const rec = findRecordByUid(opts.records, pl.uid);
       if (!rec) continue;
       const rp = elasticPlanesOf(rec);
-      let raw = (pl.ownIdx >= 0 && rp[pl.ownIdx] && rp[pl.ownIdx].axis === pl.axis) ? rp[pl.ownIdx] : null;
-      if (!raw) raw = rp.find((x) => x.axis === pl.axis && Math.abs(x.pos - pl.pos) < 1e-3);
+      // В записи позиция плоскости тоже ЛОКАЛЬНАЯ (в системе владельца).
+      let raw = (pl.ownIdx >= 0 && rp[pl.ownIdx]
+        && (pl.localAxis == null || rp[pl.ownIdx].axis === pl.localAxis)) ? rp[pl.ownIdx] : null;
+      if (!raw && pl.localPos != null) {
+        raw = rp.find((x) => x.axis === pl.localAxis && Math.abs(x.pos - pl.localPos) < 1e-3);
+      }
+      if (!raw && pl.ownIdx >= 0 && rp[pl.ownIdx]) raw = rp[pl.ownIdx];
       if (raw && raw.cutsKid) raw.cutsKid.v = round3(newPos);
     }
   }

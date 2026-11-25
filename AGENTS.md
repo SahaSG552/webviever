@@ -19,7 +19,7 @@
 | `docs/agents/cuts.md` | пазы: отбор любого ребёнка контейнера с blob, признаки по типу поля, w/d, поле-толщина по имени, **редактор сечения** (СК, перевод, запись, гейт стороны) |
 | `docs/agents/bodies.md` | профили (класс 2004) и тело по траектории (класс 2001) |
 | `docs/agents/drawing-entities.md` | чертёжные сущности (limits, size3d, line3d, contour3d, auxline) |
-| `docs/agents/elastic.md` | эластичный блок, секущие плоскости, секционная модель ресайза |
+| `docs/agents/elastic.md` | эластичный блок, секущие плоскости, ресайз (вставка в разрез — по замеру Базиса) |
 | `docs/agents/elastic-plan.md` | аудит и план доработки эластичных блоков (ветка feature/elastic, фазы EL0–EL6) |
 | `docs/agents/workers.md` | файлы > 8 МБ в Web Worker, чтение без хвоста (payload до конца файла) |
 | `docs/agents/front-tex.md` | носитель front/tex панели: u8-поле после строки материала, отсутствие = default (2/0) |
@@ -90,7 +90,7 @@
 
 **Кромки:** `cutIndex` (грань) и `clip` обязаны переживать round-trip; `clip` в XML бывает `1` и `true`; `assignButtsTo` не должен подменять `matArt` именем. Полный план — `docs/agents/edges-plan.md`.
 
-**Проверка:** `node tools/b3d-corpus.mjs` · `node tools/b3d-corpus-tree.mjs` · `node tools/b3d-cuts-diff.mjs` · `node tools/b3d-fast-holes.mjs` · `node --test tools/b3d.save.test.mjs` · `node --test tools/mcp-tools.test.mjs` · `node --test tools/furn.hinge.test.mjs` · `node tools/furn-mesh-export.mjs --check` · `node tools/furn.replace.e2e.mjs` · `node tools/scripts.action-pointer.e2e.mjs` · `node --test 'tools/*.test.mjs'`.
+**Проверка:** `node tools/b3d-corpus.mjs` · `node tools/b3d-corpus-tree.mjs` · `node tools/b3d-cuts-diff.mjs` · `node tools/b3d-fast-holes.mjs` · `node tools/b3d-elastic-roundtrip.mjs` · `node --test tools/b3d.save.test.mjs` · `node --test tools/mcp-tools.test.mjs` · `node --test tools/furn.hinge.test.mjs` · `node tools/furn-mesh-export.mjs --check` · `node tools/furn.replace.e2e.mjs` · `node tools/scripts.action-pointer.e2e.mjs` · `node --test 'tools/*.test.mjs'`.
 
 **Граф проекта (graphify):** перед исследованием большой подсистемы — сначала
 `graphify query/explain/affected` по `graphify-out/graph.json`, а не чтение всех файлов

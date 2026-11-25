@@ -2606,7 +2606,16 @@ async function handleElasticResize(node, axes) {
   histOp('Ресайз блока: ' + (node.name || node.uid) + ' ' + names,
     () => { restoreElasticTree(snap); applyAll(); reselect(); },
     () => { restoreElasticTree(snap); reselect(); });
-  setStats('ресайз: ' + names);
+  // Ограничения размера (sizeMin/sizeMax/sizeStep): показываем, чем реально
+  // сработал ресайз, если план был ограничен.
+  const limited = plans.filter((p) => p.plan && p.plan.limited);
+  let msg = 'ресайз: ' + names;
+  if (limited.length) {
+    msg += ' (ограничено: ' + limited.map((p) => AXIS_NAME[p.axis] + ' → '
+      + (p.plan.delta > 0 ? '+' : '') + p.plan.delta
+      + (p.plan.limitReason ? ' [' + p.plan.limitReason + ']' : '')).join(', ') + ')';
+  }
+  setStats(msg);
 }
 
 /**
@@ -3166,8 +3175,15 @@ function buildB3dSave() {
     }
     if (!check.ok) return { ok: false, errors: check.errors, check, name, bytes: res.bytes };
   }
+  // Плоскости, которые формат .b3d не дал записать (у блока в записи нет
+  // листков-плоскостей) ⇒ предупреждаем: в model.xml они сохранятся.
+  const warnings = [];
+  if (res.elasticLost) {
+    warnings.push('плоскости эластичных блоков (' + res.elasticLost
+      + ') не записаны в .b3d: в записи блока нет полей плоскостей — сохраните изделие как model.xml');
+  }
   saveArticleCache();
-  return { ok: true, name, bytes: res.bytes, reused: res.reused, check };
+  return { ok: true, name, bytes: res.bytes, reused: res.reused, check, warnings };
 }
 
 function writeB3dFile() {
@@ -3182,8 +3198,9 @@ function writeB3dFile() {
   downloadBlob(built.bytes, 'application/octet-stream', built.name);
   hist.checkpoint();
   const kb = (built.bytes.length / 1024).toFixed(0);
+  const warn = (built.warnings && built.warnings.length) ? ' · ⚠ ' + built.warnings.join('; ') : '';
   setStats('Сохранено в файл: ' + built.name + ', ' + kb + ' KB'
-    + (built.reused ? ' (исходный .b3d без изменений)' : ' · round-trip сверен'));
+    + (built.reused ? ' (исходный .b3d без изменений)' : ' · round-trip сверен') + warn);
   return { bytes: built.bytes, reused: built.reused };
 }
 
@@ -3584,12 +3601,27 @@ function elasticHtml(n) {
   const planes = elasticPlanesForInfo(n);
   let h = secRow('Эластичный блок (секущие плоскости)');
   const bb = modelWorldBBox(currentModel.root, n.uid);
+  // Границы и шаг размера (sizeMin/sizeMax/sizeStep) — есть только у
+  // model.xml-источника; в .b3d они не сериализуются.
+  const el = n.elastic || {};
+  const limKey = ['x', 'y', 'z'];
+  const limOf = (a) => {
+    const g = (o) => (o ? Number(o[limKey[a]]) || 0 : 0);
+    return { min: g(el.min), max: g(el.max), step: g(el.step) };
+  };
   if (bb) {
     for (let a = 0; a < 3; a++) {
       const sz = bb.max[a] - bb.min[a];
       if (!(sz > 1e-6)) continue;
+      const L = limOf(a);
+      const limTxt = [];
+      if (L.min > 0) limTxt.push('мин ' + L.min);
+      if (L.max > 0) limTxt.push('макс ' + L.max);
+      if (L.step > 0) limTxt.push('шаг ' + L.step);
+      const title = limTxt.length ? ' title="Ограничения размера: ' + limTxt.join(' · ') + '"' : '';
       h += row('Размер по ' + AX[a],
-        '<input class="nin nin-num" id="elSize' + a + '" type="number" step="0.001" value="' + escA(round3(sz)) + '"/> мм');
+        '<input class="nin nin-num" id="elSize' + a + '" type="number" step="0.001" value="' + escA(round3(sz)) + '"' + title + '/> мм'
+        + (limTxt.length ? ' <span class="elLim">' + escA(limTxt.join(' · ')) + '</span>' : ''));
     }
   }
   const cnt = [0, 0, 0];
@@ -3814,7 +3846,12 @@ function resizeElasticBlockTo(node, axis, size) {
   histOp('Размер блока ' + (node.name || node.uid) + ' ' + AXIS_NAME[axis] + ': ' + round3(size) + ' мм',
     () => { restoreElasticTree(snap); applyAll(); reselect(); },
     () => { restoreElasticTree(snap); reselect(); });
-  setStats('размер блока по ' + AXIS_NAME[axis] + ': ' + round3(size) + ' мм');
+  let msg = 'размер блока по ' + AXIS_NAME[axis] + ': ' + round3(size) + ' мм';
+  if (plan.limited) {
+    msg += ' (ограничено размерами блока: ' + (plan.delta > 0 ? '+' : '') + round3(plan.delta)
+      + (plan.limitReason ? ' [' + plan.limitReason + ']' : '') + ')';
+  }
+  setStats(msg);
   return true;
 }
 

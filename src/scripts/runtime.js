@@ -34,6 +34,7 @@ import { createRequestApi } from './api/requests.js';
 import { worldPanelEdges, isParallelTo, sameAxis, makeEdge, emptyEdge } from './api/edges.js';
 import { createVectorApi } from './api/vectors.js';
 import { createGeometry3dApi } from './api/geometry3d.js';
+import { createElasticApi } from './api/elastic.js';
 import { createArrangeApi } from './api/arrange.js';
 import { createCameraApi } from './api/camera.js';
 import { createExecutionApi, ExecutionStopped } from './api/execution.js';
@@ -304,6 +305,13 @@ export function createScriptRuntime(opts = {}) {
   const geometry3d = createGeometry3dApi();
   // Расстановка позиций и обозначений (`arrangePositions`) — по d.ts:11195.
   const arrange = createArrangeApi({ model, host });
+  // `elasticTransformation` — параметры эластичности блока и его ресайз
+  // (d.ts:11250-11270). Сцена пересобирается после правок.
+  const elastic = createElasticApi({
+    model,
+    host,
+    notify: (r) => { if (opts.onModelChanged && r) opts.onModelChanged(r); },
+  });
 
   /* ---------------- запрос папки (system.requestFolder) ----------------
    *
@@ -1047,6 +1055,8 @@ export function createScriptRuntime(opts = {}) {
     // в цикле.js»:5 — `new Vector(x, y, z)` + `subtract`/`cross`.
     realm.set('Vector', vectors.Vector);
     realm.set('geometry3d', geometry3d);
+    // `elasticTransformation` — эластичность структурного объекта (d.ts:11250).
+    realm.set('elasticTransformation', elastic);
     // `objectTransformation` — поворот/отражение объектов (d.ts:11632-11640).
     realm.set('objectTransformation', model.objectTransformation);
     realm.set('AxisX', vectors.AxisX);

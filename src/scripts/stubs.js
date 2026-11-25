@@ -50,6 +50,10 @@ export const API_PHASE = {
   // FindConnectedFasteners, holeDrillMode) — см. makePartialNamespace ниже;
   // в заглушке остаётся то, что появится в Ф6 (запись/удаление крепёжа).
   fastenerOperations: 'Ф6',
+  // Эластичность структурного объекта — Ф8 (ветка feature/elastic):
+  // `ObjectIsElasticBlock`, `Load/SaveElasticParameters`, `ResizeObject`,
+  // `GetObjectLocalSize/MinLocalPoint` (src/scripts/api/elastic.js).
+  elasticTransformation: 'Ф8',
 };
 
 const COSMETIC_ROOTS = ['UI.constants'];

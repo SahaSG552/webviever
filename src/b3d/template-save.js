@@ -21,6 +21,7 @@ import { journalRecord } from './journal.js';
 import { findFormCatalog, applyFastenerForm } from './forms.js';
 import { contourFromPrims } from './adapter.js';
 import { decodeBlob } from './geom.js';
+import { patchElasticPlanes } from './elastic.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
 import { parseHeader, patchHeaderArticle, serializeHeader } from './header.js';
 
@@ -518,11 +519,92 @@ function cloneRec(rec) {
   };
 }
 
-function patchOne(rec, node, roots, carriers, catalog, seedSchema = false, world) {
+function patchOne(rec, node, roots, carriers, catalog, seedSchema = false, world = null, stats = null) {
   if (node.type === 'panel') { patchPanel(rec, node, roots, carriers, seedSchema, world); return; }
   if (node.type === 'fastener') { patchFastener(rec, node, catalog, world); return; }
   patchName(rec, node);
   patchPos(rec, node, world);
+  if (node.type === 'block' || node.type === 'asm' || node.type === 'asmkit') {
+    patchBlockElastic(rec, node, stats);
+    return;
+  }
+  if (node.type === 'limits') { patchLimitsDims(rec, node); return; }
+  if (node.type === 'size3d') { patchSizeDims(rec, node); return; }
+}
+
+/** Номер оси плоскости: 0=X, 1=Y, 2=Z (число или строка). */
+function planeAxis(a) {
+  const n = typeof a === 'number' ? a : parseInt(String(a == null ? '' : a), 10);
+  if (!Number.isFinite(n)) return 0;
+  return n === 1 ? 1 : n === 2 ? 2 : 0;
+}
+
+/**
+ * Секущие плоскости блока → в запись .b3d (листки «ось/позиция/флаг»).
+ *
+ * Плоскости в .b3d лежат в СОБСТВЕННЫХ свойствах записи блока; имена полей
+ * пляшут ⇒ пишем в существующие листки, новые — копией существующего.
+ * Если листков в записи нет, записать плоскость НЕЛЬЗЯ ⇒ счётчик потерь.
+ */
+function patchBlockElastic(rec, node, stats) {
+  const el = node.elastic;
+  if (!el || !Array.isArray(el.planes)) return;      // данных об эластичности нет — запись не трогаем
+  const want = el.planes
+    .filter((p) => p && !p.auto && Number.isFinite(Number(p.pos)))
+    .map((p) => ({
+      axis: planeAxis(p.axis),
+      pos: Number(p.pos),
+      recurse: p.recurse != null ? Number(p.recurse) : 1,
+    }));
+  const r = patchElasticPlanes(rec, want);
+  if (!stats) return;
+  if (r.unserializable) stats.elasticLost = (stats.elasticLost || 0) + r.unserializable;
+  if (r.added || r.removed) stats.elasticPlanes = (stats.elasticPlanes || 0) + r.added + r.removed;
+}
+
+/** Числовые f64-поля после последнего под-объекта записи (как roles.f64Tail). */
+function f64TailLeaves(rec) {
+  const kids = (rec && rec.kids) || [];
+  let lastSub = -1;
+  for (let i = 0; i < kids.length; i++) if (kids[i].type === 0) lastSub = i;
+  const out = [];
+  for (let i = lastSub + 1; i < kids.length && out.length < 5; i++) {
+    const k = kids[i];
+    if ((k.type === 5 || k.type === 10) && typeof k.v === 'number') out.push(k);
+    else if (k.type !== 0) break;
+  }
+  return out;
+}
+
+/** Габаритная рамка (limits): размеры Width × Height × Depth в хвосте записи. */
+function patchLimitsDims(rec, node) {
+  const b = node.body;
+  if (!b) return;
+  const t = f64TailLeaves(rec);
+  if (t.length < 3) return;
+  const vals = [b.w, b.h, b.d];
+  for (let i = 0; i < 3; i++) {
+    const v = Number(vals[i]);
+    if (!Number.isFinite(v)) continue;
+    // допуск = округление адаптера до 3 знаков: иначе «пустое» сохранение
+    // переписывало бы точность исходного файла.
+    if (Math.abs(Number(t[i].v) - v) > 6e-4) t[i].v = v;
+  }
+}
+
+/** Размерный объект (size3d): size / len / val в хвосте записи. */
+function patchSizeDims(rec, node) {
+  const b = node.body;
+  if (!b) return;
+  const t = f64TailLeaves(rec);
+  if (t.length < 2) return;
+  const vals = [b.size, b.len, b.val];
+  for (let i = 0; i < Math.min(3, t.length); i++) {
+    if (vals[i] == null) continue;
+    const v = Number(vals[i]);
+    if (!Number.isFinite(v)) continue;
+    if (Math.abs(Number(t[i].v) - v) > 6e-4) t[i].v = v;
+  }
 }
 
 function patchFastener(rec, node, catalog, world) {
@@ -662,6 +744,9 @@ export function writeTemplateB3d(model, template, opts = {}) {
   const nodeToRec = new Map();
   const matched = new Set();
   const added = [];
+  // Счётчики эластичности: сколько плоскостей не удалось записать в .b3d
+  // (в записи блока нет листков-плоскостей) и сколько добавлено/удалено.
+  const stats = { elasticLost: 0, elasticPlanes: 0 };
   let panels = 0, fasteners = 0;
   for (const node of nodes) {
     const rec = recMap.get(nodeKey(node));
@@ -670,8 +755,7 @@ export function writeTemplateB3d(model, template, opts = {}) {
     // existing-запись уже лежит в СК своего родителя-записи (блока) и хранит
     // ЛОКАЛЬНУЮ позу узла; мир тут не нужен — он сдвинул бы панель на позу
     // блока (проверено MEBCOM1221: «Царга ящ» уезжала на −1083.5).
-    patchOne(rec, node, roots, carriers, formCatalog, opts.seedSchema, null);
-    nodeToRec.set(node, rec);
+    patchOne(rec, node, roots, carriers, formCatalog, opts.seedSchema, null, stats);    nodeToRec.set(node, rec);
     if (node.type === 'panel') panels++;
     else if (node.type === 'fastener') fasteners++;
   }
@@ -714,7 +798,7 @@ export function writeTemplateB3d(model, template, opts = {}) {
       const tpl = records.find((x) => x.type === node.type);
       if (!target || !tpl) continue;
       const copy = cloneRec(tpl.rec);
-      patchOne(copy, node, roots, carriers, formCatalog, opts.seedSchema, worlds.get(node));
+      patchOne(copy, node, roots, carriers, formCatalog, opts.seedSchema, worlds.get(node), stats);
       if (Number.isFinite(Number(node.uid))) {
         const uf = uidField(copy);
         // uid-поле шаблона может быть u8 (малые uid) — большие значения в него
@@ -750,8 +834,10 @@ export function writeTemplateB3d(model, template, opts = {}) {
   // байт-в-байт. Иначе пересжатие меняет размер файла и «Сохранить» врёт
   // про изменение модели.
   const formsAdded = formCatalog ? Math.max(0, (formCatalog.kids || []).length - formsBefore) : 0;
+  const elasticLost = stats.elasticLost || 0;
+  const elasticPlanes = stats.elasticPlanes || 0;
   if (!headerChanged && sameBytes(payload, inf.data)) {
-    return { bytes: template, panelCount: panels, fastenerCount: fasteners, formsAdded };
+    return { bytes: template, panelCount: panels, fastenerCount: fasteners, formsAdded, elasticLost, elasticPlanes };
   }
   const z = deflateSync(payload);
   let prefix;
@@ -766,11 +852,11 @@ export function writeTemplateB3d(model, template, opts = {}) {
   const body = new Uint8Array(prefix.length + z.length);
   body.set(prefix, 0); body.set(z, prefix.length);
   const hadTail = inf.streamEnd > 0 && (template.length - inf.streamEnd === 64);
-  if (!hadTail) return { bytes: body, panelCount: panels, fastenerCount: fasteners, formsAdded };
+  if (!hadTail) return { bytes: body, panelCount: panels, fastenerCount: fasteners, formsAdded, elasticLost, elasticPlanes };
   const salted = new Uint8Array(body.length + B3D_SALT.length);
   salted.set(body, 0); salted.set(B3D_SALT, body.length);
   const tail = sha512(salted);
   const out = new Uint8Array(body.length + tail.length);
   out.set(body, 0); out.set(tail, body.length);
-  return { bytes: out, panelCount: panels, fastenerCount: fasteners, formsAdded };
+  return { bytes: out, panelCount: panels, fastenerCount: fasteners, formsAdded, elasticLost, elasticPlanes };
 }

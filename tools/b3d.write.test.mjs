@@ -21,6 +21,8 @@ import { inflateSync } from '../src/b3d/inflate.js';
 import { parseRecords } from '../src/b3d/records.js';
 import { toViewerModel } from '../src/b3d/adapter.js';
 import { writeModelB3d } from '../src/b3d/model-writer.js';
+import { selectModelPanels } from '../src/b3d/roles.js';
+import { seedCutTemplate } from '../src/b3d/template-save.js';
 import { quatMul, quatRot, quatArr } from '../src/b3d/xform.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -113,11 +115,14 @@ var ok = modelIOOperations.SaveModelToFile('${OUT}');
 system.log('SAVED|' + ok + '|' + mat.Name + '|' + mat.Thickness);
 `;
 
-/** Прогнать сценарий и прочитать результат нашим же ридером. */
-async function buildAndRead(text = SCENE, out = OUT) {
+/** Прогнать сценарий и прочитать результат нашим же ридером.
+ *  template — байты открытого .b3d (в боевом флоу SaveModelToFile пишет
+ *  поверх него); без шаблона — seed-схема. */
+async function buildAndRead(text = SCENE, out = OUT, template = null) {
   const rt = createScriptRuntime({
     realm: createVmRealm(),
     scriptDir: 'E:/scripts/Sudden',
+    ...(template ? { modelTemplate: () => template } : {}),
     getModelState: () => ({
       root: {
         type: 'model', name: 'Model', uid: 1,
@@ -129,7 +134,7 @@ async function buildAndRead(text = SCENE, out = OUT) {
       selected: [],
     }),
   });
-  rt.addScriptFile('scene.js', text, 'E:/scripts/Sudden');
+  rt.addScriptFile('scene.js', text.split(OUT).join(out), 'E:/scripts/Sudden');
   const res = rt.run('scene.js');
   const logs = res.logs.map((l) => l.text);
   const bytes = rt.vfs.bytes(out);
@@ -189,7 +194,7 @@ test('Ф6: паз и кромка читаются без расхождений
   assert.equal(c.sign, 'A', 'знак паза');
   assert.equal(c.thick, -10, 'толщина паза (со знаком)');
   assert.equal(c.front, 1, 'паз на лицевой грани');
-  assert.equal(c.type, '1', 'тип паза');
+  assert.equal(c.type, '2', 'тип паза (extrusion — как пишет Базис)');
   assert.equal(c.w, 200, 'ширина паза (из параметров)');
   assert.equal(c.d, 100, 'глубина паза (из параметров)');
   assert.ok(c.prof && c.prof.elems.length === 4, 'профиль паза — 4 прямые');
@@ -206,6 +211,76 @@ test('Ф6: паз и кромка читаются без расхождений
   assert.equal(b.elem, 0, 'индекс элемента контура');
   assert.equal(b.clip, true, 'признак подрезки панели');
   assert.equal(b.cutIndex, 0, 'грань кромки (cutIndex)');
+});
+
+/** Записи пазов панели: type-0 контейнер, у операции есть 128-байтовый blob. */
+function cutRecsOf(rec) {
+  const out = [];
+  for (const k of rec.kids || []) {
+    if (k.type !== 0) continue;
+    for (const op of k.kids || []) {
+      const blobs = (op.kids || []).filter((x) => x.type === 7 && x.raw);
+      if (blobs.some((b) => b.raw.length === 128)) out.push(op);
+    }
+  }
+  return out;
+}
+
+/** Запись — настоящий паз, а не панель/блок: нет метки класса 4002, есть
+ *  служебная матрица размещения (единичная) и контурный blob. */
+function assertCutRecord(op, label, opts = {}) {
+  const kids = op.kids || [];
+  assert.ok(!kids.some((k) => typeof k.v === 'number' && k.v === 4002),
+    label + ': метки класса панели (4002) в записи паза быть не должно');
+  assert.ok(!kids.some((k) => k.type === 4 && typeof k.v === 'number' && k.v === 900001),
+    label + ': uid панели в записи паза быть не должно');
+  const matrix = kids.find((k) => k.type === 7 && k.raw && k.raw.length === 128);
+  assert.ok(matrix, label + ': есть служебная матрица паза (128 Б)');
+  // Образец из seed-схемы ещё «сырой»: нулевую матрицу writer нормализует в
+  // единичную на записи (patchCutGeometry), поэтому у образца проверяется
+  // только наличие поля, у записанного файла — строго единичная.
+  if (opts.raw !== true) {
+    const dv = new DataView(matrix.raw.buffer, matrix.raw.byteOffset, 128);
+    const want = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    for (let i = 0; i < 16; i++) assert.equal(dv.getFloat64(i * 8, true), want[i], label + ': матрица единичная');
+  }
+  const contour = kids.find((k) => k.type === 7 && k.raw && k.raw.length > 8 && k.raw.length !== 128);
+  assert.ok(contour, label + ': есть контурный blob паза');
+  const u8 = kids.find((k) => k.type === 3 && typeof k.v === 'number');
+  if (u8) assert.equal(u8.v, 2, label + ': тип паза = 2 (extrusion, как пишет Базис)');
+}
+
+// Шаблон с пазами (AR276-3.b3d: 20 пазов). Панель скрипта в него не входит,
+// контейнера операций у неё нет ⇒ запись паза клонируется. До правки шаблоном
+// становилась ПАНЕЛЬ (первый type-0 ребёнок дерева) и паз получал запись
+// панели: 4002 + uid + материал + один контур — Базис такой паз не строит.
+test('Ф6: паз в чужом шаблоне клонируется с паза, а не с панели', async () => {
+  const tpl = new Uint8Array(fs.readFileSync(path.join(SAMPLES, 'AR276-3.b3d')));
+  const w = await buildAndRead(SCENE, 'E:/out/facade-tpl.b3d', tpl);
+  assert.equal(w.res.ok, true, `скрипт упал: ${w.res.error && w.res.error.message}`);
+  const c = parseContainer(w.bytes);
+  const payload = await inflatePayload(w.bytes, c.payloadStart, c.payloadEnd);
+  const { roots } = parseRecords(payload);
+  const own = selectModelPanels(roots).find(({ panel }) => panel.name === 'Фасад');
+  assert.ok(own, 'панель скрипта есть в файле');
+  const ops = cutRecsOf(own.rec);
+  assert.equal(ops.length, 1, 'у панели ровно один паз');
+  assertCutRecord(ops[0], 'паз из чужого шаблона');
+});
+
+// В шаблоне может не быть ни одного настоящего паза (Test.b3d: 15 пазов, но
+// ни у одного нет служебной матрицы) — тогда образец обязан прийти из
+// seed-схемы, иначе паз молча терялся.
+test('Ф6: без паза-образца в шаблоне берётся паз seed-схемы', () => {
+  const tpl = new Uint8Array(fs.readFileSync(path.join(SAMPLES, 'Test.b3d')));
+  const c = parseContainer(tpl);
+  const payload = inflateSync(tpl, c.payloadStart, c.payloadEnd).data;
+  const { roots } = parseRecords(payload);
+  // В Test.b3d пазы есть, но ни у одного нет служебной матрицы ⇒ свой
+  // образец не годится, функция обязана вернуть паз из seed-схемы.
+  const t = seedCutTemplate(roots);
+  assert.ok(t && t.op && typeof t.box === 'string' && t.box, 'образец найден, у него есть имя контейнера');
+  assertCutRecord(t.op, 'образец из seed-схемы', { raw: true });
 });
 
 // Служебная матрица паза: в боевых .b3d 128-байтовый blob — единичная 4×4

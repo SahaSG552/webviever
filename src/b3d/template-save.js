@@ -18,6 +18,7 @@ import {
   frontTexCarriers, frontTexOf, edgeListKid, contourBlob, opsKid, edgeOf,
 } from './roles.js';
 import { journalRecord } from './journal.js';
+import { SEED_B3D } from './seed.js';
 import { findFormCatalog, applyFastenerForm } from './forms.js';
 import { contourFromPrims } from './adapter.js';
 import { decodeBlob } from './geom.js';
@@ -357,13 +358,13 @@ function patchCuts(rec, node, roots) {
     if (box) box.kids = (box.kids || []).filter((k) => k.type !== 0);
     return;
   }
+  const tpl = seedCutTemplate(roots);
   if (!box) {
-    // Контейнера операций в записи нет — клонируем из шаблона паза seed-схемы
-    // (последний ребёнок панели, §cuts). Имена полей per-file, Базис читает
-    // структуру по типам — шаблон из боевой схемы 2026 валиден для любой.
-    const tpl = seedCutTemplate(roots);
+    // Контейнера операций в записи нет (панель собрана скриптом) — создаём
+    // контейнер с именем из шаблона (имена полей per-file, Базис читает
+    // структуру по типам). Записи-образцы ниже клонируются из настоящего паза.
     if (!tpl) return;
-    box = { name: tpl.name, type: 0, kids: [] };
+    box = { name: tpl.box, type: 0, kids: [] };
     rec.kids.push(box);
   }
   const recs = (box.kids || []).filter((k) => k.type === 0);
@@ -381,7 +382,7 @@ function patchCuts(rec, node, roots) {
     buckets.get(key).push(r);
   }
   const used = new Set();
-  const tplOp = recs[0] || seedCutTemplate(roots);
+  const tplOp = recs[0] || (tpl && tpl.op);
   for (const c of cuts) {
     const key = `${str(c.name)}|${num(c.type) & 0xff}|${num(c.thick)}`;
     const list = buckets.get(key) || [];
@@ -400,22 +401,52 @@ function patchCuts(rec, node, roots) {
   box.kids = (box.kids || []).filter((k) => k.type !== 0 || !cutKey(k) || used.has(k));
 }
 
-/** Шаблон записи паза: первая op-запись дерева (свои записи приоритетнее
- *  синтетики) либо null. roots — корни payload'а: в seed-схеме шаблонный паз
- *  лежит в панели-шаблоне, в чужом шаблоне — у любой панели с операциями. */
-function seedCutTemplate(roots) {
+/** Запись — настоящий паз? Признак — служебный 128-байтовый blob (матрица
+ *  размещения). Он есть у 100 % пазов корпуса (666/666) и НЕТ у панелей и
+ *  блоков, хотя контурный blob у них тоже есть: без этой проверки шаблоном
+ *  становилась панель, и «паз из ничего» получался записью панели (4002). */
+function isCutOp(rec) {
+  return ((rec && rec.kids) || []).some((k) => k.type === 7 && k.raw && k.raw.length === 128);
+}
+
+/** Шаблон записи паза: {op, box} — первая настоящая операция с blob-геометрией
+ *  и имя её контейнера (имена полей в .b3d пофайловые, поэтому контейнер
+ *  клонируется с именем шаблона). roots — корни payload'а. */
+function cutTemplateIn(roots) {
   let found = null;
   const walk = (rec) => {
     if (found || !rec) return;
     const box = opsKid(rec);
     if (box) {
-      const op = (box.kids || []).find((k) => k.type === 0);
-      if (op) { found = op; return; }
+      const op = (box.kids || []).find((k) => k.type === 0 && isCutOp(k));
+      if (op) { found = { op, box: box.name }; return; }
     }
     for (const k of rec.kids || []) walk(k);
   };
   for (const r of roots || []) walk(r);
   return found;
+}
+
+let seedRootsCache = null;
+/** Корни payload'а seed-схемы: в ней есть панель-шаблон с настоящим пазом
+ *  (структура полей Базиса 2026), поэтому паз можно добавить и в файл,
+ *  у которого своих пазов нет (частый случай: чистая модель заказа). */
+function seedRoots() {
+  if (seedRootsCache) return seedRootsCache;
+  try {
+    const c = parseContainer(SEED_B3D);
+    seedRootsCache = parseRecords(inflateSync(SEED_B3D, c.payloadStart, c.payloadEnd).data).roots;
+  } catch {
+    seedRootsCache = [];
+  }
+  return seedRootsCache;
+}
+
+/** Образец записи паза: сначала из самого шаблона, иначе из seed-схемы.
+ *  Экспортируется для теста (tools/b3d.write.test.mjs): проверяется, что
+ *  образцом становится паз, а не панель. */
+export function seedCutTemplate(roots) {
+  return cutTemplateIn(roots) || cutTemplateIn(seedRoots());
 }
 
 function patchButt(br, b) {

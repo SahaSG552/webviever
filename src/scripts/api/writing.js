@@ -618,15 +618,19 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     faceType: { front: 'front', back: 'back' },
     textureOrientation: { none: 'none', vertical: 'vertical', horizontal: 'horizontal', custom: 'custom' },
     /**
-     * Тип паза. Значения — ЧИСЛОВЫЕ, как `cut.CutType` в боевых скриптах:
-     *   * 1 — extrusion (выемка): «Добавление пазов на панель.js» и
-     *     «Фасады_мастер.js»:320 (`AddCut(panel, cutType.extrusion, …)`);
-     *   * 2 — freeForm (паз по произвольному контуру): «Lite_Check»:12121
+     * Тип паза. Значения — ЧИСЛОВЫЕ, как `cut.CutType` в Базис:
+     *   * 2 — extrusion (выемка): именно это значение Базис пишет в u8-поле
+     *     записи паза у пазов, созданных `panelOperations.cutType.extrusion`
+     *     («Фасады_мастер.js»:320). Замер по корпусу: у 351 паза с
+     *     матрицей размещения u8 = 2 либо поля нет вовсе, значения 1 нет
+     *     ни одного; в XML-выгрузке тоже только `cut type="0|2"`
+     *     (§cuts, «Служебные blob'ы записи операции»).
+     *   * 0 — freeForm (паз по произвольному контуру): «Lite_Check»:12121
      *     сравнивает `cut.CutType === panelOperations.cutType.freeForm`, а
-     *     «DXF_to_CNC.js»:783 по `Number(cut.CutType) === 2` относит такой паз
+     *     «DXF_to_CNC.js»:783 по `Number(cut.CutType) === 2` относит паз
      *     к «viborka» (сечение — готовый контур).
      */
-    cutType: { extrusion: 1, freeForm: 2 },
+    cutType: { extrusion: 2, freeForm: 0 },
 
     AddCut(panel, cutType, name, sign) {
       const node = model.nodeOfArg(panel);

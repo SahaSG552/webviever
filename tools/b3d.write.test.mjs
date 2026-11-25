@@ -208,6 +208,31 @@ test('Ф6: паз и кромка читаются без расхождений
   assert.equal(b.cutIndex, 0, 'грань кромки (cutIndex)');
 });
 
+// Служебная матрица паза: в боевых .b3d 128-байтовый blob — единичная 4×4
+// (668/668 пазов корпуса). У пазов из seed-шаблона она была нулевой.
+test('Ф6: служебная матрица паза — единичная, не нулевая', async () => {
+  const { bytes } = built;
+  const c = parseContainer(bytes);
+  const payload = await inflatePayload(bytes, c.payloadStart, c.payloadEnd);
+  const { roots } = parseRecords(payload);
+  let blob = null;
+  const walk = (r) => {
+    if (blob || !r) return;
+    if (r.type === 0) {
+      const b = (r.kids || []).find((k) => k.type === 7 && k.raw && k.raw.length === 128);
+      if (b) { blob = b; return; }
+    }
+    for (const k of r.kids || []) walk(k);
+  };
+  for (const r of roots) walk(r);
+  assert.ok(blob, 'у паза есть 128-байтовый служебный blob');
+  const dv = new DataView(blob.raw.buffer, blob.raw.byteOffset, 128);
+  const want = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  for (let i = 0; i < 16; i++) {
+    assert.equal(dv.getFloat64(i * 8, true), want[i], `матрица[${i}]`);
+  }
+});
+
 test('Ф6: крепёж, форма сверления и отверстие в панели — без расхождений', () => {
   const { model } = built;
   const fasts = fastsOf(model);

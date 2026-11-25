@@ -327,6 +327,16 @@ function patchCutGeometry(op, cut) {
     if (samePrims(canon, want)) continue;
     rec.raw = encodeBlobLocal(want);
   }
+  // Служебный 128-байтовый blob паза — матрица размещения 4×4 (16 double).
+  // В боевых файлах всегда единичная (666/666 пазов корпуса); у пазов,
+  // клонированных из seed-шаблона, была нулевой — нормализуем.
+  for (const b of blobs) {
+    if (b.raw.length !== 128 || b.raw.some((x) => x !== 0)) continue;
+    const buf = new Uint8Array(128);
+    const dv = new DataView(buf.buffer);
+    for (const i of [0, 5, 10, 15]) dv.setFloat64(i * 8, 1, true);
+    b.raw = buf;
+  }
 }
 
 function cutKey(rec) {
@@ -787,6 +797,7 @@ export function writeTemplateB3d(model, template, opts = {}) {
         parent = parentOf.get(parent) || null;
       }
       let target = null;
+      let world = worlds.get(node);        // поза по умолчанию — МИРОВАЯ (плоская вставка)
       if (!parent || parent.type === 'model') target = branch.kids;
       else {
         const pr = nodeToRec.get(parent);
@@ -794,11 +805,14 @@ export function writeTemplateB3d(model, template, opts = {}) {
         // Нет списка детей (панель без вложений) — НЕ пишем в поля записи:
         // объект-ребёнок без контейнера станет чужим полем. Уровень ветки.
         target = lk ? lk.kids : branch.kids;
+        // Запись ложится ВНУТРЬ childList блока — её поза читается в СК блока,
+        // а не мира. Мир здесь удваивал бы позу блока (полка 337 → 674).
+        if (lk) world = null;              // локальная поза узла (node.pos)
       }
       const tpl = records.find((x) => x.type === node.type);
       if (!target || !tpl) continue;
       const copy = cloneRec(tpl.rec);
-      patchOne(copy, node, roots, carriers, formCatalog, opts.seedSchema, worlds.get(node), stats);
+      patchOne(copy, node, roots, carriers, formCatalog, opts.seedSchema, world, stats);
       if (Number.isFinite(Number(node.uid))) {
         const uf = uidField(copy);
         // uid-поле шаблона может быть u8 (малые uid) — большие значения в него

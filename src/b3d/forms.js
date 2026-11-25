@@ -18,12 +18,21 @@ function kid(rec, name) {
   return ((rec && rec.kids) || []).find((k) => k && k.name === name) || null;
 }
 
+/** Схема формы из реальных файлов Базиса: ключ Recurse, имя Holes, без DateTime/Model. */
+function isRecurseSchema(rec) {
+  return !kid(rec, 'DateTime') && !!kid(rec, 'Recurse');
+}
+
 /** Запись каталога сверления? (Model — строка, DateTime — int32). */
 export function isFormRecord(rec) {
   if (!rec || rec.type !== 0) return false;
   const m = kid(rec, 'Model');
   const d = kid(rec, 'DateTime');
-  return !!(m && m.type === 6 && d && d.type === 4);
+  if (m && m.type === 6 && d && d.type === 4) return true;
+  // Реальная схема: имя — Holes (строка), ключ — Recurse (int32); у крепежа нет Undo/Color.
+  const h = kid(rec, 'Holes');
+  const rs = kid(rec, 'Recurse');
+  return !!(h && h.type === 6 && rs && rs.type === 4 && (kid(rec, 'Undo') || kid(rec, 'Color')));
 }
 
 /** Ветка каталога форм: обычно ребёнок корня № 3, иначе — первая подходящая. */
@@ -44,10 +53,13 @@ export function findFormCatalog(roots) {
 /** Геометрия формы: радиус/диаметр и глубина. */
 export function formInfo(rec) {
   if (!rec) return null;
-  const keyKid = kid(rec, 'DateTime');
-  const modelKid = kid(rec, 'Model');
-  const fixed = kid(rec, 'Fixed') || kid(rec, 'Holes') || kid(rec, 'Undo');
-  const depth = kid(rec, 'Depth');
+  const rs = isRecurseSchema(rec);
+  const keyKid = kid(rec, 'DateTime') || kid(rec, 'Recurse');
+  const modelKid = kid(rec, 'Model') || kid(rec, 'Holes');
+  // Radius: Fixed → Undo → Holes (в реальной схеме Holes — ИМЯ формы, строка).
+  const fixed = kid(rec, 'Fixed') || kid(rec, 'Undo') || kid(rec, 'Holes');
+  // В реальной схеме глубина — Color, а Depth = -r.
+  const depth = rs ? kid(rec, 'Color') : kid(rec, 'Depth');
   let r = fixed ? Math.abs(num(fixed.v)) : 0;
   let d = depth ? Math.abs(num(depth.v)) : 0;
   if ((!r || !d)) {
@@ -161,13 +173,22 @@ export function ensureForm(catalog, want) {
   const rec = cloneRec(tpl);
   rec.name = 'F' + key;
   rec.nameIndex = undefined;
-  setStr(rec, 'Model', name);
-  setNum(rec, 'DateTime', key);
-  setNum(rec, 'Fixed', -r);
-  setNum(rec, 'Holes', -r);
-  setNum(rec, 'Undo', r);
-  setNum(rec, 'Color', r);
-  setNum(rec, 'Depth', depth);
+  if (isRecurseSchema(rec)) {
+    setStr(rec, 'Holes', name);
+    setNum(rec, 'Recurse', key);
+    setNum(rec, 'Fixed', -r);
+    setNum(rec, 'Undo', r);
+    setNum(rec, 'Color', depth);
+    setNum(rec, 'Depth', -r);
+  } else {
+    setStr(rec, 'Model', name);
+    setNum(rec, 'DateTime', key);
+    setNum(rec, 'Fixed', -r);
+    setNum(rec, 'Holes', -r);
+    setNum(rec, 'Undo', r);
+    setNum(rec, 'Color', r);
+    setNum(rec, 'Depth', depth);
+  }
   const trans = kid(rec, 'Trans');
   if (trans && Array.isArray(want && want.parts) && want.parts.length > 1) {
     // N-детальная форма: детали — прямые дети Trans (≥7 чисел каждая;
@@ -226,7 +247,7 @@ export function ensureForm(catalog, want) {
  */
 export function applyFastenerForm(rec, node, catalog) {
   const drills = (node && node.fast && node.fast.drill) || [];
-  const keyKid = kid(rec, 'DateTime');
+  const keyKid = kid(rec, 'DateTime') || kid(rec, 'Recurse');
   if (!drills.length) {
     // Крепёж без деталей формы (крышки/заглушки): сбрасываем ссылку на
     // форму — иначе клон seed-крепежа тянет за собой 3x1 и «сверлит» панель.

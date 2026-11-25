@@ -115,6 +115,22 @@ function ensureStyle(doc) {
 export const SCRIPTS_PANEL_ID = 'scripts';
 
 /**
+ * Сколько ждать перечитывания подключённых папок перед запуском скрипта, мс.
+ * Обход большой папки (12 000 файлов) занимает секунды; ждать его на каждом
+ * запуске нельзя — запуск идёт по прошлому снимку, обход доигрывает в фоне.
+ * Кнопка ⟳ в панели папок перечитывает принудительно и полностью.
+ */
+const MOUNT_WAIT_MS = 400;
+
+/**
+ * Сколько мс считать снимок папок свежим и не обходить их заново. Скрипты
+ * часто запускают цепочкой (мастер → выгрузка → CNC), и каждый обход — это
+ * N обращений к диску; 1.5 с покрывают такие цепочки без риска увидеть
+ * устаревший файл.
+ */
+const MOUNT_FRESH_MS = 1500;
+
+/**
  * @param {object} opts
  *   runtime        — движок скриптов (createScriptRuntime);
  *   document       — документ (по умолчанию глобальный);
@@ -246,6 +262,7 @@ export function mountScriptPanel(opts = {}) {
   let selected = null;
   /** Последний запущенный скрипт — к нему привязываем запомненный доступ. */
   let lastRunPath = null;
+let bgLoggedKey = '';   // последнее сообщение о фоновом обходе папок (не повторять)
   /** Полный путь выполняющегося скрипта (для состояния кнопки «Стоп»). */
   let runningPath = null;
   /** Пользователь нажал «Стоп» до старта/во время preflight. */
@@ -996,12 +1013,33 @@ export function mountScriptPanel(opts = {}) {
   async function runScriptInner(path, force = false) {
     selected = path;
     lastRunPath = path;
+    // Замер по фазам: запуск скрипта кажется медленным, и нужно видеть, что
+    // именно съедает время — перечитывание папок, проверка доступа, сам
+    // прогон или запись результатов. Строка `[perf]` в журнале.
+    const t0 = now();
+    let pendingMounts = 0;
     try {
-      await rt.refreshMounts();
+      // Папку не ждём дольше MOUNT_WAIT_MS: обход большой папки идёт секунды,
+      // и скрипт должен стартовать сразу. Не успели — берём прошлый снимок,
+      // обход доигрывает в фоне (к следующему запуску он уже готов).
+      const rep = await rt.refreshMounts(null, { budget: MOUNT_WAIT_MS, maxAge: MOUNT_FRESH_MS });
+      const bg = (rep || []).filter((x) => x && x.background);
+      if (bg.length) {
+        pendingMounts = bg.reduce((s, x) => s + (x.count || 0), 0);
+        const key = bg.map((x) => `${x.prefix}:${x.count || 0}`).join('|');
+        if (key !== bgLoggedKey) {
+          bgLoggedKey = key;
+          logLine('log', `папки обновляются в фоне (${pendingMounts} файлов) — запуск не ждёт обхода`);
+        }
+      } else {
+        bgLoggedKey = '';
+      }
     } catch (e) {
       logLine('warn', `не удалось перечитать подключённые папки: ${e && e.message}`);
     }
+    const t1 = now();
     await ensureAccess(path);
+    const t2 = now();
     if (stopRequested) return { ok: false, cancelled: true };
     // Папки, которые скрипт ищет по абсолютным путям в исходнике, показываем
     // ДО прогона. Скрипт всё равно запускаем: часть скриптов сама сообщает
@@ -1017,6 +1055,7 @@ export function mountScriptPanel(opts = {}) {
     }
     const from = rt.lines().length;
     const res = rt.run(path);
+    const t3 = now();
     if (res && res.ok) {
       await flushChain;
     } else if (res && res.suspended) {
@@ -1032,8 +1071,20 @@ export function mountScriptPanel(opts = {}) {
     // показываем только точные пути из alert-ов/ошибок прогона.
     const list = misses.length ? misses : (force ? [] : preRunNeeds(path));
     if (list.length) showMissing(list);
+    logPerf(t0, t1, t2, t3, now());
     refreshTree();
     return res;
+  }
+
+  /** Часы для замера фаз запуска (в node — нет performance, там Date). */
+  function now() {
+    try { return (typeof performance !== 'undefined' ? performance.now() : Date.now()); } catch (e) { return Date.now(); }
+  }
+
+  /** Строка `[perf]` — куда ушло время запуска скрипта. */
+  function logPerf(t0, t1, t2, t3, t4) {
+    const ms = (a, b) => Math.round(b - a);
+    logLine('log', `[perf] папки ${ms(t0, t1)} мс · доступ ${ms(t1, t2)} мс · прогон ${ms(t2, t3)} мс · запись ${ms(t3, t4)} мс`);
   }
 
   async function run() {

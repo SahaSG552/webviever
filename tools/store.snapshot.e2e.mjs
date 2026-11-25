@@ -41,8 +41,8 @@ page.setDefaultTimeout(10 * 60_000);
 const result = { dir: BENCH_DIR, at: new Date().toISOString(), steps: {} };
 
 await page.goto(URL0, { waitUntil: 'load' });
-await page.waitForFunction(() => window.__viewer && window.__viewer.scripts, null, { timeout: 60_000 });
-await page.evaluate(() => window.__viewer.scripts.panel.open());
+await page.waitForFunction(() => window.__scripts && window.__scripts.panel, null, { timeout: 60_000 });
+await page.evaluate(() => window.__scripts.panel.open());
 await page.waitForTimeout(300);
 
 // ── 1. первое монтирование (с диска, с сборкой кэша) ────────────────────────
@@ -56,13 +56,13 @@ await page.waitForTimeout(300);
   await chooser.setFiles(BENCH_DIR);
   await page.waitForFunction(
     () => {
-      const m = window.__viewer.scripts.runtime.mounts.list()[0];
+      const m = window.__scripts.runtime.mounts.list()[0];
       return m && m.count > 0;
     }, null,
   );
   const ms = Date.now() - t0;
   const info = await page.evaluate(() => {
-    const m = window.__viewer.scripts.runtime.mounts.list()[0];
+    const m = window.__scripts.runtime.mounts.list()[0];
     return { count: m.count, prefix: m.prefix };
   });
   result.steps.mountFirst = { ms, ...info };
@@ -72,18 +72,26 @@ await page.waitForTimeout(300);
 // ── 2/3/4. перечитывания ─────────────────────────────────────────────────────
 const refreshMs = (opts = {}) => page.evaluate((o) => {
   const t0 = performance.now();
-  return window.__viewer.scripts.runtime.refreshMounts(null, o)
+  return window.__scripts.runtime.refreshMounts(null, o)
     .then((rep) => ({ ms: performance.now() - t0, report: rep }));
 }, opts);
 
-result.steps.refreshCache1 = await refreshMs();
+// maxAge: 0 — «обойди заново» (свежий снимок иначе пропускается, см. ниже).
+result.steps.refreshCache1 = await refreshMs({ maxAge: 0 });
 console.log(`refreshCache1: ${Math.round(result.steps.refreshCache1.ms)} мс → ${JSON.stringify(result.steps.refreshCache1.report)}`);
 
 result.steps.refreshForce = await refreshMs({ force: true });
 console.log(`refreshForce:  ${Math.round(result.steps.refreshForce.ms)} мс → ${JSON.stringify(result.steps.refreshForce.report)}`);
 
-result.steps.refreshCache2 = await refreshMs();
+result.steps.refreshCache2 = await refreshMs({ maxAge: 0 });
 console.log(`refreshCache2: ${Math.round(result.steps.refreshCache2.ms)} мс → ${JSON.stringify(result.steps.refreshCache2.report)}`);
+
+// То, что видит пользователь, нажимая «Запустить»: бюджет ожидания обхода.
+result.steps.refreshLaunch = await refreshMs({ budget: 400, maxAge: 1500 });
+console.log(`refreshLaunch: ${Math.round(result.steps.refreshLaunch.ms)} мс → ${JSON.stringify(result.steps.refreshLaunch.report)}`);
+
+result.steps.refreshLaunch2 = await refreshMs({ budget: 400, maxAge: 1500 });
+console.log(`refreshLaunch2:${Math.round(result.steps.refreshLaunch2.ms)} мс → ${JSON.stringify(result.steps.refreshLaunch2.report)}`);
 
 mkdirSync('tmp', { recursive: true });
 writeFileSync(OUT, JSON.stringify(result, null, 2) + '\n');

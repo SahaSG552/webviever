@@ -621,6 +621,9 @@ scriptsPanel = mountScriptPanel({
   onFavorites: () => setPanelVisible('scripts-fav', true),
   onStateChange: () => { try { scriptsFavorites.refresh(); } catch (e) { /* панель ещё не создана */ } },
 });
+// Диагностика и автотесты: панель скриптов нужна ДО загрузки модели
+// (window.__viewer появляется только вместе с моделью и без неё недоступен).
+window.__scripts = { panel: scriptsPanel, runtime: scriptsRt };
 // Интерактивный GetEdge: скрипт приостанавливается, затем пользователь выбирает
 // подсвеченное ребро кликом по холсту. Проекция и подсветка принадлежат вьюверу;
 // чистую геометрию выбора держим в src/edgepick.js.

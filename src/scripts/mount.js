@@ -150,15 +150,24 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
     return out;
   }
 
+  /** Часы замера (в браузере — performance, в node-тестах — Date). */
+  function now() {
+    try { return (typeof performance !== 'undefined' ? performance.now() : Date.now()); } catch (e) { return Date.now(); }
+  }
+
   /** Быстрый путь: метаданные + кэш (folder-snapshot.js). */
   async function refreshSnap(m, snap, force = false) {
+    const tScan = now();
     const entries = m.kind === 'fsa'
       ? await snap.scanFsa(m.handle)
       : snap.scanFiles(m.sources);
+    const scanMs = Math.round(now() - tScan);
     const readBytes = m.kind === 'fsa'
       ? async (e) => new Uint8Array(await (await e.handle.getFile()).arrayBuffer())
       : async (e) => new Uint8Array(await e.file.arrayBuffer());
-    m.files.clear();
+    // Новая карта файлов собирается рядом и подменяет старую в конце: на время
+    // (фонового) обхода список папки и поиск по имени остаются целыми.
+    const files = new Map();
     const res = await snap.refresh({
       prefix: m.prefix,
       entries,
@@ -166,14 +175,19 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
       force,
       putFile: (rel, bytes) => {
         const full = normalizePath(`${m.prefix}/${rel}`);
-        m.files.set(pathKey(rel), { rel, bytes, path: full });
+        files.set(pathKey(rel), { rel, bytes, path: full });
         putFile(full, bytes);
       },
     });
+    if (files.size) m.files = files;
     m.snapshot = { hits: res.hits, misses: res.misses, mode: res.mode, cached: res.cached, at: Date.now() };
-    if (host && res.mode !== 'cache') {
+    if (host) {
+      // Обход метаданных идёт ПЕРЕД каждым запуском скрипта — его время видно
+      // отдельно от чтения байтов (кэш/диск), иначе непонятно, где тормозит.
       host.log(`${m.prefix}: файлов ${res.count}, из кэша ${res.hits}, с диска ${res.misses}`
-        + (res.removed ? `, исчезло ${res.removed}` : '') + ` [${res.mode}]`);
+        + (res.removed ? `, исчезло ${res.removed}` : '')
+        + ` [${res.mode}] обход ${scanMs} мс, чтение ${res.readMs} мс, укладка ${res.fillMs} мс`
+        + (res.readFail ? `, кэш не прочитан: ${res.readFail} файлов с диска` : ''));
     }
     return { prefix: m.prefix, count: res.count, cached: res.cached, mode: res.mode, hits: res.hits, misses: res.misses, removed: res.removed };
   }
@@ -199,6 +213,26 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
       putFile(full, f.bytes);
     }
     return { prefix: m.prefix, count: files.length, cached: false, mode: 'plain' };
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /** Один обход: снапшот-кэш, иначе полное чтение. Запоминает отчёт в mount. */
+  async function refreshOne(m, snap, force) {
+    let rep;
+    if (snap && (m.kind === 'fsa' || m.kind === 'files')) {
+      try {
+        rep = await refreshSnap(m, snap, force);
+      } catch (e) {
+        if (host) host.warn(`снапшот не удался (${e && e.message}) — полное перечитывание`);
+        rep = await refreshPlain(m);
+      }
+    } else {
+      rep = await refreshPlain(m);
+    }
+    m.lastReport = rep;
+    m.refreshedAt = Date.now();
+    return rep;
   }
 
   const manager = {
@@ -269,6 +303,13 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
      */
     async refresh(prefix, options = {}) {
       const force = options.force === true;
+      // Бюджет ожидания: обход большой папки (12 000 файлов) идёт секунды,
+      // и запуск скрипта столько ждать не должен. Не успели — отдаём прошлый
+      // снимок, а обход доигрывается в фоне к следующему запуску.
+      const budget = Number.isFinite(options.budget) ? Math.max(0, options.budget) : Infinity;
+      // Совсем недавно уже обходили — второй обход подряд ничего не даёт,
+      // а скрипты часто запускают цепочкой. Свежесть: maxAge мс.
+      const maxAge = Number.isFinite(options.maxAge) ? Math.max(0, options.maxAge) : Infinity;
       const cacheOff = snapshot === null || (snapshotEnabled ? !snapshotEnabled() : false);
       const targets = prefix
         ? [mounts.get(pathKey(normPrefix(prefix)))].filter(Boolean)
@@ -276,15 +317,30 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
       const snap = await (cacheOff ? Promise.resolve(null) : getSnap());
       const report = [];
       for (const m of targets) {
-        if (snap && (m.kind === 'fsa' || m.kind === 'files')) {
-          try {
-            report.push(await refreshSnap(m, snap, force));
-            continue;
-          } catch (e) {
-            if (host) host.warn(`снапшот не удался (${e && e.message}) — полное перечитывание`);
-          }
+        if (!force && maxAge !== Infinity && m.refreshedAt && Date.now() - m.refreshedAt < maxAge) {
+          report.push({ ...(m.lastReport || { prefix: m.prefix }), skipped: true });
+          continue;
         }
-        report.push(await refreshPlain(m));
+        // Принудительное перечитывание не должно «прокатиться» на чужом
+        // некэшевом обходе: дожидаемся его и запускаем свой, полный.
+        if (force && m.pending) { try { await m.pending; } catch (e) { /* ниже свой обход */ } }
+        // Уже идёт обход этой папки — второй не запускаем, ждём тот же.
+        // Причём не ждём вовсе: прошлый запуск уже пошёл по старому снимку,
+        // и ещё 400 мс ожидания ничего не изменят — только задержат цепочку
+        // запусков (мастер → выгрузка → CNC).
+        const inFlight = !!m.pending;
+        let job = m.pending;
+        if (!job) {
+          job = refreshOne(m, snap, force);
+          m.pending = job;
+          job.then(() => {}, () => {}).finally(() => { if (m.pending === job) m.pending = null; });
+        }
+        let done = false;
+        const wait = inFlight && budget !== Infinity ? 0 : budget;
+        if (wait === Infinity) done = await job.then(() => true, () => true);
+        else done = await Promise.race([job.then(() => true, () => true), sleep(wait).then(() => false)]);
+        if (done) report.push(m.lastReport || { prefix: m.prefix, background: false });
+        else report.push({ prefix: m.prefix, background: true, count: (m.lastReport && m.lastReport.count) || 0 });
       }
       return report;
     },

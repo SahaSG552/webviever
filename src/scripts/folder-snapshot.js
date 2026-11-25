@@ -36,6 +36,11 @@ const IDX_V = 1;
 const ORPHAN_RATIO = 0.5;    // порог перекомпакции контейнера
 const QUOTA_HEADROOM = 1.25; // запас 25 % перед крупной записью
 
+/** Часы замера фаз (браузер — performance, node-тесты — Date). */
+function now() {
+  try { return (typeof performance !== 'undefined' ? performance.now() : Date.now()); } catch (e) { return Date.now(); }
+}
+
 const byRel = (a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0);
 
 /** Ограниченный параллелизм; упавший fn делает слот undefined. */
@@ -98,7 +103,10 @@ function joinBytes(parts) {
  */
 export async function createFolderSnapshot(opts = {}) {
   const host = opts.host || { log() {}, warn() {} };
-  const concurrency = opts.concurrency || 12;
+  // Обход метаданных — это N отдельных getFile(); на 12 параллельных 280 файлов
+  // обходятся 1.7 с, на 32 — 0.7 с (замер в Chrome). Больше 64 смысла нет:
+  // начинают мешать друг другу и сам диск.
+  const concurrency = opts.concurrency || 32;
   let store = null;
   if (opts.store !== null) { // null — явно без хранилища (без кэша)
     try {
@@ -217,6 +225,7 @@ export async function createFolderSnapshot(opts = {}) {
     const MAX_READ = 8 * 1024 * 1024;
     const cacheBytes = new Map(); // rel → bytes (те же байты пригодятся контейнеру)
     let readFail = 0;
+    const tRead = now();
     {
       const pending = reuse.slice().sort((a, b) => (a.off || 0) - (b.off || 0));
       const ranges = [];
@@ -254,6 +263,8 @@ export async function createFolderSnapshot(opts = {}) {
       }
     }
 
+    const readMs = Math.round(now() - tRead);
+    const tFill = now();
     const diskBytes = new Map(); // rel → {rel, size, mtime, bytes}
     for (const g of chunk(freshAll, Math.max(4, concurrency))) {
       const res = await pool(concurrency, g, async (e) => {
@@ -279,6 +290,7 @@ export async function createFolderSnapshot(opts = {}) {
       if (c) putFile(e.rel, c);
     }
 
+    const fillMs = Math.round(now() - tFill);
     const needsWrite = !!store && (!idx || freshAll.length > 0 || removed > 0 || readFail > 0);
     if (needsWrite && store) await store.ensurePersisted?.(); // снижает шанс выкидывания кэша
     let quotaSkip = false;
@@ -332,7 +344,7 @@ export async function createFolderSnapshot(opts = {}) {
           if (canKv) {
             await store.kv.put(kvKey, {
               v: IDX_V, prefix, container, rev: ((idx && idx.rev) || 0) + 1, savedAt: Date.now(), files,
-            });
+            });
           }
         } else {
           // Инкремент: свежие байты — в конец существующего контейнера.
@@ -365,7 +377,7 @@ export async function createFolderSnapshot(opts = {}) {
           if (canKv) {
             await store.kv.put(kvKey, {
               v: IDX_V, prefix, container, rev: ((idx && idx.rev) || 0) + 1, savedAt: Date.now(), files,
-            });
+            });
           }
         }
         await store.enforceLimit?.();
@@ -387,6 +399,10 @@ export async function createFolderSnapshot(opts = {}) {
       removed,
       mode,
       cached: !!idx, // индекс снапшота использовался для разбиения на hits/misses
+      readFail,      // куски контейнера не прочитались → байты брались с диска
+      readMs,        // чтение байтов (контейнер/диск)
+      fillMs,        // выкладка файлов в виртуальную ФС
+      scanMs: 0,     // заполняет вызывающий (обход метаданных)
     };
   }
 

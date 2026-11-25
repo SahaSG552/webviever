@@ -241,9 +241,11 @@ export function serializeRecordsWithPool(roots, poolBytes, poolNames) {
   for (const n of added) extra += 4 + n.length;
   const pool = new Uint8Array(poolBytes.length + extra);
   pool.set(poolBytes, 0);
-  // В первой u32 payload'а лежит число имён + 9 (8 служебных + сентинел).
-  // Раньше писали 8 + names.length и файл не открывался в Базисе.
-  new DataView(pool.buffer).setUint32(0, 9 + names.length, true);
+  // В первой u32 payload'а лежит счётчик пула. Число служебных имён до 'ID'
+  // разное в разных файлах (обычно 8, но LERKOM1066 — 9), поэтому берём
+  // счётчик ИСХОДНОГО пула и добавляем только новые имена.
+  const origCount = new DataView(poolBytes.buffer, poolBytes.byteOffset, 4).getUint32(0, true);
+  new DataView(pool.buffer).setUint32(0, origCount + added.length, true);
   let at = poolBytes.length;
   for (const n of added) {
     const b = asciiBytes(n);

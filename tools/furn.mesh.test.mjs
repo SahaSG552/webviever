@@ -73,6 +73,8 @@ test('F6: без меша фурнитура видна гранями по fast
   assert.ok(g.children.every(c => c.children[0].userData.furnitureFrame && c.children[0].userData.node === node));
   assert.ok(g.children.every(c => c.children.some(x => x.isMesh && !x.material.wireframe)), 'грани, а не проволочная сетка');
   assert.ok(g.children.every(c => c.children.some(x => x.isLineSegments)), 'рёбра поверх граней');
+  assert.ok(g.children.every(c => c.children.every(x => !(x.isMesh && x.geometry.type === 'BoxGeometry'))),
+    'у фурнитуры с формой сверления нет маркера-кубика — только грани');
   assert.ok(g.children.every(c => c.children[0].geometry.getAttribute('position').count > 0));
   // фурнитура без формы сверления тоже должна быть видна/выбираема
   const marker = buildFastenerFrame({ uid: 3, type: 'fastener', name: 'Крышечка', fast: { drill: [] } });

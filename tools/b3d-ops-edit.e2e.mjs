@@ -10,7 +10,9 @@
  *   • Delete УДАЛЯЕТ именно отверстие (holes −1), а не узел-панель;
  *   • Ctrl+D дублирует отверстие (+10 мм по X, без связи с фурнитурой);
  *   • даблклик-правка глубины в таблице: holes[i].depth меняется,
- *     имя отверстия пересчитывается из параметров (Ø35×13 → Ø35×12).
+ *     имя отверстия пересчитывается из параметров (Ø35×13 → Ø35×12);
+ *   • клик по отверстию в 3D выбирает ФУРНИТУРУ-владельца (hole.fast), а не
+ *     отдельное отверстие: отверстие — производная крепежа.
  */
 import { chromium } from 'playwright-core';
 import { existsSync } from 'node:fs';
@@ -60,7 +62,7 @@ window.__T = {
     const walk = n => {
       if (String(n.uid) === String(uid)) {
         res = (n.panel && n.panel.holes || []).map(h => ({
-          d: h.d, depth: h.depth, x: h.x, y: h.y, mode: h.mode,
+          d: h.d, depth: h.depth, x: h.x, y: h.y, mode: h.mode, fast: h.fast,
         }));
       }
       for (const c of n.children || []) walk(c);
@@ -309,14 +311,15 @@ const single = await page.evaluate(() => document.querySelectorAll('#tree li.tfe
 if (single !== 1) fail(`повторный Ctrl-клик: выделено ${single} (ожидалось 1)`);
 else ok('повторный Ctrl-клик снимает выделение строки');
 
-// ── 6. клик по отверстию в 3D выделяет обработку ────────────────────────────
-// точка входа первого отверстия → экран; модель свежая после Delete/Ctrl+D и
-// правки глубины, поэтому берез индексы из модели
+// ── 6. клик по отверстию в 3D выбирает ФУРНИТУРУ-владельца ──────────────────
+// Отверстие — производная крепежа (hole.fast): в 3D отдельной сущностью оно не
+// выделяется, клик выбирает крепёж. Свободное отверстие (без fast) — как раньше
+// выделяется строкой-обработкой; точка входа → экран, индексы берём из модели.
 const hole3d = await page.evaluate((uid) => {
   const holes = window.__T.holesOf(uid);
   for (let i = 0; i < holes.length; i++) {
     const p = window.__T.holeScreen(uid, i);
-    if (p && p.x > 50 && p.y > 50) return { i, ...p };
+    if (p && p.x > 50 && p.y > 50) return { i, fast: holes[i].fast == null ? null : String(holes[i].fast), ...p };
   }
   return null;
 }, target.uid);
@@ -327,20 +330,41 @@ if (!hole3d) {
   await page.waitForTimeout(700);
   const pick3d = await page.evaluate(() => {
     const tr = document.querySelector('#info tr.oprow.sel');
-    const fid = tr ? tr.dataset.kind + ':' + tr.dataset.i : null;
-    const li = fid ? document.querySelector(`#tree li.tfeat-item.sel`) : null;
-    const ok = fid && li && li.dataset.fid === fid;
-    return { fid, owner: li ? li.dataset.owner : null, treeSel: !!ok };
+    const sel = (window.__viewer.selected || []).map(String);
+    let kind = null;
+    const walk = n => {
+      if (String(n.uid) === sel[0]) kind = n.type || (n.fast ? 'fastener' : null);
+      for (const c of n.children || []) walk(c);
+    };
+    walk(window.__viewer.model.root);
+    return {
+      fid: tr ? tr.dataset.kind + ':' + tr.dataset.i : null,
+      sel, kind,
+      treeSel: [...document.querySelectorAll('#tree li.tnode.sel')].map(li => String(li.dataset.uid)),
+      featSel: [...document.querySelectorAll('#tree li.tfeat-item.sel')].map(li => li.dataset.fid),
+    };
   });
-  if (!pick3d.fid || !/^hole:\d+$/.test(pick3d.fid)) fail('3D-клик по отверстию не выделил операцию в «Свойствах»');
-  else ok(`3D-клик по отверстию выделяет обработку (${pick3d.fid} на детали ${pick3d.owner} — ближайшее к камере сверление вдоль луча)`);
-  if (!pick3d.treeSel) fail('3D-клик: строка в структуре не выделилась (или не совпала с «Свойствами»)');
-  else ok('3D-клик: строка выделена и в структуре');
+  if (hole3d.fast) {
+    if (!pick3d.sel.includes(hole3d.fast)) fail(`3D-клик по отверстию не выбрал крепёж ${hole3d.fast} (выбрано: ${JSON.stringify(pick3d.sel)})`);
+    else if (pick3d.kind !== 'fastener') fail(`3D-клик: выбран не крепёж, а «${pick3d.kind}»`);
+    else if (pick3d.fid) fail(`3D-клик по отверстию выделил отдельную операцию ${pick3d.fid} — отверстия не выделяются в 3D без фурнитуры`);
+    else ok(`3D-клик по отверстию выбирает фурнитуру ${hole3d.fast} (отверстие — её производная)`);
+  } else if (!pick3d.fid || !/^hole:\d+$/.test(pick3d.fid)) fail('3D-клик по свободному отверстию не выделил операцию в «Свойствах»');
+  else ok(`3D-клик по свободному отверстию выделяет обработку (${pick3d.fid})`);
+  if (hole3d.fast) {
+    // отдельная строка-обработка не должна выделяться: отверстие — не сущность
+    if (pick3d.featSel.length) fail(`3D-клик: выделилась строка-обработка ${JSON.stringify(pick3d.featSel)}`);
+    else ok('3D-клик: отверстие отдельной строкой не выделено — выбран только крепёж');
+  } else if (!pick3d.featSel.includes(pick3d.fid)) fail(`3D-клик по свободному отверстию: строка ${pick3d.fid} не выделена в структуре`);
+  else ok('3D-клик по свободному отверстию: строка-обработка выделена и в структуре');
 }
 
-if (errors.length) {
+// Синтетический PointerEvent без активного указателя роняет setPointerCapture в
+// OrbitControls — это артефакт синтетики, а не ошибка вьювера.
+const real = errors.filter(e => !/setPointerCapture/.test(e));
+if (real.length) {
   console.error('Ошибки страницы:');
-  for (const e of errors) console.error('  ' + e);
+  for (const e of real) console.error('  ' + e);
   process.exitCode = 1;
 }
 await browser.close();

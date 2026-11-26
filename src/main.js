@@ -623,7 +623,7 @@ scriptsPanel = mountScriptPanel({
   onStateChange: () => { try { scriptsFavorites.refresh(); } catch (e) { /* панель ещё не создана */ } },
 });
 // Диагностика и автотесты: панель скриптов нужна ДО загрузки модели
-// (window.__viewer появляется только вместе с моделью и без неё недоступен).
+// (window.__viewer теперь тоже живёт от старта — см. buildViewerApi в конце файла).
 window.__scripts = { panel: scriptsPanel, runtime: scriptsRt };
 // Интерактивный GetEdge: скрипт приостанавливается, затем пользователь выбирает
 // подсвеченное ребро кликом по холсту. Проекция и подсветка принадлежат вьюверу;
@@ -5584,69 +5584,6 @@ function loadModel(model, name) {
   attachFurnitureMeshes(model, modelGroup);
   renderTree(model.root, treeEl, treeApi);
   showInfo(null); // проект-панель после привязки currentModel (ранний вызов видел старую модель)
-  window.__viewer = {
-    get modelGroup() { return modelGroup; },
-    get scene() { return scene; },
-    get selected() { return getSelected().map(String); },
-    get lastClick() { return lastCanvasClick; },
-    // движок скриптов Базиса: rt.addScriptFile(name, text) → rt.run(name)
-    scripts: { runtime: scriptsRt, panel: scriptsPanel, favorites: scriptsFavorites, settings: scriptsSettings },
-    elasticPlan: planElasticResizeModel,
-    elasticApply: applyElasticPlanModel,
-    get model() { return currentModel; },
-    get brepByUid() { return brepByUid; },
-    get brepErrors() { return brepErrors; },
-    // диагностика BREP для автотестов: что вырезает каждая операция (объём/габарит)
-    brepDebug: { cutDebug, panelDebug },
-
-    get xrayFacets() { return xrayFacets; },    get viewMode() { return viewMode; },
-    get gumballOn() { return gumballState.on; },
-    setGumball: on => setGumballOn(on),
-    setGumballAnchor: a => setGumballAnchor(a),
-    setGumballSnap: d => setGumballSnap(d),
-    setGumballPlanar: on => setGumballPlanar(on),
-    setMode: m => {
-      if (!['shade', 'edges', 'wire', 'xray'].includes(m)) return;
-      viewMode = m;
-      applyViewMode();
-    },
-    get draftOn() { return draftOn; },
-    get draftCount() { return draftCount; },
-    setDraft: on => { draftOn = !!on; applyDraft(); },
-    get edgeOn() { return edgeOn; },
-    setEdges: on => { edgeOn = !!on; applyEdges(); },
-    // диагностика кисти/тестов: что за кромка под экранной точкой
-    edgeAt: (x, y) => {
-      const h = edgeMeshAt(x, y);
-      if (!h) return null;
-      const e = h.object.userData.edge || {};
-      return { uid: h.object.userData.node && h.object.userData.node.uid, elem: e.elem, cutIndex: e.cutIndex, key: e.key };
-    },
-    worldMatrixArray,
-    get camera() { return camera; },
-    get activeCam() { return activeCam; },
-    pickPoint: pickPointAt,
-    get draft3d() { return draft3dTool; },
-    rebuild: () => rebuildScene(),
-    // зум на ВЫДЕЛЕННЫЕ узлы: ручки манипулятора не уходят под панели
-    zoomSelected: () => {
-      const sel = getSelected().map(String);
-      const meshes = [];
-      modelGroup.traverse(o => {
-        const nd = o.userData && o.userData.node;
-        if (nd && nd.uid !== undefined && sel.includes(String(nd.uid))) meshes.push(o);
-      });
-      if (!meshes.length) { fitAll(camera, controls, [modelGroup]); return; }
-      zoomSelected(camera, controls, meshes);
-    },
-    get renderer() { return renderer; },
-    get controls() { return controls; },
-    get sketchMode() { return sketchMode; },
-    render: () => renderFrame(),
-    opVis: () => { if (!opOverlay) return null; return opOverlay.children.map(c => { const v = c.userData.vis; return v ? { sol: v.sol.map(o => o.visible), dash: v.dash.map(o => o.visible), through: !!v.through, front: !!v.front } : null; }); },
-    openDrawings: () => openDrawingPanel(),
-    stats: () => currentModel && currentModel.stats
-  };
   const tBuild = performance.now() - t0 - tParse;
   fitView();
   // текстуры материалов (БД материалов → карта public/materials-tex.json):
@@ -6527,4 +6464,79 @@ initMcpApi({
 window.__sel = uid => selectByUids([String(uid)]);
 window.__markOp = (uid, kind, i) => { const n = findNode(uid); if (n) markOp(n, kind, i); };
 window.__openSketch = (uid, face) => { const n = findNode(uid); if (n) openSketchFor(n, face); return !!n; };
+
+/**
+ * Публичный API вьювера для тулбара/палитры/моста/автотестов. Live-объект:
+ * геттеры читают текущие module-переменные, поэтому создаётся ОДИН раз при
+ * старте — пустой документ тоже документ, и setMode/setDraft/setEdges/гамбол
+ * изводимы до первого loadModel (раньше — TypeError: тулбар без модели падал,
+ * аудит arch2 P1-1). Геттеры null-safe: modelGroup/model = null до загрузки.
+ */
+function buildViewerApi() {
+  return {
+    get modelGroup() { return modelGroup; },
+    get scene() { return scene; },
+    get selected() { return getSelected().map(String); },
+    get lastClick() { return lastCanvasClick; },
+    // движок скриптов Базиса: rt.addScriptFile(name, text) → rt.run(name)
+    scripts: { runtime: scriptsRt, panel: scriptsPanel, favorites: scriptsFavorites, settings: scriptsSettings },
+    elasticPlan: planElasticResizeModel,
+    elasticApply: applyElasticPlanModel,
+    get model() { return currentModel; },
+    get brepByUid() { return brepByUid; },
+    get brepErrors() { return brepErrors; },
+    // диагностика BREP для автотестов: что вырезает каждая операция (объём/габарит)
+    brepDebug: { cutDebug, panelDebug },
+
+    get xrayFacets() { return xrayFacets; },    get viewMode() { return viewMode; },
+    get gumballOn() { return gumballState.on; },
+    setGumball: on => setGumballOn(on),
+    setGumballAnchor: a => setGumballAnchor(a),
+    setGumballSnap: d => setGumballSnap(d),
+    setGumballPlanar: on => setGumballPlanar(on),
+    setMode: m => {
+      if (!['shade', 'edges', 'wire', 'xray'].includes(m)) return;
+      viewMode = m;
+      applyViewMode();
+    },
+    get draftOn() { return draftOn; },
+    get draftCount() { return draftCount; },
+    setDraft: on => { draftOn = !!on; applyDraft(); },
+    get edgeOn() { return edgeOn; },
+    setEdges: on => { edgeOn = !!on; applyEdges(); },
+    // диагностика кисти/тестов: что за кромка под экранной точкой
+    edgeAt: (x, y) => {
+      const h = edgeMeshAt(x, y);
+      if (!h) return null;
+      const e = h.object.userData.edge || {};
+      return { uid: h.object.userData.node && h.object.userData.node.uid, elem: e.elem, cutIndex: e.cutIndex, key: e.key };
+    },
+    worldMatrixArray,
+    get camera() { return camera; },
+    get activeCam() { return activeCam; },
+    pickPoint: pickPointAt,
+    get draft3d() { return draft3dTool; },
+    rebuild: () => rebuildScene(),
+    // зум на ВЫДЕЛЕННЫЕ узлы: ручки манипулятора не уходят под панели
+    zoomSelected: () => {
+      const sel = getSelected().map(String);
+      const meshes = [];
+      if (modelGroup) modelGroup.traverse(o => {
+        const nd = o.userData && o.userData.node;
+        if (nd && nd.uid !== undefined && sel.includes(String(nd.uid))) meshes.push(o);
+      });
+      if (!meshes.length) { fitAll(camera, controls, modelGroup ? [modelGroup] : []); return; }
+      zoomSelected(camera, controls, meshes);
+    },
+    get renderer() { return renderer; },
+    get controls() { return controls; },
+    get sketchMode() { return sketchMode; },
+    render: () => renderFrame(),
+    opVis: () => { if (!opOverlay) return null; return opOverlay.children.map(c => { const v = c.userData.vis; return v ? { sol: v.sol.map(o => o.visible), dash: v.dash.map(o => o.visible), through: !!v.through, front: !!v.front } : null; }); },
+    openDrawings: () => openDrawingPanel(),
+    stats: () => currentModel && currentModel.stats
+  };
+}
+// от старта, один раз (см. buildViewerApi)
+window.__viewer = buildViewerApi();
 

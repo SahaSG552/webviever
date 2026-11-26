@@ -204,7 +204,7 @@ test('Ф6: панель читается нашим ридером без рас
   assert.equal(p.panel.mat, 'ЛДСП Белый', 'материал панели');
   assert.equal(p.panel.thickness, 16, 'толщина панели');
   assert.equal(p.panel.front, 0, 'front=0 (лицевая грань HighZ)');
-  assert.equal(p.panel.tex, 1, 'tex=1 (вертикальная ориентация текстуры)');
+  assert.equal(p.panel.tex, 2, 'tex=2 (вертикальная ориентация текстуры — как в Базисе)');
   assert.equal(p.pos.x, 10, 'позиция X панели');
   assert.equal(p.pos.y, 20, 'позиция Y панели');
   const elems = p.panel.contour.elems;

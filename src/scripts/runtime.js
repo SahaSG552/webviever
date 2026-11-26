@@ -1157,14 +1157,20 @@ export function createScriptRuntime(opts = {}) {
     // Фаза Ф6: запись модели — настоящие namespace'ы поверх заглушек.
     // Ориентация текстуры — ГЛОБАЛЬНЫЙ перечислитель Базиса: боевые скрипты
     // ставят `panel.TextureOrientation = TextureOrientation.Vertical`
-    // («Фасады_мастер.js»:261), а числовой смысл виден в DXF_to_CNC.js:5245
-    // (значение 1 = поворот текстуры на 90°).
-    realm.set('TextureOrientation', { None: 0, Vertical: 1, Horizontal: 2, Custom: 3 });
+    // («Фасады_мастер.js»:261). ЧИСЛОВЫЙ смысл (замер, а не догадка):
+    //   Sudden/AGENTS.md:74 — «TextureOrientation=1 (горизонтальная)»;
+    //   DXF_to_CNC.js:5245 — `rot = (TextureOrientation === 1) ? 90 : 0`
+    //     (значение 1 = поворот текстуры на 90°, т.е. ГОРИЗОНТАЛЬНАЯ);
+    //   эталонный .b3d Базиса («АКАН024 (WV) fixed.b3d») — носитель tex = 2
+    //     у панелей, созданных скриптом с `TextureOrientation.Vertical`.
+    // ⇒ вертикальная = 2, горизонтальная = 1 (значения 1 и 2 НЕ перепутаны).
+    realm.set('TextureOrientation', { None: 0, Horizontal: 1, Vertical: 2, Custom: 3 });
     // Свободные глобалы Базиса для ориентации текстуры (fto = furn texture
-    // orientation): «Шкаф Даната5/6.js» присваивают их `Panel.TextureOrientation`.
+    // orientation): «Шкаф Даната5/6.js» присваивают их `Panel.TextureOrientation` —
+    // тот же домен значений, что и TextureOrientation.
     realm.set('ftoNone', 0);
-    realm.set('ftoVertical', 1);
-    realm.set('ftoHorizontal', 2);
+    realm.set('ftoHorizontal', 1);
+    realm.set('ftoVertical', 2);
     realm.set('ftoCustom', 3);
     realm.set('objects3d', writing.objects3d);
     realm.set('panelOperations', writing.panelOperations);

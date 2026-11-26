@@ -852,22 +852,22 @@ const treeApi = {
       highlight(null); showInfo(null);
       treeHighlight(treeEl, null);
       refreshHiddenBox();
-      rebuildScene();                 // удалённое содержимое (детали слоя) не должно остаться в сцене
-      rerenderTree();
+      // точечно: syncSceneModel убирает только удалённые поддеревы — полная
+      // пересборка пересчитывала BREP всех панелей (секунды на больших моделях)
+      syncSceneModel(currentModel.root);
       setStats();
     };
     const revert = () => {
       for (const r of removed) {
         if (r.index >= (r.parent.children || []).length) r.parent.children.push(r.target);
         else r.parent.children.splice(Math.min(r.index, r.parent.children.length), 0, r.target);
-        if (r.obj && r.obj.parent) r.obj.parent.add(r.obj);
-        objByUid.set(uk(r.target.uid), r.obj);
       }
       highlight(null); showInfo(null);
       treeHighlight(treeEl, null);
       refreshHiddenBox();
-      rebuildScene();
-      rerenderTree();
+      // сцена достраивается по diff (свежие объекты, BREP — только у них):
+      // прежний restore r.obj возвращал объект, чей wasm-BREP уже dispose
+      syncSceneModel(currentModel.root);
       setStats();
     };
     histOp('Удалить: ' + removed.map(r => (r.target.artPos || '') + ' ' + (r.target.name || r.target.uid)).join(', '), apply, revert);
@@ -6101,6 +6101,8 @@ const draft3dTool = mountDraft3D({
     objByUid.delete(uk(node.uid));
   },
   histOp: (name, apply, revert) => histOp(name, apply, revert),
+  // точечная синхронизация (diff по uid) вместо полной пересборки сцены
+  syncSceneModel: () => { if (currentModel && currentModel.root) syncSceneModel(currentModel.root); },
   rebuildScene: () => rebuildScene(),
   rerenderTree: () => rerenderTree(),
   selectByUids: uids => selectByUids(uids),

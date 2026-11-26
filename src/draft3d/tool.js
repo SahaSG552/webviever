@@ -852,7 +852,8 @@ export function createTool(api) {
         if (!root.children) root.children = [];
         if (root.children.indexOf(n) < 0) root.children.push(n);
       }
-      if (api.rebuildScene) api.rebuildScene();
+      if (api.syncSceneModel) api.syncSceneModel();
+      else if (api.rebuildScene) api.rebuildScene();
       if (api.rerenderTree) api.rerenderTree();
       if (api.selectByUids) api.selectByUids(nodes.map(n => String(n.uid)));
       if (api.setDraftVisible) api.setDraftVisible(true);
@@ -863,7 +864,8 @@ export function createTool(api) {
         const i = root.children ? root.children.indexOf(n) : -1;
         if (i >= 0) root.children.splice(i, 1);
       }
-      if (api.rebuildScene) api.rebuildScene();
+      if (api.syncSceneModel) api.syncSceneModel();
+      else if (api.rebuildScene) api.rebuildScene();
       if (api.rerenderTree) api.rerenderTree();
     };
     api.histOp(label, apply, revert);
@@ -1255,7 +1257,8 @@ export function createTool(api) {
       if (api.removeNode) api.removeNode(node);
       const i = (parent.children || []).indexOf(node);
       if (i >= 0) parent.children.splice(i, 1);
-      if (api.rebuildScene) api.rebuildScene();
+      if (api.syncSceneModel) api.syncSceneModel();
+      else if (api.rebuildScene) api.rebuildScene();
       if (api.rerenderTree) api.rerenderTree();
     };
     const revert = () => {
@@ -1264,7 +1267,8 @@ export function createTool(api) {
         const i = Math.min(index, parent.children.length);
         parent.children.splice(i, 0, node);
       }
-      if (api.rebuildScene) api.rebuildScene();
+      if (api.syncSceneModel) api.syncSceneModel();
+      else if (api.rebuildScene) api.rebuildScene();
       if (api.rerenderTree) api.rerenderTree();
     };
     api.histOp('Удалить: ' + (node.name || node.uid), apply, revert);

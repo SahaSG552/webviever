@@ -14,6 +14,18 @@ const num = (v, d = 0) => {
 };
 const str = (v) => (v === undefined || v === null ? '' : String(v));
 
+const isNumT = (k) => [3, 4, 5, 10].includes(k && k.type) && typeof k.v === 'number';
+
+/**
+ * Контейнер ДЕТАЛЕЙ формы — t0, среди детей которого есть t0 с ≥7 числами
+ * (структурно: имена полей пофайловые, у реальных файлов контейнер зовётся
+ * то Trans, то Scale — искать по имени нельзя).
+ */
+function partsBoxOf(rec) {
+  return ((rec && rec.kids) || []).find((k) => k && k.type === 0
+    && (k.kids || []).some((g) => g && g.type === 0 && (g.kids || []).filter(isNumT).length >= 7)) || null;
+}
+
 function kid(rec, name) {
   return ((rec && rec.kids) || []).find((k) => k && k.name === name) || null;
 }
@@ -80,14 +92,44 @@ export function formInfo(rec) {
 
 const close = (a, b) => Math.abs(num(a) - num(b)) <= 1e-6;
 
+/**
+ * Габаритная рамка формы (6 чисел перед контейнером деталей в текущей схеме
+ * Базиса) — объединение цилиндров деталей: деталь (x,y,z), ось/знак, r,
+ * глубина. Сверено с реальными формами: 3x1 → (−1.5,−1.5,−1, 1.5,1.5,0),
+ * 8x15 → (−4,−4,−15, 4,4,0), шкант 8х30 (две детали вдоль X) →
+ * (3,−4,−4, 37,4,4). Без деталей — вертикальное отверстие вдоль −Z.
+ */
+export function formBbox(parts, r, depth) {
+  const list = (Array.isArray(parts) && parts.length ? parts : [])
+    .filter((p) => p && (Math.abs(num(p.r)) > 0 || Math.abs(num(p.depth)) > 0));
+  if (!list.length) return [-r, -r, -depth, r, r, 0];
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (const p of list) {
+    const pr = Math.abs(num(p.r, r)) || r;
+    const pd = Math.abs(num(p.depth, depth)) || depth;
+    const p0 = [num(p.x), num(p.y), num(p.z)];
+    const p1 = p0.slice();
+    const ax = Math.round(num(p.axis, 2));
+    if (ax >= 0 && ax < 3) p1[ax] = p0[ax] + (num(p.sign, 1) < 0 ? -1 : 1) * pd;
+    for (let i = 0; i < 3; i++) {
+      const pad = ax === i ? 0 : pr;
+      lo[i] = Math.min(lo[i], Math.min(p0[i], p1[i]) - pad);
+      hi[i] = Math.max(hi[i], Math.max(p0[i], p1[i]) + pad);
+    }
+  }
+  return [...lo, ...hi];
+}
+
 function sameForm(info, want) {
   return !!info && close(info.r, want.r) && close(info.depth, want.depth);
 }
 
 /** Совпадают ли детали формы-записи с желаемыми (позиция/ось/знак/r/глубина). */
 function sameParts(rec, parts) {
-  // детали записи — те же, что читает roles.js formParts: дети Trans с ≥7 числами
-  const trans = kid(rec, 'Trans');
+  // детали записи — те же, что читает roles.js formParts: дети контейнера
+  // деталей (структурный поиск — имя контейнера пофайловое) с ≥7 числами
+  const trans = partsBoxOf(rec);
   const got = [];
   for (const o of (trans && trans.kids) || []) {
     const nums = (o.kids || []).filter((k) => [3, 4, 5, 10].includes(k.type) && typeof k.v === 'number');
@@ -194,7 +236,21 @@ export function ensureForm(catalog, want) {
     setNum(rec, 'Color', r);
     setNum(rec, 'Depth', depth);
   }
-  const trans = kid(rec, 'Trans');
+  // Текущая схема Базиса (замер 2026.9.11): перед контейнером деталей — 6
+  // чисел bbox (объединение цилиндров деталей). По ним Базис показывает
+  // габариты фурнитуры; шаблон-донор даёт вырожденную рамку — пересчитываем.
+  // Признак схемы — нет именного Fixed (старая схема) и контейнер деталей
+  // стоит на позиции ≥ 6.
+  const pb = partsBoxOf(rec);
+  const pi = pb ? (rec.kids || []).indexOf(pb) : -1;
+  if (pb && pi >= 6 && !kid(rec, 'Fixed')) {
+    const bbox = formBbox(want && want.parts, r, depth);
+    for (let i = 0; i < 6; i++) {
+      const s = rec.kids[pi - 6 + i];
+      if (s && (s.type === 5 || s.type === 10)) s.v = bbox[i];
+    }
+  }
+  const trans = partsBoxOf(rec);
   if (trans && Array.isArray(want && want.parts) && want.parts.length > 1) {
     // N-детальная форма: детали — прямые дети Trans (≥7 чисел каждая;
     // roles.js formParts). Шаблон даёт одну — клонируем под каждую деталь.
@@ -233,11 +289,14 @@ export function ensureForm(catalog, want) {
       setNum(o, 'Scale', pd);
     }
     // 9-е поле детали — РЕЖИМ СВЕРЛЕНИЯ (DrillMode, u8; §drilling):
-    // 0 — auto, 1 — сквозное, 2 — глухое. Его нет в шаблонных формах —
-    // деталь без 9-го поля не сверлится в панель (это «база» фурнитуры).
+    // 0 — auto, 1 — сквозное, 2 — глухое. В текущей схеме поле есть всегда
+    // (замер корпуса), шаблон-донор несёт 2 — при mode=0 (авто) гасим его в 0,
+    // иначе отверстие сверлилось бы глухим вместо сквозного.
     if (Number.isFinite(pm) && pm > 0) {
       if (nums.length === 8) o.kids.push({ name: 'Mode', type: 3, v: pm & 0xff });
       else if (nums.length >= 9 && nums[8].type === 3) nums[8].v = pm & 0xff;
+    } else if (pm === 0 && nums.length >= 9 && nums[8].type === 3) {
+      nums[8].v = 0;
     }
     oIdx.set(o, true);
   }

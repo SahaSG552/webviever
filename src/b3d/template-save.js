@@ -93,9 +93,14 @@ function patchPos(rec, node, world) {
   const fields = (pk.kids || []).filter((k) => (k.type === 5 || k.type === 10) && typeof k.v === 'number');
   const vals = [num(src.x), num(src.y), num(src.z), num(q.x), num(q.y), num(q.z), num(q.w, 1)];
   for (let i = 0; i < Math.min(7, fields.length); i++) {
-    // Адаптер округляет позу до 3 знаков; если это только округление,
-    // исходное значение НЕ перезаписываем.
-    if (Math.abs(num(fields[i].v) - vals[i]) > 0.001) fields[i].v = vals[i];
+    // Адаптер округляет ПОЗИЦИЮ до 3 знаков — расхождение в пределах 0.001
+    // у первых трёх полей это округление, исходное НЕ перезаписываем.
+    // Кватернион ридер не округляет: любое расхождение — реальная поза
+    // (бывают компоненты ~0.00015 у поворотов из Базиса), пропуск давать
+    // нельзя — verifyB3dRoundTrip сверяет кват с допуском 1e-6 (MEBCOM1221,
+    // «Крышечка…» uid 824: 0.0001 → 0).
+    const eps = i < 3 ? 0.001 : 1e-9;
+    if (Math.abs(num(fields[i].v) - vals[i]) > eps) fields[i].v = vals[i];
   }
 }
 
@@ -283,7 +288,13 @@ function patchCutParams(op, cut) {
         { name: 'Radius', type: 5, v: num(cut.r) },
       ],
     };
-    op.kids.push(pr);
+    // В реальных операциях под-объект параметров стоит ПЕРЕД служебным
+    // 128-байтовым blob-матрицей (замер корпуса: …,1,0,7(128)); туда и вставляем.
+    const okids = op.kids || [];
+    const mtx = okids.map((k, i) => (k.type === 7 && k.raw && k.raw.length === 128 ? i : -1))
+      .filter((i) => i >= 0).pop();
+    if (mtx >= 0) okids.splice(mtx, 0, pr);
+    else okids.push(pr);
   }
   if (!pr) return;
   const kids = pr.kids || [];
@@ -323,7 +334,10 @@ function patchCut(op, cut) {
  *  Обе стороны приводятся к одной форме (blob → contour → prims), иначе
  *  нетронутый паз перекодировался бы из-за округлений адаптера. */
 function patchCutGeometry(op, cut) {
-  const blobs = (op.kids || []).filter((k) => k.type === 7 && k.raw);
+  // Геометрические blob'ы паза: служебный 128-байтовый (матрица размещения)
+  // не кандидат — запись prof/traj в него разрушала бы матрицу у пазов без
+  // траектории (reader: prof — ПЕРВЫЙ геометрический blob, traj — второй).
+  const blobs = (op.kids || []).filter((k) => k.type === 7 && k.raw && k.raw.length !== 128);
   for (const [key, fieldHint] of [['prof', ['Prof', 'Profile']], ['traj', ['Traj', 'Trajectory']]]) {
     const c = cut[key];
     const elems = (c && c.elems) || [];
@@ -341,7 +355,7 @@ function patchCutGeometry(op, cut) {
   // Служебный 128-байтовый blob паза — матрица размещения 4×4 (16 double).
   // В боевых файлах всегда единичная (666/666 пазов корпуса); у пазов,
   // клонированных из seed-шаблона, была нулевой — нормализуем.
-  for (const b of blobs) {
+  for (const b of (op.kids || []).filter((k) => k.type === 7 && k.raw)) {
     if (b.raw.length !== 128 || b.raw.some((x) => x !== 0)) continue;
     const buf = new Uint8Array(128);
     const dv = new DataView(buf.buffer);

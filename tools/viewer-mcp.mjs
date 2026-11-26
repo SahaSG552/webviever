@@ -51,10 +51,35 @@ function pickViewer() {
   return best;
 }
 
-const wss = new WebSocketServer({ port: PORT });
+// --- защита моста (см. аудит безопасности) ---
+// Угрозы: CSRF-POST с сайта-злоумышленника (Origin не совпадёт), DNS-rebinding
+// (Host будет чужой домен), WS-подключение сторонней вкладки (Origin всегда
+// виден в браузере). Всё слушаем ТОЛЬКО на loopback. Канал агента из CLI
+// (curl/скрипты) идёт без Origin и с Host=127.0.0.1 — сохраняет доступ.
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost)(:\d+)?$/i;
+// вьювер может подниматься на разных dev-портах (5173/5175/5177/5182…) —
+// ограничиваем по хосту, а не по порту; расширить: VIEWER_MCP_ORIGINS=https://myhost:443
+const ORIGIN_OK = (o) => /^(http|app):\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(o || '');
+const TOKEN = process.env.VIEWER_MCP_TOKEN || '';
+
+function reqAllowed(req) {
+  if (!LOCAL_HOST.test(req.headers.host || '')) return false;      // rebinding
+  const origin = req.headers.origin || '';
+  if (origin && !ORIGIN_OK(origin)) return false;                  // CSRF с чужого сайта
+  if (TOKEN && req.headers['x-viewer-token'] !== TOKEN) return false;
+  return true;
+}
+
+const wss = new WebSocketServer({ port: PORT, host: '127.0.0.1' });
 console.error('[viewer-mcp] ws://localhost:' + PORT + ' — откройте вьювер с ?mcp=' + PORT);
 
-wss.on('connection', ws => {
+wss.on('connection', (ws, req) => {
+  // Браузер всегда присылает Origin в WS-handshake: чужая вкладка отсекается здесь
+  if (!ORIGIN_OK(req.headers.origin) || (TOKEN && String(req.url || '').split('token=')[1]?.split('&')[0] !== TOKEN)) {
+    console.error('[viewer-mcp] отказано в подключении: origin=' + (req.headers.origin || '—'));
+    ws.close();
+    return;
+  }
   console.error('[viewer-mcp] вьювер подключён');
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch (e) { return; }
@@ -236,6 +261,19 @@ function walkDir(dir, base, limit, acc) {
   return acc;
 }
 
+// Шлюз путей для run_script_path/preload_dir/mount_scripts_dir: по умолчанию
+// мост (процесс пользователя) читает любые пути; VIEWER_MCP_ROOTS ограничивает
+// корнями (список через ';') — защита от чтения ключей/секретов вне рабочих папок.
+const ROOTS = (process.env.VIEWER_MCP_ROOTS || '').split(nodePath.delimiter).filter(Boolean)
+  .map((r) => nodePath.resolve(r));
+function assertRoot(p, tool) {
+  if (!ROOTS.length) return;
+  const full = nodePath.resolve(String(p || ''));
+  if (!ROOTS.some((r) => full === r || full.startsWith(r + nodePath.sep))) {
+    throw new Error(tool + ': путь вне разрешённых корней (VIEWER_MCP_ROOTS): ' + p);
+  }
+}
+
 async function runTool(name, args) {
   if (name === 'save_b3d') {
     const r = await callViewer('save_b3d', {});
@@ -252,6 +290,7 @@ async function runTool(name, args) {
     // через run_script: у агента появляется полный прогон без смонтированных папок.
     const p = String(args.path || '').trim();
     if (!p) throw new Error('run_script_path: нужен path');
+    assertRoot(p, 'run_script_path');
     const code = readFileSync(p, 'utf8');
     return callViewer('run_script', { code, name: nodePath.basename(p) });
   }
@@ -260,6 +299,7 @@ async function runTool(name, args) {
     // что скрипт читал бы из настоящей ФС. Лимит — защита от огромных папок.
     const p = String(args.path || '').trim();
     if (!p) throw new Error('preload_dir: нужен path');
+    assertRoot(p, 'preload_dir');
     const base = nodePath.resolve(p);
     const files = walkDir(base, base, Math.min(Number(args.limit) > 0 ? Number(args.limit) : 500, 2000), []);
     return callViewer('preload_files', { files });
@@ -271,6 +311,7 @@ async function runTool(name, args) {
     // панели — весь конвейер подключения, не прямой засыл в виртуальную ФС).
     const p = String(args.path || '').trim();
     if (!p) throw new Error('mount_scripts_dir: нужен path');
+    assertRoot(p, 'mount_scripts_dir');
     const base = nodePath.resolve(p);
     const files = walkDir(base, base, Math.min(Number(args.limit) > 0 ? Number(args.limit) : 500, 2000), []);
     return callViewer('mount_scripts_dir_host', {
@@ -283,6 +324,8 @@ async function runTool(name, args) {
 
 // --- HTTP-канал агента: POST /call {name,args} — без перекодировок ConPTY ---
 createServer((req, res) => {
+  // Host/Origin/токен: CSRF и DNS-rebinding отсекаются до разбора тела
+  if (!reqAllowed(req)) { res.writeHead(403); res.end(JSON.stringify({ error: 'forbidden' })); return; }
   if (req.method === 'GET' && req.url === '/status') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ connected: !!pickViewer(), port: PORT }));
@@ -307,7 +350,7 @@ createServer((req, res) => {
     return;
   }
   res.writeHead(404); res.end();
-}).listen(HTTP_PORT, () => console.error('[viewer-mcp] http://localhost:' + HTTP_PORT + ' — POST /call {name, args}'));
+}).listen(HTTP_PORT, '127.0.0.1', () => console.error('[viewer-mcp] http://127.0.0.1:' + HTTP_PORT + ' — POST /call {name, args} (только loopback)'));
 
 // --- stdio JSON-RPC (LSP-стиль: Content-Length заголовки как в MCP stdio) ---
 let buf = '';

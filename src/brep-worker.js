@@ -638,7 +638,13 @@ self.onmessage = async ev => {
       self.postMessage({ id, ok: true, result: { pong: true } });
     } else if (op === 'buildPanel' || op === 'buildPanelMesh') {
       const { part, cutFails, holeFails } = buildPanel(payload.panel);
-      if (op === 'buildPanel') parts.set(payload.uid, part);
+      // утечка wasm-кучи: постоянную Part панели затираем только через dispose
+      // (buildPanelMesh свою Part не хранит — сам dispose ниже)
+      if (op === 'buildPanel') {
+        const prev = parts.get(payload.uid);
+        if (prev) { try { prev.dispose(); } catch (e) {} }
+        parts.set(payload.uid, part);
+      }
       const m = part.mesh(0.1);
       const verts = new Float64Array(m.vertices);
       const tris = new Uint32Array(m.triangles);

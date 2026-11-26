@@ -168,12 +168,17 @@ export function inflateSync(buf, start = 0, end = buf.length) {
   /** Смещение в буфере первого непрочитанного байта (биты в буфере не учитываем). */
   function bytePos() { return pos - (cnt >> 3); }
 
-  /* ── выход: растущий буфер (×2) ── */
+  /* ── выход: растущий буфер (×2), с предохранителем от decompression bombs ── */
+  // Cap: выход не может быть разумно больше входа ×80 и тем более 4 ГБ —
+  // боевые .b3d распаковываются с коэффициентом ~2–10; всё, что сильнее
+  // (malformed-файл / бомба), режется до OOM.
+  const INFLATE_MAX_OUT = Math.min(4 * 1024 * 1024 * 1024, Math.max(64 << 20, (e - s) * 80));
   let out = new Uint8Array(1 << 16);
   let len = 0;
   function grow(extra) {
     let cap = out.length;
     while (cap < len + extra) cap *= 2;
+    if (cap > INFLATE_MAX_OUT) throw new Error('inflate: подозрительно большой выход — распаковка прервана');
     const next = new Uint8Array(cap);
     next.set(out.subarray(0, len));
     out = next;

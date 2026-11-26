@@ -1383,9 +1383,11 @@ export function createScriptRuntime(opts = {}) {
       return { name, bytes, count: entries.length };
     },
 
-    /** Запуск с предварительным обновлением монтирований. */
+    /** Запуск с предварительным обновлением монтирований.
+     *  Инкремент: перечитываем только папку запускаемого скрипта — не все
+     *  подключённые папки (добавился файл в одной папке — сканируется она). */
     async runAsync(target) {
-      await mounts.refresh();
+      await mounts.refresh(parentDir(normalizePath(target)));
       return this.run(target);
     },
 

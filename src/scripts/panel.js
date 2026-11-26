@@ -166,7 +166,7 @@ export function mountScriptPanel(opts = {}) {
   mountPath.placeholder = 'путь папки скриптов (E:\\…\\Sudden)';
   mountPath.value = settings.get().scriptDir || rt.scriptDir || '';
   // Режим доступа к ПОДКЛЮЧАЕМОЙ папке: по умолчанию — только чтение
-  // (подключение папки не должно её менять).
+  // (подключение папки не должно её менять); запись включается явно.
   const mountMode = doc.createElement('select');
   mountMode.setAttribute('aria-label', 'Режим доступа');
   const readOnlyOption = doc.createElement('option');
@@ -339,8 +339,20 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
       return;
     }
     browser.el.style.display = '';
-    treeHint.style.display = 'none';
     const files = rt.mounts.files(prefix).map((f) => f.rel);
+    const manual = [...rt.scripts()];
+    if (!files.length && !manual.length) {
+      // Пустое дерево при выбранной папке — почти всегда неподтверждённое
+      // разрешение после перезагрузки страницы (плашка выше), либо в папке
+      // нет .js/.mjs. Оставляем пустую таблицу, но объясняем — иначе это
+      // выглядит как «не работает».
+      treeHint.style.display = '';
+      treeHint.textContent = '';
+      treeHint.appendChild(doc.createTextNode('Дерево пусто: доступ к папке ' + prefix
+        + ' не подтверждён (см. плашку выше) — или в ней нет .js/.mjs файлов.'));
+      return;
+    }
+    treeHint.style.display = 'none';
     // Скрипты, загруженные вручную (кнопка «Добавить файл…»), тоже видны.
     for (const name of rt.scripts()) {
       if (!files.includes(name)) files.push(name);
@@ -412,14 +424,16 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
     await forgetDirectory(prev.prefix);
   }
 
-  async function loadScriptFolder(handle) {
+  async function loadScriptFolder(handle, writable) {
+    const mode = writable !== false;   // восстановление формирует свой writable; прямой клик — из mountMode
     const prefix = mountPath.value.trim();
     if (!prefix) throw new Error('укажите путь папки как в скриптах');
     for (const prev of prevScriptMounts(prefix)) await unmountScriptFolder(prev);
-    await rt.mounts.addFsa(prefix, handle);
+    await rt.mounts.addFsa(prefix, handle, { writable: mode });
     settings.setScriptDir(prefix);
     mountPath.value = prefix;
-    await saveDirectory(prefix, handle, 'scripts');
+    await saveDirectory(prefix, handle, 'scripts', mode);
+    logLine('log', `папка скриптов: ${mode ? 'чтение и запись' : 'только чтение'}`);
     registerMountedScripts(prefix);
     refreshTree();
     renderMounts();
@@ -484,11 +498,13 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
   async function chooseScriptFolder() {
     const prefix = mountPath.value.trim();
     if (!prefix) { logLine('warn', 'укажите путь папки как в скриптах'); return; }
-    const handle = await pickFolderHandle('readwrite');
+    // режим из селектора (honored, не игнорируем): read → handle тоже read
+    const writable = mountMode.value === 'readwrite';
+    const handle = await pickFolderHandle(writable ? 'readwrite' : 'read');
     if (!handle) { logLine('warn', 'браузер не умеет выбирать папку'); return; }
     try {
       setupEditMode = false;
-      await loadScriptFolder(handle);
+      await loadScriptFolder(handle, writable);
       logLine('log', `папка скриптов подключена: ${prefix}`);
     } catch (e) {
       if (e && e.name === 'AbortError') return;
@@ -1022,7 +1038,9 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
       // Папку не ждём дольше MOUNT_WAIT_MS: обход большой папки идёт секунды,
       // и скрипт должен стартовать сразу. Не успели — берём прошлый снимок,
       // обход доигрывает в фоне (к следующему запуску он уже готов).
-      const rep = await rt.refreshMounts(null, { budget: MOUNT_WAIT_MS, maxAge: MOUNT_FRESH_MS });
+      // Инкремент: перечитываем только папку запускаемого скрипта, не все
+      // монтирования (остальные доиграют при их собственном запуске).
+      const rep = await rt.refreshMounts(parentDir(path), { budget: MOUNT_WAIT_MS, maxAge: MOUNT_FRESH_MS });
       const bg = (rep || []).filter((x) => x && x.background);
       if (bg.length) {
         pendingMounts = bg.reduce((s, x) => s + (x.count || 0), 0);
@@ -1176,9 +1194,10 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
       if (!handle) { logLine('warn', 'браузер не умеет выбирать папку'); return; }
       if (setupEditMode) {
         // Правка пути папки скриптов (после «Подключить папку скриптов…»):
-        // подключаем именно как скрипт-папку, а не как data-доступ.
+        // подключаем именно как скрипт-папку, а не как data-доступ —
+        // с учётом селектора режима.
         setupEditMode = false;
-        await loadScriptFolder(handle);
+        await loadScriptFolder(handle, writable);
         logLine('log', `папка скриптов подключена: ${prefix}`);
         return;
       }

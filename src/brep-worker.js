@@ -419,8 +419,15 @@ function cutHole(part, prism, c, contourElems, cutTools = []) {
       if (near.d < c.r) {
         // отверстие выходит за контур — вырезаем пересечение с плитой (вырез в краю)
         try {
-          const tool = drillCylinder(c).intersect(prism);
-          return part.cut(tool);
+          // трим о пазы и здесь: инструмент не должен лезть в уже пустой объём
+          let tool = drillCylinder(c);
+          tool = trimTool(tool, cutTools);
+          if (!tool || tool.volume < 1e-5) throw new Error('пустой инструмент');
+          const limited = tool.intersect(prism);
+          try { tool.dispose && tool.dispose(); } catch (e) {}
+          const r = part.cut(limited);
+          try { limited.dispose && limited.dispose(); } catch (e2) {}
+          return r;
         } catch (e3) { /* не вышло — уменьшенный радиус */ }
         const r2 = Math.max(0.5, near.d - EPS);
         try { return cutWithDrill(part, Object.assign({}, c, { r: r2 })); } catch (e4) { /* не вышло */ }
@@ -459,31 +466,89 @@ function plateKey(panel) {
   });
 }
 
-function disposePlateRec(rec) {
-  try { rec.plate.dispose && rec.plate.dispose(); } catch (e) {}
-  if (rec.prism !== rec.plate) { try { rec.prism.dispose && rec.prism.dispose(); } catch (e) {} }
+// Утилизация шейпа один раз: plate/prism/tools и постоянная Part могут быть
+// ОДНИМ объектом (панель без отверстий) — двойной dispose валит wasm целиком.
+function disposeOne(obj, seen) {
+  if (seen) { if (seen.has(obj)) return; seen.add(obj); }
+  try { obj.dispose && obj.dispose(); } catch (e) {}
 }
 
-function flushPreDrills() {
-  for (const rec of preDrills.values()) disposePlateRec(rec);
+/** Постоянная Part uid — она может совпадать с кэшированной плитой. */
+function livePartFor(k) { return parts.get(k) ?? parts.get(Number(k)) ?? null; }
+
+/**
+ * Утилизировать запись кэша. `seen` — уже диспоузнутые; `keep` — объект,
+ * который НЕ утилизируем (живая Part в parts перенимает владение).
+ */
+function disposePlateRec(rec, seen, keep) {
+  for (const sh of [rec.plate, rec.prism !== rec.plate ? rec.prism : null]) {
+    if (!sh || sh === keep) continue;
+    disposeOne(sh, seen);
+  }
+  for (const tl of (rec.tools || [])) disposeOne(tl, seen);
+}
+
+function flushPreDrills(seen) {
+  for (const [k, rec] of preDrills) disposePlateRec(rec, seen, livePartFor(k));
   preDrills.clear();
 }
 
-function cachePlate(uid, key, prism, plate) {
+/** Утилизация панели целиком: постоянная Part + запись кэша плиты того же uid. */
+function disposeUid(uid) {
+  const k = String(uid);
+  const seen = new Set();
+  const part = parts.get(uid) ?? parts.get(k);
+  const rec = preDrills.get(k);
+  if (part) { parts.delete(k); parts.delete(Number(k)); disposeOne(part, seen); }
+  if (rec) { preDrills.delete(k); disposePlateRec(rec, seen, part); }
+}
+
+function cachePlate(uid, key, prism, plate, tools) {
   if (uid == null) return;
   const k = String(uid);
+  const live = livePartFor(k);
   const prev = preDrills.get(k);
   if (prev) { // старые шейпы больше не нужны (cut-результаты уже независимы)
-    disposePlateRec(prev);
     preDrills.delete(k);
+    disposePlateRec(prev, null, live);
   }
   while (preDrills.size >= PRE_DRILL_MAX) {
     const oldest = preDrills.keys().next().value;
     const ev = preDrills.get(oldest);
     preDrills.delete(oldest);
-    disposePlateRec(ev);
+    disposePlateRec(ev, null, livePartFor(oldest));
   }
-  preDrills.set(k, { key, prism, plate });
+  // владение tools переходит кэшу: их НЕ диспоузим в конце buildPanel
+  preDrills.set(k, { key, prism, plate, tools: tools || [] });
+}
+
+// bbox-предпроверка трима: boolean «отверстие×паз» дорого, а пересекаются
+// обычно 0–2 пары из holes×cuts — несовпадающие по bbox пропускаем
+function bboxOverlaps(a, b, eps = 0.5) {
+  if (!a || !b || !a.min || !b.min) return true; // нет габарита — режем как раньше
+  return a.min.x - eps <= b.max.x && b.min.x - eps <= a.max.x &&
+         a.min.y - eps <= b.max.y && b.min.y - eps <= a.max.y &&
+         a.min.z - eps <= b.max.z && b.min.z - eps <= a.max.z;
+}
+
+/** Отрезать от инструмента отверстия объём уже вырезанных пазов (с bbox-гейтом). */
+function trimTool(tool, cutTools) {
+  try {
+    for (const cutTool of cutTools) {
+      if (!tool || tool.volume < 1e-5) break;
+      let tb = null, cb = null;
+      try { tb = tool.bbox(); } catch (e) {}
+      try { cb = cutTool.bbox(); } catch (e) {}
+      if (!bboxOverlaps(tb, cb)) continue;
+      const residual = tool.cut(cutTool);
+      try { tool.dispose && tool.dispose(); } catch (e) {}
+      tool = residual;
+    }
+  } catch (e) {
+    try { tool?.dispose && tool.dispose(); } catch (e2) {}
+    return null;
+  }
+  return tool;
 }
 
 function buildPanel(panel, uid) {
@@ -494,16 +559,30 @@ function buildPanel(panel, uid) {
   const t = Math.abs(panel.thickness || 16);
 
   // Кэш плиты (см. preDrills): при правке только отверстий базу не строим заново.
+  // На cache-hit переносим и инструменты пазов (cutTools): без них трим цилиндра
+  // отверстия о стенку паза пропускается — результат для отверстий у паза
+  // становился бы зависимым от истории вызовов (аудит cad2, P1-1).
   const key = uid != null ? plateKey(panel) : null;
   const cached = key ? preDrills.get(String(uid)) : null;
-  let part;
-  let prism;              // плита до вырезов — ограничивает инструмент контуром панели
-  const cutTools = [];
+  let part = null;
+  let prism = null;       // плита до вырезов — ограничивает инструмент контуром панели
+  let cutTools = [];
+  let cacheHit = false;
 
   if (cached && cached.key === key) {
-    part = cached.plate;
-    prism = cached.prism;
-  } else {
+    try {
+      cached.plate.volume; // шейп мог быть утилизирован msg 'dispose' — проверка (P0-1)
+      part = cached.plate;
+      prism = cached.prism;
+      cutTools = cached.tools || [];
+      cacheHit = true;
+      // LRU: свежий uid — в конец очереди вытеснения
+      preDrills.delete(String(uid));
+      preDrills.set(String(uid), cached);
+    } catch (e) { preDrills.delete(String(uid)); } // шейп мёртв (msg dispose) — запись уже не годится
+  }
+
+  if (!cacheHit) {
     const { outer, holes: holeWires } = contourWires(c.elems);
     if (!outer) throw new Error('нет замкнутого контура');
     try {
@@ -518,7 +597,7 @@ function buildPanel(panel, uid) {
       console.error('brep: паз не вырезан', cut.name || cut.sign, res.err);
     }
 
-    if (key) cachePlate(uid, key, prism, part);
+    if (key) cachePlate(uid, key, prism, part, cutTools.slice());
   }
 
   for (const h of (panel.holes || [])) {
@@ -527,25 +606,15 @@ function buildPanel(panel, uid) {
       const c = holeCylinder(h, t);
       if (!c.r) continue;
       tool = drillCylinder(c);
-      // Паз уже удалил эту часть панели. Удаляем её из цилиндра, чтобы
-      // отверстие не пересекалось с границами ранее вырезанного паза.
-      let trimFailed = false;
-      try {
-        for (const cutTool of cutTools) {
-          if (!tool || tool.volume < 1e-5) break;
-          const residual = tool.cut(cutTool);
-          try { tool.dispose && tool.dispose(); } catch (e) {}
-          tool = residual;
-        }
-      } catch (e) {
-        trimFailed = true;
-        try { tool?.dispose && tool.dispose(); } catch (e) {}
-        tool = null;
-      }
-      if (trimFailed) {
+      // Паз уже удалил эту часть панели. Удаляем её из цилиндра ( bbox-гейт:
+      // boolean-ов holes×cuts обычно 0–2, не h×c), чтобы отверстие не
+      // пересекалось с границами ранее вырезанного паза.
+      let tool2 = trimTool(tool, cutTools);
+      if (!tool2) {
         part = cutHole(part, prism, c, panel.contour?.elems || [], cutTools);
         continue;
       }
+      tool = tool2;
       if (!tool || tool.volume < 1e-5) continue;
       try { part = part.cut(tool); }
       catch (e) { part = cutHole(part, prism, c, panel.contour?.elems || [], cutTools); }
@@ -558,7 +627,9 @@ function buildPanel(panel, uid) {
     }
   }
 
-  for (const tool of cutTools) { try { tool.dispose && tool.dispose(); } catch (e) {} }
+  // Инструменты пазов в кэше (uid != null) живут до следующего cachePlate/dispose —
+  // не диспоузим здесь; при построении без uid — только здесь.
+  if (!cacheHit && uid == null) for (const tool of cutTools) { try { tool.dispose && tool.dispose(); } catch (e) {} }
   return { part, cutFails, holeFails };
 }
 
@@ -574,7 +645,7 @@ function locFromMatrix16(e) {
 
 // Сторож и кэш плиты: чистые функции экспортируются для node-тестов
 // (в браузере экспорт воркера не используется).
-export { buildPanel, plateKey };
+export { buildPanel, plateKey, disposeUid };
 
 if (typeof self !== 'undefined') self.onmessage = async ev => {
   const { id, op, payload } = ev.data;
@@ -701,7 +772,7 @@ if (typeof self !== 'undefined') self.onmessage = async ev => {
       // (buildPanelMesh свою Part не хранит — сам dispose ниже)
       if (op === 'buildPanel') {
         const prev = parts.get(payload.uid);
-        if (prev) { try { prev.dispose(); } catch (e) {} }
+        if (prev && prev !== part) { try { prev.dispose(); } catch (e) {} }
         parts.set(payload.uid, part);
       }
       const m = part.mesh(0.1);
@@ -734,13 +805,13 @@ if (typeof self !== 'undefined') self.onmessage = async ev => {
       worldParts.forEach(p => { try { p.dispose && p.dispose(); } catch (e) {} });
       self.postMessage({ id, ok: true, result: { data, mime, count: worldParts.length } }, [data.buffer]);
     } else if (op === 'dispose') {
-      const part = parts.get(payload.uid);
-      if (part) { try { part.dispose && part.dispose(); } catch (e) {} parts.delete(payload.uid); }
+      disposeUid(payload.uid);
       self.postMessage({ id, ok: true, result: {} });
     } else if (op === 'clear') {
-      for (const p of parts.values()) { try { p.dispose && p.dispose(); } catch (e) {} }
+      const seen = new Set();
+      for (const p of parts.values()) disposeOne(p, seen);
       parts.clear();
-      flushPreDrills();
+      flushPreDrills(seen);
       self.postMessage({ id, ok: true, result: {} });
     } else {
       self.postMessage({ id, ok: false, error: 'unknown op ' + op });

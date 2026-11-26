@@ -837,7 +837,7 @@ const treeApi = {
       const o = objByUid.get(uk(uid));
       if (o) {
         if (o.parent) o.parent.remove(o);
-        const purge = x => { if (x.userData.node && x.userData.node.uid) { objByUid.delete(uk(x.userData.node.uid)); brepByUid.delete(uk(x.userData.node.uid)); } (x.children || []).forEach(purge); };
+        const purge = x => { if (x.userData.node && x.userData.node.uid) { objByUid.delete(uk(x.userData.node.uid)); brepByUid.delete(uk(x.userData.node.uid)); brepDispose(x.userData.node.uid).catch(() => {}); } (x.children || []).forEach(purge); };
         purge(o);
       }
     }
@@ -1334,7 +1334,9 @@ function setStats(extra) {
 }
 
 async function brepMesh(mesh, node) {
-  if (mesh.userData.brep) await brepDispose(node.uid);
+  // без brepDispose: воркер сам заменяет старую Part (dispose через disposeUid
+  // здесь вытеснил бы плиту из кэша preDrills до buildPanel — правка отверстия
+  // каждый раз строила бы плиту и пазы заново)
   const res = await buildPanelPart(node.uid, panelForBuild(node) || node.panel);
   mesh.geometry.dispose();
   mesh.geometry = partGeometry(res.verts, res.tris);

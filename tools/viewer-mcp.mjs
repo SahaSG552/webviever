@@ -6,7 +6,7 @@
 
 import { WebSocketServer } from 'ws';
 import { createInterface } from 'node:readline';
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import nodePath from 'node:path';
 
@@ -71,16 +71,32 @@ function reqAllowed(req) {
 }
 
 const wss = new WebSocketServer({ port: PORT, host: '127.0.0.1' });
+// Origin первой вкладки сессии (см. connection) — сессия моста прибита к ней
+let PIN_ORIGIN = null;
 console.error('[viewer-mcp] ws://localhost:' + PORT + ' — откройте вьювер с ?mcp=' + PORT);
 
 wss.on('connection', (ws, req) => {
-  // Браузер всегда присылает Origin в WS-handshake: чужая вкладка отсекается здесь
-  if (!ORIGIN_OK(req.headers.origin) || (TOKEN && String(req.url || '').split('token=')[1]?.split('&')[0] !== TOKEN)) {
+  // Браузер всегда присылает Origin в WS-handshake: чужая вкладка отсекается здесь.
+  // Токен — из query (?mcp=PORT&token=...); вкладка берёт его из location.search
+  // (src/mcpbridge.js), агент CLI — из заголовка x-viewer-token (only HTTP).
+  const urlToken = (() => { try { return new URL(req.url || '/', 'http://x').searchParams.get('token'); } catch (e) { return null; } })();
+  if (!ORIGIN_OK(req.headers.origin)
+    || (TOKEN && urlToken !== TOKEN)
+    || (PIN_ORIGIN && req.headers.origin !== PIN_ORIGIN)) {
     console.error('[viewer-mcp] отказано в подключении: origin=' + (req.headers.origin || '—'));
     ws.close();
     return;
   }
+  // Прилипание Origin: первая подключившаяся вкладка задаёт полный Origin —
+  // страницы других localhost-портов этом же браузере сессию путать не могут
+  if (!PIN_ORIGIN) PIN_ORIGIN = req.headers.origin;
   console.error('[viewer-mcp] вьювер подключён');
+  ws.on('close', () => {
+    // все вкладки ушли — сессия свободна: следующая может перебить Origin
+    let live = 0;
+    wss.clients.forEach((c) => { if (c.readyState === 1) live++; });
+    if (!live) PIN_ORIGIN = null;
+  });
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch (e) { return; }
     if (m.t === 'hello') { helloAt.set(ws, Date.now()); helloV.set(ws, +m.v || 1); console.error('[viewer-mcp] hello v=' + m.v); return; }
@@ -252,6 +268,9 @@ const TOOLS = [
 // выключен и включается только явным VIEWER_MCP_ALLOW_PAGE_EVAL=1 для процесса
 // моста. Обычные e2e/агентные каналы page_eval не используют.
 const ALLOW_PAGE_EVAL = process.env.VIEWER_MCP_ALLOW_PAGE_EVAL === '1';
+// запись файлов на диск (save_b3d path=…): отключена по умолчанию —
+// б64 возвращается агенту, файл пишет он
+const ALLOW_WRITES = process.env.VIEWER_MCP_WRITES === '1';
 const TOOLS_JSON = TOOLS
   .filter((t) => ALLOW_PAGE_EVAL || t.name !== 'page_eval')
   .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
@@ -259,12 +278,14 @@ const TOOLS_JSON = TOOLS
 // Диспетчер инструментов: общий для stdio-клиентов и HTTP-канала агента.
 function walkDir(dir, base, limit, acc) {
   if (acc.length >= limit) return acc;
-  for (const name of readdirSync(dir)) {
+  // withFileTypes: симлинк внутри разрешённого корня мог бы вывести чтение
+  // за VIEWER_MCP_ROOTS (обход гейта) — симлинки пропускаем
+  for (const ent of readdirSync(dir, { withFileTypes: true })) {
     if (acc.length >= limit) break;
-    const full = nodePath.join(dir, name);
-    const st = statSync(full);
-    if (st.isDirectory()) walkDir(full, base, limit, acc);
-    else if (st.isFile()) acc.push({ path: full.replace(/\\/g, '/'), b64: readFileSync(full).toString('base64') });
+    if (ent.isSymbolicLink()) continue;
+    const full = nodePath.join(dir, ent.name);
+    if (ent.isDirectory()) walkDir(full, base, limit, acc);
+    else if (ent.isFile()) acc.push({ path: full.replace(/\\/g, '/'), b64: readFileSync(full).toString('base64') });
   }
   return acc;
 }
@@ -290,6 +311,9 @@ async function runTool(name, args) {
     const r = await callViewer('save_b3d', {});
     const b64 = r && r.b64;
     if (args && args.path && b64) {
+      // запись на диск — чувствительнее чтения: гейтим корнями и отдельным флагом
+      if (ROOTS.length) assertRoot(args.path, 'save_b3d');
+      if (!ALLOW_WRITES) throw new Error('save_b3d: запись на диск отключена (VIEWER_MCP_WRITES=1) — файл возвращается b64');
       const p = nodePath.resolve(String(args.path));
       writeFileSync(p, Buffer.from(b64, 'base64'));
       return { ok: true, path: p, bytes: r.bytes, reused: r.reused, check: r.check };
@@ -343,9 +367,16 @@ createServer((req, res) => {
     return;
   }
   if (req.method === 'POST' && req.url === '/call') {
+    // лимит тела: локальный канал, но gigantный POST не должен есть память
     let body = '';
-    req.on('data', c => { body += c; });
+    let tooBig = false;
+    req.on('data', c => {
+      body += c;
+      if (body.length > 10 * 1024 * 1024) { tooBig = true; req.destroy(); }
+    });
+    req.on('close', () => { if (tooBig && !res.writableEnded) { /* уже destroyed */ } });
     req.on('end', async () => {
+      if (tooBig) return;
       let name = '', args = {};
       try { const m = JSON.parse(body); name = m.name; args = m.args || {}; }
       catch (e) { res.writeHead(400); res.end(JSON.stringify({ error: 'bad json' })); return; }

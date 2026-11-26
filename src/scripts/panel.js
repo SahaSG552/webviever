@@ -501,7 +501,7 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
     // режим из селектора (honored, не игнорируем): read → handle тоже read
     const writable = mountMode.value === 'readwrite';
     const handle = await pickFolderHandle(writable ? 'readwrite' : 'read');
-    if (!handle) { logLine('warn', 'браузер не умеет выбирать папку'); return; }
+    if (!handle) return; // отмена пользователя — без шума (а не «браузер не умеет»)
     try {
       setupEditMode = false;
       await loadScriptFolder(handle, writable);
@@ -1242,7 +1242,10 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
     if (opts.onFavorites) opts.onFavorites();
     else logLine('log', 'панель быстрого запуска недоступна');
   };
-  mountPath.oninput = () => { try { settings.setScriptDir(mountPath.value.trim()); } catch (e) { /* storage отключён */ } };
+  // путь в поле — ввод пользователя, а НЕ факт подключения: правка на лету
+  // не должна «протухать» сохранённый handle (рестор чистит несовпадающее).
+  // scriptDir персистится только при реальном подключении (loadScriptFolder).
+  mountPath.oninput = null;
 
   // ── статус локального кэша (store общий для снапшота/«Недавних»/текстур) ──
   async function refreshCacheStatus(note) {

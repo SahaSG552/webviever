@@ -51,6 +51,25 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
   const dirty = new Map();      // key(путь) → { path, bytes }
   const deletes = new Map();    // key(путь) → { path } — файлы, переименованные скриптом
 
+  /**
+   * Цели перечитывания для префикса: точное совпадение ИЛИ самый длинный
+   * монтированный префикс-предок. Скрипт может лежать во вложенной папке
+   * (`…/Sudden/lib/x.js`) — папка `lib` сама не смонтирована, но покрывается
+   * монтированием `…/Sudden`. Без этого перечитывание молча находит 0 целей
+   * и запуск идёт по устаревшему снимку (аудит uiux2, P1-2).
+   */
+  function partialTargets(prefix) {
+    const p = normPrefix(prefix).toLowerCase();
+    const exact = mounts.get(pathKey(normPrefix(prefix)));
+    if (exact) return [exact];
+    let best = null;
+    for (const m of mounts.values()) {
+      const mp = normPrefix(m.prefix).toLowerCase();
+      if ((p + '/').startsWith(mp + '/') && (!best || mp.length > normPrefix(best.prefix).length)) best = m;
+    }
+    return best ? [best] : [];
+  }
+
   // FileSystemObserver (Chromium): папка изменилась на диске → фоновый
   // рескан ТОЛЬКО этой папки (см. fs-watch.js). Полный перескан всех папок
   // ради одного файла — больше не нужен.
@@ -58,7 +77,9 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
   function onFsChange(key) {
     const m = mounts.get(key);
     if (!m || m.kind !== 'fsa' || !m.handle) return;
-    manager.refresh(m.prefix, { force: true }).then((rep) => {
+    // без force: diff по size+mtime найдёт единственные изменившиеся файлы
+    // (mode cache+append); force перезаписывал бы весь OPFS-контейнер заново
+    manager.refresh(m.prefix).then((rep) => {
       if (host) host.log(`папка обновилась на диске: ${m.prefix}` +
         (rep && rep.count != null ? ` (${rep.count} файлов)` : ''));
       if (host && typeof host.onMountsChanged === 'function') { try { host.onMountsChanged(m.prefix); } catch (e) { /* панель */ } }
@@ -331,7 +352,7 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
       const maxAge = Number.isFinite(options.maxAge) ? Math.max(0, options.maxAge) : Infinity;
       const cacheOff = snapshot === null || (snapshotEnabled ? !snapshotEnabled() : false);
       const targets = prefix
-        ? [mounts.get(pathKey(normPrefix(prefix)))].filter(Boolean)
+        ? partialTargets(prefix)
         : [...mounts.values()];
       const snap = await (cacheOff ? Promise.resolve(null) : getSnap());
       const report = [];

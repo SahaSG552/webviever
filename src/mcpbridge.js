@@ -8,7 +8,14 @@ export function initMcpBridge(api) {
   if (!m) return;
   const port = +m[1];
   const connect = () => {
-    try { sock = new WebSocket('ws://localhost:' + port); } catch (e) { setTimeout(connect, 3000); return; }
+    // VIEWER_MCP_TOKEN: токен берём из адреса вкладки (?mcp=PORT&token=...) —
+    // мост примет WS только с ним; без токена — обычное подключение
+    let url = 'ws://localhost:' + port;
+    try {
+      const tok = new URLSearchParams(location.search).get('token');
+      if (tok) url += '/?token=' + encodeURIComponent(tok);
+    } catch (e) { /* без location — не критично */ }
+    try { sock = new WebSocket(url); } catch (e) { setTimeout(connect, 3000); return; }
     sock.onopen = () => {
       // Режим агента: диалоги скриптов не блокируют прогон (confirm — флаг на окне,
       // меняется op-ом set_dialogs). Версия протокола — сервер выбирает самую свежую вкладку.

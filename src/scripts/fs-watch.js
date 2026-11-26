@@ -39,7 +39,8 @@ export function createFsWatch({ Observer = (typeof FileSystemObserver !== 'undef
     try {
       // normalize: наблюдаем за корнем папки — события приходят и из подпапок
       const obs = new Observer(() => fireLater(key));
-      obs.observe(handle);
+      // recursive: события внутри вложенных папок тоже приходят
+      obs.observe(handle, { recursive: true });
       watched.set(key, obs);
       return true;
     } catch (e) { return false; }

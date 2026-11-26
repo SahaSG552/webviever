@@ -3,7 +3,7 @@
 // спрятан под `typeof self !== 'undefined'`); булевы операции детерминированы.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPanel } from '../src/brep-worker.js';
+import { buildPanel, plateKey, disposeUid } from '../src/brep-worker.js';
 
 const T = 16;
 
@@ -65,4 +65,46 @@ test('кэш плиты: LRU — много панелей подряд, кэш 
   }
   for (const p of partsOut) { try { p.dispose(); } catch (e) {} }
   assert.ok(true);
+});
+
+// ── фиксы аудита (cad2 P0-1 / sec2 P1-5, perf2 P1-3) ─────────────────────
+
+test('dispose uid → повторный buildPanel того же uid — не use-after-dispose', () => {
+  const p1 = buildPanel(panel([hole(100, 100, 8)]), 7);
+  const vol1 = p1.part.volume;
+  try { p1.part.dispose(); } catch (e) {}
+  // штатный путь точечной пересборки: dispose → build с теми же данными
+  disposeUid(7);
+  const p2 = buildPanel(panel([hole(100, 100, 8)]), 7);
+  assert.ok(p2.part && p2.part.volume > 0, 'после dispose+rebuild шейп обязан быть живым');
+  assert.ok(Math.abs(p2.part.volume - vol1) < 0.01, 'объём воспроизводится');
+  // и ещё раз: dispose → rebuild (панель БЕЗ отверстий: parts[uid] === кэш-плита,
+  // двойной dispose недопустим — падал wasm)
+  disposeUid(7);
+  const p3 = buildPanel(panel([]), 7);
+  const vol3 = p3.part.volume, valid3 = p3.part.isValid();
+  disposeUid(7);
+  const p4 = buildPanel(panel([]), 7);
+  assert.ok(Math.abs(p4.part.volume - vol3) < 0.01);
+  assert.notEqual(valid3, false);
+  try { p2.part.dispose(); p4.part.dispose(); } catch (e) {}
+});
+
+test('кэш-путь с пазами: результат == полному построению (детерминизм трима)', () => {
+  // паз 300..400 на всю толщину + отверстие у стенки паза (образующая x=290..310
+  // пересекает паз) — трим инструмента влияет на результат
+  const withCut = { thickness: T, contour: { elems: RECT }, holes: [hole(305, 100, 10)], cuts: [{ name: 'паз', type: 0, w: 100, prof: { elems: [
+    { t: 'line', p1: { x: 300, y: 0 }, p2: { x: 400, y: 0 } },
+    { t: 'line', p1: { x: 400, y: 0 }, p2: { x: 400, y: 200 } },
+    { t: 'line', p1: { x: 400, y: 200 }, p2: { x: 300, y: 200 } },
+    { t: 'line', p1: { x: 300, y: 200 }, p2: { x: 300, y: 0 } },
+  ] } }] };
+  const first = buildPanel(withCut, 9);        // полный прогон, кэш с tools
+  const again = buildPanel(withCut, 9);        // кэш-путь
+  const ref = buildPanel(withCut);             // без uid — полный путь без кэша
+  assert.ok(Math.abs(again.part.volume - ref.part.volume) < 0.01,
+    'кэш-путь должен давать тот же объём, что и полный прогон');
+  assert.ok(Math.abs(first.part.volume - ref.part.volume) < 0.01);
+  assert.equal(again.holeFails.length, 0, 'отверстие не должно пропасть на кэш-пути');
+  try { first.part.dispose(); again.part.dispose(); ref.part.dispose(); } catch (e) {}
 });

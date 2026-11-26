@@ -68,23 +68,6 @@ const chunk = (arr, n) => {
   return out;
 };
 
-// Батч дописки: 32 МБ или 512 файлов — каждый append открывает/закрывает
-// writable-стрим, на 12 тыс. файлов мелкие батчи превращаются в минуты.
-const APPEND_BYTES = 32 * 1024 * 1024;
-const APPEND_FILES = 512;
-const chunkBytes = (arr) => {
-  const out = [];
-  let g = [];
-  let sz = 0;
-  for (const p of arr) {
-    g.push(p);
-    sz += p.bytes.byteLength;
-    if (sz >= APPEND_BYTES || g.length >= APPEND_FILES) { out.push(g); g = []; sz = 0; }
-  }
-  if (g.length) out.push(g);
-  return out;
-};
-
 function joinBytes(parts) {
   if (parts.length === 1) return parts[0];
   let len = 0;
@@ -217,191 +200,201 @@ export async function createFolderSnapshot(opts = {}) {
       usedLen = reuse.reduce((s, c) => s + (c.len || 0), 0);
     }
 
-    // 1. Чтение: reuse — из контейнера, fresh — с диска, параллельно; выкладка
-    // в виртуальную ФС — СТРОГО в порядке обхода (как в старом пути: порядок
-    // заполнения m.files виден в дереве скриптов). Ошибки — по файлу.
-    // Соседние куски контейнера сливаются в крупные прочтения (до 8 МБ) —
-    // вместо тысячи readSlice выходит несколько десятков.
-    const MAX_READ = 8 * 1024 * 1024;
-    const cacheBytes = new Map(); // rel → bytes (те же байты пригодятся контейнеру)
-    let readFail = 0;
-    const tRead = now();
-    {
-      const pending = reuse.slice().sort((a, b) => (a.off || 0) - (b.off || 0));
-      const ranges = [];
-      for (const c of pending) {
-        const last = ranges[ranges.length - 1];
-        const len = c.len || 0;
-        if (last && last.off + last.len === (c.off || 0) && last.len + len <= MAX_READ) {
-          last.parts.push(c);
-          last.len += len;
-        } else {
-          ranges.push({ off: c.off || 0, len, parts: [c] });
-        }
-      }
-      for (const g of chunk(ranges, Math.max(4, concurrency))) {
-        const res = await pool(concurrency, g, async (r) => {
-          const bytes = await store.readSlice(container, r.off, r.len);
-          return bytes && bytes.byteLength === r.len ? { r, bytes } : { r, bytes: null };
-        });
-        for (const rr of res) {
-          if (!rr) continue;
-          if (!rr.bytes) { readFail += rr.r.parts.length; continue; }
-          let o = 0;
-          for (const p of rr.r.parts) {
-            cacheBytes.set(p.rel, rr.bytes.subarray(o, o + (p.len || 0)));
-            o += p.len || 0;
-          }
-        }
-      }
-    }
-    const freshAll = fresh.slice();
-    for (const c of reuse) {
-      if (!cacheBytes.has(c.rel)) {
-        const d = disk.get(c.rel);
-        if (d) freshAll.push(d); // кусок контейнера не прочитался — берём с диска
-      }
-    }
+    // Потоковое заполнение: файлы идут окнами в порядке обхода (окно =
+    // чтение → выкладка в виртуальную ФС → дописывание контейнера). Окно
+    // держит память в узде: раньше ВСЕ свежие байты копились в буфер
+    // diskBytes до записи (боевой пример — ~740 МБ в памяти), теперь в
+    // памяти ровно одно окно (24 МБ / 256 файлов).
+    const MAX_READ = 8 * 1024 * 1024;         // крупное прочтение кэш-кусков
+    const WINDOW_BYTES = 24 * 1024 * 1024;
+    const WINDOW_FILES = 256;
 
-    const readMs = Math.round(now() - tRead);
-    const tFill = now();
-    const diskBytes = new Map(); // rel → {rel, size, mtime, bytes}
-    for (const g of chunk(freshAll, Math.max(4, concurrency))) {
-      const res = await pool(concurrency, g, async (e) => {
-        try {
-          const bytes = await readBytes(e);
-          return { rel: e.rel, size: e.size, mtime: e.mtime, bytes };
-        } catch (err) {
-          host.warn(`пропущен недоступный файл ${e.rel}: ${err && err.message}`);
-          return null;
-        }
-      });
-      for (const r of res) {
-        if (!r || !r.bytes) continue;
-        diskBytes.set(r.rel, r);
-      }
-    }
+    // Порядок обхода с источником: c!=null — из кэша (offset/len в индексе).
+    let freshCount = 0;
+    let freshEstimate = 0;
+    const items = entries.map((e) => {
+      const c = oldMap.get(e.rel);
+      if (idx && c && same(c, e)) return { e, c };
+      freshCount++; freshEstimate += e.size || 0;
+      return { e, c: null };
+    });
 
-    // Выкладка в виртуальную ФС — в порядке обхода, кэш и диск вперемешку.
-    for (const e of entries) {
-      const d = diskBytes.get(e.rel);
-      if (d) { putFile(e.rel, d.bytes); continue; }
-      const c = cacheBytes.get(e.rel);
-      if (c) putFile(e.rel, c);
-    }
+    // Режим записи определяется ДО чтения — перекомпакция по доле «дыр».
+    // Прежде сломанный кусок контейнера форсил компакцию; в потоковом пути
+    // байты берутся с диска и дописываются в конец — место вернёт ближайшая
+    // компакция по ORPHAN_RATIO (кирпич след. refresh'а посчитает эти дыры).
+    const fullWrite = !store ? false : (!idx || orphanLen > ORPHAN_RATIO * (usedLen + orphanLen));
 
-    const fillMs = Math.round(now() - tFill);
-    const needsWrite = !!store && (!idx || freshAll.length > 0 || removed > 0 || readFail > 0);
-    if (needsWrite && store) await store.ensurePersisted?.(); // снижает шанс выкидывания кэша
+    // Квота — до чтения: оценка по метаданным (size), как раньше по факту.
     let quotaSkip = false;
-    if (needsWrite && store) {
-      const newBytes = [...diskBytes.values()].reduce((s, r) => s + r.bytes.byteLength, 0);
-      const st = await store.stats?.();
-      if (st && st.quota > 0 && st.quota - st.usage < (newBytes + 1024) * QUOTA_HEADROOM) {
-        quotaSkip = true;
-        host.warn(`локальный кэш: мало места (свободно ${st.quota - st.usage} байт, нужно ~${newBytes}) — кэш папки не обновлялся`);
+    if (store && (fullWrite || freshCount > 0 || removed > 0)) {
+      try { await store.ensurePersisted?.(); } catch { /* кэш не обязан жить */ }
+      try {
+        const st = await store.stats?.();
+        if (st && st.quota > 0 && st.quota - st.usage < (freshEstimate + 1024) * QUOTA_HEADROOM) {
+          quotaSkip = true;
+          host.warn(`локальный кэш: мало места (свободно ${st.quota - st.usage} байт, нужно ~${freshEstimate}) — кэш папки не обновлялся`);
+        }
+      } catch { /* stats недоступна — пишем как раньше */ }
+    }
+
+    const windows = [];
+    {
+      let cur = [];
+      let curBytes = 0;
+      for (const it of items) {
+        cur.push(it);
+        curBytes += it.e.size || 0;
+        if (cur.length >= WINDOW_FILES || curBytes >= WINDOW_BYTES) { windows.push(cur); cur = []; curBytes = 0; }
+      }
+      if (cur.length) windows.push(cur);
+    }
+
+    let readFail = 0;
+    let fillMs = 0;
+    let hits = 0;
+    let misses = 0;
+    const files = [];            // новый индекс (ключ rel; порядок — обход)
+    let nextOff = 0;
+    let tmpName = null;
+    let containerWriter = null;  // appendStream, если бэкенд умеет
+    if (store && !quotaSkip) {
+      if (fullWrite) {
+        tmpName = container.replace(/\.bin$/, '.tmp');
+        await store.remove(tmpName); // остаток прежней попытки: стрим не обрезает
+        containerWriter = await store.appendStream?.(tmpName) || null;
+      } else {
+        nextOff = (await store.size(container)) || 0;
+        containerWriter = await store.appendStream?.(container) || null;
       }
     }
 
-    if (needsWrite && !quotaSkip) {
-      const compact = !!idx && orphanLen > ORPHAN_RATIO * (usedLen + orphanLen);
-      try {
-        if (!idx || compact || readFail) {
-          // Полная перекомпакция: читаются только reuse-куски (свежие уже в
-          // diskBytes), пишутся последовательно во временный контейнер, затем
-          // атомарная замена.
-          const tmp = container.replace(/\.bin$/, '.tmp');
-          const plan = [];
-          for (const [rel, e] of disk) {
-            const d = diskBytes.get(rel);
-            if (d) plan.push({ rel, size: e.size, mtime: e.mtime, bytes: d.bytes });
-            else if (cacheBytes.has(rel)) plan.push({ rel, size: e.size, mtime: e.mtime, bytes: cacheBytes.get(rel) });
+    /** Дописать часть окна в контейнер (стрим или batch-append). */
+    async function flushWrites(parts) {
+      if (!parts.length) return;
+      if (containerWriter) {
+        for (const p of parts) {
+          await containerWriter.write(p.bytes);
+          files.push({ rel: p.rel, size: p.size, mtime: p.mtime, off: nextOff, len: p.bytes.byteLength });
+          nextOff += p.bytes.byteLength;
+        }
+        return;
+      }
+      await store.append(tmpName || container, joinBytes(parts.map((p) => p.bytes)));
+      for (const p of parts) {
+        files.push({ rel: p.rel, size: p.size, mtime: p.mtime, off: nextOff, len: p.bytes.byteLength });
+        nextOff += p.bytes.byteLength;
+      }
+    }
+
+    const tRead = now();
+    let writeBroken = false;
+    try {
+      for (const win of windows) {
+        // 1. Кэш-куски окна: соседние сливаются в прочтения до MAX_READ.
+        const relBytes = new Map();
+        const fallbackRels = new Set();
+        {
+          const pending = win.filter((it) => it.c).map((it) => it.c).sort((a, b) => (a.off || 0) - (b.off || 0));
+          const ranges = [];
+          for (const c of pending) {
+            const last = ranges[ranges.length - 1];
+            const len = c.len || 0;
+            if (last && last.off + last.len === (c.off || 0) && last.len + len <= MAX_READ) {
+              last.parts.push(c); last.len += len;
+            } else ranges.push({ off: c.off || 0, len, parts: [c] });
           }
-          // порядок плана — порядок обхода, offsets детерминированы
-          const files = [];
-          let off = 0;
-          await store.remove(tmp); // остаток прежней попытки: стрим не обрезает
-          const writer = await store.appendStream?.(tmp);
-          if (writer) {
-            try {
-              for (const p of plan) {
-                await writer.write(p.bytes);
-                files.push({ rel: p.rel, size: p.size, mtime: p.mtime, off, len: p.bytes.byteLength });
-                off += p.bytes.byteLength;
-              }
-            } finally { await writer.end(); }
-          } else {
-            for (const g of chunkBytes(plan)) {
-              await store.append(tmp, joinBytes(g.map((p) => p.bytes)));
-              for (const p of g) {
-                files.push({ rel: p.rel, size: p.size, mtime: p.mtime, off, len: p.bytes.byteLength });
-                off += p.bytes.byteLength;
-              }
-            }
-          }
-          await store.remove(container); // tmp ≠ контейнер по имени
-          await store.move(tmp, container);
-          if (canKv) {
-            await store.kv.put(kvKey, {
-              v: IDX_V, prefix, container, rev: ((idx && idx.rev) || 0) + 1, savedAt: Date.now(), files,
+          for (const g of chunk(ranges, Math.max(4, concurrency))) {
+            const res = await pool(concurrency, g, async (r) => {
+              const bytes = await store.readSlice(container, r.off, r.len);
+              return bytes && bytes.byteLength === r.len ? { r, bytes } : { r, bytes: null };
             });
-          }
-        } else {
-          // Инкремент: свежие байты — в конец существующего контейнера.
-          let nextOff = (await store.size(container)) || 0;
-          const files = reuse.map((c) => ({ ...c }));
-          // порядок батчей — порядок обхода: Map disk построен из entries
-          const ordered = [];
-          for (const rel of disk.keys()) {
-            const r = diskBytes.get(rel);
-            if (r) ordered.push(r);
-          }
-          const writer = await store.appendStream?.(container);
-          if (writer) {
-            try {
-              for (const r of ordered) {
-                await writer.write(r.bytes);
-                files.push({ rel: r.rel, size: r.size, mtime: r.mtime, off: nextOff, len: r.bytes.byteLength });
-                nextOff += r.bytes.byteLength;
-              }
-            } finally { await writer.end(); }
-          } else {
-            for (const g of chunkBytes(ordered)) {
-              await store.append(container, joinBytes(g.map((r) => r.bytes)));
-              for (const r of g) {
-                files.push({ rel: r.rel, size: r.size, mtime: r.mtime, off: nextOff, len: r.bytes.byteLength });
-                nextOff += r.bytes.byteLength;
-              }
+            for (const rr of res) {
+              if (!rr) continue;
+              if (!rr.bytes) { readFail += rr.r.parts.length; continue; }
+              let o = 0;
+              for (const p of rr.r.parts) { relBytes.set(p.rel, rr.bytes.subarray(o, o + (p.len || 0))); o += p.len || 0; }
             }
-          }
-          if (canKv) {
-            await store.kv.put(kvKey, {
-              v: IDX_V, prefix, container, rev: ((idx && idx.rev) || 0) + 1, savedAt: Date.now(), files,
-            });
           }
         }
+        // 2. Свежие (и нечитаемые из кэша) файлы окна — с диска.
+        const diskItems = win.filter((it) => !it.c || !relBytes.has(it.e.rel));
+        if (diskItems.length) {
+          const res = await pool(concurrency, diskItems, async (it) => {
+            try {
+              return { it, bytes: await readBytes(it.e) };
+            } catch (err) {
+              host.warn(`пропущен недоступный файл ${it.e.rel}: ${err && err.message}`);
+              return null;
+            }
+          });
+          for (const r of res) {
+            if (!r || !r.bytes) continue;
+            if (r.it.c) fallbackRels.add(r.it.e.rel); // кэш-куск не прочитался
+            relBytes.set(r.it.e.rel, r.bytes);
+          }
+        }
+        // 3. Выкладка в виртуальную ФС и допуск к контейнеру — в порядке окна.
+        const parts = [];
+        const tFill = now();
+        for (const it of win) {
+          const bytes = relBytes.get(it.e.rel);
+          if (!bytes) continue;
+          putFile(it.e.rel, bytes);
+          if (it.c && !fallbackRels.has(it.e.rel)) hits++;
+          else misses++;
+          if (!store || quotaSkip) continue;
+          if (it.c && !fullWrite) files.push({ ...it.c }); // без записи: старое место в контейнере
+          else parts.push({ rel: it.e.rel, size: it.e.size, mtime: it.e.mtime, bytes });
+        }
+        await flushWrites(parts);
+        fillMs += now() - tFill;
+      }
+      if (containerWriter) { await containerWriter.end(); containerWriter = null; }
+    } catch (e) {
+      writeBroken = true;
+      host.warn(`кэш папки не обновлён (${e && e.message}) — данные не затронуты`);
+      try { if (containerWriter) { await containerWriter.end?.(); containerWriter = null; } } catch { /* уже всё */ }
+    }
+    const readMs = Math.round(now() - tRead) - 0;
+
+    if (fullWrite && !writeBroken && !quotaSkip && store) {
+      try {
+        await store.remove(container); // tmp ≠ контейнер по имени
+        await store.move(tmpName, container);
+      } catch (e) {
+        writeBroken = true;
+        try { await store.remove(tmpName); } catch { /* сухо */ }
+        host.warn(`кэш папки не обновлён (${e && e.message}) — данные не затронуты`);
+      }
+    }
+    if (store && !writeBroken && !quotaSkip && canKv && files.length) {
+      try {
+        await store.kv.put(kvKey, {
+          v: IDX_V, prefix, container, rev: ((idx && idx.rev) || 0) + 1, savedAt: Date.now(), files,
+        });
         await store.enforceLimit?.();
       } catch (e) {
-        host.warn(`кэш папки не обновлён (${e && e.message}) — данные не затронуты`);
+        host.warn(`индекс кэша папки не записан (${e && e.message}) — сам контейнер цел`);
       }
     }
 
     const mode = !store ? 'plain'
       : quotaSkip ? 'no-quota'
         : !idx ? 'full'
-          : (freshAll.length || removed) ? 'cache+append' : 'cache';
+          : (misses || removed) ? 'cache+append' : 'cache';
 
     return {
       prefix,
-      count: cacheBytes.size + diskBytes.size,
-      hits: cacheBytes.size,
-      misses: diskBytes.size,
+      count: hits + misses, // файлы, выложенные в виртуальную ФС
+      hits,
+      misses,
       removed,
       mode,
       cached: !!idx, // индекс снапшота использовался для разбиения на hits/misses
       readFail,      // куски контейнера не прочитались → байты брались с диска
       readMs,        // чтение байтов (контейнер/диск)
-      fillMs,        // выкладка файлов в виртуальную ФС
+      fillMs: Math.round(fillMs), // выкладка файлов в виртуальную ФС
       scanMs: 0,     // заполняет вызывающий (обход метаданных)
     };
   }

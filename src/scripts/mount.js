@@ -25,6 +25,7 @@
 
 import { normalizePath, pathKey, baseName } from './paths.js';
 import { createFolderSnapshot } from './folder-snapshot.js';
+import { createFsWatch } from './fs-watch.js';
 
 /** Нормализовать префикс папки: без завершающего слэша. */
 function normPrefix(p) {
@@ -49,6 +50,21 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
   const mounts = new Map();     // key(префикс) → mount
   const dirty = new Map();      // key(путь) → { path, bytes }
   const deletes = new Map();    // key(путь) → { path } — файлы, переименованные скриптом
+
+  // FileSystemObserver (Chromium): папка изменилась на диске → фоновый
+  // рескан ТОЛЬКО этой папки (см. fs-watch.js). Полный перескан всех папок
+  // ради одного файла — больше не нужен.
+  let fsWatch = null; // создаётся позже (manager объявлен ниже)
+  function onFsChange(key) {
+    const m = mounts.get(key);
+    if (!m || m.kind !== 'fsa' || !m.handle) return;
+    manager.refresh(m.prefix, { force: true }).then((rep) => {
+      if (host) host.log(`папка обновилась на диске: ${m.prefix}` +
+        (rep && rep.count != null ? ` (${rep.count} файлов)` : ''));
+      if (host && typeof host.onMountsChanged === 'function') { try { host.onMountsChanged(m.prefix); } catch (e) { /* панель */ } }
+    }).catch(() => { /* потерян доступ — ждём подтверждения пользователем */ });
+  }
+
 
   // Быстрый путь перечитывания (folder-snapshot.js): метаданные
   // без чтения содержимого + байты неизменённых файлов из локального кэша
@@ -243,6 +259,8 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
       const mount = { prefix: p, kind: 'fsa', handle, writable: options.writable !== false, files: new Map() };
       mounts.set(pathKey(p), mount);
       await manager.refresh(p);
+      // диск изменился → папка перечитается сама (см. fs-watch)
+      if (fsWatch) fsWatch.watch(pathKey(p), handle);
       return mount;
     },
 
@@ -270,6 +288,7 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
       const k = pathKey(normPrefix(prefix));
       const m = mounts.get(k);
       mounts.delete(k);
+      if (fsWatch) fsWatch.unwatch(k);
       return !!m;
     },
 
@@ -431,6 +450,10 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
       resolveMissing: (p) => manager.resolveMissing(p),
     });
   }
+
+  // Наблюдение за диском (FileSystemObserver) — по папкам, подключённым через
+  // showDirectoryPicker(); watcher создаётся здесь, где уже виден manager.
+  fsWatch = createFsWatch({ onChange: onFsChange });
 
   return manager;
 }

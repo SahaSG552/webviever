@@ -442,28 +442,83 @@ function cutHole(part, prism, c, contourElems, cutTools = []) {
   }
 }
 
-function buildPanel(panel) {
+// ---------- кэш плиты-призмы (после пазов, до сверловки) ----------
+// Правка отверстий — самая частая точечная правка (gumball, Ø/глубина, adopt):
+// плита и пазы при этом не меняются. Замер: плита 600×400 + 20 отв. — полный
+// прогон 117 мс, от кэшированной базы 7 мс. `part.cut` не мутирует приёмник
+// (проверено probe-ом), поэтому кэшированную базу можно резать многократно.
+const preDrills = new Map(); // uid → { key, prism, plate }
+const PRE_DRILL_MAX = 16;    // LRU: держим базу у последних правимых панелей
+
+// сигнатура ВСЕГО кроме отверстий: толщина + контур + пазы (в порядке применения)
+function plateKey(panel) {
+  return JSON.stringify({
+    t: Math.abs(panel.thickness || 16),
+    c: panel.contour && panel.contour.elems,
+    cuts: panel.cuts || [],
+  });
+}
+
+function disposePlateRec(rec) {
+  try { rec.plate.dispose && rec.plate.dispose(); } catch (e) {}
+  if (rec.prism !== rec.plate) { try { rec.prism.dispose && rec.prism.dispose(); } catch (e) {} }
+}
+
+function flushPreDrills() {
+  for (const rec of preDrills.values()) disposePlateRec(rec);
+  preDrills.clear();
+}
+
+function cachePlate(uid, key, prism, plate) {
+  if (uid == null) return;
+  const k = String(uid);
+  const prev = preDrills.get(k);
+  if (prev) { // старые шейпы больше не нужны (cut-результаты уже независимы)
+    disposePlateRec(prev);
+    preDrills.delete(k);
+  }
+  while (preDrills.size >= PRE_DRILL_MAX) {
+    const oldest = preDrills.keys().next().value;
+    const ev = preDrills.get(oldest);
+    preDrills.delete(oldest);
+    disposePlateRec(ev);
+  }
+  preDrills.set(k, { key, prism, plate });
+}
+
+function buildPanel(panel, uid) {
   const cutFails = [];
   const holeFails = [];
   const c = panel.contour;
   if (!c || !c.elems || !c.elems.length) throw new Error('нет контура');
   const t = Math.abs(panel.thickness || 16);
 
-  const { outer, holes: holeWires } = contourWires(c.elems);
-  if (!outer) throw new Error('нет замкнутого контура');
-
+  // Кэш плиты (см. preDrills): при правке только отверстий базу не строим заново.
+  const key = uid != null ? plateKey(panel) : null;
+  const cached = key ? preDrills.get(String(uid)) : null;
   let part;
-  try {
-    part = S.extrude(S.makeFace(outer, ...holeWires), t);
-  } catch (e) { throw new Error('extrude: ' + e.message); }
-  const prism = part;   // плита до вырезов — ограничивает инструмент контуром панели
+  let prism;              // плита до вырезов — ограничивает инструмент контуром панели
   const cutTools = [];
 
-  for (const cut of (panel.cuts || [])) {
-    const res = applyCut(part, cut, t, c.elems);
-    if (res.ok) { part = res.part; cutTools.push(...(res.tools || [])); continue; }
-    cutFails.push({ name: cut.name || cut.sign || '?', err: res.err });
-    console.error('brep: паз не вырезан', cut.name || cut.sign, res.err);
+  if (cached && cached.key === key) {
+    part = cached.plate;
+    prism = cached.prism;
+  } else {
+    const { outer, holes: holeWires } = contourWires(c.elems);
+    if (!outer) throw new Error('нет замкнутого контура');
+    try {
+      part = S.extrude(S.makeFace(outer, ...holeWires), t);
+    } catch (e) { throw new Error('extrude: ' + e.message); }
+    prism = part;   // плита до вырезов
+
+    for (const cut of (panel.cuts || [])) {
+      const res = applyCut(part, cut, t, c.elems);
+      if (res.ok) { part = res.part; cutTools.push(...(res.tools || [])); continue; }
+      cutFails.push({ name: cut.name || cut.sign || '?', err: res.err });
+      console.error('brep: паз не вырезан', cut.name || cut.sign, res.err);
+    }
+
+    if (key) cachePlate(uid, key, prism, part);
   }
 
   for (const h of (panel.holes || [])) {
@@ -517,7 +572,11 @@ function locFromMatrix16(e) {
   ]);
 }
 
-self.onmessage = async ev => {
+// Сторож и кэш плиты: чистые функции экспортируются для node-тестов
+// (в браузере экспорт воркера не используется).
+export { buildPanel, plateKey };
+
+if (typeof self !== 'undefined') self.onmessage = async ev => {
   const { id, op, payload } = ev.data;
   try {
     if (op === 'wireDebug') {
@@ -637,7 +696,7 @@ self.onmessage = async ev => {
     } else if (op === 'ping') {
       self.postMessage({ id, ok: true, result: { pong: true } });
     } else if (op === 'buildPanel' || op === 'buildPanelMesh') {
-      const { part, cutFails, holeFails } = buildPanel(payload.panel);
+      const { part, cutFails, holeFails } = buildPanel(payload.panel, payload.uid);
       // утечка wasm-кучи: постоянную Part панели затираем только через dispose
       // (buildPanelMesh свою Part не хранит — сам dispose ниже)
       if (op === 'buildPanel') {
@@ -681,6 +740,7 @@ self.onmessage = async ev => {
     } else if (op === 'clear') {
       for (const p of parts.values()) { try { p.dispose && p.dispose(); } catch (e) {} }
       parts.clear();
+      flushPreDrills();
       self.postMessage({ id, ok: true, result: {} });
     } else {
       self.postMessage({ id, ok: false, error: 'unknown op ' + op });

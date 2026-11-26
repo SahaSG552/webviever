@@ -87,6 +87,8 @@ export function createScriptRuntime(opts = {}) {
   const host = {
     log(text) { emit('log', text); },
     warn(text) { emit('warn', text); },
+    /** Папка изменилась на диске (FileSystemObserver, mount.js) — панель обновляет дерево. */
+    onMountsChanged(prefix) { emit('mounts', prefix || ''); },
     writeFile(path, text) { vfs.put(path, text); },
     writeFileBytes(path, bytes) { vfs.put(path, bytes); },
     /** Журнал истории вьювера для `SaveModelToFile` (Front/CuttingInfo). */

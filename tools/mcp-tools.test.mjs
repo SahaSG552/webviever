@@ -274,9 +274,47 @@ test('viewer-mcp: сервер объявляет инструменты скр�
     for (const n of ['run_script', 'list_fasteners', 'list_schemes', 'validate_scheme',
       'run_script_file', 'script_logs', 'gui_list', 'gui_click', 'gui_set',
       'run_script_path', 'preload_dir', 'set_dialogs', 'mount_scripts_dir', 'ui_click',
-      'page_eval', 'script_source']) {
+      'script_source']) {
       assert.ok(names.includes(n), 'сервер должен объявлять инструмент ' + n);
     }
+    // page_eval — произвольный JS во вкладке: по умолчанию НЕ объявляется
+    // (аудит безопасности), включается только VIEWER_MCP_ALLOW_PAGE_EVAL=1.
+    assert.ok(!names.includes('page_eval'), 'page_eval должен быть выключен по умолчанию');
+  } finally {
+    child.kill();
+  }
+});
+
+test('viewer-mcp: page_eval объявляется и работает при VIEWER_MCP_ALLOW_PAGE_EVAL=1', async () => {
+  const port = 8900 + Math.floor(Math.random() * 90);
+  const child = spawn(process.execPath, [path.resolve(import.meta.dirname, 'viewer-mcp.mjs')], {
+    env: { ...process.env, VIEWER_WS_PORT: String(port), VIEWER_MCP_ALLOW_PAGE_EVAL: '1' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  try {
+    const name = await new Promise((resolve, reject) => {
+      let buf = '';
+      const timer = setTimeout(() => reject(new Error('сервер MCP не ответил')), 15000);
+      child.stdout.on('data', chunk => {
+        buf += chunk.toString('utf8');
+        for (;;) {
+          const m = /Content-Length:\s*(\d+)\r\n\r\n/.exec(buf);
+          if (!m) return;
+          const start = m.index + m[0].length;
+          const len = +m[1];
+          const body = buf.slice(start);
+          if (Buffer.byteLength(body, 'utf8') < len) return;
+          buf = buf.slice(start + len);
+          let msg;
+          try { msg = JSON.parse(body.slice(0, len)); } catch { continue; }
+          if (msg.id === 2) { clearTimeout(timer); resolve(msg.result.tools.map(t => t.name)); return; }
+        }
+      });
+      child.on('error', reject);
+      child.stdin.write(frame({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }));
+      child.stdin.write(frame({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }));
+    });
+    assert.ok(name.includes('page_eval'), 'при явном флаге page_eval должен объявляться');
   } finally {
     child.kill();
   }

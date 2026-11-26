@@ -246,7 +246,15 @@ const TOOLS = [
   },
 ];
 
-const TOOLS_JSON = TOOLS.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+// page_eval — произвольный JS во вкладке вьювера. Полезен для диагностики,
+// но это прямая эскалация: попадя в мост, атакующий получает и доступ к папкам,
+// сохранённым во вкладке (см. аудит безопасности). Поэтому по умолчанию он
+// выключен и включается только явным VIEWER_MCP_ALLOW_PAGE_EVAL=1 для процесса
+// моста. Обычные e2e/агентные каналы page_eval не используют.
+const ALLOW_PAGE_EVAL = process.env.VIEWER_MCP_ALLOW_PAGE_EVAL === '1';
+const TOOLS_JSON = TOOLS
+  .filter((t) => ALLOW_PAGE_EVAL || t.name !== 'page_eval')
+  .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
 
 // Диспетчер инструментов: общий для stdio-клиентов и HTTP-канала агента.
 function walkDir(dir, base, limit, acc) {
@@ -275,6 +283,9 @@ function assertRoot(p, tool) {
 }
 
 async function runTool(name, args) {
+  if (name === 'page_eval' && !ALLOW_PAGE_EVAL) {
+    throw new Error('page_eval отключён: запустите мост с VIEWER_MCP_ALLOW_PAGE_EVAL=1 (см. docs/VIEWER-MCP.md)');
+  }
   if (name === 'save_b3d') {
     const r = await callViewer('save_b3d', {});
     const b64 = r && r.b64;

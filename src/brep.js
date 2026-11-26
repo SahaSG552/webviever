@@ -2,42 +2,60 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import BrepWorker from './brep-worker.js?worker';
+import { createWatchdog } from './brep-watchdog.js';
 
 let worker = null;
 let seq = 0;
 const pending = new Map();
+
+const CALL_TIMEOUT = 120000;
+
+/** Убить воркер: все ожидающие вызовы получают ошибку, следующий
+ *  ensureWorker() создаст свежего (warmWorker разогреет заново). */
+function killWorker(reason) {
+  const w = worker;
+  worker = null;
+  warmed = false;
+  pending.forEach((p) => p.reject(new Error('BREP-воркер уничтожен: ' + reason)));
+  pending.clear();
+  watchdog.clear();
+  if (w) { try { w.terminate(); } catch (e) { /* уже мёртв */ } }
+}
+
+// Сторож: зависшая операция воркера не должна оставлять мёртвый воркер
+// постоянным источником вечных таймаутов (см. аудит).
+const watchdog = createWatchdog({
+  timeoutMs: CALL_TIMEOUT,
+  onExpire: ({ label }) => killWorker(`операция «${label}» не отвечала ${CALL_TIMEOUT / 1000} с — перезапуск`),
+});
 
 export function ensureWorker() {
   if (!worker) {
     worker = new BrepWorker();
     worker.onmessage = ev => {
       const { id, ok, result, error } = ev.data;
+      watchdog.settle(id);
       const p = pending.get(id);
       if (!p) return;
       pending.delete(id);
-      clearTimeout(p.timer);
       if (ok) p.resolve(result);
       else p.reject(new Error(error || 'worker error'));
     };
     worker.onerror = e => {
-      pending.forEach(p => { clearTimeout(p.timer); p.reject(new Error('worker: ' + e.message)); });
-      pending.clear();
+      // воркер умер (ошибка загрузки/wasm): не копим вечные таймауты —
+      // reject всех ожидающих + пересоздание при следующем вызове
+      killWorker('сбой воркера: ' + (e && e.message));
     };
   }
   return worker;
 }
 
-const CALL_TIMEOUT = 120000;
-
 function call(op, payload, transfer) {
   ensureWorker();
+  const id = ++seq;
   return new Promise((resolve, reject) => {
-    const id = ++seq;
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error(op + ': таймаут воркера'));
-    }, CALL_TIMEOUT);
-    pending.set(id, { resolve, reject, timer });
+    pending.set(id, { resolve, reject });
+    watchdog.arm(id, op);
     worker.postMessage({ id, op, payload }, transfer || []);
   });
 }

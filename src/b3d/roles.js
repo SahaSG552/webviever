@@ -1481,9 +1481,30 @@ export function frontTexCarriers(roots, opts = {}) {
   const pure1 = (x) => x.vals.length === 1 && x.vals[0] === 1;
   const cF = list.filter((x) => x.vals.every((v) => v === 0 || v === 1) && !pure1(x));
   const cT = list.filter((x) => x.vals.every((v) => v === 1 || v === 2) && !pure1(x));
+  // Строковый запасной носитель ориентации (TexDir: "1"/"2"). Берём его по тому
+  // же статистическому правилу, а не «если строка есть»: артикул-позиция
+  // панели — тоже строка-число ("1".."4" в 3915), и безусловное чтение такой
+  // строки выдавало tex=1 у панели без поворота (round-trip «tex 0 → 1»).
+  const strAgg = new Map();
+  for (const rec of modelPanelRecs(roots, opts)) {
+    const k = (rec.kids || []).find((x) => x.name === 'TexDir' && x.type === 6);
+    if (!k) continue;
+    let a = strAgg.get('TexDir');
+    if (!a) strAgg.set('TexDir', (a = new Set()));
+    a.add(String(k.v));
+  }
+  const strVals = strAgg.get('TexDir');
+  const texDir = strVals && [...strVals].every((v) => v === '1' || v === '2')
+    && !([...strVals].length === 1 && strVals.has('1')) ? 'TexDir' : null;
+  const texBest = cT.length ? cT.reduce((a, b) => (b.frac < a.frac ? b : a)) : null;
   const res = {
     front: cF.length ? cF.reduce((a, b) => (b.frac > a.frac ? b : a)).name : null,
-    tex: cT.length ? cT.reduce((a, b) => (b.frac < a.frac ? b : a)).name : null,
+    tex: texBest ? texBest.name : null,
+    // Значения tex-носителя по файлу: одно значение ⇒ носитель вырожден (не
+    // различает ориентацию), и писатель обязан продублировать её угловым
+    // маркером — иначе tex=1 у всех панелей читался бы как default 0.
+    texVals: texBest ? texBest.vals : [],
+    texDir,
   };
   if (opts.modelRoot === undefined) frontTexCache.set(roots, res);
   return res;
@@ -1508,10 +1529,10 @@ export function frontTexOf(rec, carriers) {
     const v = u8Value(rec, c.tex);
     if (v !== null) out.tex = v;
   }
-  if (out.tex === 0) {
-    // Запасной носитель: строковый TexDir ("1"/"2"). Нужен, когда u8-носитель
-    // в файле вырожден (все панели одинаковы) — иначе ориентация терялась бы.
-    const td = (rec.kids || []).find((k) => k.name === 'TexDir' && k.type === 6);
+  if (out.tex === 0 && c.texDir) {
+    // Запасной носитель: строковый TexDir ("1"/"2") — только если фронт-текст
+    // файла действительно различает ориентацию (см. frontTexCarriers).
+    const td = (rec.kids || []).find((k) => k.name === c.texDir && k.type === 6);
     const v = td ? Number(td.v) : NaN;
     if (v === 1 || v === 2) out.tex = v;
   }

@@ -200,7 +200,8 @@ test('носитель — ЛЮБОЕ имя: переименование по�
     const k = (rec.kids || []).find((x) => x.type === 3 && x.name === 'AnimType');
     if (k) k.name = 'ZzzНоситель';
   }
-  assert.deepEqual(frontTexCarriers(roots), { front: null, tex: 'ZzzНоситель' });
+  const car = frontTexCarriers(roots);
+  assert.deepEqual({ front: car.front, tex: car.tex }, { front: null, tex: 'ZzzНоситель' });
   assert.equal(frontTexOf(modelRecs(roots)[0], { front: null, tex: 'ZzzНоситель' }).tex, 2);
 });
 
@@ -208,7 +209,8 @@ test('полей-кандидатов нет ⇒ default front=2, tex=0', () => 
   const roots = clone(rootsTest);
   stripU8(modelRecs(roots));
   const carriers = frontTexCarriers(roots);
-  assert.deepEqual(carriers, { front: null, tex: null });
+  assert.equal(carriers.front, null);
+  assert.equal(carriers.tex, null);
   assert.deepEqual(frontTexOf(modelRecs(roots)[0], carriers), { front: 2, tex: 0 });
   // frontTexOf без носителей (файл их не дал) — те же default
   assert.deepEqual(frontTexOf(modelRecs(roots)[0], null), { front: 2, tex: 0 });
@@ -256,7 +258,9 @@ test('f64 ≈ π/2 ПОСЛЕ материала ⇒ tex=1, даже если u8
   const roots = clone(rootsTest);
   const recs = modelRecs(roots);
   stripU8(recs);
-  assert.deepEqual(frontTexCarriers(roots), { front: null, tex: null });
+  const car1 = frontTexCarriers(roots);
+  assert.equal(car1.front, null);
+  assert.equal(car1.tex, null);
   assert.deepEqual(frontTexOf(recs[0], { front: null, tex: null }), { front: 2, tex: 0 });
 
   addF64(recs, 'ParamType', PI2_F32, 'start');
@@ -357,7 +361,9 @@ test('фронтальный контракт: носители применяю
     // 2, а не 1: чисто {1} носителя disqualified (pure-{1}) ⇒ tex ушёл бы в default
     k.v = 2;
   }
-  assert.deepEqual(frontTexCarriers(roots), { front: null, tex: 'MapBump' });
+  const car2 = frontTexCarriers(roots);
+  assert.equal(car2.front, null);
+  assert.equal(car2.tex, 'MapBump');
   const ours = ourPanels(roots);
   assert.equal(ours.size, 41);
   // 39 панелей несут поле ⇒ tex=2; у 2 поля нет ⇒ default 0 (XBS default не пишет)

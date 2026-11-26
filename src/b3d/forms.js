@@ -105,6 +105,11 @@ function sameParts(rec, parts) {
     for (let j = 0; j < 8; j++) {
       if (Math.abs(g[j] - vals[j]) > 1e-3) return false;
     }
+    // 9-е число детали — режим сверления (DrillMode, §drilling). Его нет у
+    // форм-шаблонов (8 чисел ⇒ режим «авто»), поэтому форма без поля режима
+    // не может обслуживать отверстие с режимом: иначе при сохранении режим
+    // терялся (round-trip «режим 2 → 0») и крепёж в БАЗИСе сверлил не так.
+    if (Math.round(num(g[8])) !== Math.round(num(p.mode))) return false;
   }
   return true;
 }
@@ -259,18 +264,7 @@ export function applyFastenerForm(rec, node, catalog) {
   const r = Math.abs(num(d.r, num(d.d) / 2));
   const depth = Math.abs(num(d.depth));
   if (!r || !depth) return null;
-  const current = keyKid ? num(keyKid.v) : null;
   const name = str(node && node.name).split('\r')[0];
-  // Ранний возврат — только когда у записи уже верная форма: то же имя,
-  // та же геометрия И то же ЧИСЛО деталей (многодетельные формы с зеркальными
-  // крепежами имеют разные позиции деталей — их создаём ниже как свою форму).
-  const single = drills.length === 1;
-  if (single) {
-    for (const form of catalog.kids) {
-      const info = formInfo(form);
-      if (info && info.key === current && info.name === name && sameForm(info, { r, depth })) return current;
-    }
-  }
   // ВСЕ детали формы: ридер читает детали из детей Trans (каждая — ≥7 чисел),
   // поэтому N-детальная форма (напр. после NewHole) — N клонов Objs.
   const parts = drills.map((x) => {

@@ -188,17 +188,26 @@ function patchFrontTex(rec, node, carriers, seedSchema = false) {
   }
   // Эталонная схема несёт и строковый TexDir, и u8-носитель (DatumMode):
   // пишем в оба, чтобы ориентацию прочитал и Базис, и наш ридер.
-  if (seedSchema) {
-    const td = kids.find((k) => k.name === 'TexDir' && k.type === 6);
-    if (td && (wantTex === 1 || wantTex === 2) && String(td.v) !== String(wantTex)) td.v = String(wantTex);
-  }
-  if (carriers.tex && wantTex !== cur.tex) {
-    let leaf = byName(carriers.tex);
+  // TexDir в эталонной схеме — артикул-позиция панели (строка-число), а НЕ
+  // ориентация: значение принадлежит модели (node.artPos) и писателем не
+  // подменяется. Ориентацию несёт u8-носитель / угловой маркер.
+  if (wantTex !== cur.tex) {
+    // u8-носитель берём, только если статистика файла признала его носителем
+    // ОРИЕНТАЦИИ; у эталона поле постоянно (одно значение на все панели) —
+    // тогда ориентацию несёт угловой маркер TexAngle ≈ π/2 (его же читает
+    // frontTexOf), иначе tex=1 терялся при сохранении модели с нуля.
+    const leaf = byName(carriers.tex);
     const angle = findTexAngle(rec);
+    // Вырожденный носитель (одно значение на весь файл) не отличит поворот 1
+    // от default 0 — дублируем ориентацию угловым маркером.
+    const degenerate = !leaf || (carriers.texVals || []).length <= 1;
+    const writeAngle = () => {
+      if (angle) angle.v = Math.PI / 2;
+      else kids.splice(insertAt, 0, { name: 'TexAngle', type: 5, v: Math.PI / 2, kids: [] });
+    };
     if (wantTex === 1) {
       if (leaf) leaf.v = 1;
-      else if (angle) angle.v = Math.PI / 2;
-      else kids.splice(insertAt, 0, { name: 'TexAngle', type: 5, v: Math.PI / 2, kids: [] });
+      if (degenerate) writeAngle();
     } else if (wantTex === 2) {
       if (leaf) leaf.v = 2;
       else kids.splice(insertAt, 0, { name: carriers.tex || 'Tex', type: 3, v: 2, kids: [] });

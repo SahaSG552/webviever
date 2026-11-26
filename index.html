@@ -4,11 +4,9 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <link rel="icon" href="data:,"/>
-<script>
-// Тема до первой отрисовки: иначе светлая тема мигает тёмным кадром.
-try { var t = localStorage.getItem('bv.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
-try { if (localStorage.getItem('bv.compact') === '1') document.documentElement.dataset.density = 'compact'; } catch (e) {}
-</script>
+<script src="/boot-theme.js"></script>
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"/>
 <title>БАЗИС WebViewer</title>
 <link rel="stylesheet" href="/src/ui/design/tokens.css"/>
 <link rel="stylesheet" href="/src/ui/design/app.css"/>

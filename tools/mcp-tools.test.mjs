@@ -211,14 +211,10 @@ test('mcp-api: run_script_file / script_logs / GUI-опсы пробрасыва
   await assert.rejects(() => bare.mountScriptsDirHost({ path: 'x' }), /панель скриптов недоступна/);
 });
 
-test('mcp-api: page_eval — код выполняется, ошибка приходит как {ok:false}', async () => {
-  if (typeof Function === 'undefined') return; // не среда с JS-движком
+test('mcp-api: page_eval — только в браузерной вкладке (в node — честная ошибка)', async () => {
   const api = createMcpApi({});
-  const okRes = await api.pageEval({ code: 'return 1 + 2' });
-  assert.deepEqual(okRes, { ok: true, result: 3 });
-  const errRes = await api.pageEval({ code: 'return nope.nope' });
-  assert.equal(errRes.ok, false);
-  assert.match(String(errRes.error), /nope/);
+  // node без window/document: realm строить не из чего — ошибка, не падение
+  await assert.rejects(() => api.pageEval({ code: 'return 1 + 2' }), /только в браузерной вкладке/);
   await assert.rejects(() => api.pageEval({ code: ' ' }), /нужен code/);
 });
 

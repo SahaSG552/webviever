@@ -434,6 +434,7 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
     mountPath.value = prefix;
     await saveDirectory(prefix, handle, 'scripts', mode);
     logLine('log', `папка скриптов: ${mode ? 'чтение и запись' : 'только чтение'}`);
+    logLine('warn', 'подключение папки = доверие её коду: скрипты из неё исполняются как локальные (доступ к файлам, модели вьюера)');
     registerMountedScripts(prefix);
     refreshTree();
     renderMounts();

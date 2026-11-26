@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"/>
+<!-- realm.html — документ-область исполнения скриптов Базиса (src/scripts/realm.js).
+     Ифрейм с src=realm.html получает СВОЮ CSP с 'unsafe-eval' — ровно здесь и нигде
+     больше. Главный документ (index.html) строгий, без unsafe-eval; обойти его через
+     about:blank/srcdoc/blob нельзя — локальные схемы наследуют CSP родителя, поэтому
+     для realm нужен настоящий документ с этого же origin. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-eval' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'"/>
+<title>bazis-script-realm</title>
+</head>
+<body>
+<script>window.__realmReady = true;</script>
+</body>
+</html>

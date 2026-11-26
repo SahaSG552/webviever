@@ -6,6 +6,9 @@ services:
     volumes:
       - ./src:/app/src
       - ./index.html:/app/index.html
+      # realm.html (область скриптов с eval-CSP) и boot-theme.js — из public/;
+      # без монтирования образ отдаёт старые копии
+      - ./public:/app/public
       # страница-редактор компоновки чертежей: без монтирования vite
       # отдаёт по /draw-editor.html главную страницу (SPA-fallback)
       - ./draw-editor.html:/app/draw-editor.html

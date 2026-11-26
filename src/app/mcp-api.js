@@ -8,6 +8,16 @@ import { createMcpTools } from '../mcp/tools.js';
 import { panelsOfModel } from '../furn/joints.js';
 import { worldFrame } from '../geom/world.js';
 import { initMcpBridge } from '../mcpbridge.js';
+import { createRealm } from '../scripts/realm.js';
+
+/** Ленивый eval-realm для page_eval: создаётся один раз при первом вызове. */
+let pageEvalRealm = null;
+function ensurePageEvalRealm() {
+  if (pageEvalRealm) return pageEvalRealm;
+  const realm = createRealm({ document });
+  pageEvalRealm = { realm, win: window, doc: document };
+  return pageEvalRealm;
+}
 
 /**
  * Собрать api для MCP-моста.
@@ -197,9 +207,20 @@ export function createMcpApi(d = {}) {
     pageEval: async args => {
       const code = String((args && args.code) || '');
       if (!code.trim()) throw new Error('page_eval: нужен code');
-      const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+      if (typeof window === 'undefined' || typeof document === 'undefined') {
+        throw new Error('page_eval: доступен только в браузерной вкладке вьювера');
+      }
+      // CSP главного документа без 'unsafe-eval' → AsyncFn/eval строится в
+      // realm-документе (realm.html, своя CSP с unsafe-eval), а родительские
+      // window/document подставляются параметрами — диагностика видит вьювер.
+      const rt = ensurePageEvalRealm();
+      await rt.realm.ready;
+      const g = rt.realm.global();
+      const AsyncFn = Object.getPrototypeOf(g.eval('(async function(){})')).constructor;
       let value;
-      try { value = await new AsyncFn(code)(); } catch (e) { return { ok: false, error: (e && e.stack) || String(e) }; }
+      try {
+        value = await (new AsyncFn('window', 'document', 'globalThis', code))(rt.win, rt.doc, rt.win);
+      } catch (e) { return { ok: false, error: (e && e.stack) || String(e) }; }
       if (value === undefined) return { ok: true, result: null };
       try { return { ok: true, result: JSON.parse(JSON.stringify(value)) }; }
       catch (e) { return { ok: true, result: String(value) }; }

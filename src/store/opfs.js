@@ -67,6 +67,21 @@ async function nativeWrite(path, bytes, { append = false } = {}) {
   } finally { await w.close(); }
 }
 
+/**
+ * Нативный дескриптор файла кэша: getFileHandle + getFile. В отличие от
+ * reader'а opfs-tools (SyncAccessHandle в воркере) читает и ПОКА ОТКРЫТ
+ * createWritable/appendStream — возвращает прежнее содержимое (дописка
+ * живёт в swap до close). Потоковый снапшот читает кэш-куски контейнера,
+ * не закрывая writer, — reader тут возвращает null на каждый кусок.
+ */
+async function nativeFile(name) {
+  const root = await navigator.storage.getDirectory();
+  const dir = await root.getDirectoryHandle('bv-cache', { create: true });
+  const n = String(name).slice(String(name).lastIndexOf('/') + 1);
+  const fh = await dir.getFileHandle(saneName(n));
+  return fh.getFile();
+}
+
 export function opfsSupported() {
   return typeof navigator !== 'undefined'
     && navigator.storage
@@ -131,11 +146,18 @@ async function opfsBackend({ importFn }) {
       return true;
     },
     async read(name) {
+      if (opfsSupported()) return new Uint8Array(await (await nativeFile(name)).arrayBuffer());
       const f = ot.file(P(name));
       if (await f.exists()) return new Uint8Array(await f.arrayBuffer());
       return null;
     },
     async readSlice(name, offset, length) {
+      if (opfsSupported()) {
+        const f = await nativeFile(name);
+        if (offset >= f.size) return null;
+        const buf = await f.slice(offset, Math.min(offset + length, f.size)).arrayBuffer();
+        return new Uint8Array(buf);
+      }
       const f = ot.file(P(name));
       if (!(await f.exists())) return null;
       const r = await f.createReader();
@@ -459,17 +481,17 @@ export async function createObjectStore(opts = {}) {
         try { await backend.remove(n); } catch { /* уже убран */ }
         await dropRecord(n);
       }
-      // пустые tmp-файлы OPFS, если остались от прерванных записей
-      if (backend.kind === 'opfs' && backend.ot) {
+      // OPFS-свип всей папки кэша, мимо реестра: убирает и потерянные
+      // записи (реестр не пишется/устарел), и tmp от прерванных записей.
+      if (backend.kind === 'opfs' && opfsSupported()) {
         try {
-          const ot = backend.ot;
-          const kids = await ot.dir('/bv-cache').children();
-          for (const k of kids || []) {
-            if (String(k).includes?.('.tmp-')) {
-              try { await ot.file(`/bv-cache/${k}`).remove(); } catch { /* нет */ }
-            }
+          const root = await navigator.storage.getDirectory();
+          const dir = await root.getDirectoryHandle('bv-cache');
+          for await (const [k, h] of dir.entries()) {
+            if (h.kind !== 'file') continue;
+            try { await dir.removeEntry(k); } catch { /* занят/нет */ }
           }
-        } catch { /* не критично */ }
+        } catch { /* папки нет — и ладно */ }
       }
       return names.length;
     },

@@ -520,6 +520,9 @@ mountToolbarsDone();
 // толчками из мест правки: выделение меняется и мимо нашего кода (клик по сцене,
 // «выбрать всё», откат истории), а `selectByUids` зовёт `showInfo()` РАНЬШЕ
 // `treeHighlight()` — любой толчок отсюда читал бы ПРЕЖНЕЕ выделение.
+// Идентификация записи истории последнего прогона (для update по sessionId).
+let scriptHistIdx = -1;
+let scriptHistSession = null;
 const scriptsRt = createScriptRuntime({
   document,
   // флажок «кэш папки скриптов» (settings) — включается/выключается на лету
@@ -545,9 +548,12 @@ const scriptsRt = createScriptRuntime({
   },
   // Завершённый прогон скрипта — одна запись истории (до/после дерева).
   // `update` приходит, когда форма скрипта достроила объекты после run().
-  onScriptHistory: ({ name, before, after, update }) => {
+  // Обновление — по ИДЕНТИФИКАТОРУ сессии (sessionId от движка): поиск
+  // «последней script-записи» устаревал, если между прогонами были правки.
+  onScriptHistory: ({ name, before, after, update, sessionId }) => {
     const apply = () => restoreHistoryRoot(after);
-    if (update && hist.updateLastScript(apply)) return;
+    if (update && Number.isFinite(Number(sessionId)) && Number(sessionId) === scriptHistSession
+      && scriptHistIdx > 0 && hist.update(scriptHistIdx, apply)) return;
     hist.record('Скрипт: ' + name, apply, () => restoreHistoryRoot(before), {
       kind: 'script',
       journalName: 'Выполнение скрипта: ' + name,
@@ -556,6 +562,8 @@ const scriptsRt = createScriptRuntime({
       user: 'webviewer',
       author: 'webviewer',
     });
+    scriptHistIdx = hist.length - 1;
+    scriptHistSession = Number.isFinite(Number(sessionId)) ? Number(sessionId) : null;
   },
   historyJournal: () => hist.journal(),
   modelTemplate: () => b3dBuf,

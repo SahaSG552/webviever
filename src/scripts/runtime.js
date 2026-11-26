@@ -419,6 +419,7 @@ export function createScriptRuntime(opts = {}) {
   let cancelSnapshot = null;
   /** Сессия истории прогона: снимок до старта и путь (переживает паузы). */
   let historySession = null;
+  let historySeq = 0;   // id сессии: хост обновляет запись истории по идентификатору
   /** Открытая операция скрипта: свойства + отложенная запись истории. */
   let actionSession = null;
   const propertyListeners = new Set();
@@ -765,6 +766,7 @@ export function createScriptRuntime(opts = {}) {
       opts.onScriptHistory({
         path: session.path,
         name: baseName(session.path),
+        sessionId: session.id,
         before: session.before,
         after,
         update,
@@ -787,7 +789,9 @@ export function createScriptRuntime(opts = {}) {
     pickSession.callIndex = 0;
     pickSession.pending = null;
     if (hadPending) emitPick(null);
-    pickSession.snapshot = pickSession.provider ? takeModelSnapshot() : null;
+    // провайдер есть ⇒ откат возможен; база отката — уже снятый снимок "до"
+    // (тот же объект: restoreModelSnapshot клонирует, снимок никто не мутирует)
+    pickSession.snapshot = pickSession.provider ? ((historySession && historySession.before) || takeModelSnapshot()) : null;
   }
 
   /** Новый запуск скрипта: сессия запроса папки сбрасывается. */
@@ -797,7 +801,8 @@ export function createScriptRuntime(opts = {}) {
     folderSession.callIndex = 0;
     folderSession.pending = null;
     if (hadPending) emitFolder(null);
-    folderSession.snapshot = folderSession.provider ? takeModelSnapshot() : null;
+    // см. resetPickSession: share снимка "до" вместо лишнего structuredClone
+    folderSession.snapshot = folderSession.provider ? ((historySession && historySession.before) || takeModelSnapshot()) : null;
   }
 
   /** Ответ на ожидающий выбор: записать и перезапустить скрипт с откатом модели. */
@@ -1251,10 +1256,12 @@ export function createScriptRuntime(opts = {}) {
     // requestFolder скрипт исполняется с начала и снова зовёт New*, иначе
     // элементы задвоятся.
     properties.reset();
-    if (fresh) { resetPickSession(); resetFolderSession(); actionSession = null; }
     // Снимок "до" для одной записи истории на весь прогон. Пауза GetEdge/
-    // requestFolder переживает `fresh=false` и не сбрасывает его.
-    if (fresh && opts.onScriptHistory) historySession = { before: takeModelSnapshot(), path };
+    // requestFolder переживает `fresh=false` и не сбрасывает его. Снимок
+    // создаётся ПЕРВЫМ: сессии выбора/папки шеарят его же (структурКлоне
+    // всем троим не нужен — restoreModelSnapshot клонирует при откате).
+    if (fresh && opts.onScriptHistory) historySession = { id: ++historySeq, before: takeModelSnapshot(), path, committed: false };
+    if (fresh) { resetPickSession(); resetFolderSession(); actionSession = null; }
     // Снимок модели для отката по `execution.CancelExecution()`. Клонируем дерево
     // ТОЛЬКО если скрипт может отменить выполнение: модель бывает крупной, а
     // лишний снимок на каждом прогоне — лишняя работа.

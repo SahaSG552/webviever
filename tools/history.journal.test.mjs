@@ -60,15 +60,12 @@ test('history: update заменяет doFn уже записанного шаг
   assert.equal(applied, 1, 'redo использует обновлённый снимок формы скрипта');
 });
 
-test('history: updateLastScript найдёт запись скрипта без индекса', () => {
+test('history: update не тронет запись в будущем (после undo)', () => {
   const hist = mount();
-  let applied = 0;
   hist.push('Правка', () => {}, () => {});
   hist.record('Скрипт: a.js', () => {}, () => {}, { kind: 'script' });
-  assert.equal(hist.updateLastScript(() => { applied++; }), true);
-  hist.undo();
-  hist.redo();
-  assert.equal(applied, 1);
+  hist.undo(); // запись скрипта ушла в future — обновить её нельзя
+  assert.equal(hist.update(hist.idx + 1, () => {}), false, 'запись в будущем не обновляется');
 });
 
 test('history: clear обнуляет журнал', () => {

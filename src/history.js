@@ -156,24 +156,12 @@ export function createHistory(container) {
     return true;
   }
 
-  /**
-   * Дополнить последнюю запись скрипта (GUI строит объекты после run()).
-   * Индекс не храним: между кликами пользователь мог нажать undo/redo.
-   */
-  function updateLastScript(doFn, undoFn) {
-    for (let i = ops.length - 1; i >= 1; i--) {
-      if (ops[i].kind !== 'script') continue;
-      return update(i, doFn, undoFn);
-    }
-    return false;
-  }
-
   function checkpoint() { savedIdx = idx; render(); if (cb) cb(); }
   function isDirty() { return idx !== savedIdx; }
 
   clear();
   return {
-    push, record, update, updateLastScript, undo, redo, clear, goTo, render, checkpoint, isDirty, journal,
+    push, record, update, undo, redo, clear, goTo, render, checkpoint, isDirty, journal,
     onChange(fn) { cb = fn; },
     get idx() { return idx; },
     get length() { return ops.length; }

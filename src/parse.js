@@ -35,6 +35,12 @@ function quat(s) { if (!s) return null; const p = s.split(';').map(num); return 
 
 function parseNode(el) {
   const n = attrs(el);
+  // Подавление обработок — атрибутом узла (пишет modelxml.js): 'cut:3,hole:2'
+  // → node.features.suppressed.
+  if (typeof n.suppressed === 'string' && n.suppressed) {
+    n.features = { ...(n.features || {}), suppressed: n.suppressed.split(',').map(s => s.trim()).filter(Boolean) };
+  }
+  delete n.suppressed;
   n.pos = vec3(n.pos) || null;
   n.quat = quat(n.quat);
   n.gmin = vec3(n.gmin);

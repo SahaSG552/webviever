@@ -1,4 +1,5 @@
 import { sketchToXml } from './sketch/persist.js';
+import { suppressedSet } from './ops/features.js';
 // modelxml.js — модель (после правок в дереве) → model.xml в формате parse.js.
 // Круг: parse → правки (имя/позиция/видимость/edgeColor/параметры) → serialize → снова открыть.
 // Кодировка cp1251 (парсер читает windows-1251); символы вне cp1251 → '?' (как CP1251_FIX в bz_lib).
@@ -86,10 +87,15 @@ function serPanel(p, ind) {
 }
 
 function serNode(n, ind) {
+  // Подавление обработок (features.suppressed — массив cut:3/hole:2):
+  // атрибут узла; массив через passthrough не проходит. Индексы честные
+  // по порядку cuts/holes.
+  const supAttr = (n.features && Array.isArray(n.features.suppressed) && n.features.suppressed.length)
+    ? n.features.suppressed.map(String).join(',') : null;
   let s = ind + '<node' + passthrough(n)
     + A('pos', v3(n.pos)) + A('quat', n.quat ? v3(n.quat) + ';' + f(n.quat.w) : null)
     + A('gmin', v3(n.gmin)) + A('gmax', v3(n.gmax)) + A('gsize', v3(n.gsize))
-    + A('gabmin', v3(n.gabmin)) + A('gabmax', v3(n.gabmax)) + '>\n';
+    + A('gabmin', v3(n.gabmin)) + A('gabmax', v3(n.gabmax)) + A('suppressed', supAttr) + '>\n';
   if (n.notes) s += ind + ' <notes>' + XA(n.notes) + '</notes>\n';
   if (n.props && n.props.length) {
     s += ind + ' <props>\n';

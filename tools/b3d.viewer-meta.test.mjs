@@ -1,0 +1,138 @@
+// tools/b3d.viewer-meta.test.mjs — мета вьюера в .b3d (viewer-meta.js):
+// suppression обработок (node.features.suppressed) и эскиз панели
+// (panel.sketch) переживают сохранение и повторное открытие.
+//
+// Носитель — анонимная запись с маркером (как журнал): Базис её не читает,
+// наш адаптер восстанавливает. Запись ЗАМЕНЯЕТСЯ (не накапливается), «не
+// меняли — исходные байты» для файла без меты сохраняется.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { readB3dSync } from '../src/b3d/readb3d.js';
+import { saveB3dBytes, verifyB3dRoundTrip } from '../src/b3d/save.js';
+import {
+  collectViewerMeta, patchViewerMeta, scanViewerMeta,
+} from '../src/b3d/viewer-meta.js';
+import { parseRecords } from '../src/b3d/records.js';
+import { parseContainer } from '../src/b3d/container.js';
+import { inflateSync } from '../src/b3d/inflate.js';
+import { sketchToJson } from '../src/sketch/persist.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SAMPLES = path.resolve(HERE, '..', 'public', 'samples');
+
+function sample(name) {
+  const p = path.join(SAMPLES, name);
+  if (!fs.existsSync(p)) return null;
+  return new Uint8Array(fs.readFileSync(p));
+}
+
+function panelsOf(model) {
+  const out = [];
+  const walk = (n) => { if (n.panel) out.push(n); for (const c of n.children || []) walk(c); };
+  walk(model.root);
+  return out;
+}
+
+const SKETCH = {
+  v: 1,
+  points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }],
+  entities: [{ t: 'line', p1: { x: 0, y: 0 }, p2: { x: 100, y: 0 } }],
+  constraints: [],
+  dims: [],
+  consts: [],
+};
+
+test('meta: пустая модель не даёт записей', () => {
+  assert.deepEqual(collectViewerMeta({ root: { type: 'model', children: [] } }), []);
+});
+
+test('meta: подавление + эскиз панели переживают сохранение .b3d (template-путь)', () => {
+  const src = sample('Test.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  const panel = panelsOf(model).find((p) => (p.panel.cuts || []).length);
+  assert.ok(panel, 'в образце есть панель с пазами');
+  panel.features = { suppressed: ['cut:1'] };
+  panel.panel.sketch = SKETCH;
+
+  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d' });
+  assert.equal(res.reused, false, 'мета меняет payload — файл пересобран');
+
+  const back = readB3dSync(res.bytes);
+  const panel2 = panelsOf(back.model).find((p) => Number(p.uid) === Number(panel.uid));
+  assert.ok(panel2, 'панель найдена по uid');
+  assert.deepEqual(panel2.features && panel2.features.suppressed, ['cut:1'], 'suppression восстановлен');
+  assert.deepEqual(panel2.panel.sketch.points, SKETCH.points, 'эскиз: точки');
+  assert.deepEqual(panel2.panel.sketch.entities, SKETCH.entities, 'эскиз: геометрия');
+  assert.equal(sketchToJson(panel2.panel.sketch), sketchToJson(SKETCH), 'эскиз восстановлен букв-в-букв');
+
+  const v = verifyB3dRoundTrip(model, res.bytes);
+  assert.equal(v.ok, true, 'verify: ' + v.errors.join('; '));
+});
+
+test('meta: второе сохранение без правок — исходные байты (замена, не накопление)', () => {
+  const src = sample('Test.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  const panel = panelsOf(model).find((p) => (p.panel.cuts || []).length);
+  if (!panel) return;
+  panel.features = { suppressed: ['hole:0'] };
+
+  const first = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d' });
+  // файл после первого сохранения = новый шаблон; мета в модели не изменилась
+  const second = saveB3dBytes(model, { template: first.bytes, dirty: true, name: 'Test.b3d' });
+  assert.equal(second.reused, true, 'мета идентична — payload не изменился');
+  assert.equal(
+    Buffer.compare(Buffer.from(first.bytes), Buffer.from(second.bytes)), 0,
+    'повторное сохранение байт-в-байт',
+  );
+});
+
+test('meta: запись меты в payload единственная (замена при повторном patch)', () => {
+  const src = sample('Test.b3d');
+  if (!src) return;
+  const c = parseContainer(src);
+  const roots = parseRecords(inflateSync(src, c.payloadStart, c.payloadEnd).data).roots;
+  const rootRec = roots[0];
+  const { model } = readB3dSync(src);
+  const panel = panelsOf(model)[0];
+  assert.ok(panel, 'в образце есть панель');
+  panel.features = { suppressed: ['cut:0'] };
+
+  patchViewerMeta(rootRec, model);
+  patchViewerMeta(rootRec, model); // повторно — дублей быть не должно
+  const meta = scanViewerMeta(rootRec);
+  assert.equal(meta.length, 1, 'одна запись');
+  assert.equal(meta[0].uid, Number(panel.uid));
+  assert.equal(meta[0].suppressed, 'cut:0');
+  // старая запись удалена — маркерных записей в корне ровно одна
+  const markers = (rootRec.kids || []).filter((k) => k && k.type === 0
+    && (k.kids || []).some((x) => x.name === 'Meta' && x.v === 'WebviewerMeta1'));
+  assert.equal(markers.length, 1);
+});
+
+test('meta: снятие подавления стирает запись меты', () => {
+  const src = sample('Test.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d' });
+  // правок, порождающих мету, нет — payload мог не измениться (reused)
+  const back = readB3dSync(res.bytes);
+  const panel = panelsOf(back.model)[0];
+  const c = parseContainer(res.bytes);
+  const roots = parseRecords(inflateSync(res.bytes, c.payloadStart, c.payloadEnd).data).roots;
+  assert.equal(scanViewerMeta(roots[0]).length, 0, 'меты нет');
+  if (panel) assert.equal(panel.features, undefined, 'suppression не выдумывается');
+  const v = verifyB3dRoundTrip(model, res.bytes);
+  assert.equal(v.ok, true, 'verify: ' + v.errors.join('; '));
+});
+
+test('meta: sketchToJson стабилен для эскиза без полей', () => {
+  const json = sketchToJson({ points: [], entities: [] });
+  assert.ok(json.includes('"v":1'), 'версия выписана');
+});

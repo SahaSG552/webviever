@@ -18,6 +18,7 @@ import {
   frontTexCarriers, frontTexOf, edgeListKid, contourBlob, opsKid, edgeOf,
 } from './roles.js';
 import { journalRecord } from './journal.js';
+import { patchViewerMeta } from './viewer-meta.js';
 import { SEED_B3D } from './seed.js';
 import { findFormCatalog, applyFastenerForm } from './forms.js';
 import { contourFromPrims } from './adapter.js';
@@ -901,6 +902,9 @@ export function writeTemplateB3d(model, template, opts = {}) {
   }
   patchRootExtras(rootRec, model);
   appendJournal(rootRec, opts.journal);
+  // Собственные данные вьюера (suppression обработок, эскиз панели) —
+  // анонимной записью с маркером; Базис её не читает, наш адаптер восстанавливает.
+  patchViewerMeta(rootRec, model);
   // Параметры изделия живут в header-объекте контейнера (не в payload):
   // Header/Name/ShortSign/OrderName — существующие строковые поля.
   const header = parseHeader(template, c);

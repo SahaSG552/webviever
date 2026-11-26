@@ -55,6 +55,7 @@ import {
 import { arcXmlAngles, arcSweepRad, chainElems, contourArea } from '../contour.js';
 import { applyPanelScale, localBBox, elasticPlanesOf } from './elastic.js';
 import { quatMul, quatRot, quatConj, quatArr, contourPolygon, pointInPolygon, linePolygon, distToPolygon } from './xform.js';
+import { applyViewerMeta } from './viewer-meta.js';
 
 const THICK_MAX = 200;      // верхняя граница правдоподобной толщины, мм
 const THICK_DEF = 16;       // толщина по умолчанию (как в panelops.addHole)
@@ -1477,6 +1478,9 @@ export function toViewerModel(roots, opts = {}) {
   const rootRec = roots[0] || null;
   const meta = modelMeta(roots);
   const rootName = meta ? meta.name : (rootRec ? (nameKid(rootRec) ? nameKid(rootRec).v : rootRec.name) : 'Model');
+  // Мета вьюера из анонимной записи (viewer-meta.js): suppression обработок,
+  // эскиз панели — Базис её не читает, наш reader восстанавливает по uid.
+  applyViewerMeta(rootRec, children);
   return {
     root: {
       type: 'model',

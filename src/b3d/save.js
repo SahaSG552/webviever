@@ -11,6 +11,7 @@ import { writeModelB3d } from './model-writer.js';
 import { writeTemplateB3d } from './template-save.js';
 import { readB3dSync } from './readb3d.js';
 import { quatArr, quatMul, quatRot } from './xform.js';
+import { sketchToJson } from '../sketch/persist.js';
 
 const EPS = 1e-4;
 
@@ -118,6 +119,15 @@ function samePanels(errors, a, b) {
   if (na.panel.tex !== nb.panel.tex) errors.push(`${tag}: tex ${na.panel.tex} → ${nb.panel.tex}`);
   samePose(errors, tag, a.world, b.world);
   sameContour(errors, `${tag}.contour`, na.panel.contour, nb.panel.contour);
+
+  // Мета вьюера (viewer-meta.js): suppression обработок и эскиз панели
+  // восстанавливаются из анонимной записи — тоже часть round-trip.
+  const supOf = (n) => (n.features && Array.isArray(n.features.suppressed) ? n.features.suppressed : []).map(String).join(',');
+  const sa = supOf(na), sb = supOf(nb);
+  if (sa !== sb) errors.push(`${tag}: suppressed «${sa}» → «${sb}»`);
+  const ska = na.panel.sketch ? sketchToJson(na.panel.sketch) : '';
+  const skb = nb.panel.sketch ? sketchToJson(nb.panel.sketch) : '';
+  if (ska !== skb) errors.push(`${tag}: sketch потерян при сохранении`);
 
   const ca = na.panel.cuts || [];
   const cb = nb.panel.cuts || [];

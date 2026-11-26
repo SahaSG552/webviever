@@ -3,15 +3,20 @@
 // Запускать ТОЛЬКО при смене версии формата Базиса:
 //   node tools/b3d-seed-build.mjs <source.b3d> <seed.b3d> [--base64]
 //
-// Что делает:
-//   1) оставляет в каталоге сверления две формы — 3x1 и 35x13;
-//   2) оставляет в ветке модели одну панель 100x100x19 и один крепёж 3x1;
-//   3) обезличивает материалы, шапку и журнал, ставит превью 1x1;
-//   4) собирает контейнер заново (payload + zlib + SHA-512-хвост).
+// Что делает (СТРУКТУРНО — имена полей в .b3d пофайловые, отбор по типам/ролям):
+//   1) панель-шаблон — реальная панель 2026.9 с пазом (контейнер операций,
+//      операция с blob136-профилем, blob37-траекторией, объектом параметров и
+//      128-байтовой матрицей) и списком кромок (одна запись остаётся шаблоном);
+//   2) крепёж-шаблон с живой ссылкой на свою форму;
+//   3) в каталоге сверления остаются две формы: форма этого крепежа и одна
+//      простая (одна деталь);
+//   4) строки обезличены, журнал пуст, превью 1×1;
+//   5) контейнер пересобран (payload + zlib + SHA-512-хвост).
 //
-// Схема нужна, потому что Базис связывает поля ПО ИМЕНАМ: синтезированные
-// имена он не понимает. Поэтому «сохранение без шаблона» пишет поверх этой
-// вычищенной схемы, а не собирает формат с нуля.
+// Схема нужна, потому что Базис читает записи ПОЗИЦИОННО: раскладка записи
+// должна совпадать с боевой (панель = [i32 класс][имя][арт][обозн][uid][pos]…,
+// иначе uid/материал/пазы читаются со сдвигом — «деградация»: панели есть,
+// фурнитура с габаритами 0, сверлений и пазов нет).
 //
 // Это dev-инструмент, в рантайме не используется.
 
@@ -26,7 +31,8 @@ const { inflateSync } = await import(mod('inflate.js'));
 const { parseRecords, parsePool } = await import(mod('records.js'));
 const { serializeRecordsWithPool, deflateSync, sha512, encodeBlob, makePreviewPng } = await import(mod('writer.js'));
 const { parseHeader, serializeHeader } = await import(mod('header.js'));
-const { classCodeOf } = await import(mod('roles.js'));
+const { classCodeOf, posKid, nameKid, materialKid, opsKid, edgeListKid } = await import(mod('roles.js'));
+const { formInfo } = await import(mod('forms.js'));
 
 const SALT = Uint8Array.from([0x8d, 0xba, 0x57, 0x08, 0xcc, 0x5e, 0x4d, 0xfe]);
 const [source, outPath] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -44,99 +50,126 @@ const pool = parsePool(payload);
 const clone = (r) => ({ name: r.name, idx: r.idx, nameIndex: r.nameIndex, type: r.type, v: r.v, raw: r.raw, kids: (r.kids || []).map(clone) });
 const root = t.roots[0];
 const set = (r, n, v) => { const k = (r.kids || []).find((x) => x.name === n); if (k) k.v = v; };
-const get = (r, n) => (r.kids || []).find((x) => x.name === n);
 
-// 1) Каталог сверления: по одной форме 3x1 и 35x13.
-const catalog = root.kids[3];
-const keep = [];
-for (const f of catalog.kids || []) {
-  const m = get(f, 'Model');
-  if (!m) continue;
-  const nm = m.v;
-  if ((nm !== '3x1' && nm !== '35x13') || keep.some((k) => get(k, 'Model').v === nm)) continue;
-  keep.push(f);
+// Отбор записей структурно (роли, не имена).
+const isPanel = (r) => classCodeOf(r) === 4002;
+const isFast = (r) => classCodeOf(r) === 3001;
+
+/** У панели есть настоящий паз: контейнер операций с операцией, у которой
+ *  blob136-профиль + 128-матрица (+ объект параметров). */
+function grooveOps(panel) {
+  const box = opsKid(panel);
+  if (!box) return [];
+  return (box.kids || []).filter((op) => op.type === 0
+    && (op.kids || []).some((k) => k.type === 7 && k.raw && k.raw.length === 128)
+    && (op.kids || []).filter((k) => k.type === 7 && k.raw && k.raw.length !== 128).length >= 1);
 }
-if (keep.length !== 2) throw new Error('в источнике нет форм 3x1 и 35x13');
-catalog.kids = keep;
-const key3x1 = get(keep.find((f) => get(f, 'Model').v === '3x1'), 'DateTime').v;
+
+// 1) Каталог сверления.
+const catalog = root.kids[3];
+if (!catalog || catalog.type !== 0 || !(catalog.kids || []).length) {
+  throw new Error('в источнике нет каталога сверления (ребёнок корня № 3)');
+}
 
 // 2) Ветка модели — root[4] (имя ветки плавает: Trans/Value/AngleY/...).
 const branch = root.kids[4];
 const panels = [], fasts = [];
-const walk = (r) => { const cc = classCodeOf(r); if (cc === 4002) panels.push(r); else if (cc === 3001) fasts.push(r); for (const k of r.kids || []) walk(k); };
+const walk = (r) => { if (isPanel(r)) panels.push(r); else if (isFast(r)) fasts.push(r); for (const k of r.kids || []) walk(k); };
 walk(branch);
 if (!panels.length || !fasts.length) throw new Error('в источнике нет панели/крепежа для шаблона');
-const panel = clone(panels[0]);
+
+// Панель-шаблон: с настоящим пазом; из них — с i32-uid (не u8-слот) и кромками.
+const candidates = panels.filter((p) => grooveOps(p).length && posKid(p));
+const withUid32 = candidates.filter((p) => {
+  const nk = nameKid(p);
+  const i = nk ? p.kids.indexOf(nk) : -1;
+  for (let j = i + 1; j < p.kids.length; j++) {
+    const k = p.kids[j];
+    if (k.type === 3 || k.type === 4) return k.type === 4;
+  }
+  return false;
+});
+const panel = clone((withUid32[0] || candidates[0] || panels[0]));
 const fast = clone(fasts[0]);
 branch.kids = [fast, panel];
 
-// 3) Панель: 100x100x19, обезличенный материал, простой контур.
-panel.name = 'MaxZ';
-set(panel, 'Model', 'Панель');
-set(panel, 'DirX', 100);
-const np = get(panel, 'NavPos');
-if (np) (np.kids || []).forEach((k, i) => { if (i < 7) k.v = [0, 0, 0, 0, 0, 0, 1][i]; });
-set(panel, 'MaxY', 'Материал 1');
-set(panel, 'Height', 19);
-const contour = (panel.kids || []).find((k) => k.type === 7);
-if (contour) contour.raw = encodeBlob([
-  { t: 'line', x1: 0, y1: 0, x2: 100, y2: 0 },
-  { t: 'line', x1: 100, y1: 0, x2: 100, y2: 100 },
-  { t: 'line', x1: 100, y1: 100, x2: 0, y2: 100 },
-  { t: 'line', x1: 0, y1: 100, x2: 0, y2: 0 },
-]);
+// 3) Формы: форма выбранного крепежа + одна простая (одна деталь) — донор.
+const pk = posKid(fast);
+const fastKeyKid = (() => {
+  const kids = fast.kids || [];
+  const pi = pk ? kids.indexOf(pk) : -1;
+  for (let i = pi + 1; i < kids.length; i++) {
+    const k = kids[i];
+    if (k.type === 4 && typeof k.v === 'number') return k;
+  }
+  return null;
+})();
+const keep = [];
+const keyOf = (f) => formInfo(f) && formInfo(f).key;
+if (fastKeyKid && typeof fastKeyKid.v === 'number') {
+  const own = (catalog.kids || []).find((f) => keyOf(f) === fastKeyKid.v);
+  if (own) keep.push(own);
+}
+const simple = (catalog.kids || []).find((f) => {
+  if (keep.includes(f)) return false;
+  const info = formInfo(f);
+  if (!info || !Number.isFinite(info.key) || !info.r || !info.depth) return false;
+  // одна деталь — транс-контейнер с одним t0-ребёнком по ≥ 7 чисел
+  const box = (f.kids || []).find((k) => k && k.type === 0
+    && (k.kids || []).some((g) => g && g.type === 0 && (g.kids || []).filter((x) => [3, 4, 5, 10].includes(x.type) && typeof x.v === 'number').length >= 7));
+  const parts = box ? box.kids.filter((k) => k.type === 0) : [];
+  return parts.length === 1;
+});
+if (simple && !keep.includes(simple)) keep.push(simple);
+if (!keep.length) throw new Error('в каталоге нет ни одной формы с деталями');
+// Ключ крепежа — на оставшуюся форму (если своя не сохранилась).
+if (fastKeyKid && !keep.some((f) => keyOf(f) === fastKeyKid.v)) fastKeyKid.v = keyOf(keep[0]);
+catalog.kids = keep;
 
-// 3a) Шаблон паза (§cuts): контейнер операций — ПОСЛЕДНИЙ ребёнок панели
-// (замер по корпусу: 588/588). Запись операции клонируется патчером
-// patchCuts при добавлении пазов; имена полей — из боевой схемы 2026
-// (АКАН024), Базис интерпретирует структуру по типам, а не по именам.
-const opsBox = (panel.kids || []).find((k) => k.type === 0 && (k.kids || []).length
-  && (k.kids || []).some((g) => g.type === 0 && (g.kids || []).some((f) => f.type === 7 && f.raw)));
-if (!opsBox) {
-  const mkOp = () => ({
-    name: 'Elem', type: 0, kids: [
-      { name: 'Holes', type: 6, v: 'Groove' },
-      { name: 'Model', type: 6, v: 'Groove' },
-      { name: 'MoveX', type: 3, v: 2 },
-      { name: 'Name', type: 4, v: -1 },
-      { name: 'F115177197', type: 5, v: 8 },
-      { name: 'GridSize', type: 7, raw: encodeBlob([
-        { t: 'line', x1: 48, y1: 48, x2: 52, y2: 48 },
-        { t: 'line', x1: 52, y1: 48, x2: 52, y2: 52 },
-        { t: 'line', x1: 52, y1: 52, x2: 48, y2: 52 },
-        { t: 'line', x1: 48, y1: 52, x2: 48, y2: 48 },
-      ]) },
-      { name: 'F1036458349', type: 7, raw: new Uint8Array(4) },
-      { name: 'Thick', type: 1, v: false },
-      { name: 'F118651483', type: 7, raw: new Uint8Array(128) },
-    ],
-  });
-  panel.kids.push({ name: 'MaxY', type: 0, kids: [mkOp()] });
-} else {
-  // контейнер уже есть — оставляем ОДНУ операцию как шаблон
-  opsBox.kids = opsBox.kids.filter((k) => k.type === 0).slice(0, 1);
-  if (opsBox.kids.length) {
-    // переставить в конец панели
-    panel.kids = panel.kids.filter((k) => k !== opsBox);
-    panel.kids.push(opsBox);
+// 4) Панель: обезличить строки, обрезать списки до шаблона.
+const panelBox = opsKid(panel);
+panelBox.kids = grooveOps(panel).slice(0, 1);
+const buttList = edgeListKid(panel);
+if (buttList) buttList.kids = (buttList.kids || []).filter((k) => k.type === 0).slice(0, 1);
+const nk = nameKid(panel);
+if (nk) nk.v = 'Панель';
+const mk = materialKid(panel);
+if (mk) mk.v = 'Материал\r0110';
+// строки после имени (арт/обозначение) — нейтральные
+{
+  const from = nk ? panel.kids.indexOf(nk) + 1 : 0;
+  let si = 0;
+  for (let j = from; j < panel.kids.length; j++) {
+    const k = panel.kids[j];
+    if (k.type === 6 && k !== mk) k.v = String(++si);
   }
 }
+const np = posKid(panel);
+if (np) (np.kids || []).forEach((k, i) => { if (i < 7 && typeof k.v === 'number') k.v = [0, 0, 0, 0, 0, 0, 1][i]; });
 
-// 4) Крепёж 3x1: ключ формы — из каталога, иначе Базис не найдёт форму.
-fast.name = 'MaxZ';
-set(fast, 'Model', '3x1');
-set(fast, 'DirX', 101);
-const nf = get(fast, 'NavPos');
-if (nf) (nf.kids || []).forEach((k, i) => { if (i < 7) k.v = [0, 0, 0, 0, 0, 0, 1][i]; });
-set(fast, 'DateTime', key3x1);
+// 5) Крепёж: обезличить, позиция в ноль, ключ — на свою форму.
+const fnk = nameKid(fast);
+if (fnk) fnk.v = 'Фурнитура';
+const nf = posKid(fast);
+if (nf) (nf.kids || []).forEach((k, i) => { if (i < 7 && typeof k.v === 'number') k.v = [0, 0, 0, 0, 0, 0, 1][i]; });
 
-// 5) Пустой журнал, обезличенные материалы и камера.
-if (root.kids[7]) root.kids[7].kids = [];
-let mi = 0;
-const scrub = (r) => { if (r.type === 6 && typeof r.v === 'string' && r.v) r.v = 'Материал ' + (++mi); for (const k of r.kids || []) scrub(k); };
-if (root.kids[2]) scrub(root.kids[2]);
+// 6) Формы: обезличить строки (имя формы и строки-описания внутри).
+let fi = 0;
+const scrubForm = (r) => {
+  if (r.type === 6 && typeof r.v === 'string' && r.v) {
+    const first = (catalog.kids || []).includes(r) ? 'Форма ' + (++fi) : 'Строка';
+    r.v = first;
+    r.raw = null;
+  }
+  for (const k of r.kids || []) scrubForm(k);
+};
+for (const f of keep) scrubForm(f);
 
-// 6) Шапка: структура та же, строки обезличены.
+// 7) Пустой журнал: ветка Front без детей.
+const front = (root.kids || []).find((k) => k && k.name === 'Front');
+if (front) front.kids = [];
+
+// 8) Шапка: структура та же, строки обезличены.
 const h = parseHeader(buf, c);
 let si = 0;
 const hdrScrub = (r) => {
@@ -148,7 +181,7 @@ const hdrScrub = (r) => {
 for (const r of h.roots) hdrScrub(r);
 const headerBytes = serializeHeader(h.roots, h.tail);
 
-// 7) Контейнер: префикс источника до PNG + 1x1 PNG + очищенная шапка.
+// 9) Контейнер: префикс источника до PNG + 1x1 PNG + очищенная шапка.
 const png = makePreviewPng();
 let pngAt = -1;
 const SIG = [0x89, 0x50, 0x4e, 0x47];
@@ -165,7 +198,7 @@ new DataView(prefix.buffer).setUint32(beforePng.length, png.length, true);
 prefix.set(png, beforePng.length + 4);
 prefix.set(headerBytes, beforePng.length + 4 + png.length);
 
-// 8) payload + zlib + хвост SHA-512(body || salt8).
+// 10) payload + zlib + хвост SHA-512(body || salt8).
 // Анонимные записи за границей пула помечаем явным 0xFFFFFFFF: иначе при
 // добавлении новых имён их старые индексы стали бы чужими именами.
 const anon = (r) => {
@@ -185,5 +218,6 @@ const out = new Uint8Array(body.length + 64);
 out.set(body);
 out.set(sha512(salted), body.length);
 fs.writeFileSync(outPath, out);
-console.log('seed', out.length, 'payload', outPayload.length, 'header', headerBytes.length, 'pngAt', pngAt);
+console.log('seed', out.length, 'payload', outPayload.length, 'header', headerBytes.length, 'pngAt', pngAt,
+  'panel kids', panel.kids.length, 'forms', keep.length);
 if (wantB64) console.log(Buffer.from(out).toString('base64'));

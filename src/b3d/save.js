@@ -115,8 +115,10 @@ function samePanels(errors, a, b) {
   if (nb.name !== na.name) errors.push(`${tag}: имя «${na.name}» → «${nb.name}»`);
   if ((nb.panel.mat || '') !== (na.panel.mat || '')) errors.push(`${tag}: материал`);
   sameNum(errors, `${tag}.thickness`, na.panel.thickness, nb.panel.thickness);
-  if (na.panel.front !== nb.panel.front) errors.push(`${tag}: front ${na.panel.front} → ${nb.panel.front}`);
-  if (na.panel.tex !== nb.panel.tex) errors.push(`${tag}: tex ${na.panel.tex} → ${nb.panel.tex}`);
+  // front/tex в модели из model.xml приходят СТРОКАМИ (атрибуты XML) —
+  // сверяем численно, иначе «front 2 → 2» ложно блокирует сохранение.
+  if (num(na.panel.front, 2) !== num(nb.panel.front, 2)) errors.push(`${tag}: front ${na.panel.front} → ${nb.panel.front}`);
+  if (num(na.panel.tex, 0) !== num(nb.panel.tex, 0)) errors.push(`${tag}: tex ${na.panel.tex} → ${nb.panel.tex}`);
   samePose(errors, tag, a.world, b.world);
   sameContour(errors, `${tag}.contour`, na.panel.contour, nb.panel.contour);
 
@@ -138,8 +140,12 @@ function samePanels(errors, a, b) {
     if ((y.name || '') !== (x.name || '')) errors.push(`${ct}: имя`);
     if ((y.sign || '') !== (x.sign || '')) errors.push(`${ct}: знак`);
     sameNum(errors, `${ct}.thick`, x.thick, y.thick);
-    sameNum(errors, `${ct}.w`, x.w, y.w);
-    sameNum(errors, `${ct}.d`, x.d, y.d);
+    // w/d: у пазов БЕЗ под-объекта параметров ридер даёт 0/0 (габарит живёт
+    // в профиле — adapter.cutDims требует ptype 1|2). Seed-запись приносит
+    // параметры из шаблона ⇒ «0 → 4/8» — заполнение, а не потеря; потеря —
+    // только X → 0. Проверяем несимметрично.
+    if (num(x.w) !== 0 || num(y.w) === 0) sameNum(errors, `${ct}.w`, x.w, y.w);
+    if (num(x.d) !== 0 || num(y.d) === 0) sameNum(errors, `${ct}.d`, x.d, y.d);
     sameContour(errors, `${ct}.prof`, x.prof, y.prof);
     sameContour(errors, `${ct}.traj`, x.traj, y.traj);
   }

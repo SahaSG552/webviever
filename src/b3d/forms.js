@@ -35,7 +35,17 @@ function isRecurseSchema(rec) {
   return !kid(rec, 'DateTime') && !!kid(rec, 'Recurse');
 }
 
-/** Запись каталога сверления? (Model — строка, DateTime — int32). */
+/**
+ * Запись каталога сверления?
+ *
+ * Три схемы (все — [имя-строка][ключ-int32][…][контейнер деталей]):
+ *   1) именная: Model (строка) + DateTime (int32);
+ *   2) именная старая: Holes (строка) + Recurse (int32) + Undo/Color;
+ *   3) СТРУКТУРНАЯ (2026.9, имена пляшут — sign/Weight, name/Weight…):
+ *      первая запись-строка = имя, вторая int32 = ключ, дальше ≥ 12 детей,
+ *      есть контейнер деталей (t0-ребёнок с t0-внуками по ≥ 7 чисел) и НЕТ
+ *      группы позиции (o7) и кода класса — отличает от панели/крепежа.
+ */
 export function isFormRecord(rec) {
   if (!rec || rec.type !== 0) return false;
   const m = kid(rec, 'Model');
@@ -44,7 +54,23 @@ export function isFormRecord(rec) {
   // Реальная схема: имя — Holes (строка), ключ — Recurse (int32); у крепежа нет Undo/Color.
   const h = kid(rec, 'Holes');
   const rs = kid(rec, 'Recurse');
-  return !!(h && h.type === 6 && rs && rs.type === 4 && (kid(rec, 'Undo') || kid(rec, 'Color')));
+  if (h && h.type === 6 && rs && rs.type === 4 && (kid(rec, 'Undo') || kid(rec, 'Color'))) return true;
+  const kids = rec.kids || [];
+  if (kids.length < 12) return false;
+  if (!kids[0] || kids[0].type !== 6) return false;
+  if (!kids[1] || kids[1].type !== 4 || typeof kids[1].v !== 'number') return false;
+  if (posKidLike(rec)) return false;
+  return !!partsBoxOf(rec);
+}
+
+/** Группа позиции (o7 с числами в первых трёх полях) — как posKid в roles.js. */
+function posKidLike(rec) {
+  return ((rec && rec.kids) || []).some((k) => {
+    if (k.type !== 0) return false;
+    const kk = k.kids || [];
+    if (kk.filter((x) => typeof x.v === 'number').length < 7) return false;
+    return kk.slice(0, 3).every((x) => typeof x.v === 'number');
+  });
 }
 
 /** Ветка каталога форм: обычно ребёнок корня № 3, иначе — первая подходящая. */
@@ -81,6 +107,20 @@ export function formInfo(rec) {
     const scale = inner && kid(inner, 'Scale');
     if (!r && grid) r = Math.abs(num(grid.v));
     if (!d && scale) d = Math.abs(num(scale.v));
+  }
+  // Структурная схема 2026.9: ключ — второе поле (int32), имя — первое (строка);
+  // r/depth — из ПЕРВОЙ детали (слоты 6/7: [x,y,z,fx,fy,fz,r,depth,режим]).
+  const kids = rec.kids || [];
+  if ((!keyKid || !modelKid) && kids.length >= 12 && kids[0].type === 6 && kids[1].type === 4) {
+    const box = partsBoxOf(rec);
+    const part = box && (box.kids || []).find((o) => (o.kids || []).filter(isNumT).length >= 7);
+    const pn = part ? (part.kids || []).filter(isNumT).map((k) => num(k.v)) : [];
+    return {
+      key: num(kids[1].v),
+      name: str(kids[0].v),
+      r: r || Math.abs(pn[6] || 0),
+      depth: d || Math.abs(pn[7] || 0),
+    };
   }
   return {
     key: keyKid ? num(keyKid.v) : null,
@@ -156,6 +196,25 @@ function sameParts(rec, parts) {
   return true;
 }
 
+/** Детали ридера ({x,y,z,flags[3],r,depth,mode}) против наших ({axis,sign}) —
+ *  совпадают ли сверления с точностью round3 (ридер округляет до 3 знаков). */
+function samePartsArr(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const g = a[i], p = b[i];
+    const flags = [0, 0, 0];
+    const ax = Math.round(num(p.axis, 2));
+    if (ax >= 0 && ax < 3) flags[ax] = num(p.sign, 1) < 0 ? -1 : 1;
+    const gv = [num(g.x), num(g.y), num(g.z), num(g.flags && g.flags[0]), num(g.flags && g.flags[1]), num(g.flags && g.flags[2]), Math.abs(num(g.r)), Math.abs(num(g.depth))];
+    const pv = [num(p.x), num(p.y), num(p.z), flags[0], flags[1], flags[2], Math.abs(num(p.r)), Math.abs(num(p.depth))];
+    for (let j = 0; j < 8; j++) {
+      if (Math.abs(gv[j] - pv[j]) > 1e-3) return false;
+    }
+    if (Math.round(num(g.mode)) !== Math.round(num(p.mode))) return false;
+  }
+  return true;
+}
+
 function setNum(rec, name, value) {
   const k = kid(rec, name);
   if (k && (k.type === 3 || k.type === 4 || k.type === 5 || k.type === 10)) k.v = value;
@@ -164,6 +223,28 @@ function setNum(rec, name, value) {
 function setStr(rec, name, value) {
   const k = kid(rec, name);
   if (k && k.type === 6) { k.v = value; k.raw = null; }
+}
+
+/**
+ * Слот ключа формы в записи крепежа: именной (DateTime/Recurse) или
+ * СТРУКТУРНЫЙ — первый int32 ПОСЛЕ группы позиции (замер корпуса 2026.9:
+ * …[uid][флаг u8?][pos o7][Elastic o0/o1][KEY i32][хвост]; именные схемы
+ * DateTime/Recurse стоят на том же месте — правило покрывает их тоже).
+ */
+function keyKidOf(rec) {
+  const named = kid(rec, 'DateTime') || kid(rec, 'Recurse');
+  if (named) return named;
+  const kids = (rec && rec.kids) || [];
+  const pk = kids.findIndex((k) => {
+    if (k.type !== 0) return false;
+    const kk = k.kids || [];
+    return kk.filter((x) => typeof x.v === 'number').length >= 7 && kk.slice(0, 3).every((x) => typeof x.v === 'number');
+  });
+  for (let i = (pk >= 0 ? pk + 1 : 0); i < kids.length; i++) {
+    const k = kids[i];
+    if (k && k.type === 4 && typeof k.v === 'number') return k;
+  }
+  return null;
 }
 
 function cloneRec(rec) {
@@ -220,7 +301,16 @@ export function ensureForm(catalog, want) {
   const rec = cloneRec(tpl);
   rec.name = 'F' + key;
   rec.nameIndex = undefined;
-  if (isRecurseSchema(rec)) {
+  // Структурная схема 2026.9: имя — kids[0] (строка), ключ — kids[1] (int32);
+  // bbox и детали патчатся ниже позиционно. Именные ветки — для старых схем.
+  const skids = rec.kids || [];
+  const structural = !kid(rec, 'DateTime') && !isRecurseSchema(rec)
+    && skids.length >= 12 && skids[0] && skids[0].type === 6 && skids[1] && skids[1].type === 4;
+  if (structural) {
+    skids[0].v = name;
+    skids[0].raw = null;
+    skids[1].v = key;
+  } else if (isRecurseSchema(rec)) {
     setStr(rec, 'Holes', name);
     setNum(rec, 'Recurse', key);
     setNum(rec, 'Fixed', -r);
@@ -251,9 +341,11 @@ export function ensureForm(catalog, want) {
     }
   }
   const trans = partsBoxOf(rec);
-  if (trans && Array.isArray(want && want.parts) && want.parts.length > 1) {
+  if (trans && Array.isArray(want && want.parts) && want.parts.length) {
     // N-детальная форма: детали — прямые дети Trans (≥7 чисел каждая;
-    // roles.js formParts). Шаблон даёт одну — клонируем под каждую деталь.
+    // roles.js formParts). Число деталей приводится к N ТОЧНО: шаблон-донор
+    // может нести 2 детали — без удаления лишних форма с одной деталью
+    // уезжала в Базис с фантомным сверлением (Евровинт: 1 → 2 детали).
     const nums = (trans.kids || []).filter((k) =>
       k.type === 0 && (k.kids || []).filter((x) => typeof x.v === 'number' && [3, 4, 5, 10].includes(x.type)).length >= 7);
     const tplObjs = nums[0];
@@ -305,17 +397,30 @@ export function ensureForm(catalog, want) {
 }
 
 /**
- * Привязать крепёж к форме по его отверстию. Если у крепежа уже есть
- * подходящая форма — не трогаем (сохраняем исходный ключ и имя формы).
+ * Привязать крепёж к форме по его отверстию.
+ *
+ * Шаблонный путь (запись из боевого файла): узел не трогаем, пока сверление
+ * узла совпадает с тем, что даёт РОДНАЯ механика ридера (fastenerCatalog +
+ * formPartsOf — origParts). Совпало ⇒ сохранение без правок байт-в-байт;
+ * разошлось (правка сверления в редакторе) ⇒ пересобираем форму и пишем ключ.
+ * formInfo.r/depth у составных форм ненадёжны (CAMAR: r=12 при сверле 5) —
+ * потому сверяются именно детали, а не info.
+ * @param {boolean} [seedSchema] — запись клонирована из seed-схемы: её ключ
+ *   указывает на форму-донор с чужой геометрией, пересобираем всегда.
+ * @param {Array|null} [origParts] — детали формы, которые ридер извлёк бы из
+ *   исходной записи (catalogParts); undefined — механизм ридера недоступен.
  * @returns {number|null} ключ формы
  */
-export function applyFastenerForm(rec, node, catalog) {
+export function applyFastenerForm(rec, node, catalog, seedSchema = false, origParts = undefined) {
   const drills = (node && node.fast && node.fast.drill) || [];
-  const keyKid = kid(rec, 'DateTime') || kid(rec, 'Recurse');
+  const keyKid = keyKidOf(rec);
   if (!drills.length) {
     // Крепёж без деталей формы (крышки/заглушки): сбрасываем ссылку на
     // форму — иначе клон seed-крепежа тянет за собой 3x1 и «сверлит» панель.
-    if (keyKid && num(keyKid.v)) keyKid.v = 0;
+    // ТОЛЬКО в seed-пути: у записей из боевого файла ридер может не извлечь
+    // детали формы (структурная схема 2026.9), а ссылка в Базисе рабочая —
+    // обнулять её нельзя (Фиксатор: 0 деталей → цеплялась чужая форма).
+    if (seedSchema && keyKid && num(keyKid.v)) keyKid.v = 0;
     return null;
   }
   if (!catalog) return null;
@@ -340,7 +445,28 @@ export function applyFastenerForm(rec, node, catalog) {
     }
     return part;
   }).filter((x) => x.r && x.depth);
+  // Живая ссылка на форму из исходного файла — авторитет Базиса: пока форма
+  // отвечает текущему сверлению, не пересобираем и не перекидываем ключ
+  // (иначе сохранение без правок меняло каталог: «деталей формы 0 → 2»).
+  // Форма не найдена/не отвечает (нет ключа, мёртвая ссылка, правка сверления
+  // в редакторе, seed-клон с ключом донора) — ищем/синтезируем свою.
+  const curKey = keyKid ? num(keyKid.v) : 0;
+  if (!seedSchema && origParts !== undefined && samePartsArr(origParts, parts)) {
+    // Сверление узла совпадает с тем, что читает ридер из этой записи —
+    // правки не было, ссылку и каталог не трогаем.
+    return curKey || null;
+  }
+  if (curKey && !seedSchema) {
+    const linked = (catalog.kids || []).find((f) => {
+      const i = formInfo(f);
+      return i && i.key === curKey;
+    });
+    if (linked && sameParts(linked, parts)) return curKey;
+  }
+  const before = catalog.kids.length;
   const key = ensureForm(catalog, { name, r, depth, mode: num(d.mode), parts });
+  if (key === null) return null;
+  if (keyKid) keyKid.v = key;
   if (key === null) return null;
   if (keyKid) keyKid.v = key;
   return key;

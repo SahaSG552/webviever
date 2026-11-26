@@ -1732,7 +1732,7 @@ function clearModel(statusMsg) {
 let currentName = '';
 
 // save-b3d: зависимости main.js (setStats/hist/baseName/currentName/saveArticleCache)
-initSaveB3d({ setStats, hist, baseName, currentName: () => currentName, saveArticleCache });
+initSaveB3d({ setStats, hist, baseName, currentName: () => currentName, saveArticleCache, downloadBlob });
 
 function pushRecent(name, snap) {
   if (!name) return;

@@ -21,7 +21,7 @@ function writeModelFile() {
   if (!st.currentModel) return;
   const xml = serializeModel(st.currentModel);
   const nm = (st.currentModel.file || 'model.model.xml').replace(/\.xml$/, '') + '.model.xml';
-  downloadBlob(cp1251(xml), 'application/xml', nm.split('\\').pop());
+  deps.downloadBlob(cp1251(xml), 'application/xml', nm.split('\\').pop());
   deps.setStats('Сохранено в файл: ' + nm.split('\\').pop() + ', ' + (xml.length / 1024).toFixed(0) + ' KB');
 }
 
@@ -204,7 +204,7 @@ function writeB3dFile() {
       + (errs.length > 10 ? '\n…' : ''));
     return null;
   }
-  downloadBlob(built.bytes, 'application/octet-stream', built.name);
+  deps.downloadBlob(built.bytes, 'application/octet-stream', built.name);
   deps.hist.checkpoint();
   const kb = (built.bytes.length / 1024).toFixed(0);
   const warn = (built.warnings && built.warnings.length) ? ' · ⚠ ' + built.warnings.join('; ') : '';

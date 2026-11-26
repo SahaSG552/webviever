@@ -570,7 +570,8 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
         return false;
       }
       try {
-        const { model } = readB3dSync(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+        const b3d = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        const { model } = readB3dSync(b3d);
         if (!model || !model.root) {
           if (host.warn) host.warn('LoadModelFromFile: в файле нет модели — ' + p);
           return false;
@@ -579,7 +580,9 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
           if (host.warn) host.warn('LoadModelFromFile: хост не умеет загружать модель');
           return false;
         }
-        host.loadModel(model, p);
+        // Байты .b3d — третьим аргументом: хост ставит их шаблоном сохранения
+        // (b3dBuf), иначе SaveModelToFile патчит чужой/пустой шаблон.
+        host.loadModel(model, p, b3d);
         return true;
       } catch (e) {
         if (host.warn) host.warn('LoadModelFromFile: ' + (e && e.message));

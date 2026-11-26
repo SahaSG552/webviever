@@ -16,6 +16,7 @@ import { serializeRecordsWithPool, deflateSync, sha512, prefixWithThumb } from '
 import {
   objectType, childListKid, nameKid, posKid, materialKid, uidOf,
   frontTexCarriers, frontTexOf, edgeListKid, contourBlob, opsKid, edgeOf,
+  fastenerCatalog, formPartsOf,
 } from './roles.js';
 import { journalRecord } from './journal.js';
 import { patchViewerMeta } from './viewer-meta.js';
@@ -183,11 +184,15 @@ function patchFrontTex(rec, node, carriers, seedSchema = false) {
   const insertAt = mk ? kids.indexOf(mk) + 1 : kids.length;
   const byName = (name) => (name ? kids.find((k) => k.name === name && k.type === 3) : null);
 
-  if (carriers.front && wantFront !== cur.front) {
-    let leaf = byName(carriers.front);
+  // Носителя front в файле может не быть (default 2) — seed-схема, например.
+  // При ненулевом front вставляем u8-носитель после строки материала: Базис
+  // читает его ПОЗИЦИОННО (§front-tex), имя — из статистики или 'Front'.
+  if (wantFront !== cur.front) {
+    const nm = carriers.front || 'Front';
+    let leaf = byName(nm);
     if (wantFront === 0 || wantFront === 1) {
       if (leaf) leaf.v = wantFront;
-      else kids.splice(insertAt, 0, { name: carriers.front || 'Front', type: 3, v: wantFront, kids: [] });
+      else kids.splice(insertAt, 0, { name: nm, type: 3, v: wantFront, kids: [] });
     } else if (leaf) {
       kids.splice(kids.indexOf(leaf), 1);
     }
@@ -298,17 +303,39 @@ function patchCutParams(op, cut) {
   }
   if (!pr) return;
   const kids = pr.kids || [];
-  if (cut.ptype !== undefined) setByNameOrIndex(kids, 'Type', 3, num(cut.ptype) & 0xff);
-  if (cut.pname !== undefined) setByNameOrIndex(kids, 'Name', 6, str(cut.pname));
-  if (cut.psign !== undefined) setByNameOrIndex(kids, 'Sign', 6, str(cut.psign));
-  if (cut.signformula !== undefined) setByNameOrIndex(kids, 'SignFormula', 6, str(cut.signformula));
-  if (cut.d !== undefined) setByNameOrIndex(kids, 'Depth', 5, num(cut.d), 0);
-  if (cut.w !== undefined) setByNameOrIndex(kids, 'Width', 5, num(cut.w), 1);
-  if (cut.off !== undefined) setByNameOrIndex(kids, 'Offset', 5, num(cut.off), 2);
-  if (cut.off2 !== undefined) setByNameOrIndex(kids, 'Offset2', 5, num(cut.off2), 3);
-  if (cut.ang !== undefined) setByNameOrIndex(kids, 'Angle', 5, num(cut.ang), 4);
-  if (cut.r !== undefined) setByNameOrIndex(kids, 'Radius', 5, num(cut.r), 5);
-  if (cut.frag !== undefined) setByNameOrIndex(kids, 'Frag', 6, str(cut.frag));
+  // Позиционная схема — ЗЕРКАЛО reader'а (roles.js cutParams): u8-ptype —
+  // первый t3; строки ДО первого float — [pname, psign, signformula], строки
+  // ПОСЛЕ последнего float — [frag]; float'ы по порядку [d, w, off, off2,
+  // ang, r]. Имена полей пофайловые, поиск по имени бьёт мимо (Index — путь
+  // фрагмента перезаписывался pname'ом).
+  const isF = (k) => (k.type === 5 || k.type === 10) && typeof k.v === 'number';
+  const flt = kids.filter(isF);
+  const firstF = flt.length ? kids.indexOf(flt[0]) : Infinity;
+  const lastF = flt.length ? kids.indexOf(flt[flt.length - 1]) : -Infinity;
+  const pre = kids.map((k, i) => ({ k, i })).filter((x) => x.k.type === 6 && x.i < firstF).map((x) => x.k);
+  const post = kids.map((k, i) => ({ k, i })).filter((x) => x.k.type === 6 && x.i > lastF).map((x) => x.k);
+  const u8k = kids.find((k) => k.type === 3 && typeof k.v === 'number');
+  if (cut.ptype !== undefined && u8k && u8k.v !== (num(cut.ptype) & 0xff)) u8k.v = num(cut.ptype) & 0xff;
+  const setStrKid = (k, value) => { if (k && String(k.v == null ? '' : k.v) !== value) { k.v = value; k.raw = null; } };
+  if (cut.pname !== undefined) setStrKid(pre[0], str(cut.pname));
+  if (cut.psign !== undefined) setStrKid(pre[1], str(cut.psign));
+  // signformula пишется только когда в файле под него есть третья строка:
+  // иначе ридер сам подставляет psign (pre.length > 2 ? pre[2] : psign).
+  if (cut.signformula !== undefined && pre.length > 2) setStrKid(pre[2], str(cut.signformula));
+  if (cut.frag !== undefined) setStrKid(post[0], str(cut.frag));
+  const setNumKid = (k, value) => { if (k && Number.isFinite(value) && Math.abs(num(k.v) - value) > 1e-9) k.v = value; };
+  // d/w — только для параметрических типов (3/10): у 1/2 габарит живёт в
+  // профиле (reader: cutDims) и по замеру корпуса совпадает с params — запись
+  // round3-значений меняла бы файл без правок (float-хвосты 15.999…972).
+  const dimsFromProfile = String(cut.ptype) === '1' || String(cut.ptype) === '2';
+  if (!dimsFromProfile) {
+    setNumKid(flt[0], num(cut.d));
+    setNumKid(flt[1], num(cut.w));
+  }
+  setNumKid(flt[2], num(cut.off));
+  setNumKid(flt[3], num(cut.off2));
+  setNumKid(flt[4], num(cut.ang));
+  setNumKid(flt[5], num(cut.r));
 }
 
 function patchCut(op, cut) {
@@ -473,6 +500,22 @@ export function seedCutTemplate(roots) {
   return cutTemplateIn(roots) || cutTemplateIn(seedRoots());
 }
 
+/** Шаблонная запись кромки из seed-схемы (раскладка кромок текущего Базиса). */
+function seedButtTemplate() {
+  let found = null;
+  const walk = (rec) => {
+    if (found || !rec) return;
+    const list = edgeListKid(rec);
+    if (list) {
+      const b = (list.kids || []).find((k) => k.type === 0 && edgeOf(k));
+      if (b) { found = b; return; }
+    }
+    for (const k of rec.kids || []) walk(k);
+  };
+  for (const r of seedRoots()) walk(r);
+  return found;
+}
+
 function patchButt(br, b) {
   const kids = br.kids || [];
   const strs = kids.filter((k) => k.type === 6);
@@ -484,6 +527,19 @@ function patchButt(br, b) {
   }
   if (strs[1] && String(strs[1].v || '') !== str(b.sign)) strs[1].v = str(b.sign);
   const nums = kids.filter((k) => (k.type === 3 || k.type === 4 || k.type === 5 || k.type === 10) && typeof k.v === 'number');
+  // Слот грани (cutIndex): у Базиса — 6-е число ПОСЛЕ allow, ПЕРЕД bool-флагом
+  // (замер MEBCOM1221 «Дно ящ.»: …,allow=1,Anim u8=0,List=true; 158 кромок без
+  // слота, 10 — со слотом). В записи без слота (5 чисел) при cutIndex ≥ 0
+  // вставляем u8/i32 перед флагом — иначе грань терялась (0 → −1).
+  if (b.cutIndex !== undefined && b.cutIndex !== null && num(b.cutIndex) >= 0 && nums.length === 5) {
+    const flagAt = kids.indexOf(kids.find((k) => k.type === 1 || k.type === 2));
+    const ci = num(b.cutIndex);
+    const rec = ci >= 0 && ci <= 255
+      ? { name: 'Anim', type: 3, v: ci }
+      : { name: 'Anim', type: 4, v: ci };
+    kids.splice(flagAt < 0 ? kids.length : flagAt, 0, rec);
+    nums.push(rec);
+  }
   const vals = [b.thick, b.width, b.elem, b.over, b.allow, b.cutIndex];
   for (let i = 0; i < Math.min(nums.length, vals.length); i++) {
     if (vals[i] === undefined || vals[i] === null) continue;
@@ -531,24 +587,17 @@ function patchButts(rec, node, roots) {
     bucket.get(key).push(r);
   }
   const used = new Set();
+  // Шаблон кромки: существующая запись списка, иначе кромка из seed-схемы
+  // (раскладка кромки 2026.9 — [строка марка\арт][f64 толщ][f64 шир][u8 грань]
+  // [строка][f64][f64][bool] — синтез «с нуля» даёт чужую раскладку).
+  const buttTpl = recs[0] || seedButtTemplate();
   for (const b of butts) {
     const list2 = bucket.get(`${b.cutIndex ?? -1}|${b.elem}`) || [];
     let r = list2.find((x) => !used.has(x));
     if (!r) {
-      // нет пары — кромка ДОБАВЛЕНА: синтезируем запись по боевой схеме
-      r = {
-        name: 'Butt', type: 0, kids: [
-          { name: 'Material', type: 6, v: '' },
-          { name: 'Sign', type: 6, v: '' },
-          { name: 'Thick', type: 5, v: 0 },
-          { name: 'Width', type: 5, v: -1 },
-          { name: 'Elem', type: 4, v: 0 },
-          { name: 'Over', type: 3, v: 0 },
-          { name: 'Allow', type: 3, v: 0 },
-          { name: 'Clip', type: 1 },
-          { name: 'CutIndex', type: 4, v: -1 },
-        ],
-      };
+      // нет пары — кромка ДОБАВЛЕНА: клонируем шаблонную запись
+      if (!buttTpl) continue;
+      r = cloneRec(buttTpl);
       list.kids.push(r);
     }
     used.add(r);
@@ -604,9 +653,9 @@ function cloneRec(rec) {
   };
 }
 
-function patchOne(rec, node, roots, carriers, catalog, seedSchema = false, world = null, stats = null) {
+function patchOne(rec, node, roots, carriers, catalog, seedSchema = false, world = null, stats = null, formLinkMap = null) {
   if (node.type === 'panel') { patchPanel(rec, node, roots, carriers, seedSchema, world); return; }
-  if (node.type === 'fastener') { patchFastener(rec, node, catalog, world); return; }
+  if (node.type === 'fastener') { patchFastener(rec, node, catalog, world, seedSchema, formLinkMap); return; }
   patchName(rec, node);
   patchPos(rec, node, world);
   if (node.type === 'block' || node.type === 'asm' || node.type === 'asmkit') {
@@ -692,10 +741,13 @@ function patchSizeDims(rec, node) {
   }
 }
 
-function patchFastener(rec, node, catalog, world) {
+function patchFastener(rec, node, catalog, world, seedSchema = false, formLinkMap = null) {
   patchName(rec, node);
   patchPos(rec, node, world);
-  applyFastenerForm(rec, node, catalog);
+  // Что ридер извлёк бы из ЭТОЙ записи родной механикой (fieldref) — база
+  // для «правки не было ⇒ запись не трогаем» (идемпотентность сохранения).
+  const origParts = formLinkMap ? formPartsOf(formLinkMap, rec, 'fieldref') : undefined;
+  applyFastenerForm(rec, node, catalog, seedSchema, origParts);
 }
 
 /** Все объектные записи ветки модели — в том же порядке, что узлы адаптера. */
@@ -825,6 +877,9 @@ export function writeTemplateB3d(model, template, opts = {}) {
   }
   const carriers = frontTexCarriers(roots);
   const formCatalog = findFormCatalog(roots);
+  // Карта форм ридера (хеш-ссылки/имена → детали) — эталон «что было в файле»;
+  // клон seed-схемы (seedSchema) не нуждается: там пересбор всегда.
+  const formLinkMap = opts.seedSchema ? null : fastenerCatalog(roots);
   const formsBefore = formCatalog ? (formCatalog.kids || []).length : 0;
   const recMap = new Map();
   for (const entry of records) {
@@ -845,7 +900,7 @@ export function writeTemplateB3d(model, template, opts = {}) {
     // existing-запись уже лежит в СК своего родителя-записи (блока) и хранит
     // ЛОКАЛЬНУЮ позу узла; мир тут не нужен — он сдвинул бы панель на позу
     // блока (проверено MEBCOM1221: «Царга ящ» уезжала на −1083.5).
-    patchOne(rec, node, roots, carriers, formCatalog, opts.seedSchema, null, stats);
+    patchOne(rec, node, roots, carriers, formCatalog, opts.seedSchema, null, stats, formLinkMap);
     writeUid(rec, node);
     nodeToRec.set(node, rec);
     if (node.type === 'panel') panels++;
@@ -894,7 +949,7 @@ export function writeTemplateB3d(model, template, opts = {}) {
       const tpl = records.find((x) => x.type === node.type);
       if (!target || !tpl) continue;
       const copy = cloneRec(tpl.rec);
-      patchOne(copy, node, roots, carriers, formCatalog, opts.seedSchema, world, stats);
+      patchOne(copy, node, roots, carriers, formCatalog, opts.seedSchema, world, stats, formLinkMap);
       if (Number.isFinite(Number(node.uid))) {
         // uid пишется в СВОЙ слот записи (первое число после имени). Раньше,
         // когда в слоте стоял u8 (Базис пишет u8, пока uid < 256), при большом

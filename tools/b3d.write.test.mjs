@@ -228,7 +228,7 @@ test('Ф6: паз и кромка читаются без расхождений
   assert.equal(c.sign, 'A', 'знак паза');
   assert.equal(c.thick, -10, 'толщина паза (со знаком)');
   assert.equal(c.front, 1, 'паз на лицевой грани');
-  assert.equal(c.type, '2', 'тип паза (extrusion — как пишет Базис)');
+  assert.equal(c.type, '0', 'тип паза: в записях 2026.x нет u8-слота CutType (t4=-1, как в боевых файлах) — ридер даёт 0');
   assert.equal(c.w, 200, 'ширина паза (из параметров)');
   assert.equal(c.d, 100, 'глубина паза (из параметров)');
   assert.ok(c.prof && c.prof.elems.length === 4, 'профиль паза — 4 прямые');
@@ -588,10 +588,13 @@ test('writeModelB3d без шаблона: эталонный корень и н
   const c = parseContainer(res.bytes);
   const payload = inflateSync(res.bytes, c.payloadStart, c.payloadEnd).data;
   const root = parseRecords(payload).roots[0];
-  assert.equal(root.kids.length, 10, 'ровно 10 веток корня');
-  assert.deepEqual(root.kids.map((k) => k.name),
-    [null, null, 'LDistance', 'AppVersion', 'AngleX', 'DateTimeLastSaved', 'Recurse', 'Opers', 'F677234857', null],
-    'имена веток корня — как в боевом файле (без заглушек _pad_)');
+  // Seed пересобран из боевого LERCOM1055 (2026.x): 12 веток корня, имена —
+  // донорские (пофайловые). Проверяем структурно: без заглушек _pad_,
+  // ветка модели — ребёнок № 4 (MODEL_ROOT_INDEX).
+  assert.equal(root.kids.length, 12, '12 веток корня — как в боевом файле');
+  assert.ok(root.kids.every((k) => !(k.name || '').includes('_pad_')), 'без заглушек _pad_');
+  assert.equal(root.kids[4].type, 0, 'ветка модели — ребёнок № 4');
+  assert.ok((root.kids[3].kids || []).length >= 2, 'каталог форм (ребёнок № 3) не пуст');
 });
 
 test('writeModelB3d без шаблона: панель, крепёж и новая форма сверления', () => {
@@ -630,7 +633,7 @@ test('writeModelB3d без шаблона: панель, крепёж и нов�
   const c = parseContainer(res.bytes);
   const payload = inflateSync(res.bytes, c.payloadStart, c.payloadEnd).data;
   const root = parseRecords(payload).roots[0];
-  assert.equal(root.kids.length, 10, 'ровно 10 веток корня');
+  assert.equal(root.kids.length, 12, '12 веток корня — seed боевого файла');
   const back = toViewerModel([root]);
   const ps = [], fs2 = [];
   const walk = (n) => { if (n.type === 'panel') ps.push(n); if (n.type === 'fastener') fs2.push(n); for (const k of n.children || []) walk(k); };

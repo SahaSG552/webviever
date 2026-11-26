@@ -149,9 +149,11 @@ export function createScriptRuntime(opts = {}) {
      * состояние движка на новое дерево — дальше скрипт работает с загруженной
      * моделью (`Model.forEachPanel` и т.п.).
      */
-    loadModel(model, path) {
+    loadModel(model, path, b3dBytes) {
       if (!opts.loadModel) throw new Error('хост вьювера не умеет загружать модель');
-      opts.loadModel(model, path);
+      // Байты .b3d (третий аргумент) — дальше в хост: он ставит их шаблоном
+      // сохранения (b3dBuf), иначе SaveModelToFile уходит в seed-схему.
+      opts.loadModel(model, path, b3dBytes);
       setModel({ root: model.root, file: model.file || path, article: model.article || null });
     },
   };

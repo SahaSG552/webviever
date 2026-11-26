@@ -234,3 +234,31 @@ test('save: dirty без правок оставляет payload байт-в-б�
   assert.equal(b.length, a.length, 'длина payload');
   assert.equal(Buffer.compare(Buffer.from(b), Buffer.from(a)), 0, 'payload идентичен');
 });
+
+test('save: кватернион крепежа ~0.0001 не обнуляется (шаблонный путь)', () => {
+  // MEBCOM1221: «Крышечка…» uid 824 — quat.x/y = 0.000149; patchPos раньше
+  // пропускал поля с расхождением ≤ 0.001 ⇒ кватернион обнулялся, verify
+  // («quat.x: 0.0001 → 0») отменял сохранение.
+  const src = sample('MEBCOM1221.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  const fast = flatten(model.root.children).find((n) => n.type === 'fastener'
+    && Math.abs(Number(n.quat && n.quat.x)) > 0 && Math.abs(Number(n.quat.x)) < 0.001);
+  if (!fast) return; // в образце нет такого крепежа — проверка не применима
+  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'MI.b3d' });
+  const check = verifyB3dRoundTrip(model, res.bytes);
+  assert.equal(check.ok, true, (check.errors || []).slice(0, 10).join('\n'));
+});
+
+test('save: seed-путь (без шаблона) сохраняет кватернионы крепежа точно', () => {
+  const src = sample('MEBCOM1221.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  // SaveModelToFile без шаблона (b3dBuf нет) — writeModelB3d по seed-схеме.
+  const res = saveB3dBytes(model, { template: null, dirty: true, name: 'MI.b3d' });
+  const check = verifyB3dRoundTrip(model, res.bytes);
+  assert.equal(check.ok, true, (check.errors || []).slice(0, 10).join('\n'));
+  // verifyB3dRoundTrip сверяет МИРОВЫЕ рамки крепежа (кват с допуском 1e-6):
+  // до правки здесь падало «quat.x: 0.0001 → 0».
+  assert.ok(check.fasteners > 0, 'крепёж сохранён весь');
+});

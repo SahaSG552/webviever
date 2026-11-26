@@ -9,6 +9,7 @@ import { readB3dSmart } from './b3d/readb3d-async.js';
 import { markSchemes } from './furn/scheme.js';
 import { saveB3dBytes, verifyB3dRoundTrip } from './b3d/save.js';
 import { buildScene, buildNode, highlight, selectionMaterial, applyModeProps, shapeFromContour, setDraftVisible, setDraftBaseVisible, draftSelMaterial, applyMaterialTextures } from './build.js';
+import { st, objByUid, brepByUid, renderer, scene, camera, controls } from './app/state.js';
 import { frameSelectionMaterial } from './furn/view.js';
 import { styleOf, edgePlan, SEL_EDGE_COLOR, modeMaterialProps, applyModePropsTo, kindOfSceneObject, kindOfNode, NODE_KIND } from './viewmodes.js';
 import { collectSceneNodes, cameraOf, sceneSignature, normalizeNode, occludes, xrayMaterialState, applyXrayMaterial } from './xray.js';
@@ -89,12 +90,7 @@ import {
 } from './app/brep.js';
 
 const app = document.getElementById('app');
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-renderer.setSize(innerWidth, innerHeight);
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 app.appendChild(renderer.domElement);
-
-const scene = new THREE.Scene();
 function sceneBg() {
   try { return new THREE.Color(token('--bv-canvas-3d', '#14161a')); }
   catch { return new THREE.Color(0x14161a); }
@@ -109,16 +105,7 @@ const dir2 = new THREE.DirectionalLight(0xffffff, 0.5);
 dir2.position.set(-1.5, -0.5, -1);
 scene.add(dir2);
 
-const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 1, 100000);
-camera.position.set(3000, 2000, 3000);
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 400, 0);
-// зум к курсору (solidcraft: навигация — точка под курсором остаётся на месте)
-controls.zoomToCursor = true;
-
 // камеры/режимы/куб (виды как в БАЗИС: проекции + орто/персп + MMB-меню)
-let orthoCam = null;
-let activeCam = camera;
 let sketchMode = null;
 /* Материалы панели в 2D-режиме: призрачные копии, которые нужно
    восстанавливать после applyViewMode/BREP (иначе панель снова плотная). */
@@ -189,13 +176,13 @@ function selEdgeMat() {
 }
 
 function ensureOrtho() {
-  if (!orthoCam) {
+  if (!st.orthoCam) {
     const a = innerWidth / innerHeight;
-    orthoCam = new THREE.OrthographicCamera(-orthoHalf * a, orthoHalf * a, orthoHalf, -orthoHalf, 1, 400000);
-    orthoCam.position.copy(activeCam.position);
-    orthoCam.up.copy(activeCam.up);
+    st.orthoCam = new THREE.OrthographicCamera(-orthoHalf * a, orthoHalf * a, orthoHalf, -orthoHalf, 1, 400000);
+    st.orthoCam.position.copy(st.activeCam.position);
+    st.orthoCam.up.copy(st.activeCam.up);
   }
-  return orthoCam;
+  return st.orthoCam;
 }
 
 // пунктир без LineDashedMaterial (в этом стенде он не даёт фрагментов):
@@ -284,8 +271,8 @@ function refreshEdges(mesh) {
  * не оставляет выделение в стиле рентгена.
  */
 function applyViewMode() {
-  if (!modelGroup) return;
-  modelGroup.traverse(o => {
+  if (!st.modelGroup) return;
+  st.modelGroup.traverse(o => {
     if (o.userData.op || o.userData.issue) return; // overlay/ошибки живут со своими материалами
     // Фурнитура в выделении — заливка граней; в остальных режимах материал
     // ведёт себя как обычный объёмный объект.
@@ -346,7 +333,7 @@ function syncSketchGhost() {
 
 document.querySelectorAll('#vbar [data-view]').forEach(b => {
   b.title = VIEW_TITLES[b.dataset.view] || b.dataset.view;
-  b.addEventListener('click', () => setView(activeCam, controls, b.dataset.view));
+  b.addEventListener('click', () => setView(st.activeCam, controls, b.dataset.view));
 });
 document.querySelectorAll('#vbar [data-mode]').forEach(b => {
   b.addEventListener('click', () => {
@@ -358,14 +345,14 @@ document.querySelectorAll('#vbar [data-mode]').forEach(b => {
 });
 document.getElementById('proj').addEventListener('click', e => {
   const btn = e.currentTarget;
-  if (activeCam === camera) {
+  if (st.activeCam === camera) {
     ensureOrtho();
-    activeCam = orthoCam;
-    controls.object = orthoCam;
+    st.activeCam = st.orthoCam;
+    controls.object = st.orthoCam;
     btn.classList.add('on');
     btn.title = 'Ортогональная (вкл) — клик: перспектива';
   } else {
-    activeCam = camera;
+    st.activeCam = camera;
     controls.object = camera;
     btn.classList.remove('on');
     btn.title = 'Перспектива/Ортогональная';
@@ -384,7 +371,7 @@ function showVMenu(x, y) {
     const d = document.createElement('div');
     d.className = 'tmenu-item';
     d.textContent = VIEW_TITLES[k];
-    d.addEventListener('click', ev => { ev.stopPropagation(); m.remove(); setView(activeCam, controls, k); });
+    d.addEventListener('click', ev => { ev.stopPropagation(); m.remove(); setView(st.activeCam, controls, k); });
     m.appendChild(d);
   });
   document.body.appendChild(m);
@@ -392,28 +379,28 @@ function showVMenu(x, y) {
   setTimeout(() => document.addEventListener('click', hide), 0);
 }
 
-buildCube(document.getElementById('vcube'), v => setView(activeCam, controls, v));
+buildCube(document.getElementById('vcube'), v => setView(st.activeCam, controls, v));
 
 // ---------- навигация: одна кнопка zoom-fit (выделенное, иначе всё), проекция не меняется ----------
 {
   document.getElementById('navZoom').innerHTML = icon('fit');
   const zoomBox = box => {
-    if (!box || box.isEmpty() || !modelGroup) return;
+    if (!box || box.isEmpty() || !st.modelGroup) return;
     const c = box.getCenter(new THREE.Vector3());
     const size = Math.max(box.getSize(new THREE.Vector3()).length(), 1);
-    const dir = activeCam.position.clone().sub(controls.target);
+    const dir = st.activeCam.position.clone().sub(controls.target);
     if (dir.lengthSq() < 1e-6) dir.set(0.7, 0.55, 0.7);
     dir.normalize();
     controls.target.copy(c);
-    if (activeCam.isOrthographicCamera) {
+    if (st.activeCam.isOrthographicCamera) {
       orthoHalf = size * 0.62;
       const a = innerWidth / innerHeight;
-      activeCam.left = -orthoHalf * a; activeCam.right = orthoHalf * a;
-      activeCam.top = orthoHalf; activeCam.bottom = -orthoHalf;
-      activeCam.updateProjectionMatrix();
-      activeCam.position.copy(c).addScaledVector(dir, size * 3);
+      st.activeCam.left = -orthoHalf * a; st.activeCam.right = orthoHalf * a;
+      st.activeCam.top = orthoHalf; st.activeCam.bottom = -orthoHalf;
+      st.activeCam.updateProjectionMatrix();
+      st.activeCam.position.copy(c).addScaledVector(dir, size * 3);
     } else {
-      activeCam.position.copy(c).addScaledVector(dir, size * 1.25);
+      st.activeCam.position.copy(c).addScaledVector(dir, size * 1.25);
     }
     controls.update();
   };
@@ -423,19 +410,12 @@ buildCube(document.getElementById('vcube'), v => setView(activeCam, controls, v)
       const box = new THREE.Box3();
       for (const m of picked) box.expandByObject(m);
       zoomBox(box);
-    } else if (modelGroup) {
-      zoomBox(new THREE.Box3().setFromObject(modelGroup));
+    } else if (st.modelGroup) {
+      zoomBox(new THREE.Box3().setFromObject(st.modelGroup));
     }
   });
 }
 
-let modelGroup = null;
-let currentModel = null;
-let b3dBuf = null;          // буфер открытого .b3d — нужен для ресайза эластичного блока
-let loadSeq = 0; // отмена фонового BREP при новой загрузке
-const brepByUid = new Map(); // uid -> smlibwasm Part (ЛСК панели) — ядро модели для редактирования
-let brepErrors = [];
-const objByUid = new Map(); // uid -> THREE.Object3D (группа или меш)
 // Ключ карты — ВСЕГДА строка: в .model.xml uid — строка, а в .b3d — ЧИСЛО.
 // Раньше карта клалась «как есть», а часть кода искала по String(uid) ⇒ в .b3d-заказах
 // не находился объект панели: не работала подсветка пазов/отверстий из панели свойств,
@@ -505,7 +485,7 @@ mountPanels([
   { id: 'agent', title: 'Агент', el: document.getElementById('agent') }
 ]);
 mountHistoryActions();
-mountAgentPanel(document.getElementById('agent'), { model: () => currentModel });
+mountAgentPanel(document.getElementById('agent'), { model: () => st.currentModel });
 mountViewsToolbar();
 mountFileToolbar();
 mountEditToolbar();
@@ -528,14 +508,17 @@ const scriptsRt = createScriptRuntime({
   // флажок «кэш папки скриптов» (settings) — включается/выключается на лету
   folderCache: () => scriptsSettings.get().cacheFolder !== false,
   getModelState: () => ({
-    root: currentModel && currentModel.root,
-    file: currentModel && currentModel.file,
-    article: currentModel && currentModel.article,
+    root: st.currentModel && st.currentModel.root,
+    file: st.currentModel && st.currentModel.file,
+    article: st.currentModel && st.currentModel.article,
     selected: getSelected(),
   }),
   // Ф7: скрипт может загрузить модель из файла (`modelIOOperations.
   // LoadModelFromFile`) — сцена вьювера подменяется целиком, как в Базисе.
-  loadModel: (model, name) => loadModel(model, name),
+  // Третий аргумент — байты исходного .b3d: он становится шаблоном сохранения
+  // (st.b3dBuf), иначе «Сохранить»/SaveModelToFile патчат чужой шаблон или
+  // уходят в seed-схему (деградация сохранения).
+  loadModel: (model, name, b3dBytes) => loadModel(model, name, b3dBytes),
   // При выборе ребра движок откатывает дерево к снимку перед повторным
   // запуском. Синхронизируем модель и пересобираем сцену вьювера.
   onModelRestored: (root) => {
@@ -566,7 +549,7 @@ const scriptsRt = createScriptRuntime({
     scriptHistSession = Number.isFinite(Number(sessionId)) ? Number(sessionId) : null;
   },
   historyJournal: () => hist.journal(),
-  modelTemplate: () => b3dBuf,
+  modelTemplate: () => st.b3dBuf,
 });
 // Панель свойств операции (`Action.Properties`): пока скрипт держит операцию
 // открытой (`Action.Continue`), «Свойства» показывают его дерево вместо
@@ -605,7 +588,7 @@ scriptsRt.onProperties((state) => {
   propCloseBtn.style.display = state.open ? '' : 'none';
 });
 // Проекция камеры для скриптов (`SetCamera(p3dFront)`) — вид меняет вьювер.
-scriptsRt.camera.setProvider((name) => setView(activeCam, controls, name));
+scriptsRt.camera.setProvider((name) => setView(st.activeCam, controls, name));
 // Настройки панелей скриптов (localStorage) — переживают перезагрузку страницы:
 // выбранная папка скриптов, избранное (быстрый запуск), параметры доступа.
 const scriptsSettings = createScriptSettings({ storage: (() => { try { return localStorage; } catch (e) { return null; } })() });
@@ -644,7 +627,7 @@ const edgePicker = createEdgePickController({
   project: (p) => {
     const rect = renderer.domElement.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
-    const v = new THREE.Vector3(p.x, p.y, p.z).project(activeCam);
+    const v = new THREE.Vector3(p.x, p.y, p.z).project(st.activeCam);
     if (v.z < -1 || v.z > 1) return null;
     return { x: rect.left + (v.x + 1) * rect.width / 2, y: rect.top + (1 - v.y) * rect.height / 2 };
   },
@@ -705,7 +688,7 @@ function histOp(name, apply, revert) {
 
 /** Поставить дерево из снимка истории (запись скрипта/полный откат). */
 function restoreHistoryRoot(root) {
-  if (!currentModel || !root) return;
+  if (!st.currentModel || !root) return;
   highlight(null);
   syncSceneModel(structuredClone(root));
   showInfo(null);
@@ -717,7 +700,7 @@ function findNode(uid) {
     if (String(n.uid) === String(uid)) { found = n; return; }
     for (const c of n.children || []) { if (!found) walk(c); }
   };
-  if (currentModel && currentModel.root) walk(currentModel.root);
+  if (st.currentModel && st.currentModel.root) walk(st.currentModel.root);
   return found;
 }
 
@@ -732,7 +715,7 @@ function findParent(root, uid) {
 
 function rerenderTree() {
   const keep = expandedUids(treeEl);
-  renderTree(currentModel.root, treeEl, treeApi, keep);
+  renderTree(st.currentModel.root, treeEl, treeApi, keep);
 }
 
 const treeApi = {
@@ -837,7 +820,7 @@ const treeApi = {
     for (const uid of uids) {
       const target = findNode(uid);
       if (!target) continue;
-      const parent = findParent(currentModel.root, uid);
+      const parent = findParent(st.currentModel.root, uid);
       if (!parent) continue;
       const index = parent.children.indexOf(target);
       removed.push({ target, parent, index, obj: objByUid.get(uk(uid)) });
@@ -862,7 +845,7 @@ const treeApi = {
       refreshHiddenBox();
       // точечно: syncSceneModel убирает только удалённые поддеревы — полная
       // пересборка пересчитывала BREP всех панелей (секунды на больших моделях)
-      syncSceneModel(currentModel.root);
+      syncSceneModel(st.currentModel.root);
       setStats();
     };
     const revert = () => {
@@ -875,14 +858,14 @@ const treeApi = {
       refreshHiddenBox();
       // сцена достраивается по diff (свежие объекты, BREP — только у них):
       // прежний restore r.obj возвращал объект, чей wasm-BREP уже dispose
-      syncSceneModel(currentModel.root);
+      syncSceneModel(st.currentModel.root);
       setStats();
     };
     histOp('Удалить: ' + removed.map(r => (r.target.artPos || '') + ' ' + (r.target.name || r.target.uid)).join(', '), apply, revert);
   },
   onMove: (n, dir) => {
     if (!n || !n.uid) return;
-    const parent = findParent(currentModel.root, n.uid);
+    const parent = findParent(st.currentModel.root, n.uid);
     if (!parent || !parent.children) return;
     const i = parent.children.findIndex(c => String(c.uid) === String(n.uid));
     const j = i + dir;
@@ -891,7 +874,7 @@ const treeApi = {
       const tmp = parent.children[i];
       parent.children[i] = parent.children[j];
       parent.children[j] = tmp;
-      const pObj = parent === currentModel.root ? modelGroup : objByUid.get(uk(parent.uid));
+      const pObj = parent === st.currentModel.root ? st.modelGroup : objByUid.get(uk(parent.uid));
       if (pObj) {
         const order = new Map(parent.children.map((c, k) => [String(c.uid), k]));
         [...pObj.children].sort((a, b) => {
@@ -964,7 +947,7 @@ const treeApi = {
   // на него не влияет, поэтому наследовать нечего.
   onEditSketch: node => editSketchFor(node),
   onTreeOp: (name, payload) => {
-    const root = currentModel && currentModel.root;
+    const root = st.currentModel && st.currentModel.root;
     if (!root) return;
     const p = payload || {};
     const ops = [];
@@ -1035,8 +1018,8 @@ const treeApi = {
     if (!ops.length) { setStats('операция не выполнена'); return; }
     // Структурные операции меняют только ветки дерева — пересобираем сцену
     // точечно, не считая BREP всех панелей.
-    const apply = () => { ops.forEach(o => o.apply()); syncSceneModel(currentModel.root); };
-    const revert = () => { ops.slice().reverse().forEach(o => o.revert()); syncSceneModel(currentModel.root); };
+    const apply = () => { ops.forEach(o => o.apply()); syncSceneModel(st.currentModel.root); };
+    const revert = () => { ops.slice().reverse().forEach(o => o.revert()); syncSceneModel(st.currentModel.root); };
     histOp(title, apply, revert);
     if (name === 'create-block' && ops[0].node) {
       const nb = ops[0].node;
@@ -1103,8 +1086,8 @@ function topUid(uid) {
   let cur = findNode(uid);
   if (!cur) return uid;
   while (true) {
-    const p = findParent(currentModel.root, cur.uid);
-    if (!p || p === currentModel.root) return cur.uid;
+    const p = findParent(st.currentModel.root, cur.uid);
+    if (!p || p === st.currentModel.root) return cur.uid;
     cur = p;
   }
 }
@@ -1160,8 +1143,8 @@ function fastenersInSubtree(node, out = []) {
 
 /** Схемы крепежа, привязанные к панели (их fastener-ы сверлят эту панель). */
 function schemesOfPanel(panel) {
-  if (!panel || !panel.panel || !currentModel) return [];
-  const root = currentModel.root;
+  if (!panel || !panel.panel || !st.currentModel) return [];
+  const root = st.currentModel.root;
   const out = new Map();
   for (const h of panel.panel.holes || []) {
     if (h.fast == null) continue;
@@ -1249,7 +1232,7 @@ function selCover(nodes) {
   for (const n of nodes) {
     let cur = n;
     while (true) {
-      const p = findParent(currentModel.root, cur.uid);
+      const p = findParent(st.currentModel.root, cur.uid);
       if (!p) break;
       set.add(String(p.uid));
       cur = p;
@@ -1261,7 +1244,7 @@ function selCover(nodes) {
 function allNodes() {
   const out = [];
   const walk = n => { for (const c of n.children || []) { out.push(c); walk(c); } };
-  if (currentModel && currentModel.root) walk(currentModel.root);
+  if (st.currentModel && st.currentModel.root) walk(st.currentModel.root);
   return out;
 }
 
@@ -1303,8 +1286,8 @@ function withAncestors(nodes) {
   for (const n of nodes) {
     let cur = n;
     while (true) {
-      const p = currentModel && currentModel.root && findParent(currentModel.root, cur.uid);
-      if (!p || p === currentModel.root || seen.has(String(p.uid))) break;
+      const p = st.currentModel && st.currentModel.root && findParent(st.currentModel.root, cur.uid);
+      if (!p || p === st.currentModel.root || seen.has(String(p.uid))) break;
       seen.add(String(p.uid));
       out.push(p);
       cur = p;
@@ -1333,10 +1316,10 @@ function logError(scope, err, extra) {
 }
 
 function setStats(extra) {
-  const st = currentModel && currentModel.stats || {};
+  const s = st.currentModel && st.currentModel.stats || {};
   document.getElementById('stStats').textContent =
-    `панелей ${st.panels || 0} · фурнитуры ${st.fasteners || 0} · отверстий ${st.holes || 0} · ` +
-    `кромок ${st.butts || 0} · пазов ${st.cuts || 0} · мешей ${(() => { let n = 0; modelGroup && modelGroup.traverse(o => { if (o.isMesh) n++; }); return n; })()}` +
+    `панелей ${s.panels || 0} · фурнитуры ${s.fasteners || 0} · отверстий ${s.holes || 0} · ` +
+    `кромок ${s.butts || 0} · пазов ${s.cuts || 0} · мешей ${(() => { let n = 0; st.modelGroup && st.modelGroup.traverse(o => { if (o.isMesh) n++; }); return n; })()}` +
     (appErrors.length ? ` · ошибок ${appErrors.length}` : '') +
     (extra ? ' · ' + extra : '');
 }
@@ -1350,13 +1333,13 @@ async function brepMesh(mesh, node) {
   mesh.geometry = partGeometry(res.verts, res.tris);
   mesh.userData.brep = true;
   mesh.userData.brepVol = res.volume;
-  if (res.valid === false) brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || ''), err: 'isValid=false' });
+  if (res.valid === false) st.brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || ''), err: 'isValid=false' });
   for (const cf of (res.cutFails || [])) {
-    brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || '') + ' — паз «' + cf.name + '»', err: cf.err });
+    st.brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || '') + ' — паз «' + cf.name + '»', err: cf.err });
     logError('BREP паз', cf.err, (node.artPos || '') + ' ' + (node.name || '') + ' «' + cf.name + '»');
   }
   for (const hf of (res.holeFails || [])) {
-    brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || '') + ' — отв. Ø' + (hf.d || '?') + ' @' + hf.x + ',' + hf.y, err: hf.err });
+    st.brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || '') + ' — отв. Ø' + (hf.d || '?') + ' @' + hf.x + ',' + hf.y, err: hf.err });
     logError('BREP отверстие', hf.err, (node.artPos || '') + ' ' + (node.name || '') + ' Ø' + (hf.d || '?') + ' @' + hf.x + ',' + hf.y);
   }
   if (node.uid) brepByUid.set(uk(node.uid), true);
@@ -1364,8 +1347,8 @@ async function brepMesh(mesh, node) {
 }
 
 async function buildAllBrep(auto) {
-  if (!modelGroup) return;
-  const myLoad = loadSeq;
+  if (!st.modelGroup) return;
+  const myLoad = st.loadSeq;
   setStats('BREP: прогрев движка...');
   try {
     await warmWorker();
@@ -1374,7 +1357,7 @@ async function buildAllBrep(auto) {
     catch (e2) { setStats('BREP: движок не стартовал: ' + e2.message); console.error('[brep] warm failed', e2); return; }
   }
   const meshes = [];
-  modelGroup.traverse(o => { if (o.isMesh && o.userData.node && o.userData.node.panel && !o.userData.brep) meshes.push(o); });
+  st.modelGroup.traverse(o => { if (o.isMesh && o.userData.node && o.userData.node.panel && !o.userData.brep) meshes.push(o); });
   console.log('[brep] start: meshes=' + meshes.length + ' auto=' + auto + ' load=' + myLoad);
   if (!meshes.length) { if (!auto) setStats('BREP: все панели уже точные'); return; }
   const endProgress = progressBegin('BREP: построение');
@@ -1382,27 +1365,27 @@ async function buildAllBrep(auto) {
   try {
   let done = 0, failed = 0;
   for (const m of meshes) {
-    while (userInteracting && myLoad === loadSeq) await new Promise(r => setTimeout(r, 300)); // не строим пока крутят сцену
-    if (myLoad !== loadSeq) return; // загрузили новую модель — стоп
-    const errorsBefore = brepErrors.length;
+    while (userInteracting && myLoad === st.loadSeq) await new Promise(r => setTimeout(r, 300)); // не строим пока крутят сцену
+    if (myLoad !== st.loadSeq) return; // загрузили новую модель — стоп
+    const errorsBefore = st.brepErrors.length;
     try {
       await brepMesh(m, m.userData.node);
       done++;
       // Сюда входят и ошибки отдельных операций, которые не валят сборку всей панели.
-      failed += brepErrors.length - errorsBefore;
+      failed += st.brepErrors.length - errorsBefore;
     }
     catch (e) {
       failed++;
       const n = m.userData.node;
-      brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message });
+      st.brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message });
     }
     progressSet(done, meshes.length, `BREP ${done}/${meshes.length}`);
     if (done % 10 === 0) setStats(`BREP ${done}/${meshes.length}...`);
     await new Promise(r => setTimeout(r, 0)); // дать отрисоваться
   }
-  if (myLoad !== loadSeq) return;
+  if (myLoad !== st.loadSeq) return;
   setStats(`BREP готово: ${done} панелей, ошибок ${failed}, ${(performance.now() - t0).toFixed(0)} мс`);
-  if (brepErrors.length) console.warn('BREP ошибки:', brepErrors);
+  if (st.brepErrors.length) console.warn('BREP ошибки:', st.brepErrors);
   } finally {
     endProgress();
   }
@@ -1424,9 +1407,9 @@ document.getElementById('brepSel').addEventListener('click', async () => {
 document.getElementById('brepAll').addEventListener('click', async () => { await buildAllBrep(false); });
 
 document.getElementById('stepOut').addEventListener('click', async () => {
-  if (!modelGroup) return;
+  if (!st.modelGroup) return;
   const items = [];
-  modelGroup.traverse(o => { if (o.isMesh && o.userData.brep) items.push({ uid: o.userData.node.uid, matrix: worldMatrixArray(o) }); });
+  st.modelGroup.traverse(o => { if (o.isMesh && o.userData.brep) items.push({ uid: o.userData.node.uid, matrix: worldMatrixArray(o) }); });
   if (!items.length) { alert('Собери BREP хотя бы одной панели'); return; }
   // STEP в мировом расположении собирается в воркере (движок), сюда возвращается текст
   const t0 = performance.now();
@@ -1434,23 +1417,23 @@ document.getElementById('stepOut').addEventListener('click', async () => {
   const blob = new Blob([step], { type: 'application/STEP' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = (currentModel && currentModel.file || 'model').split('\\').pop().replace(/\.[^.]+$/, '') + '_world.step';
+  a.download = (st.currentModel && st.currentModel.file || 'model').split('\\').pop().replace(/\.[^.]+$/, '') + '_world.step';
   a.click();
   URL.revokeObjectURL(a.href);
   setStats(`STEP: ${count} деталей в мировом расположении, ${(step.length / 1024).toFixed(0)} KB, ${((performance.now() - t0) / 1000).toFixed(1)} с`);
 });
 
 async function exportMesh(format) {
-  if (!modelGroup) return;
+  if (!st.modelGroup) return;
   const items = [];
-  modelGroup.traverse(o => { if (o.isMesh && o.userData.brep) items.push({ uid: o.userData.node.uid, matrix: worldMatrixArray(o) }); });
+  st.modelGroup.traverse(o => { if (o.isMesh && o.userData.brep) items.push({ uid: o.userData.node.uid, matrix: worldMatrixArray(o) }); });
   if (!items.length) { alert('Собери BREP хотя бы одной панели'); return; }
   const t0 = performance.now();
   const { data, mime, count } = await exportMeshWorld(format, items);
   const blob = new Blob([data], { type: mime });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = (currentModel && currentModel.file || 'model').split('\\').pop().replace(/\.[^.]+$/, '') + '_world.' + (format === 'glb' ? 'glb' : 'stl');
+  a.download = (st.currentModel && st.currentModel.file || 'model').split('\\').pop().replace(/\.[^.]+$/, '') + '_world.' + (format === 'glb' ? 'glb' : 'stl');
   a.click();
   URL.revokeObjectURL(a.href);
   setStats(`${format.toUpperCase()}: ${count} деталей, ${(data.length / 1024).toFixed(0)} KB, ${((performance.now() - t0) / 1000).toFixed(1)} с`);
@@ -1472,11 +1455,11 @@ document.getElementById('furnCat').addEventListener('click', async () => {
 // правило экспорта: есть выделение → только оно; иначе всё видимое; скрытое — никогда
 function collectBrepItems() {
   const items = [];
-  if (!modelGroup) return items;
+  if (!st.modelGroup) return items;
   const sel = getSelected().map(String);
   const useSel = sel.length > 0;
   const selSet = new Set(sel);
-  modelGroup.traverse(o => {
+  st.modelGroup.traverse(o => {
     if (!(o.isMesh && o.userData.brep && o.userData.node)) return;
     if (useSel && !selSet.has(String(o.userData.node.uid))) return;
     if (!useSel && !isShown(o)) return;
@@ -1557,7 +1540,7 @@ async function applyMaterial(nodes, pickedRow, db) {
     const mesh = it.ms.find(m => m.userData.node && m.userData.node.panel) || it.ms[0];
     if (mesh && it.n.panel) {
       try { await brepMesh(mesh, it.n); }
-      catch (e) { brepErrors.push({ uid: it.n.uid, name: (it.n.artPos || '') + ' ' + (it.n.name || ''), err: e.message }); }
+      catch (e) { st.brepErrors.push({ uid: it.n.uid, name: (it.n.artPos || '') + ' ' + (it.n.name || ''), err: e.message }); }
     }
   };
   const reshow = () => {
@@ -1644,7 +1627,7 @@ function editNode(n, label, mutate) {
     const mesh = ms.find(m => m.userData.node && m.userData.node.panel) || ms[0];
     if (mesh) {
       try { await brepMesh(mesh, n); }
-      catch (e) { brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message }); logError('пересборка', e, (n.artPos || '') + ' ' + (n.name || '')); }
+      catch (e) { st.brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message }); logError('пересборка', e, (n.artPos || '') + ' ' + (n.name || '')); }
     }
     if (o && n.pos) o.position.set(n.pos.x || 0, n.pos.y || 0, n.pos.z || 0);
     if (o) stampSceneSignatures(o);
@@ -1706,10 +1689,10 @@ function downloadBlob(data, mime, name) {
   a.click();
   URL.revokeObjectURL(a.href);
 }
-const baseName = () => (currentModel && currentModel.file || 'model').split('\\').pop().replace(/\.[^.]+$/, '');
+const baseName = () => (st.currentModel && st.currentModel.file || 'model').split('\\').pop().replace(/\.[^.]+$/, '');
 
 async function exportDoc(format) {
-  if (!modelGroup) return;
+  if (!st.modelGroup) return;
   const items = collectBrepItems();
   if (!items.length) { alert('Нет подходящих BREP-панелей (собери точную геометрию)'); return; }
   const what = getSelected().length ? 'выделенное: ' + items.length : 'видимое: ' + items.length;
@@ -1726,16 +1709,16 @@ async function exportDoc(format) {
 }
 
 function clearModel(statusMsg) {
-  if (modelGroup) { scene.remove(modelGroup); modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
-  modelGroup = null;
+  if (st.modelGroup) { scene.remove(st.modelGroup); st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  st.modelGroup = null;
   highlight(null);
   objByUid.clear();
   brepByUid.clear();
-  brepErrors = [];
-  loadSeq++;
+  st.brepErrors = [];
+  st.loadSeq++;
   brepClear();
-  currentModel = { file: '', article: {}, stats: {}, root: { type: 'model', uid: '1', name: 'Model', children: [] } };
-  renderTree(currentModel.root, treeEl, treeApi);
+  st.currentModel = { file: '', article: {}, stats: {}, root: { type: 'model', uid: '1', name: 'Model', children: [] } };
+  renderTree(st.currentModel.root, treeEl, treeApi);
   showInfo(null);
   hist.clear();
   const modelEl = document.getElementById('modelname');
@@ -1840,11 +1823,11 @@ function saveFromAnyMode() {
 }
 
 async function saveChanges(silent) {
-  if (!currentModel) return;
+  if (!st.currentModel) return;
   applySketchEdits();
-  const name = currentName || (currentModel.article && currentModel.article.name) || (currentModel.file || 'безымянный');
-  const xml = serializeModel(currentModel);
-  await snapSave(name, cp1251(xml), { file: currentModel.file });
+  const name = currentName || (st.currentModel.article && st.currentModel.article.name) || (st.currentModel.file || 'безымянный');
+  const xml = serializeModel(st.currentModel);
+  await snapSave(name, cp1251(xml), { file: st.currentModel.file });
   hist.checkpoint(); // точка «сохранено»: undo ниже неё = отмена несохранённого
   pushRecent(name, true);
   if (!silent) setStats('Изменения сохранены (снапшот «' + name + '»), ' + (xml.length / 1024).toFixed(0) + ' KB');
@@ -1861,17 +1844,17 @@ async function loadSnapshot(name) {
 function sceneSnapshot() {
   const oldBg = scene.background;
   try { scene.background = new THREE.Color(0xffffff); } catch (e) { /* фон не задаётся */ }
-  renderer.render(scene, activeCam);
+  renderer.render(scene, st.activeCam);
   const url = renderer.domElement.toDataURL('image/png');
   scene.background = oldBg;
-  renderer.render(scene, activeCam);
+  renderer.render(scene, st.activeCam);
   return url;
 }
 
 // Панель выгрузки чертежей (листы, спецификация, PDF/SVG)
 function openDrawingPanel() {
-  if (!currentModel || !currentModel.root) { setStats('Сначала откройте модель'); return null; }
-  return openDrawings({ model: currentModel, snapshot: sceneSnapshot, buildPanelMesh, panelForBuild });
+  if (!st.currentModel || !st.currentModel.root) { setStats('Сначала откройте модель'); return null; }
+  return openDrawings({ model: st.currentModel, snapshot: sceneSnapshot, buildPanelMesh, panelForBuild });
 }
 
 // Панель правки модели (тулбар «Редактирование»): материалы, кромки,
@@ -1922,7 +1905,7 @@ window.__editops = {
 
 window.__fileops = {
   newDoc: () => {
-    if (currentModel && currentModel.root && (currentModel.root.children || []).length && hist.isDirty() && !confirm('Создать новый документ? Несохранённые правки будут потеряны.')) return;
+    if (st.currentModel && st.currentModel.root && (st.currentModel.root.children || []).length && hist.isDirty() && !confirm('Создать новый документ? Несохранённые правки будут потеряны.')) return;
     currentName = '';
     clearModel('новый документ');
   },
@@ -1945,7 +1928,7 @@ window.__fileops = {
     return items;
   },
   saveFile: () => {
-    if (!currentModel) return;
+    if (!st.currentModel) return;
     // ПРАВИЛО (согласовано с 2D-сессией, итерация 50): файл пишется
     // ТОЛЬКО из 3Д. В 2Д-режиме «Сохранить» только применяет правки
     // к детали и возвращает в 3Д — файл не трогаем.
@@ -1957,13 +1940,13 @@ window.__fileops = {
     else writeModelFile();
   },
   saveXml: () => {
-    if (!currentModel) return;
+    if (!st.currentModel) return;
     if (sketchMode) { saveFromAnyMode(); return; }
     applySketchEdits();
     writeModelFile();
   },
   saveB3d: () => {
-    if (!currentModel) return;
+    if (!st.currentModel) return;
     if (sketchMode) { saveFromAnyMode(); return; }
     applySketchEdits();
     writeB3dFile();
@@ -1997,11 +1980,11 @@ function saveTemplateList(list) {
   try { localStorage.setItem(TEMPLATE_LS, JSON.stringify(list)); } catch (e) {}
 }
 async function saveTemplate() {
-  if (!currentModel || !currentModel.root) return;
-  const def = templateList()[0] || (currentModel.article && currentModel.article.name) || 'Шаблон';
+  if (!st.currentModel || !st.currentModel.root) return;
+  const def = templateList()[0] || (st.currentModel.article && st.currentModel.article.name) || 'Шаблон';
   const name = prompt('Имя шаблона:', def);
   if (!name) return;
-  const xml = serializeModel(currentModel);
+  const xml = serializeModel(st.currentModel);
   await snapSave(TEMPLATE_KEY + name, cp1251(xml), { template: true });
   saveTemplateList([name, ...templateList().filter(t => t !== name)]);
   setStats('Шаблон «' + name + '» сохранён, ' + (xml.length / 1024).toFixed(0) + ' KB');
@@ -2045,7 +2028,7 @@ const cmds = buildCommands({
   hideRest: () => treeApi.onHideUnselected(),
   showAll: () => setVisOp(allNodes(), true),
   zoomFit: () => document.getElementById('navZoom').click(),
-  view: v => setView(activeCam, controls, v),
+  view: v => setView(st.activeCam, controls, v),
   mode: m => window.__viewer.setMode(m),
   saveFile: () => window.__fileops.saveFile(),
   saveXml: () => window.__fileops.saveXml(),
@@ -2072,14 +2055,14 @@ document.addEventListener('keydown', e => {
   if (!e.key || e.key.length !== 1 || e.key === ' ') return;
   const tag = document.activeElement && document.activeElement.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-  if (!currentModel || !currentModel.root) return;
+  if (!st.currentModel || !st.currentModel.root) return;
   e.preventDefault();
   openPalette(cmds, lastMouse.x, lastMouse.y, e.key);
 });
 
 // ── 3D-ручки ресайза эластичного блока ───────────────────────────────────
 const elasticHandles = new ElasticHandles(scene, {
-  getCamera: () => activeCam,
+  getCamera: () => st.activeCam,
   getObject: (uid) => objByUid.get(uk(uid)),
   onResize: (node, axes) => handleElasticResize(node, axes),
   onMove: (node, delta) => handleElasticMove(node, delta),
@@ -2186,7 +2169,7 @@ function worldBoxOf(node) {
   // ресайза); для прочих узлов — по объектам сцены. Формат: {min:[x,y,z],max:[x,y,z]}
   if (node.type === 'block') {
     try {
-      const bb = modelWorldBBox(currentModel.root, node.uid);
+      const bb = modelWorldBBox(st.currentModel.root, node.uid);
       if (bb && Array.isArray(bb.min)) return { min: bb.min.slice(), max: bb.max.slice() };
     } catch (e) { /* к модели нет — считаем по сцене */ }
   }
@@ -2251,7 +2234,7 @@ function updateElasticHandles(n) {
   // секущие плоскости блока (места разрыва, в которых идёт растяжение)
   const planes = n.type === 'block' ? elasticPlanesForInfo(n) : [];
   // ЛСК объекта: оси манипулятора = локальные оси узла; текущий поворот по осям
-  const frame = modelWorldFrame(currentModel.root, n.uid);
+  const frame = modelWorldFrame(st.currentModel.root, n.uid);
   const quat = frame ? frame.quat : [0, 0, 0, 1];
   const rot = { 0: 0, 1: 0, 2: 0 };
   for (let a = 0; a < 3; a++) rot[a] = 2 * Math.atan2(quat[a], quat[3]);
@@ -2348,7 +2331,7 @@ function updateElasticHandlesForHole(n, s) {
   if (sketchMode || !gumballState.on) { opGumball = null; elasticHandles.hide(); return; }
   const h = (n.panel.holes || [])[s.i];
   if (!h) { opGumball = null; elasticHandles.hide(); return; }
-  const frame = modelWorldFrame(currentModel.root, n.uid);
+  const frame = modelWorldFrame(st.currentModel.root, n.uid);
   const quat = frame ? frame.quat : [0, 0, 0, 1];
   const r = Math.max(2, (h.d || (h.r || 0) * 2) / 2);
   const e = { x: h.x || 0, y: h.y || 0, z: (h.z == null ? 0 : h.z) };
@@ -2379,7 +2362,7 @@ function updateElasticHandlesForHolesOp(n, ops) {
   const idxs = ops.map(s => s.i).filter(i => holes[i]);
   if (!idxs.length) { opGumball = null; elasticHandles.hide(); return; }
   if (idxs.length === 1) { updateElasticHandlesForHole(n, { kind: 'hole', i: idxs[0] }); return; }
-  const frame = modelWorldFrame(currentModel.root, n.uid);
+  const frame = modelWorldFrame(st.currentModel.root, n.uid);
   const quat = frame ? frame.quat : [0, 0, 0, 1];
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
@@ -2404,7 +2387,7 @@ function handleHoleMove(n, idx, delta) {
   const h = (n.panel.holes || [])[idx];
   if (!h || !delta) return;
   if (h.fast != null) { setStats('отверстие принадлежит фурнитуре — перемещайте крепёж'); return; }
-  const frame = modelWorldFrame(currentModel.root, n.uid);
+  const frame = modelWorldFrame(st.currentModel.root, n.uid);
   const q = frame ? frame.quat : [0, 0, 0, 1];
   const local = quatRot(quatConj(q), [delta.x, delta.y, delta.z]);
   const thk = Math.abs(n.panel.thickness || 16);
@@ -2431,7 +2414,7 @@ function handleHolesMove(n, idxs, delta) {
   if (!n || !idxs || !idxs.length || !delta) return;
   idxs = idxs.filter((i) => n.panel.holes[i] && n.panel.holes[i].fast == null);
   if (!idxs.length) { setStats('отверстия принадлежат фурнитуре — перемещайте крепёж'); return; }
-  const frame = modelWorldFrame(currentModel.root, n.uid);
+  const frame = modelWorldFrame(st.currentModel.root, n.uid);
   const q = frame ? frame.quat : [0, 0, 0, 1];
   const local = quatRot(quatConj(q), [delta.x, delta.y, delta.z]);
   const thk = Math.abs(n.panel.thickness || 16);
@@ -2584,7 +2567,7 @@ function redrillPlansFurniture(root, plans) {
  */
 async function handleElasticResize(node, axes) {
   if (!node || !axes || !axes.length) return;
-  const root = currentModel.root;
+  const root = st.currentModel.root;
   const plans = [];
   for (const a of axes) {
     const delta = Number(a.delta);
@@ -2644,7 +2627,7 @@ async function handleElasticResize(node, axes) {
  */
 function applyDrivingDimension(node, value) {
   if (!node || node.uid === undefined) return false;
-  const plan = planDrivingDimensionResize(currentModel.root, { dimUid: node.uid, value });
+  const plan = planDrivingDimensionResize(st.currentModel.root, { dimUid: node.uid, value });
   if (!plan) {
     setStats('размер не управляет эластичным блоком');
     return false;
@@ -2652,9 +2635,9 @@ function applyDrivingDimension(node, value) {
   const snap = snapshotElasticPlans([plan.plan]);
   const schemeOffsetsBefore = captureSchemeOffsetsInPlans([plan.plan]);
   const applyAll = () => {
-    applyElasticPlanModel(currentModel.root, plan.plan);
-    relayoutSchemesInPlans(currentModel.root, [plan.plan], schemeOffsetsBefore);
-    redrillPlansFurniture(currentModel.root, [plan.plan]);
+    applyElasticPlanModel(st.currentModel.root, plan.plan);
+    relayoutSchemesInPlans(st.currentModel.root, [plan.plan], schemeOffsetsBefore);
+    redrillPlansFurniture(st.currentModel.root, [plan.plan]);
     // значение размера пересчитано движком (фактическая длина меряемого отрезка)
     const upd = (plan.plan.dims || []).find(d => String(d.uid) === String(node.uid));
     if (upd && node.body) {
@@ -2731,7 +2714,7 @@ async function handleElasticRotate(node, rot) {
     : (box ? [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2] : null);
   // ось поворота — направление нормали кольца (у повёрнутого объекта ось
   // манипулятора не совпадает с мировой X/Y/Z)
-  const plan = planNodeRotate(currentModel.root, {
+  const plan = planNodeRotate(st.currentModel.root, {
     uid: node.uid, axis: rot.axis, angle, pivot, axisDir: rot.axisDir || null,
   });
   if (!plan) return;
@@ -2741,7 +2724,7 @@ async function handleElasticRotate(node, rot) {
   };
   // Поворот панели ПОВОРАЧИВАЕТ её фурнитуру (схемы целиком + одиночный крепёж):
   // отверстия — производные крепежа, поэтому присадка пересчитывается.
-  const furn = node.panel ? furnitureOfNodes(currentModel.root, [node]) : null;
+  const furn = node.panel ? furnitureOfNodes(st.currentModel.root, [node]) : null;
   const snapPanels = new Set(panelsOfFastener(node.uid));
   if (furn) for (const p of furn.panels) snapPanels.add(p);
   const holeSnap = snapHoles([...snapPanels]);
@@ -2758,7 +2741,7 @@ async function handleElasticRotate(node, rot) {
     const qTo = unitQuat(plan.quat);
     node.quat = { x: qTo[0], y: qTo[1], z: qTo[2], w: qTo[3] };
     if (furn && furn.frames.length) {
-      const panels = rotateFurniture(currentModel.root, furn, {
+      const panels = rotateFurniture(st.currentModel.root, furn, {
         pivot, quat: quatDelta(qFrom, qTo), angle,
       });
       for (const fr of furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
@@ -2800,7 +2783,7 @@ async function handleElasticMove(node, delta) {
     const list = node.uids.map(findNode).filter(Boolean);
     const before = list.map(n => ({ n, pos: n.pos ? { ...n.pos } : { x: 0, y: 0, z: 0 } }));
     // фурнитура выделенных панелей едет вместе с ними (если не выделена сама)
-    const furn = furnitureOfNodes(currentModel.root, list);
+    const furn = furnitureOfNodes(st.currentModel.root, list);
     const panels = [...new Set([...list.flatMap(n => panelsOfFastener(n.uid)), ...(furn ? furn.panels : [])])];
     const holeSnap = snapHoles(panels);
     const apply = () => {
@@ -2811,7 +2794,7 @@ async function handleElasticMove(node, delta) {
         syncNodeTransform(objByUid.get(uk(b.n.uid)), b.n);   // ТОЧЕЧНО: только трансформ
       }
       if (furn && furn.frames.length) {
-        const moved = moveFurniture(currentModel.root, furn, { x: delta.x, y: delta.y, z: delta.z });
+        const moved = moveFurniture(st.currentModel.root, furn, { x: delta.x, y: delta.y, z: delta.z });
         for (const fr of furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
         for (const p of moved) rebuildNodeObject(p);
         for (const fr of furn.frames) rebuildNodeObject(fr.node);
@@ -2849,7 +2832,7 @@ async function handleElasticMove(node, delta) {
   // ПАНЕЛЬ ВЕЗЁТ СВОЮ ФУРНИТУРУ: схемы крепежа целиком и одиночный крепёж,
   // чьи отверстия лежат на ней (h.fast). Отверстия — производные фурнитуры,
   // поэтому после переноса её присадка пересчитывается (moveFurniture).
-  const furn = node.panel ? furnitureOfNodes(currentModel.root, [node]) : null;
+  const furn = node.panel ? furnitureOfNodes(st.currentModel.root, [node]) : null;
   const snapPanels = new Set(panelsOfFastener(node.uid));
   if (furn) for (const p of furn.panels) snapPanels.add(p);
   const holeSnap = snapHoles([...snapPanels]);
@@ -2861,7 +2844,7 @@ async function handleElasticMove(node, delta) {
     };
     syncNodeTransform(objByUid.get(uk(node.uid)), node);   // ТОЧЕЧНО: только трансформ
     if (furn && furn.frames.length) {
-      const panels = moveFurniture(currentModel.root, furn, { x: delta.x, y: delta.y, z: delta.z });
+      const panels = moveFurniture(st.currentModel.root, furn, { x: delta.x, y: delta.y, z: delta.z });
       for (const fr of furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
       for (const p of panels) rebuildNodeObject(p);
       for (const fr of furn.frames) rebuildNodeObject(fr.node);
@@ -2889,15 +2872,15 @@ async function handleElasticMove(node, delta) {
  * В отличие от loadModel — НЕ трогает историю и выделение.
  */
 function rebuildScene() {
-  if (!currentModel) return;
-  validateFurniture(currentModel.root);
-  // Новый документ (Создать/Закрыть) начинается с modelGroup = null — выше
+  if (!st.currentModel) return;
+  validateFurniture(st.currentModel.root);
+  // Новый документ (Создать/Закрыть) начинается с st.modelGroup = null — выше
   // был ранний выход, и сцена скрипта, построившего панели в пустом документе,
   // не собиралась вовсе: «панели построены», а канвас пуст.
-  if (modelGroup) { scene.remove(modelGroup); modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
-  modelGroup = buildScene(currentModel, scene);
-  modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
-  stampSceneSignatures(modelGroup);
+  if (st.modelGroup) { scene.remove(st.modelGroup); st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  st.modelGroup = buildScene(st.currentModel, scene);
+  st.modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
+  stampSceneSignatures(st.modelGroup);
   applyDraft();
   clearDraftHover();         // маркеры наведения инструмента построений — к старой сцене
   rerenderTree();
@@ -2911,14 +2894,14 @@ function rebuildScene() {
  * остальная сцена (и её BREP) остаётся на месте.
  */
 function syncSceneModel(root) {
-  if (!currentModel || !root) return false;
-  currentModel.root = root;
+  if (!st.currentModel || !root) return false;
+  st.currentModel.root = root;
   validateFurniture(root);
-  currentModel.stats = statsFromTree(root);
-  if (!modelGroup) { rebuildScene(); return true; }
-  const res = syncSceneTree(root, modelGroup, objByUid);
+  st.currentModel.stats = statsFromTree(root);
+  if (!st.modelGroup) { rebuildScene(); return true; }
+  const res = syncSceneTree(root, st.modelGroup, objByUid);
   if (!res.ok) { rebuildScene(); return true; }
-  modelGroup = res.group;
+  st.modelGroup = res.group;
   for (const uid of res.removed) { brepByUid.delete(uk(uid)); brepDispose(uid).catch(() => {}); }
   for (const node of res.panels) {
     const o = objByUid.get(uk(node.uid));
@@ -3104,10 +3087,10 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (e.button === 1 && moved <= 4) { showVMenu(e.clientX, e.clientY); return; } // СКМ-клик — выбор проекции (как в БАЗИС)
   if (e.button === 2 && moved <= 4) { canvasMenu(e.clientX, e.clientY); return; } // ПКМ-клик — контекстное меню
   if (e.button !== 0 || moved > 4) return; // drag = орбита, не выбор
-  if (!modelGroup) return;
+  if (!st.modelGroup) return;
   const ndc = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
-  raycaster.setFromCamera(ndc, activeCam);
-  const hits = raycaster.intersectObject(modelGroup, true);
+  raycaster.setFromCamera(ndc, st.activeCam);
+  const hits = raycaster.intersectObject(st.modelGroup, true);
   // клик по маркеру обработки → подсветить строку в таблице (двусторонняя связь)
   const opHit = hits.find(h => h.object.userData.op);
   if (opHit) {
@@ -3159,14 +3142,14 @@ renderer.domElement.addEventListener('pointerup', e => {
 
 // Открытый документ — .b3d? (по имени файла; у XML-пути file = *.model.xml)
 function isB3dDoc() {
-  return !!(currentModel && /\.b3d$/i.test(String(currentModel.file || currentName || '')));
+  return !!(st.currentModel && /\.b3d$/i.test(String(st.currentModel.file || currentName || '')));
 }
 
 // записать текущую модель в файл (без применения правок 2D-режима)
 function writeModelFile() {
-  if (!currentModel) return;
-  const xml = serializeModel(currentModel);
-  const nm = (currentModel.file || 'model.model.xml').replace(/\.xml$/, '') + '.model.xml';
+  if (!st.currentModel) return;
+  const xml = serializeModel(st.currentModel);
+  const nm = (st.currentModel.file || 'model.model.xml').replace(/\.xml$/, '') + '.model.xml';
   downloadBlob(cp1251(xml), 'application/xml', nm.split('\\').pop());
   setStats('Сохранено в файл: ' + nm.split('\\').pop() + ', ' + (xml.length / 1024).toFixed(0) + ' KB');
 }
@@ -3204,8 +3187,8 @@ window.__modelPreviewPng = (m) => modelPreviewPng(m || null);
 function modelPreviewPng(modelObj = null) {
   // modelObj — дерево скрипта (движок сохраняет СВОЮ модель, в сцене её ещё
   // нет): для неё собираем временную сцену тем же buildScene, что и рабочую.
-  let target = modelObj && modelObj.root ? null : modelGroup;
-  if (!modelObj && (!currentModel || !modelGroup)) return null;
+  let target = modelObj && modelObj.root ? null : st.modelGroup;
+  if (!modelObj && (!st.currentModel || !st.modelGroup)) return null;
   if (modelObj && modelObj.root) {
     try {
       target = buildScene(modelObj, new THREE.Scene());
@@ -3233,7 +3216,7 @@ function modelPreviewPng(modelObj = null) {
   });
   if (box.isEmpty()) {
     for (const o of hidden) o.visible = true;
-    if (target !== modelGroup && target.parent) target.parent.remove(target);
+    if (target !== st.modelGroup && target.parent) target.parent.remove(target);
     return null;
   }
   const w = innerWidth, h = innerHeight;
@@ -3289,9 +3272,9 @@ function modelPreviewPng(modelObj = null) {
     renderScene.background = oldBg;
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.setSize(w, h, false);
-    renderer.render(scene, activeCam);
+    renderer.render(scene, st.activeCam);
   }
-  if (target !== modelGroup && target.parent) target.parent.remove(target);
+  if (target !== st.modelGroup && target.parent) target.parent.remove(target);
   if (!url) return null;
   const b64 = url.slice(url.indexOf(',') + 1);
   let bin;
@@ -3306,12 +3289,12 @@ function modelPreviewPng(modelObj = null) {
  * @returns {{ok:boolean, name?:string, bytes?:Uint8Array, reused?:boolean, errors?:string[], check?:object}}
  */
 function buildB3dSave() {
-  if (!currentModel) return { ok: false, errors: ['нет открытой модели'] };
+  if (!st.currentModel) return { ok: false, errors: ['нет открытой модели'] };
   const name = baseName() + '.b3d';
   let res;
   try {
-    res = saveB3dBytes(currentModel, {
-      template: b3dBuf,
+    res = saveB3dBytes(st.currentModel, {
+      template: st.b3dBuf,
       journal: hist.journal(),
       name,
       dirty: hist.isDirty(),
@@ -3324,7 +3307,7 @@ function buildB3dSave() {
   let check = null;
   if (!res.reused) {
     try {
-      check = verifyB3dRoundTrip(currentModel, res.bytes);
+      check = verifyB3dRoundTrip(st.currentModel, res.bytes);
     } catch (e) {
       check = { ok: false, errors: [e && e.message ? e.message : String(e)] };
     }
@@ -3375,7 +3358,7 @@ let partDrawing = null;
 function editSketchFor(node) {
   if (!node || !node.panel) { setStats('чертёж — только для детали (панели)'); return false; }
   if (partDrawing) closePartDrawing();
-  const face = partVisibleFace(node, currentModel && currentModel.root, activeCam, controls);
+  const face = partVisibleFace(node, st.currentModel && st.currentModel.root, st.activeCam, controls);
   openSketchFor(node, face);
   return true;
 }
@@ -3387,20 +3370,20 @@ function editSketchFor(node) {
 function openPartDrawing(n) {
   if (!n || !n.panel) { setStats('режим чертежа — только для детали (панели)'); return false; }
   if (partDrawing) closePartDrawing();
-  const root = currentModel && currentModel.root;
+  const root = st.currentModel && st.currentModel.root;
   const basis = partBasis(n, root);
   const bounds = localBounds(n);
-  const view = drawingView(basis, bounds, activeCam, controls, {
-    orthoHalf: activeCam.isOrthographicCamera ? orthoHalf : 0,
+  const view = drawingView(basis, bounds, st.activeCam, controls, {
+    orthoHalf: st.activeCam.isOrthographicCamera ? orthoHalf : 0,
   });
   const hidden = [];
   const tuid = String(n.uid);
-  modelGroup.traverse(o => {
+  st.modelGroup.traverse(o => {
     const uid = o.userData.node && String(o.userData.node.uid);
     if (o.isMesh && uid && uid !== tuid && o.visible) { o.visible = false; hidden.push(o); }
   });
-  const camSnap = captureCamera(activeCam, controls);
-  applyCamera(activeCam, controls, view);
+  const camSnap = captureCamera(st.activeCam, controls);
+  applyCamera(st.activeCam, controls, view);
   partDrawing = { node: n, hidden, cam: camSnap, view };
   const name = n.name || ('деталь ' + n.uid);
   const h = document.getElementById('stHint');
@@ -3423,7 +3406,7 @@ function openPartDrawing(n) {
 function closePartDrawing() {
   if (!partDrawing) return;
   partDrawing.hidden.forEach(o => { o.visible = true; });
-  restoreCamera(activeCam, controls, partDrawing.cam);
+  restoreCamera(st.activeCam, controls, partDrawing.cam);
   partDrawing = null;
   const h = document.getElementById('stHint');
   if (h) h.textContent = '';
@@ -3447,7 +3430,7 @@ document.addEventListener('keydown', e => {
 
 /** Углы габарита детали в мире (8 углов) — для вписывания в кадр камеры. */
 function worldCornersOfPanel(node) {
-  const basis = partBasis(node, currentModel && currentModel.root);
+  const basis = partBasis(node, st.currentModel && st.currentModel.root);
   const b = localBounds(node);
   const t = Math.abs(node.panel.thickness) || 0;
   const out = [];
@@ -3471,24 +3454,24 @@ function worldCornersOfPanel(node) {
 function openSketchFor(n, fname) {
   if (!n || !n.panel || sketchMode) return;
   const face = fname === 'bottom' ? 'bottom' : 'top';
-  const root = currentModel && currentModel.root;
+  const root = st.currentModel && st.currentModel.root;
   /* В 2D-режиме не нужно 3D-выделение: его материал и манипулятор
      перекрывали бы чертёж. Снимаем выбор до «призрака» панели. */
   if (getSelected().length) selectByUids([]);
 
   /* 1. КАМЕРА: ортографическая. Тип камеры и вид запоминаем — вернём при выходе. */
-  const wasPerspective = !activeCam.isOrthographicCamera;
+  const wasPerspective = !st.activeCam.isOrthographicCamera;
   if (wasPerspective) {
     ensureOrtho();
-    activeCam = orthoCam;
-    controls.object = orthoCam;
+    st.activeCam = st.orthoCam;
+    controls.object = st.orthoCam;
   }
-  const camSnap = captureCamera(activeCam, controls);
+  const camSnap = captureCamera(st.activeCam, controls);
   const targetSnap = controls.target.clone();
   const frustumSnap = {
-    left: activeCam.left, right: activeCam.right,
-    top: activeCam.top, bottom: activeCam.bottom,
-    zoom: activeCam.zoom, orthoHalf
+    left: st.activeCam.left, right: st.activeCam.right,
+    top: st.activeCam.top, bottom: st.activeCam.bottom,
+    zoom: st.activeCam.zoom, orthoHalf
   };
 
   /* 2. КАМЕРА НА ГРАНЬ: направление — по нормали грани, крен — текущий,
@@ -3499,11 +3482,11 @@ function openSketchFor(n, fname) {
     .addScaledVector(basis.u, (bounds.minX + bounds.maxX) / 2)
     .addScaledVector(basis.v, (bounds.minY + bounds.maxY) / 2);
   const distance = Math.max(bounds.sizeX, bounds.sizeY, 1) * 3;
-  const fc = faceCamera(basis, activeCam, controls, { face, target: center, distance });
-  activeCam.position.copy(fc.position);
-  activeCam.up.copy(fc.up);
+  const fc = faceCamera(basis, st.activeCam, controls, { face, target: center, distance });
+  st.activeCam.position.copy(fc.position);
+  st.activeCam.up.copy(fc.up);
   controls.target.copy(fc.target);
-  activeCam.lookAt(fc.target);
+  st.activeCam.lookAt(fc.target);
   controls.update();
 
   /* 3. ИЗОЛЯЦИЯ ДЕТАЛИ: только панель. Остальные объекты (меши, рёбра,
@@ -3512,7 +3495,7 @@ function openSketchFor(n, fname) {
   const hidden = [];
   const ghostMats = [];
   const tuid = String(n.uid);
-  modelGroup.traverse(o => {
+  st.modelGroup.traverse(o => {
     const uid = o.userData.node && String(o.userData.node.uid);
     if (!uid) return;
     if (uid !== tuid) {
@@ -3567,14 +3550,14 @@ function openSketchFor(n, fname) {
   const setHalf = h => {
     const a = canvasAspect();
     orthoHalf = h;
-    activeCam.zoom = 1;
-    activeCam.top = h; activeCam.bottom = -h;
-    activeCam.left = -h * a; activeCam.right = h * a;
-    activeCam.updateProjectionMatrix();
-    activeCam.updateMatrixWorld(true);
+    st.activeCam.zoom = 1;
+    st.activeCam.top = h; st.activeCam.bottom = -h;
+    st.activeCam.left = -h * a; st.activeCam.right = h * a;
+    st.activeCam.updateProjectionMatrix();
+    st.activeCam.updateMatrixWorld(true);
   };
   const view3d = {
-    camera: activeCam,
+    camera: st.activeCam,
     half: () => orthoHalf,
     setHalf,
     target: () => controls.target.clone(),
@@ -3582,50 +3565,50 @@ function openSketchFor(n, fname) {
     layout: (area, cw, ch) => {
       setHalf(orthoHalf);
       if (!baseHalf) {
-        const r = fitCameraToBox(activeCam, controls, corners, area, cw, ch);
+        const r = fitCameraToBox(st.activeCam, controls, corners, area, cw, ch);
         if (r) { setHalf(r.half); baseHalf = r.half; }
       }
       /* Центр детали (фиксированная точка мира) входит в зону чертежа. */
-      alignCameraToArea(activeCam, controls, area, cw, ch, focus);
+      alignCameraToArea(st.activeCam, controls, area, cw, ch, focus);
     },
     /** вписать набор мировых точек в зону чертежа */
     fit: (cs, area, cw, ch) => {
-      const r = fitCameraToBox(activeCam, controls, cs, area, cw, ch);
+      const r = fitCameraToBox(st.activeCam, controls, cs, area, cw, ch);
       if (r) { setHalf(r.half); baseHalf = r.half; }
       /* Фокус — середина ВПИСАННОГО габарита (r.target, фиксированная точка
          мира): панорама приводит её в центр зоны. Фокусом детали здесь
          нельзя — камера уехала бы вместе с ним, и кадр не сдвинулся бы. */
-      alignCameraToArea(activeCam, controls, area, cw, ch, r ? r.target : null);
+      alignCameraToArea(st.activeCam, controls, area, cw, ch, r ? r.target : null);
     },
     /** зум с сохранением точки под курсором */
     zoomAt: (px, py, factor, cw, ch) => {
-      const r = zoomCameraAt(activeCam, controls, px, py, factor, cw, ch);
+      const r = zoomCameraAt(st.activeCam, controls, px, py, factor, cw, ch);
       if (r) setHalf(r.half);
     },
     /** панорама: сдвиг цели вдоль осей камеры (содержимое следует за курсором) */
     pan: (dx, dy, cw, ch) => {
       const k = 2 * orthoHalf / Math.max(1, ch);
-      activeCam.updateMatrixWorld(true);
-      const right = new THREE.Vector3().setFromMatrixColumn(activeCam.matrixWorld, 0).normalize();
-      const up = new THREE.Vector3().setFromMatrixColumn(activeCam.matrixWorld, 1).normalize();
+      st.activeCam.updateMatrixWorld(true);
+      const right = new THREE.Vector3().setFromMatrixColumn(st.activeCam.matrixWorld, 0).normalize();
+      const up = new THREE.Vector3().setFromMatrixColumn(st.activeCam.matrixWorld, 1).normalize();
       const shift = right.multiplyScalar(-dx * k).add(up.multiplyScalar(dy * k));
       controls.target.add(shift);
-      activeCam.position.add(shift);
-      activeCam.lookAt(controls.target);
-      activeCam.updateMatrixWorld(true);
+      st.activeCam.position.add(shift);
+      st.activeCam.lookAt(controls.target);
+      st.activeCam.updateMatrixWorld(true);
       controls.update();
     },
     /** разворот на противоположную грань: взгляд на 180°, up сохраняется */
     flip: () => {
-      const f = flipCamera(activeCam, controls);
+      const f = flipCamera(st.activeCam, controls);
       if (!f) return;
-      activeCam.position.copy(f.position);
-      activeCam.up.copy(f.up);
-      activeCam.lookAt(f.target);
+      st.activeCam.position.copy(f.position);
+      st.activeCam.up.copy(f.up);
+      st.activeCam.lookAt(f.target);
       controls.update();
     },
     /** состояние кадра для mode.view.state() */
-    state: () => cameraState(activeCam, controls, toPanelMm, {
+    state: () => cameraState(st.activeCam, controls, toPanelMm, {
       halfW: baseHalf * canvasAspect(), halfH: baseHalf
     })
   };
@@ -3633,7 +3616,7 @@ function openSketchFor(n, fname) {
   controls.enabled = false;
   sketchMode = openSketchMode(n, {
     renderer, editNode, face,
-    camera3d: activeCam,
+    camera3d: st.activeCam,
     view3d,
     toast: msg => { const h = document.getElementById('stHint'); if (h) h.textContent = msg; },
     onDispose: () => {
@@ -3653,15 +3636,15 @@ function openSketchFor(n, fname) {
       if (edgePickLine) edgePickLine.visible = edgePickWasVisible;
       /* 5. ВЫХОД: вернуть вид и ТИП камеры (перспектива ↔ орто). */
       if (wasPerspective) {
-        activeCam = camera;
+        st.activeCam = camera;
         controls.object = camera;
         controls.target.copy(targetSnap);
       } else {
         controls.target.copy(targetSnap);
-        activeCam.position.copy(camSnap.position);
-        activeCam.up.copy(camSnap.up);
-        activeCam.zoom = camSnap.zoom;
-        activeCam.lookAt(targetSnap);
+        st.activeCam.position.copy(camSnap.position);
+        st.activeCam.up.copy(camSnap.up);
+        st.activeCam.zoom = camSnap.zoom;
+        st.activeCam.lookAt(targetSnap);
       }
       const oc = ensureOrtho();
       oc.left = frustumSnap.left; oc.right = frustumSnap.right;
@@ -3683,8 +3666,8 @@ renderer.domElement.addEventListener('dblclick', e => {
   if (sketchMode) return;
   const r = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  raycaster.setFromCamera(ndc, activeCam);
-  const hits = raycaster.intersectObject(modelGroup, true);
+  raycaster.setFromCamera(ndc, st.activeCam);
+  const hits = raycaster.intersectObject(st.modelGroup, true);
   const hit = hits.find(h => h.object.userData.node && isShown(h.object));
   if (!hit) return;
   const n = findNode(hit.object.userData.node.uid);
@@ -3755,7 +3738,7 @@ function elasticHtml(n) {
   const AX = ['X', 'Y', 'Z'];
   const planes = elasticPlanesForInfo(n);
   let h = secRow('Эластичный блок (секущие плоскости)');
-  const bb = modelWorldBBox(currentModel.root, n.uid);
+  const bb = modelWorldBBox(st.currentModel.root, n.uid);
   // Границы и шаг размера (sizeMin/sizeMax/sizeStep) — есть только у
   // model.xml-источника; в .b3d они не сериализуются.
   const el = n.elastic || {};
@@ -3805,7 +3788,7 @@ function elasticHtml(n) {
 function elasticPlanesForInfo(n) {
   const list = (n && n.elastic && n.elastic.planes) || [];
   const frame = (n && n.uid !== undefined && n.uid !== null)
-    ? modelWorldFrame(currentModel.root, n.uid) : null;
+    ? modelWorldFrame(st.currentModel.root, n.uid) : null;
   const out = [];
   for (let i = 0; i < list.length; i++) {
     const p = list[i];
@@ -3826,7 +3809,7 @@ function elasticPlanesForInfo(n) {
     });
   }
   if (out.length) return out;
-  const bb = modelWorldBBox(currentModel.root, n.uid);
+  const bb = modelWorldBBox(st.currentModel.root, n.uid);
   if (!bb) return out;
   for (let a = 0; a < 3; a++) {
     if (!(bb.max[a] - bb.min[a] > 1e-9)) continue;
@@ -3851,7 +3834,7 @@ function localAxisInWorld(frame, localAxis) {
 /** Локальная ось узла, соответствующая мировой оси (для новых плоскостей). */
 function localAxisForWorld(n, worldAxis) {
   const frame = (n && n.uid !== undefined && n.uid !== null)
-    ? modelWorldFrame(currentModel.root, n.uid) : null;
+    ? modelWorldFrame(st.currentModel.root, n.uid) : null;
   if (!frame) return axisIndex(worldAxis);
   const w = axisIndex(worldAxis);
   let best = 0, bestVal = -Infinity;
@@ -3866,7 +3849,7 @@ function localAxisForWorld(n, worldAxis) {
 /** Мировая позиция плоскости → её ЛОКАЛЬНОЕ значение (в системе владельца). */
 function worldToLocalPlanePos(n, p, worldPos) {
   const frame = (n && n.uid !== undefined && n.uid !== null)
-    ? modelWorldFrame(currentModel.root, n.uid) : null;
+    ? modelWorldFrame(st.currentModel.root, n.uid) : null;
   if (!frame) return worldPos;
   const m = localAxisInWorld(frame, axisIndex(p.axis));
   return (worldPos - frame.pos[m.axis]) / (m.sign || 1);
@@ -3977,12 +3960,12 @@ function handleElasticPlaneMove(node, info) {
  */
 function resizeElasticBlockTo(node, axis, size) {
   if (!node || node.uid === undefined) return false;
-  const bb = modelWorldBBox(currentModel.root, node.uid);
+  const bb = modelWorldBBox(st.currentModel.root, node.uid);
   if (!bb) return false;
   const cur = bb.max[axis] - bb.min[axis];
   const delta = Number(size) - cur;
   if (!isFinite(delta) || Math.abs(delta) < 1e-9) return false;
-  const root = currentModel.root;
+  const root = st.currentModel.root;
   const plan = planElasticResizeModel(root, { blockUid: node.uid, axis, delta, autoPlanes: 'target' });
   if (!plan) { setStats('ресайз не применим'); return false; }
   const snap = snapshotElasticPlans([plan]);
@@ -4075,7 +4058,7 @@ function panelsOfFastener(uid) {
     if (n.panel && (n.panel.holes || []).some(h => h.fast != null && uk(h.fast) === id)) out.push(n);
     for (const c of (n.children || [])) walk(c);
   };
-  if (currentModel && currentModel.root) walk(currentModel.root);
+  if (st.currentModel && st.currentModel.root) walk(st.currentModel.root);
   return out;
 }
 
@@ -4101,8 +4084,8 @@ function refreshFastenerHoles(node) {
   if (!node || !node.fast || !Array.isArray(node.fast.drill) || !node.fast.drill.length) return [];
   const panels = panelsOfFastener(node.uid);
   if (!panels.length) return [];
-  redrillFastener(currentModel.root, node.uid);
-  validateFurniture(currentModel.root);
+  redrillFastener(st.currentModel.root, node.uid);
+  validateFurniture(st.currentModel.root);
   for (const p of panels) rebuildNodeObject(p);
   rebuildNodeObject(node);   // цвет рёбер тела — по свежему _fastHealth
   return panels;
@@ -4144,8 +4127,8 @@ function redrillFastenerBatch(root, fasters, opts = {}) {
 /** Пересчитать схему после правки её состава/положения. */
 function refreshSchemeFurniture(node) {
   if (!node || !isFastenerScheme(node)) return 0;
-  pruneOrphanFastHoles(currentModel.root);
-  const n = redrillFastenerBatch(currentModel.root, fastenersInSubtree(node), { rebuildFast: false });
+  pruneOrphanFastHoles(st.currentModel.root);
+  const n = redrillFastenerBatch(st.currentModel.root, fastenersInSubtree(node), { rebuildFast: false });
   rebuildNodeObject(node);
   return n;
 }
@@ -4170,7 +4153,7 @@ function restoreFastenerHoles(snapshot) {
     const f = findNode(id);
     if (f) delete f._lostParts;
   }
-  validateFurniture(currentModel.root);
+  validateFurniture(st.currentModel.root);
   for (const id of fastIds) {
     const f = findNode(id);
     if (f) rebuildNodeObject(f);
@@ -4189,8 +4172,8 @@ async function replaceFurniture(uid) {
   if (!sel) return;
   let snapshot = null;
   const apply = () => {
-    snapshot = applyFurnitureReplacement(currentModel.root, node, sel);
-    syncSceneModel(currentModel.root);
+    snapshot = applyFurnitureReplacement(st.currentModel.root, node, sel);
+    syncSceneModel(st.currentModel.root);
     const o = objByUid.get(uk(node.uid));
     if (o) o.name = (node.artPos || '') + ' ' + node.name;
     showInfo(node);
@@ -4198,7 +4181,7 @@ async function replaceFurniture(uid) {
   };
   const revert = () => {
     restoreFurniture(snapshot);
-    syncSceneModel(currentModel.root);
+    syncSceneModel(st.currentModel.root);
     const o = objByUid.get(uk(node.uid));
     if (o) o.name = (node.artPos || '') + ' ' + node.name;
     showInfo(node);
@@ -4224,7 +4207,7 @@ async function replaceSchemeRole(node, role) {
   }
   const sel = await pickFurniture({ fastenerName: targets[0].name, schemeName: node.scheme && node.scheme.name });
   if (!sel) return;
-  const root = currentModel.root;
+  const root = st.currentModel.root;
   const snaps = [];
   const apply = () => {
     snaps.length = 0;
@@ -4254,7 +4237,7 @@ async function replaceSchemeFromCatalog(node) {
   const info = schemeInfo(node);
   const mainSet = new Set(info ? info.main : []);
   const targets = schemeFasteners(node).filter(f => !mainSet.size || mainSet.has(f));
-  const root = currentModel.root;
+  const root = st.currentModel.root;
   const snaps = [];
   const apply = () => {
     snaps.length = 0;
@@ -4284,7 +4267,7 @@ function removeFurniture(uid) {
   const node = findNode(uid);
   if (!node) return;
   const id = uk(uid);
-  const parent = findParent(currentModel.root, id);
+  const parent = findParent(st.currentModel.root, id);
   if (!parent) return;
   const index = (parent.children || []).indexOf(node);
   const panels = panelsOfFastener(id);
@@ -4292,7 +4275,7 @@ function removeFurniture(uid) {
   const apply = () => {
     parent.children = (parent.children || []).filter(c => uk(c.uid) !== id);
     stripFastHoles(panels, id);
-    syncSceneModel(currentModel.root);
+    syncSceneModel(st.currentModel.root);
     showInfo(null);
     setStats('Фурнитура удалена: ' + (node.name || ''));
   };
@@ -4300,7 +4283,7 @@ function removeFurniture(uid) {
     if (index >= (parent.children || []).length) parent.children.push(node);
     else parent.children.splice(Math.min(index, parent.children.length), 0, node);
     for (const h of holes) h.node.panel.holes = JSON.parse(JSON.stringify(h.holes));
-    syncSceneModel(currentModel.root);
+    syncSceneModel(st.currentModel.root);
     showInfo(node);
   };
   histOp('Удалить фурнитуру: ' + (node.name || ''), apply, revert);
@@ -4460,7 +4443,7 @@ function showInfo(n) {
     h += row('Значение', '<input class="nin nin-num" id="dimVal" type="number" step="0.001" value="' + escA(dval) + '"/> мм');
     h += row('Длина базы', (b.size || 0) + ' мм');
     h += row('Отвод размерной линии', (b.len || 0) + ' мм');
-    const own = drivingDimensionOwner(currentModel.root, n.uid);
+    const own = drivingDimensionOwner(st.currentModel.root, n.uid);
     h += row('Управляет блоком', own
       ? esc((own.blockName || 'Блок ' + own.blockUid) + ' (ось ' + own.axisName + ')')
       : 'нет — размер вне эластичного блока');
@@ -4632,7 +4615,7 @@ function selectOpRow(n, kind, i, mode) {
  * @returns {boolean} клик обработан?
  */
 function selectHoleAt3D(n, idx, mode) {
-  const t = holePickTarget(currentModel.root, n, idx);
+  const t = holePickTarget(st.currentModel.root, n, idx);
   if (!t) return false;
   if (t.kind === 'hole') { selectOpRow(n, 'hole', idx, mode); return true; }
   if (t.kind === 'fastener') {
@@ -5043,7 +5026,7 @@ let snapTargetsCache = null;
 let snapTargetsCacheRoot = null;
 
 function snapTargetsFor(node) {
-  const root = currentModel && currentModel.root;
+  const root = st.currentModel && st.currentModel.root;
   if (!root) return [];
   if (snapTargetsCache && snapTargetsCacheRoot === root) return snapTargetsCache;
   const skip = new Set();
@@ -5071,7 +5054,7 @@ function snapTargetsFor(node) {
  * перемещаемого объекта встала вплотную к грани другой панели (порог 8 мм).
  */
 function snapMoveDelta(node, axis, dist, dir) {
-  if (!node || !dir || !currentModel || !currentModel.root) return { dist };
+  if (!node || !dir || !st.currentModel || !st.currentModel.root) return { dist };
   const wa = [0, 1, 2].reduce((best, a) => Math.abs(dir[a] || 0) > Math.abs(dir[best] || 0) ? a : best, 0);
   const coef = Number(dir[wa]) || 0;
   if (Math.abs(coef) < 0.25) return { dist };   // ось почти в плоскости — не магнитим
@@ -5118,14 +5101,14 @@ function commitSchemeField(n, field, value) {
       if (value === '' || value == null) delete nn.scheme.count;
       else nn.scheme.count = Math.max(1, Math.round(Number(value) || 1));
     } else nn.scheme[field] = Math.max(0, Number(value) || 0);
-    if (field !== 'mainName' && field !== 'auxName') layoutScheme(currentModel.root, nn, {});
+    if (field !== 'mainName' && field !== 'auxName') layoutScheme(st.currentModel.root, nn, {});
   });
 }
 
 /** Перенос панели из свойств: вместе с ней едет ВСЯ присоединённая фурнитура. */
 function editPanelPosWithSchemes(n, ax, val) {
   if (!n || !n.panel) return;
-  const root = currentModel.root;
+  const root = st.currentModel.root;
   const furn = furnitureOfNodes(root, [n]);
   if (!furn || !furn.frames.length) {
     editNode(n, 'Позиция ' + ax + ' → ' + val, nn => { nn.pos = nn.pos || { x: 0, y: 0, z: 0 }; nn.pos[ax] = val; });
@@ -5383,8 +5366,8 @@ function secRow(title) { return '<tr class="psec"><td colspan="2">' + title + '<
 
 // Параметры изделия (БАЗИС: без выделения панель показывает свойства проекта, редактируемые)
 function showProject(el) {
-  const a = (currentModel && currentModel.article) || {};
-  const root = currentModel && currentModel.root;
+  const a = (st.currentModel && st.currentModel.article) || {};
+  const root = st.currentModel && st.currentModel.root;
   const props = (root && root.props) || [];
   const addm = (root && root.addm) || [];
   let h = '<table class="ptable"><colgroup><col style="width:40%"><col></colgroup>';
@@ -5461,10 +5444,10 @@ function readArticleCache(file) {
 }
 
 function saveArticleCache() {
-  if (!currentModel) return;
-  const key = articleCacheKey(currentName || currentModel.file || '');
+  if (!st.currentModel) return;
+  const key = articleCacheKey(currentName || st.currentModel.file || '');
   if (!key) return;
-  const a = currentModel.article || {};
+  const a = st.currentModel.article || {};
   try {
     localStorage.setItem(key, JSON.stringify({
       name: a.name || '', code: a.code || '', shortSign: a.shortSign || '', order: a.order || '',
@@ -5473,9 +5456,9 @@ function saveArticleCache() {
 }
 
 function commitProject(key, v) {
-  if (!currentModel) return;
-  const a = currentModel.article || (currentModel.article = {});
-  const root = currentModel.root;
+  if (!st.currentModel) return;
+  const a = st.currentModel.article || (st.currentModel.article = {});
+  const root = st.currentModel.root;
   const [kind, idx] = key.split(':');
   const get = () => kind === 'art' ? (a[idx] || '') : kind === 'prop' ? ((root.props[idx] || {}).v || '') : kind === 'addm' ? ((root.addm[idx] || {}).cnt || '') : ((root && root.notes) || '');
   const before = get();
@@ -5516,7 +5499,7 @@ async function attachFurnitureMeshes(model, group) {
   try {
     [cat, meshes] = await Promise.all([loadFurniture(), loadFurnitureMeshes()]);
   } catch { return 0; }
-  if (currentModel !== model || !modelGroup) return 0;
+  if (st.currentModel !== model || !st.modelGroup) return 0;
   setFurnitureVisuals(cat, meshes);
   let n = 0;
   group.traverse(o => {
@@ -5532,36 +5515,39 @@ async function attachFurnitureMeshes(model, group) {
 }
 
 // Загрузка разобранной модели (parse.js XML или readb3d.js .b3d) в сцену.
-function loadModel(model, name) {
+function loadModel(model, name, b3dBytes) {
   const t0 = performance.now();
   elasticHandles.hide();   // манипулятор прошлого проекта не должен висеть над новым
+  // Шаблон сохранения: байты только что загруженного .b3d, либо null (XML /
+  // модель без файла) — иначе «Сохранить» патчит шаблон ПРЕДЫДУЩЕЙ модели.
+  st.b3dBuf = b3dBytes instanceof Uint8Array ? b3dBytes : null;
   // Разметка схем крепежа: линейная/комплект — ОДИН раз при импорте,
   // дальше ось ресайза и раскладка опираются на метку (kind/axis),
   // а не на эвристику по позициям крепежа.
   markSchemes(model && model.root);
   const tParse = 0; // парсинг уже выполнен вызывающим (XML-путь) либо входит в сборку (.b3d)
-  if (modelGroup) { scene.remove(modelGroup); modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  if (st.modelGroup) { scene.remove(st.modelGroup); st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
   highlight(null); showInfo(null);
-  loadSeq++; // отмена фонового BREP прошлой модели
+  st.loadSeq++; // отмена фонового BREP прошлой модели
   brepByUid.clear();
-  brepErrors = [];
+  st.brepErrors = [];
   objByUid.clear();
   brepClear(); // чистим Parts в воркере (без ожидания)
   hist.clear(); // новая модель — новая история
   for (const c of [...hiddenBoxGroup.children]) { hiddenBoxGroup.remove(c); c.geometry.dispose(); }
-  currentModel = model;
-  if (!currentModel.file && name) currentModel.file = name;   // имя документа (для .b3d article приходит из header)
+  st.currentModel = model;
+  if (!st.currentModel.file && name) st.currentModel.file = name;   // имя документа (для .b3d article приходит из header)
   // .b3d отдаёт article из header-объекта (src/b3d/header.js). Если header пуст
   // (бывает у рабочих файлов), подставляем имя файла; XML-article не трогаем.
-  if (!currentModel.article || typeof currentModel.article !== 'object') currentModel.article = {};
+  if (!st.currentModel.article || typeof st.currentModel.article !== 'object') st.currentModel.article = {};
   {
-    const root = currentModel.root || {};
-    const a = currentModel.article;
+    const root = st.currentModel.root || {};
+    const a = st.currentModel.article;
     if (!Array.isArray(root.props)) root.props = [];
     if (!Array.isArray(root.addm)) root.addm = [];
-    const isB3dFile = /\.b3d$/i.test(String(name || currentModel.file || ''));
+    const isB3dFile = /\.b3d$/i.test(String(name || st.currentModel.file || ''));
     if (isB3dFile) {
-      const base = String(name || currentModel.file || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+      const base = String(name || st.currentModel.file || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
       const hadName = !!a.name;
       if (base) {
         if (!a.name) a.name = base;
@@ -5571,7 +5557,7 @@ function loadModel(model, name) {
         if (!hadName && !a.code) a.code = (root.desig && root.desig !== '00') ? root.desig : base;
         if (!hadName && !a.shortSign) a.shortSign = base;
       }
-      const cached = readArticleCache(name || currentModel.file || '');
+      const cached = readArticleCache(name || st.currentModel.file || '');
       if (cached && typeof cached === 'object') {
         // header авторитетнее кэша; кэш добирает только отсутствующие поля
         for (const k of ['name', 'code', 'shortSign', 'order']) if (cached[k] && !a[k]) a[k] = cached[k];
@@ -5579,24 +5565,24 @@ function loadModel(model, name) {
     }
   }
   validateFurniture(model.root);
-  modelGroup = buildScene(model, scene);
-  modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
-  stampSceneSignatures(modelGroup);
+  st.modelGroup = buildScene(model, scene);
+  st.modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
+  stampSceneSignatures(st.modelGroup);
   applyDraft();   // чертёжные элементы — по сохранённому состоянию переключателя
   applyEdges();   // полосы кромок — по сохранённому состоянию переключателя
   // цвет кромки — из каталога материалов; до загрузки БД остаётся нейтральный
   loadMaterials().then(db => {
     materialsDb = db;
-    if (currentModel === model && modelGroup) applyEdgeColors(modelGroup, db);
+    if (st.currentModel === model && st.modelGroup) applyEdgeColors(st.modelGroup, db);
   }).catch(() => {});
-  attachFurnitureMeshes(model, modelGroup);
+  attachFurnitureMeshes(model, st.modelGroup);
   renderTree(model.root, treeEl, treeApi);
-  showInfo(null); // проект-панель после привязки currentModel (ранний вызов видел старую модель)
+  showInfo(null); // проект-панель после привязки st.currentModel (ранний вызов видел старую модель)
   const tBuild = performance.now() - t0 - tParse;
   fitView();
   // текстуры материалов (БД материалов → карта public/materials-tex.json):
   // подмена заливки панелей; фолбэк — цвет материала
-  applyMaterialTextures(modelGroup).then(n => {
+  applyMaterialTextures(st.modelGroup).then(n => {
     if (n) setStats(`текстур материалов: ${n}`);
     syncSketchGhost();
   }).catch(() => {});
@@ -5608,7 +5594,7 @@ function loadModel(model, name) {
   currentName = name || model.file || '';
   pushRecent(currentName, false);
   let meshes = 0;
-  modelGroup.traverse(o => { if (o.isMesh) meshes++; });
+  st.modelGroup.traverse(o => { if (o.isMesh) meshes++; });
   setStats(`парсинг ${tParse | 0} мс · сборка ${tBuild | 0} мс`);
   // BREP сразу: модель живёт в движке smlibwasm, three.js — только рендер тесселляции
   buildAllBrep(true);
@@ -5628,7 +5614,7 @@ function openSketchFromLink() {
 }
 
 function fitView() {
-  const box = new THREE.Box3().setFromObject(modelGroup);
+  const box = new THREE.Box3().setFromObject(st.modelGroup);
   if (box.isEmpty()) return;
   const c = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3()).length();
@@ -5638,12 +5624,12 @@ function fitView() {
   camera.far = size * 20;
   camera.updateProjectionMatrix();
   orthoHalf = size * 0.45;
-  if (orthoCam) {
+  if (st.orthoCam) {
     const a = innerWidth / innerHeight;
-    orthoCam.left = -orthoHalf * a; orthoCam.right = orthoHalf * a;
-    orthoCam.top = orthoHalf; orthoCam.bottom = -orthoHalf;
-    orthoCam.updateProjectionMatrix();
-    orthoCam.position.copy(camera.position);
+    st.orthoCam.left = -orthoHalf * a; st.orthoCam.right = orthoHalf * a;
+    st.orthoCam.top = orthoHalf; st.orthoCam.bottom = -orthoHalf;
+    st.orthoCam.updateProjectionMatrix();
+    st.orthoCam.position.copy(camera.position);
   }
   controls.update();
 }
@@ -5654,17 +5640,16 @@ function fitView() {
 async function openUploaded(buf, name) {
   if (isB3d(buf)) {
     setStats('читаю .b3d (' + Math.round(buf.byteLength / 1048576) + ' МБ)…');
-    b3dBuf = buf;
     try {
       const r = await readB3dSmart(buf);
-      loadModel(r.model, name);
+      loadModel(r.model, name, buf);
       setStats('.b3d: ' + r.stats.panels + ' панелей, ' + r.stats.records + ' записей'
         + (r.stats.truncated ? ' ⚠ ' + r.stats.warning : ''));
     }
     catch (eb) { console.error(eb); setStats('ошибка чтения .b3d: ' + eb.message); }
     return;
   }
-  b3dBuf = null;
+  st.b3dBuf = null;
   loadText(new TextDecoder('windows-1251').decode(buf), name);
 }
 
@@ -5719,9 +5704,8 @@ async function loadSampleByName(name) {
     const buf = await fetchSampleBytes(name);
     const u8 = new Uint8Array(buf);
     if (isB3d(u8)) {
-      b3dBuf = u8;                       // исходный .b3d — для ресайза эластичных блоков
       const r = await readB3dSmart(u8);
-      loadModel(r.model, name);
+      loadModel(r.model, name, u8);   // исходный .b3d — шаблон сохранения
       setStats('.b3d: ' + r.stats.panels + ' панелей, ' + r.stats.records + ' записей');
       return;
     }
@@ -5746,11 +5730,11 @@ else clearModel('новый документ');
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  if (orthoCam) {
+  if (st.orthoCam) {
     const a = innerWidth / innerHeight;
-    orthoCam.left = -orthoHalf * a; orthoCam.right = orthoHalf * a;
-    orthoCam.top = orthoHalf; orthoCam.bottom = -orthoHalf;
-    orthoCam.updateProjectionMatrix();
+    st.orthoCam.left = -orthoHalf * a; st.orthoCam.right = orthoHalf * a;
+    st.orthoCam.top = orthoHalf; st.orthoCam.bottom = -orthoHalf;
+    st.orthoCam.updateProjectionMatrix();
   }
   renderer.setSize(innerWidth, innerHeight);
 });
@@ -5816,7 +5800,7 @@ let draftOn = false;
 try { draftOn = localStorage.getItem('bv.draft') === '1'; } catch (e) {}
 let draftCount = 0;
 function applyDraft() {
-  draftCount = setDraftVisible(modelGroup, draftOn);
+  draftCount = setDraftVisible(st.modelGroup, draftOn);
   try { localStorage.setItem('bv.draft', draftOn ? '1' : '0'); } catch (e) {}
 }
 
@@ -5828,7 +5812,7 @@ let materialsDb = null;
 let edgeBrush = null;
 let edgeBrushHover = null;
 function applyEdges() {
-  edgeCount = setEdgeLayerVisible(modelGroup, edgeOn);
+  edgeCount = setEdgeLayerVisible(st.modelGroup, edgeOn);
   try { localStorage.setItem('bv.edges', edgeOn ? '1' : '0'); } catch (e) {}
 }
 const edgeHoverMat = new THREE.MeshStandardMaterial({
@@ -5883,14 +5867,14 @@ function cancelEdgeBrush() {
 
 /** Видимая полоса кромки под курсором (без выбора сквозь панель). */
 function edgeMeshAt(clientX, clientY) {
-  if (!modelGroup) return null;
+  if (!st.modelGroup) return null;
   const r = renderer.domElement.getBoundingClientRect();
   if (!r.width || !r.height) return null;
   const ndc = new THREE.Vector2(
     ((clientX - r.left) / r.width) * 2 - 1,
     -((clientY - r.top) / r.height) * 2 + 1);
-  raycaster.setFromCamera(ndc, activeCam);
-  const hits = raycaster.intersectObject(modelGroup, true);
+  raycaster.setFromCamera(ndc, st.activeCam);
+  const hits = raycaster.intersectObject(st.modelGroup, true);
   const firstSolid = hits.find(h => h.object.isMesh && !h.object.userData.edge && isShown(h.object));
   const limit = firstSolid ? firstSolid.distance + 1 : Infinity;
   return hits.find(h => h.object.userData.edge && h.object.visible && isShown(h.object)
@@ -5968,13 +5952,13 @@ function applyEdgeBrushAt(mesh, remove) {
  * @returns {null|{point: THREE.Vector3, node, face}}
  */
 function pickPointAt(clientX, clientY) {
-  if (!modelGroup) return null;
+  if (!st.modelGroup) return null;
   const r = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(
     ((clientX - r.left) / r.width) * 2 - 1,
     -((clientY - r.top) / r.height) * 2 + 1);
-  raycaster.setFromCamera(ndc, activeCam);
-  const hit = raycaster.intersectObject(modelGroup, true)
+  raycaster.setFromCamera(ndc, st.activeCam);
+  const hit = raycaster.intersectObject(st.modelGroup, true)
     .find(h => h.object.userData.node && isShown(h.object));
   if (!hit) return null;
   return { point: hit.point, node: hit.object.userData.node, face: hit.face };
@@ -6083,20 +6067,20 @@ function setDraftHover(hit) {
 
 // ── инструмент построения в 3D (размеры, параллель, перпендикуляр, угол, биссектриса)
 const draft3dTool = mountDraft3D({
-  getModel: () => currentModel,
-  getRoot: () => currentModel && currentModel.root,
-  getCamera: () => activeCam,
+  getModel: () => st.currentModel,
+  getRoot: () => st.currentModel && st.currentModel.root,
+  getCamera: () => st.activeCam,
   renderer, scene,
   domElement: renderer.domElement,
   pickPoint: pickPointAt,
   addNode: (node, parent) => {
-    const p = parent || (currentModel && currentModel.root);
+    const p = parent || (st.currentModel && st.currentModel.root);
     if (!p) return;
     p.children = p.children || [];
     p.children.push(node);
   },
   removeNode: (node) => {
-    const root = currentModel && currentModel.root;
+    const root = st.currentModel && st.currentModel.root;
     if (!root) return;
     const rm = n => {
       const i = (n.children || []).indexOf(node);
@@ -6110,7 +6094,7 @@ const draft3dTool = mountDraft3D({
   },
   histOp: (name, apply, revert) => histOp(name, apply, revert),
   // точечная синхронизация (diff по uid) вместо полной пересборки сцены
-  syncSceneModel: () => { if (currentModel && currentModel.root) syncSceneModel(currentModel.root); },
+  syncSceneModel: () => { if (st.currentModel && st.currentModel.root) syncSceneModel(st.currentModel.root); },
   rebuildScene: () => rebuildScene(),
   rerenderTree: () => rerenderTree(),
   selectByUids: uids => selectByUids(uids),
@@ -6127,7 +6111,7 @@ function updateSection() {
     renderer.clippingPlanes = [];
     return;
   }
-  const box = new THREE.Box3().setFromObject(modelGroup);
+  const box = new THREE.Box3().setFromObject(st.modelGroup);
   if (box.isEmpty()) return;
   const c = box.getCenter(new THREE.Vector3());
   const s = box.getSize(new THREE.Vector3());
@@ -6170,7 +6154,7 @@ const xrayFacets = {
     if (!this.dirty && now - this.last < 150) return;
     this.dirty = false;
     this.last = now;
-    const nodes = collectSceneNodes(modelGroup);
+    const nodes = collectSceneNodes(st.modelGroup);
     const camInfo = cameraOf(cam);
     const sig = sceneSignature(nodes);
     const key = sig + '|' + sel.map(n => String(n.uid)).join(',')
@@ -6186,7 +6170,7 @@ const xrayFacets = {
     // указывать на ГРУППУ (без материала), а window.__picked после
     // перестроения сцены содержит уже удалённые объекты.
     const entries = [];
-    modelGroup.traverse(o => {
+    st.modelGroup.traverse(o => {
       if (!o.isMesh || !o.material) return;
       const nd = o.userData && o.userData.node;
       if (!nd) return;
@@ -6228,14 +6212,14 @@ const xrayFacets = {
 function renderFrame() {
   /* В 2D-режиме 3D-сцену рисуем: 2D-слой лежит ПОВЕРХ детали (режим поворота
      проекции), а деталь в сцене изолирована — один меш, а не тысячи. */
-  const cam = activeCam;
+  const cam = st.activeCam;
   if (viewMode !== 'xray') { renderer.render(scene, cam); return; }
   // ПЕРЕСЧЁТ видимости граней (до препрохода: он читает z-буфер, а материалы
   // уже должны быть с правильной прозрачностью).
   try { xrayFacets.update(cam, performance.now()); } catch (e) { /* не ломаем рендер */ }
   const touched = [];
   const seenMat = new Set();
-  modelGroup.traverse(o => {
+  st.modelGroup.traverse(o => {
     if ((o.isMesh || o.isLine) && !o.userData.op && o.material && o.material.colorWrite !== undefined) {
       // общие материалы (edgeMat на 900+ объектов): исходное состояние — один раз, иначе
       // поздние collect-проходы сохранят уже выключенный colorWrite и «восстановят» false
@@ -6265,7 +6249,7 @@ function renderFrame() {
 }
 renderer.setAnimationLoop(() => {
   renderFrame();
-  updateCube(vcubeEl, activeCam);
+  updateCube(vcubeEl, st.activeCam);
   fpsFrames++;
   if (fpsFrames >= 60) {
     const fps = Math.round(fpsFrames * 1000 / (performance.now() - fpsT0));
@@ -6434,7 +6418,7 @@ for (const [id, name, label] of [['stepOut', 'download', 'STEP'], ['stlOut', 'do
 }
 
 initMcpApi({
-  getModel: () => currentModel,
+  getModel: () => st.currentModel,
   findNode,
   selectByUids,
   setVisByUids: (uids, vis) => setVisOp(uids.map(findNode).filter(Boolean), vis),
@@ -6443,13 +6427,13 @@ initMcpApi({
   editNode,
   renderer,
   scene,
-  getActiveCam: () => activeCam,
+  getActiveCam: () => st.activeCam,
   controls,
   setDraft: on => { draftOn = !!on; applyDraft(); return { ok: true, draftOn, count: draftCount }; },
   get edgeOn() { return edgeOn; },
   setEdges: on => { edgeOn = !!on; applyEdges(); return { ok: true, edgeOn, count: edgeCount }; },
   setDraftBaseVisible,
-  getModelGroup: () => modelGroup,
+  getModelGroup: () => st.modelGroup,
   collectBrepItems,
   exportStepWorld,
   exportMeshWorld,
@@ -6480,11 +6464,11 @@ window.__openSketch = (uid, face) => { const n = findNode(uid); if (n) openSketc
  * геттеры читают текущие module-переменные, поэтому создаётся ОДИН раз при
  * старте — пустой документ тоже документ, и setMode/setDraft/setEdges/гамбол
  * изводимы до первого loadModel (раньше — TypeError: тулбар без модели падал,
- * аудит arch2 P1-1). Геттеры null-safe: modelGroup/model = null до загрузки.
+ * аудит arch2 P1-1). Геттеры null-safe: st.modelGroup/model = null до загрузки.
  */
 function buildViewerApi() {
   return {
-    get modelGroup() { return modelGroup; },
+    get modelGroup() { return st.modelGroup; },
     get scene() { return scene; },
     get selected() { return getSelected().map(String); },
     get lastClick() { return lastCanvasClick; },
@@ -6492,9 +6476,9 @@ function buildViewerApi() {
     scripts: { runtime: scriptsRt, panel: scriptsPanel, favorites: scriptsFavorites, settings: scriptsSettings },
     elasticPlan: planElasticResizeModel,
     elasticApply: applyElasticPlanModel,
-    get model() { return currentModel; },
+    get model() { return st.currentModel; },
     get brepByUid() { return brepByUid; },
-    get brepErrors() { return brepErrors; },
+    get brepErrors() { return st.brepErrors; },
     // диагностика BREP для автотестов: что вырезает каждая операция (объём/габарит)
     brepDebug: { cutDebug, panelDebug },
 
@@ -6523,7 +6507,7 @@ function buildViewerApi() {
     },
     worldMatrixArray,
     get camera() { return camera; },
-    get activeCam() { return activeCam; },
+    get activeCam() { return st.activeCam; },
     pickPoint: pickPointAt,
     get draft3d() { return draft3dTool; },
     rebuild: () => rebuildScene(),
@@ -6531,11 +6515,11 @@ function buildViewerApi() {
     zoomSelected: () => {
       const sel = getSelected().map(String);
       const meshes = [];
-      if (modelGroup) modelGroup.traverse(o => {
+      if (st.modelGroup) st.modelGroup.traverse(o => {
         const nd = o.userData && o.userData.node;
         if (nd && nd.uid !== undefined && sel.includes(String(nd.uid))) meshes.push(o);
       });
-      if (!meshes.length) { fitAll(camera, controls, modelGroup ? [modelGroup] : []); return; }
+      if (!meshes.length) { fitAll(camera, controls, st.modelGroup ? [st.modelGroup] : []); return; }
       zoomSelected(camera, controls, meshes);
     },
     get renderer() { return renderer; },
@@ -6544,7 +6528,7 @@ function buildViewerApi() {
     render: () => renderFrame(),
     opVis: () => { if (!opOverlay) return null; return opOverlay.children.map(c => { const v = c.userData.vis; return v ? { sol: v.sol.map(o => o.visible), dash: v.dash.map(o => o.visible), through: !!v.through, front: !!v.front } : null; }); },
     openDrawings: () => openDrawingPanel(),
-    stats: () => currentModel && currentModel.stats
+    stats: () => st.currentModel && st.currentModel.stats
   };
 }
 // от старта, один раз (см. buildViewerApi)

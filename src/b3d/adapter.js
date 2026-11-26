@@ -56,6 +56,7 @@ import { arcXmlAngles, arcSweepRad, chainElems, contourArea } from '../contour.j
 import { applyPanelScale, localBBox, elasticPlanesOf } from './elastic.js';
 import { quatMul, quatRot, quatConj, quatArr, contourPolygon, pointInPolygon, linePolygon, distToPolygon } from './xform.js';
 import { applyViewerMeta } from './viewer-meta.js';
+import { freezeRec } from './forms-lib.js';
 
 const THICK_MAX = 200;      // верхняя граница правдоподобной толщины, мм
 const THICK_DEF = 16;       // толщина по умолчанию (как в panelops.addHole)
@@ -1173,7 +1174,16 @@ function fastenerFast(node, parts) {
       axis, sign, mode: p.mode || 0,
     };
   });
-  return { mat: node.name, art: node.artPos || '', drill };
+  const out = { mat: node.name, art: node.artPos || '', drill };
+  // Исходная запись формы (замороженная в JSON-безопасное дерево) + снимок
+  // сверления на момент чтения: seed-писатель вставит запись ЦЕЛИКОМ с родным
+  // ключом (ключ = хеш содержимого — синтез в Базисе мёртв), а снимок отличит
+  // «правки сверления не было» от правки.
+  if (parts && parts.formRec) {
+    out.formRec = freezeRec(parts.formRec);
+    out.drill0 = drill.map((d) => ({ ...d }));
+  }
+  return out;
 }
 
 /**

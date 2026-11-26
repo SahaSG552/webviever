@@ -318,6 +318,10 @@ export function fastenerCatalog(roots) {
     }
   }
   for (const { rec, parts } of recs) {
+    // исходная запись формы — для verbatim-сохранения (forms.js applyFastenerForm):
+    // ключ формы = хеш содержимого, поэтому форма не пересобирается, а
+    // переиспользуется целиком; несериализуемые поля отсекает адаптер
+    parts.formRec = rec;
     // хеш-ссылка: «большие» числа записи (имя поля пляшет: Weight / Contour / offset)
     for (const f of rec.kids || []) {
       if (typeof f.v === 'number' && Math.abs(f.v) > 1000) {

@@ -81,7 +81,8 @@ butt.CutIndex = 0;
 var fast = objects3d.NewFastener('Полкодержатель 5x10', panel);
 fast.PositionX = 310;
 fast.PositionY = 360;
-fast.PositionZ = 0;
+// на лицевой (HighZ) грани: донорская форма смотрит сверлом по −Z
+fast.PositionZ = 16;
 fast.UseInCNC = true;
 fast.UseInCutting = true;
 fast.UseInDocs = true;
@@ -95,7 +96,10 @@ hole.Diameter = 5;
 hole.Radius = 2.5;
 hole.Depth = 10;
 hole.Position = {x: 0, y: 0, z: 0};
-hole.Direction = {x: 0, y: 0, z: 1};
+// направление — как у донорской записи библиотеки форм ([0,0,-1] r2.5 d10 m2):
+// ключ формы = хеш содержимого, синтезировать нельзя — форма подбирается
+// только точным совпадением деталей (§architecture)
+hole.Direction = {x: 0, y: 0, z: -1};
 hole.DrillMode = 'blind';
 fast.Build();
 fast.GenerateNewId();
@@ -361,15 +365,16 @@ test('Ф6: крепёж, форма сверления и отверстие в 
   assert.equal(d.depth, 10, 'глубина детали формы');
   assert.equal(d.mode, 2, 'режим сверления blind');
   assert.equal(d.axis, 2, 'ось сверления — Z');
-  assert.equal(d.sign, 1, 'знак сверления — +Z (вглубь панели)');
+  assert.equal(d.sign, -1, 'знак сверления — −Z (как у донорской записи библиотеки)');
 
   const f2 = fasts.find((n) => n.name === 'Полкодержатель 8x12');
   assert.ok(f2, 'крепёж 8x12 на месте');
   const drill2 = (f2.fast && f2.fast.drill) || [];
-  assert.equal(drill2.length, 2, 'NewHole() ДОБАВИЛ отверстие к штатному 3x1');
-  assert.equal(drill2[1].r, 4, 'радиус нового отверстия (Ø8)');
-  assert.equal(drill2[1].depth, 12, 'глубина нового отверстия');
-  assert.equal(drill2[1].mode, 1, 'режим сверления through');
+  // NewHole() дал комбинацию деталей (штатная 3x1 + Ø8 сквозное), донорской
+  // записи с такой геометрией в библиотеке нет, а синтезировать форму нельзя
+  // (ключ = хеш содержимого) ⇒ форма не пишется вовсе — честный отказ:
+  // крепёж без формы в Базисе не сверлит, но и не сверлит ЧУЖИМ сверлом.
+  assert.equal(drill2.length, 0, 'донора нет — форма не пишется (ключ 0)');
 
   const p = panelsOf(model)[0];
   const holes = p.panel.holes || [];
@@ -410,7 +415,7 @@ test('Ф6: прочитанная модель переписывается бе
   assert.equal(f2.fast.drill[0].r, 2.5, 'радиус детали формы');
   assert.equal(f2.fast.drill[0].depth, 10, 'глубина детали формы');
   assert.equal(f2.fast.drill[0].axis, 2, 'ось сверления');
-  assert.equal(f2.fast.drill[0].sign, 1, 'знак сверления');
+  assert.equal(f2.fast.drill[0].sign, -1, 'знак сверления (донорская запись)');
   assert.equal((panelsOf(model2)[0].panel.holes || []).length, 1, 'отверстие в панели');
 });
 
@@ -619,8 +624,10 @@ test('writeModelB3d без шаблона: панель, крепёж и нов�
         },
         {
           type: 'fastener', name: '4x12', uid: 3,
-          pos: { x: 100, y: 100, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
-          fast: { drill: [{ x: 0, y: 0, z: 0, r: 4, depth: 12, axis: 2, sign: 1, mode: 0 }] },
+          pos: { x: 100, y: 100, z: 18 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+          // детали — точная копия донорской записи библиотеки ([0,0,-1] r5 d12
+          // m2): синтезировать форму нельзя (ключ = хеш содержимого записи)
+          fast: { drill: [{ x: 0, y: 0, z: 0, r: 5, depth: 12, axis: 2, sign: -1, mode: 2 }] },
           children: [],
         },
       ],
@@ -643,8 +650,8 @@ test('writeModelB3d без шаблона: панель, крепёж и нов�
   assert.equal(ps[0].panel.thickness, 18, 'толщина');
   assert.equal(ps[0].panel.tex, 1, 'tex через TexDir');
   assert.equal((ps[0].panel.holes || []).length, 1, 'отверстие привязалось к панели');
-  assert.equal((ps[0].panel.holes || [])[0].r, 4, 'радиус отверстия');
-  assert.ok((res.forms || 0) >= 1, 'для незнакомой формы создана запись каталога');
+  assert.equal((ps[0].panel.holes || [])[0].r, 5, 'радиус отверстия (из донорской формы)');
+  assert.ok((res.forms || 0) >= 1, 'донорская форма вставлена в каталог');
 });
 
 // Превью в контейнере — кадр СОХРАНЯЕМОЙ модели. Раньше брался PNG шаблона,

@@ -313,9 +313,9 @@ function applyViewMode() {
 
 /** Вернуть панели «призрачные» свойства после смены режима/пересборки. */
 function syncSketchGhost() {
-  const st = sketchGhostState;
-  if (!st) return;
-  for (const rec of st.items) {
+  const gh = sketchGhostState;
+  if (!gh) return;
+  for (const rec of gh.items) {
     const { o, ghost } = rec;
     if (!o || !ghost) continue;
     if (o.material !== ghost) o.material = ghost;
@@ -3052,8 +3052,8 @@ renderer.domElement.addEventListener('pointermove', e => {
   const aState = scriptsRt.actionState ? scriptsRt.actionState() : null;
   if (aState && aState.open && !sketchMode && !edgeBrush && !edgePicker.active()) {
     const hit = pickPointAt(e.clientX, e.clientY);
-    const st = scriptsRt.actionPointer(hit);
-    setActionMarker(st && st.open && st.showPoints ? st.point : null);
+    const ptr = scriptsRt.actionPointer(hit);
+    setActionMarker(ptr && ptr.open && ptr.showPoints ? ptr.point : null);
   } else {
     setActionMarker(null);
   }
@@ -4097,8 +4097,8 @@ async function pickFurniture(initial) {
   let cat = null;
   try { cat = await loadFurniture(); }
   catch (e) { setStats('каталог фурнитуры недоступен: ' + (e && e.message ? e.message : e)); return null; }
-  const st = cat && cat.stats ? cat.stats : null;
-  setStats(st ? ('фурнитуры: ' + st.fasteners + ' в ' + st.groups + ' группах, схем: ' + st.schemes) : 'каталог фурнитуры загружен');
+  const fst = cat && cat.stats ? cat.stats : null;
+  setStats(fst ? ('фурнитуры: ' + fst.fasteners + ' в ' + fst.groups + ' группах, схем: ' + fst.schemes) : 'каталог фурнитуры загружен');
   const init = { ...(initial || {}) };
   if (!init.fastenerId && cat) {
     let found = init.key ? fastenerByKey(cat, init.key) : null;

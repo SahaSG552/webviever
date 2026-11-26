@@ -2,11 +2,19 @@
 //
 // Базис связывает свойства по ИМЕНАМ: форма — запись с полями Model/DateTime/
 // Fixed/Holes/Undo/Color/Depth/Trans(Objs). Крепёж ссылается на форму числом
-// DateTime. Ключ не является хешем геометрии (в боевых файлах одна и та же
-// форма 3x1 встречается с разными ключами), поэтому новую форму можно
-// синтезировать: клонировать существующую и поменять геометрию/ключ.
+// DateTime.
+//
+// ВАЖНО (диагностика 2026-11, живой Базис 2026.9.11): ключ формы — ХЕШ
+// СОДЕРЖИМОГО записи. Verbatim-форма донора с родным ключом живёт; та же
+// запись со сдвинутым ключом или правленой строкой отбрасывается (крепёж
+// остаётся без габаритов и сверлений). Поэтому структурная форма (схема
+// 2026.9) НЕ синтезируется: с деталями сверления она подбирается из
+// библиотеки реальных записей (forms-lib.js / forms-library.js); синтез
+// остался только для старых именных схем (Model/DateTime, Holes/Recurse).
 //
 // Модуль чистый ESM: браузер + node-тесты.
+
+import { matchDonorForm, reviveRec } from './forms-lib.js';
 
 const num = (v, d = 0) => {
   const n = Number(v);
@@ -291,8 +299,25 @@ export function ensureForm(catalog, want) {
     if (wantParts && !sameParts(rec, wantParts)) continue;
     return info.key;
   }
-  // 2) Другое имя при той же геометрии — тоже годится геометрически, но
-  //    Базис показывает имя формы; поэтому создаём свою (как делает сам Базис).
+  // 1b) Библиотека доноров (структурная схема 2026.9): verbatim-запись с
+  //     родным ключом. Ключ = хеш содержимого — синтезировать нельзя, поэтому
+  //     при отсутствии донора формы не будет вовсе (крепёж в Базисе без
+  //     габаритов/сверлений — честный отказ вместо мёртвой ссылки).
+  if (wantParts && wantParts.length) {
+    const m = matchDonorForm({ parts: wantParts });
+    // ТОЛЬКО точное совпадение: форма с другой глубиной/радиусом сверлила бы
+    // панель не тем сверлом — честный отказ лучше чужой геометрии.
+    if (m && m.exact) {
+      const present = (catalog.kids || []).some((f) => {
+        const i = formInfo(f);
+        return i && (i.key >>> 0) === m.key;
+      });
+      if (!present) catalog.kids.push(m.rec);
+      return m.key;
+    }
+    return null;
+  }
+  // 2) Старые именные схемы (Model/DateTime, Holes/Recurse): клон шаблона —
   const tpl = catalog.kids.find(isFormRecord);
   if (!tpl) return null;
   const used = usedKeys(catalog);
@@ -405,8 +430,9 @@ export function ensureForm(catalog, want) {
  * разошлось (правка сверления в редакторе) ⇒ пересобираем форму и пишем ключ.
  * formInfo.r/depth у составных форм ненадёжны (CAMAR: r=12 при сверле 5) —
  * потому сверяются именно детали, а не info.
- * @param {boolean} [seedSchema] — запись клонирована из seed-схемы: её ключ
- *   указывает на форму-донор с чужой геометрией, пересобираем всегда.
+ * @param {boolean} [seedSchema] — запись клонирована из seed-схемы: сначала
+ *   verbatim-форма узла (formRec, если сверление не правилось), затем библиотека
+ *   доноров (точное совпадение); донора нет — ключ обнуляется (честный отказ).
  * @param {Array|null} [origParts] — детали формы, которые ридер извлёк бы из
  *   исходной записи (catalogParts); undefined — механизм ридера недоступен.
  * @returns {number|null} ключ формы
@@ -450,6 +476,28 @@ export function applyFastenerForm(rec, node, catalog, seedSchema = false, origPa
   // (иначе сохранение без правок меняло каталог: «деталей формы 0 → 2»).
   // Форма не найдена/не отвечает (нет ключа, мёртвая ссылка, правка сверления
   // в редакторе, seed-клон с ключом донора) — ищем/синтезируем свою.
+  // VERBATIM-ПУТЬ (seed-сохранение прочитанной модели, правки сверления не
+  // было — снимок drill0 совпадает): исходная запись формы из файла-донора
+  // вставляется ЦЕЛИКОМ с родным ключом. Ключ формы = хеш содержимого
+  // (диагностика 2026-11, живой Базис: verbatim живёт, синтез/правка ключа
+  // мертвы), поэтому своя форма дороже любой библиотечной — работает и для
+  // крепежа без донора в библиотеке (CAMAR 807, многосекционные направляющие).
+  if (seedSchema && node && node.fast && node.fast.formRec
+      && sameDrillArr(node.fast.drill0, drills)) {
+    // на узле запись лежит замороженной (JSON-безопасное дерево, t7 = base64)
+    const frec = node.fast.formRec.t !== undefined ? reviveRec(node.fast.formRec) : node.fast.formRec;
+    const info = formInfo(frec);
+    const vkey = info ? num(info.key) : 0;
+    if (vkey) {
+      const present = (catalog.kids || []).some((f) => {
+        const i = formInfo(f);
+        return i && (i.key >>> 0) === (vkey >>> 0);
+      });
+      if (!present) catalog.kids.push(frec);
+      if (keyKid) keyKid.v = vkey;
+      return vkey;
+    }
+  }
   const curKey = keyKid ? num(keyKid.v) : 0;
   if (!seedSchema && origParts !== undefined && samePartsArr(origParts, parts)) {
     // Сверление узла совпадает с тем, что читает ридер из этой записи —
@@ -463,11 +511,26 @@ export function applyFastenerForm(rec, node, catalog, seedSchema = false, origPa
     });
     if (linked && sameParts(linked, parts)) return curKey;
   }
-  const before = catalog.kids.length;
   const key = ensureForm(catalog, { name, r, depth, mode: num(d.mode), parts });
-  if (key === null) return null;
-  if (keyKid) keyKid.v = key;
-  if (key === null) return null;
+  if (key === null) {
+    // Честный отказ (донора в библиотеке нет): в seed-записи прежний ключ
+    // указывает на чужую форму seed-схемы — оставлять нельзя (сверло уедет),
+    // обнуляем: крепёж без формы в Базисе просто не сверлит.
+    if (seedSchema && keyKid) keyKid.v = 0;
+    return null;
+  }
   if (keyKid) keyKid.v = key;
   return key;
+}
+
+/** Сверление узла не менялось с момента чтения? (снимок drill0 против текущего) */
+function sameDrillArr(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const g = a[i], p = b[i] || {};
+    for (const k of ['x', 'y', 'z', 'r', 'depth', 'axis', 'sign', 'mode']) {
+      if (Math.abs(num(g[k]) - num(p[k])) > 1e-3) return false;
+    }
+  }
+  return true;
 }

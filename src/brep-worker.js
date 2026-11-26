@@ -543,6 +543,9 @@ self.onmessage = async ev => {
       self.postMessage({ id, ok: true, result: { pong: true } });
     } else     if (op === 'buildPanel') {
       const { part, cutFails, holeFails } = buildPanel(payload.panel);
+      // утечка wasm-кучи: старую Part панели затираем только через dispose
+      const prev = parts.get(payload.uid);
+      if (prev) { try { prev.dispose(); } catch (e) {} }
       parts.set(payload.uid, part);
       const m = part.mesh(0.1);
       const verts = new Float64Array(m.vertices);

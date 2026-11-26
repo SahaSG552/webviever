@@ -145,7 +145,7 @@ export function mountScriptPanel(opts = {}) {
   mountPath.placeholder = 'путь папки скриптов (E:\\…\\Sudden)';
   mountPath.value = settings.get().scriptDir || rt.scriptDir || '';
   // Режим доступа к ПОДКЛЮЧАЕМОЙ папке: по умолчанию — только чтение
-  // (подключение папки не должно её менять).
+  // (подключение папки не должно её менять); запись включается явно.
   const mountMode = doc.createElement('select');
   mountMode.setAttribute('aria-label', 'Режим доступа');
   const readOnlyOption = doc.createElement('option');
@@ -306,8 +306,20 @@ export function mountScriptPanel(opts = {}) {
       return;
     }
     browser.el.style.display = '';
-    treeHint.style.display = 'none';
     const files = rt.mounts.files(prefix).map((f) => f.rel);
+    const manual = [...rt.scripts()];
+    if (!files.length && !manual.length) {
+      // Пустое дерево при выбранной папке — почти всегда неподтверждённое
+      // разрешение после перезагрузки страницы (плашка выше), либо в папке
+      // нет .js/.mjs. Оставляем пустую таблицу, но объясняем — иначе это
+      // выглядит как «не работает».
+      treeHint.style.display = '';
+      treeHint.textContent = '';
+      treeHint.appendChild(doc.createTextNode('Дерево пусто: доступ к папке ' + prefix
+        + ' не подтверждён (см. плашку выше) — или в ней нет .js/.mjs файлов.'));
+      return;
+    }
+    treeHint.style.display = 'none';
     // Скрипты, загруженные вручную (кнопка «Добавить файл…»), тоже видны.
     for (const name of rt.scripts()) {
       if (!files.includes(name)) files.push(name);
@@ -379,14 +391,16 @@ export function mountScriptPanel(opts = {}) {
     await forgetDirectory(prev.prefix);
   }
 
-  async function loadScriptFolder(handle) {
+  async function loadScriptFolder(handle, writable) {
+    const mode = writable !== false;   // восстановление формирует свой writable; прямой клик — из mountMode
     const prefix = mountPath.value.trim();
     if (!prefix) throw new Error('укажите путь папки как в скриптах');
     for (const prev of prevScriptMounts(prefix)) await unmountScriptFolder(prev);
-    await rt.mounts.addFsa(prefix, handle);
+    await rt.mounts.addFsa(prefix, handle, { writable: mode });
     settings.setScriptDir(prefix);
     mountPath.value = prefix;
-    await saveDirectory(prefix, handle, 'scripts');
+    await saveDirectory(prefix, handle, 'scripts', mode);
+    logLine('log', `папка скриптов: ${mode ? 'чтение и запись' : 'только чтение'}`);
     registerMountedScripts(prefix);
     refreshTree();
     renderMounts();
@@ -451,11 +465,13 @@ export function mountScriptPanel(opts = {}) {
   async function chooseScriptFolder() {
     const prefix = mountPath.value.trim();
     if (!prefix) { logLine('warn', 'укажите путь папки как в скриптах'); return; }
-    const handle = await pickFolderHandle('readwrite');
+    // режим из селектора (honored, не игнорируем): read → handle тоже read
+    const writable = mountMode.value === 'readwrite';
+    const handle = await pickFolderHandle(writable ? 'readwrite' : 'read');
     if (!handle) { logLine('warn', 'браузер не умеет выбирать папку'); return; }
     try {
       setupEditMode = false;
-      await loadScriptFolder(handle);
+      await loadScriptFolder(handle, writable);
       logLine('log', `папка скриптов подключена: ${prefix}`);
     } catch (e) {
       if (e && e.name === 'AbortError') return;
@@ -908,7 +924,8 @@ export function mountScriptPanel(opts = {}) {
     selected = path;
     lastRunPath = path;
     try {
-      await rt.refreshMounts();
+      // инкремент: только папка запускаемого скрипта, не все монтирования
+      await rt.refreshMounts(parentDir(path));
     } catch (e) {
       logLine('warn', `не удалось перечитать подключённые папки: ${e && e.message}`);
     }
@@ -1021,9 +1038,10 @@ export function mountScriptPanel(opts = {}) {
       if (!handle) { logLine('warn', 'браузер не умеет выбирать папку'); return; }
       if (setupEditMode) {
         // Правка пути папки скриптов (после «Подключить папку скриптов…»):
-        // подключаем именно как скрипт-папку, а не как data-доступ.
+        // подключаем именно как скрипт-папку, а не как data-доступ —
+        // с учётом селектора режима.
         setupEditMode = false;
-        await loadScriptFolder(handle);
+        await loadScriptFolder(handle, writable);
         logLine('log', `папка скриптов подключена: ${prefix}`);
         return;
       }

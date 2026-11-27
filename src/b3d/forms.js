@@ -320,6 +320,14 @@ export function ensureForm(catalog, want) {
   // 2) Старые именные схемы (Model/DateTime, Holes/Recurse): клон шаблона —
   const tpl = catalog.kids.find(isFormRecord);
   if (!tpl) return null;
+  // Структурная схема 2026.9: клон шаблона с правками и новым ключом
+  // синтезировать НЕЛЬЗЯ — ключ формы (Weight) = хеш содержимого, Базис
+  // валидирует его при загрузке, правленый клон ⇒ крепёж без габаритов и
+  // сверлений (диагностика 2026-11, «деградация»). Честный отказ: форма не
+  // пишется, крепёж остаётся без ссылки (см. applyFastenerForm).
+  const structuralTpl = !kid(tpl, 'DateTime') && !isRecurseSchema(tpl)
+    && (tpl.kids || []).length >= 12 && tpl.kids[0] && tpl.kids[0].type === 6 && tpl.kids[1] && tpl.kids[1].type === 4;
+  if (structuralTpl) return null;
   const used = usedKeys(catalog);
   let key = 1000000000 + catalog.kids.length;
   while (used.has(key) || key > 0x7fffffff) key++;

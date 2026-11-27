@@ -66,40 +66,19 @@ if (!fast || !panel) throw new Error('в seed нет панели/крепежа
 }
 console.log('крепёж:', fast.kids.map((k) => 't' + k.type).join(','));
 
-// ---------- 2. Формы: реальный layout ----------
+// ---------- 2. Формы — НЕ ТРОГАЕМ (вербатим).
+// Ключ формы (Weight) — хеш содержимого, Базис валидирует его при загрузке:
+// любая правка строки/числа/layout записи при родном ключе делает крепёж
+// «пустым» (без габаритов и сверлений) — деградация 2026-11. Если seed
+// собран из файла текущей версии Базиса, формы уже в актуальном layout.
 const catalog = root.kids[3];
 for (const f of catalog.kids) {
   const kids = f.kids || [];
   if (!(kids[0] && kids[0].type === 6)) throw new Error('форма: нет имени');
   const boxAt = kids.findIndex((k) => k.type === 0 && (k.kids || []).some((g) => g.type === 0 && (g.kids || []).filter(isNumT).length >= 7));
-  if (boxAt !== 10) throw new Error('форма ' + kids[0].v + ': partsBox не на 10: ' + boxAt);
-  const oldNums = kids.slice(4, 10); // Fixed/Holes/Index/Undo/Color/Depth
-  if (oldNums.length !== 6 || !oldNums.every(isNumT)) throw new Error('форма: нет 6 чисел');
-  const r = Math.abs(oldNums[0].v);
-  const depth = Math.abs(oldNums[5].v);
-  // kind: [2] t3 — оставить тип, [3] t5 → t3 (у generic 3x1 в текущих файлах (1,6))
-  kids[2].v = 1;
-  kids[3].type = 3;
-  kids[3].v = 6;
-  // [4] t5=16 (константа толщины плиты в текущих файлах), [5] t3=0
-  kids.splice(4, 0, num('c16', 5, 16), num('c0', 3, 0));
-  // bbox 6×t5: одна деталь (0,0,0), ось Z, знак −1 → (−r,−r,−depth, r,r,0)
-  // (сверено с реальными 3x1/8x15/35x13 текущих файлов)
-  const bbox = [-r, -r, -depth, r, r, 0];
-  for (let i = 0; i < 6; i++) {
-    const s = kids[6 + i]; // бывшие Fixed..Depth, теперь на 6..11
-    s.name = undefined; s.idx = ANON;
-    s.v = bbox[i];
-  }
-  // детали: флаг Z → −1, 9-е число — режим сверления (t3=2, как в корпусе)
-  const trans = kids[12];
-  for (const o of trans.kids || []) {
-    const nums = (o.kids || []).filter(isNumT);
-    if (nums.length !== 8) throw new Error('форма: деталь не 8 чисел');
-    nums[5].v = -1;
-    o.kids.push({ name: undefined, idx: ANON, type: 3, v: 2, kids: [] });
-  }
-  console.log('форма', f.kids[0].v, ':', kids.map((k) => 't' + k.type + (isNumT(k) ? '=' + k.v : '')).join(','));
+  const trans = boxAt >= 0 ? kids[boxAt] : null;
+  if (!trans) throw new Error('форма ' + kids[0].v + ': нет контейнера деталей');
+  console.log('форма (вербатим):', kids[0].v, ':', kids.map((k) => 't' + k.type + (isNumT(k) ? '=' + k.v : '')).join(','));
 }
 
 // ---------- 3. Операция паза — НЕ трогаем: старый seed-шаблон

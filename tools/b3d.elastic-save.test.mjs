@@ -20,7 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { readB3dSync } from '../src/b3d/readb3d.js';
-import { saveB3dBytes } from '../src/b3d/save.js';
+import { writeTemplateB3d } from '../src/b3d/template-save.js';
 import { planElasticResizeModel, applyElasticPlanModel, modelWorldBBox } from '../src/b3d/elastic-model.js';
 import { patchElasticPlanes, elasticPlanesOf } from '../src/b3d/elastic.js';
 
@@ -138,7 +138,7 @@ test('EL1: ресайз эластичного блока переживает �
   assert.ok(plan, 'план ресайза построен');
   applyElasticPlanModel(model.root, plan);
 
-  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'LERCOM1053.b3d' });
+  const res = writeTemplateB3d(model, src, { name: 'LERCOM1053.b3d' });
   assert.equal(res.elasticLost, 0, 'плоскости записались без потерь');
   const back = readB3dSync(res.bytes).model;
 
@@ -170,7 +170,7 @@ test('EL1: правка позиции плоскости сохраняется
   const newPos = old + 17.5;
   block.elastic.planes[i].pos = newPos;
 
-  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'LERCOM1053.b3d' });
+  const res = writeTemplateB3d(model, src, { name: 'LERCOM1053.b3d' });
   const back = readB3dSync(res.bytes).model;
   const backPlanes = planesOf(back, block.uid);
   assert.ok(Math.abs(backPlanes[i].pos - newPos) < 1e-3, `позиция плоскости: ${newPos} → ${backPlanes[i].pos}`);
@@ -184,7 +184,7 @@ test('EL1: добавление плоскости сохраняется в .b3
   const before = block.elastic.planes.length;
   block.elastic.planes.push({ axis, pos: 250, recurse: 1, weight: 1 });
 
-  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'LERCOM1053.b3d' });
+  const res = writeTemplateB3d(model, src, { name: 'LERCOM1053.b3d' });
   assert.equal(res.elasticLost, 0);
   const back = readB3dSync(res.bytes).model;
   const backPlanes = planesOf(back, block.uid);
@@ -200,7 +200,7 @@ test('EL1: удаление плоскости сохраняется в .b3d', 
   const dropped = block.elastic.planes.pop();
   assert.ok(block.elastic.planes.length < before);
 
-  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'LERCOM1053.b3d' });
+  const res = writeTemplateB3d(model, src, { name: 'LERCOM1053.b3d' });
   const back = readB3dSync(res.bytes).model;
   const backPlanes = planesOf(back, block.uid);
   assert.equal(backPlanes.length, before - 1, 'плоскость удалена');
@@ -210,7 +210,6 @@ test('EL1: удаление плоскости сохраняется в .b3d', 
 test('EL1: сохранение без правок не меняет файл байт-в-байт', { skip: !fs.existsSync(STABLE) }, () => {
   const src = new Uint8Array(fs.readFileSync(STABLE));
   const { model } = readB3dSync(src);
-  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'LMMF469.b3d' });
-  assert.equal(res.reused, true, 'файл переиспользован');
+  const res = writeTemplateB3d(model, src, { name: 'LMMF469.b3d' });
   assert.equal(Buffer.compare(Buffer.from(res.bytes), Buffer.from(src)), 0, 'байты совпали');
 });

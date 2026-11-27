@@ -13,6 +13,7 @@ import { inflateSync } from './inflate.js';
 import { parseRecords } from './records.js';
 import { toViewerModel } from './adapter.js';
 import { readHeaderArticle } from './header.js';
+import { isNativeContainer, nativeToViewerModel } from './native-doc.js';
 
 export { isB3d };
 
@@ -86,6 +87,16 @@ export function statsFromTree(root) {
  * Любая ошибка чтения → Error('не удалось прочитать .b3d: …').
  */
 export async function readB3d(buf, opts = {}) {
+  // Нативный BZ85 (записан нативным writer'ом / Базисом нового контракта):
+  // префикс магии общий со старым контейнером, поэтому сначала пробуем
+  // нативный разбор, при неудаче — старый пайплайн ниже.
+  if (isNativeContainer(buf)) {
+    try {
+      const nat = nativeToViewerModel(buf);
+      // контракт readB3d: { model, stats }; model.stats уже в форме вьюера
+      return { model: nat.model, stats: nat.model.stats, warnings: nat.warnings };
+    } catch (e) { /* не нативный — старый контейнер */ }
+  }
   try {
     const c = parseContainer(buf);
     const info = await inflatePayloadInfo(buf, c.payloadStart, c.payloadEnd);
@@ -122,6 +133,13 @@ export async function readB3d(buf, opts = {}) {
  * Модель и счётчики — те же, что у асинхронного `readB3d`.
  */
 export function readB3dSync(buf, opts = {}) {
+  if (isNativeContainer(buf)) {
+    try {
+      const nat = nativeToViewerModel(buf);
+      // контракт readB3d: { model, stats }; model.stats уже в форме вьюера
+      return { model: nat.model, stats: nat.model.stats, warnings: nat.warnings };
+    } catch (e) { /* не нативный — старый контейнер */ }
+  }
   try {
     const c = parseContainer(buf);
     const info = inflateSync(buf, c.payloadStart, c.payloadEnd);

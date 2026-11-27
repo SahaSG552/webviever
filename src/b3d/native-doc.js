@@ -1,0 +1,917 @@
+// src/b3d/native-doc.js — НАТИВНЫЙ документ Базиса (диалект BZ85).
+//
+// Зачем: прежний путь сохранения (патч payload шаблона) терял в Базисе пазы,
+// сверления и габариты фурнитуры. Контракт нативного документа восстановлен по
+// дизассемблированному writer.py проекта InsightBazis (их .b3d Базис читает
+// без потерь) и ПОДТВЕРЖДЁН живым Базисом 2026.9.11 на diag-native1.b3d:
+// панель + кромка + паз Type0 + карман Type2 + присадка с габаритами.
+//
+// Контейнер: MAGIC b'BZ85\x01\x00\x00\xff\x00', header-поток БЕЗ сжатия,
+// BODY_MARKER b'\x01\x00\x00\xff\x01', zlib(document), хвост —
+// sha512(всё_до_хвоста ‖ 8dba5708cc5e4dfe). PNG-превью нет — Базис принимает.
+//
+// Поток: словарь ключей (sorted({'', *keys}), ASCII) + узлы:
+//   U32(keyIdx|0xFFFFFFFF) U32(len(children)) u8(tag) body …children
+//   tag: 0=группа, 3=u8(bool), 4=u32, 5=f64, 6=u32(code units)+UTF-16LE,
+//        7=u32(len)+blob, 8=пустая строка.
+//
+// Структура документа:
+//   Document{VersionMajor=25, VersionMinor=17, Estimate=blob, FurnList=[def…],
+//            Model=[limits, *блоки], ModelParams=[Name]}
+//   Header{Version=17, Article{Name, ID=0, Params, LDistance*=0, Furniture=0,
+//          FileType=1, ExtraInfo, RotationList}}
+//   панель Obj/4002: Type, Name, ArtPos, Des, ID, Trans, Params, Mat, Thick,
+//                    FrontFace, Contour, Butts, Cuts
+//   кромка Butt: Mat, Thick, Width, Elem, Sign, Overhung, Allowance, Clip
+//   паз Cut: Name, Sign, Type, Elem=-1, Thickness, Contour, Trajectory,
+//            Front, Transform=IDENTITY (нет traj/prof → blob U32(0), как у
+//            InsightBazis; нет ОБОИХ — паз не пишется, честный warning)
+//   присадка Obj/3001: Name='Присадка [имя]', ID, FastID, SalonType=0, Trans,
+//                      Params — в Objs блока рядом с панелями
+//   def FurnList: group('F{fastid}', Name, FastID, DatumMode=2, ParamOffset=0,
+//          MinX..MaxZ (bbox отверстий — ЭТО габариты крепежа в Базисе),
+//          Holes, RotHoleIndex=-1, RotEdgeIndex=-1)
+//   hole: number X,Y,Z (вход), DirX..DirZ (норм.), Radius, Depth, DrillMode
+//         (1 сквозное / 2 глухое). Координаты — в рамке блока-родителя
+//         Присадки (рамки блока и панели совпадают у идемпотентных сборок).
+//
+// Читатель (readNativeB3d) возвращает модель вьюера: открытие нативного файла
+// во вьювере + сверка round-trip. Модуль чистый ESM: браузер + node-тесты.
+
+import { ByteWriter, deflateSync, sha512, encodeBlob, elemsToPrims } from './writer.js';
+import { decodeBlob } from './geom.js';
+import { inflateSync } from './inflate.js';
+import { quatMul, quatRot, quatArr } from './xform.js';
+
+export const NATIVE_MAGIC = [0x42, 0x5a, 0x38, 0x35, 0x01, 0x00, 0x00, 0xff, 0x00];
+const BODY_MARKER = [0x01, 0x00, 0x00, 0xff, 0x01];
+/** Похожи ли байты на нативный BZ85-контейнер (без таблицы полей и PNG).
+ *  Префикс общий со старым BZ85 (полей < 256 ⇒ байт 8 = 0x00), поэтому
+ *  вызывать только с последующим fallback на старый разбор. */
+export function isNativeContainer(bytes) {
+  if (!bytes || bytes.length < NATIVE_MAGIC.length) return false;
+  for (let ix = 0; ix < NATIVE_MAGIC.length; ix++) {
+    if (bytes[ix] !== NATIVE_MAGIC[ix]) return false;
+  }
+  return true;
+}
+
+const SALT85 = [0x8d, 0xba, 0x57, 0x08, 0xcc, 0x5e, 0x4d, 0xfe];
+
+const TAG_GROUP = 0, TAG_BOOL = 3, TAG_INT = 4, TAG_NUM = 5, TAG_STR = 6, TAG_BLOB = 7;
+const U32_MAX = 4294967295;
+// 16×f64 — единичная матрица (как struct.pack('<16d', …) в эталоне)
+const IDENTITY = (() => {
+  const b = new Uint8Array(128);
+  const dv = new DataView(b.buffer);
+  for (let k = 0; k < 16; k++) dv.setFloat64(k * 8, k % 5 === 0 ? 1 : 0, true);
+  return b;
+})();
+const EMPTY_BLOB = new Uint8Array([0, 0, 0, 0]);   // U32(0) — «элементов нет»
+
+function num(v, d = 0) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+}
+
+// ---------------------------------------------------------------- узлы ----
+
+const g = (key, ...kids) => ({ key, tag: TAG_GROUP, v: null, kids });
+const s = (key, v) => ({ key, tag: TAG_STR, v: v === undefined || v === null ? '' : String(v), kids: [] });
+const i = (key, v) => ({ key, tag: TAG_INT, v: Math.trunc(num(v)) >>> 0, kids: [] });
+const n5 = (key, v) => ({ key, tag: TAG_NUM, v: num(v), kids: [] });
+const b3 = (key, v) => ({ key, tag: TAG_BOOL, v: v ? 1 : 0, kids: [] });
+const b7 = (key, v) => ({ key, tag: TAG_BLOB, v: v || EMPTY_BLOB, kids: [] });
+
+function* walkNode(nd) {
+  yield nd;
+  for (const c of nd.kids || []) yield* walkNode(c);
+}
+
+/** Поток BZ85: словарь + узлы. keys=null → словарь из всех ключей корня. */
+export function encodeStream(root, keys = null) {
+  if (!keys) {
+    const set = new Set(['']);
+    for (const nd of walkNode(root)) if (nd.key) set.add(nd.key);
+    keys = [...set].sort();
+  }
+  const idx = new Map(keys.map((k, ix) => [k, ix]));
+  const out = new ByteWriter(1024);
+  out.u32(keys.length);
+  for (const k of keys) {
+    const ab = new Uint8Array(k.length);
+    for (let ci = 0; ci < k.length; ci++) ab[ci] = k.charCodeAt(ci) & 0x7f;
+    out.u32(ab.length).bytes(ab);
+  }
+  const enc = (nd) => {
+    out.u32(nd.key == null ? U32_MAX : idx.get(nd.key));
+    out.u32((nd.kids || []).length);
+    out.u8(nd.tag);
+    if (nd.tag === TAG_BOOL) out.u8(nd.v);
+    else if (nd.tag === TAG_INT) out.u32(nd.v);
+    else if (nd.tag === TAG_NUM) out.f64(nd.v);
+    else if (nd.tag === TAG_STR) {
+      const t = String(nd.v);
+      out.u32(t.length);
+      out._grow(t.length * 2);
+      for (let ci = 0; ci < t.length; ci++) {
+        const c = t.charCodeAt(ci);
+        out.buf[out.len++] = c & 0xff;
+        out.buf[out.len++] = (c >>> 8) & 0xff;
+      }
+    } else if (nd.tag === TAG_BLOB) {
+      out.u32(nd.v.length).bytes(nd.v);
+    }
+    for (const c of nd.kids || []) enc(c);
+  };
+  enc(root);
+  return out.done();
+}
+
+// --------------------------------------------------- рамки/мир ----
+
+function q4(quat) { return quatArr(quat || { x: 0, y: 0, z: 0, w: 1 }); }
+/** Компонента точки по индексу 0/1/2 (pos бывает и объект {x,y,z}, и массив). */
+function P(p, ix) { return Array.isArray(p) ? p[ix] : p[['x', 'y', 'z'][ix]]; }
+function invQ(q) { return [-q[0], -q[1], -q[2], q[3]]; }
+const IDENTITY_POSE = { pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 } };
+
+/** Точку/вектор из мира в систему узла с мировой рамкой world. */
+function worldToLocal(world, px, py, pz, dx, dy, dz) {
+  const inv = invQ(q4(world.quat));
+  const rel = quatRot(inv, [px - world.pos.x, py - world.pos.y, pz - world.pos.z]);
+  const rd = dx === undefined ? null : quatRot(inv, [dx, dy, dz]);
+  return { p: rel, d: rd };
+}
+
+/** Составная рамка: world ∘ parent⁻¹ — локальная рамка узла относительно parent. */
+function poseIn(parentWorld, world) {
+  const inv = invQ(q4(parentWorld.quat));
+  const p = quatRot(inv, [world.pos.x - parentWorld.pos.x, world.pos.y - parentWorld.pos.y, world.pos.z - parentWorld.pos.z]);
+  const q = quatMul(inv, q4(world.quat));
+  return { pos: { x: p[0], y: p[1], z: p[2] }, quat: { x: q[0], y: q[1], z: q[2], w: q[3] } };
+}
+
+const isBlockType = (t) => t === 'block' || t === 'asm' || t === 'asmkit';
+const isPanelNode = (n) => n.type === 'panel' && n.panel && n.panel.contour;
+const isFastNode = (n) => n.type === 'fastener' || (n.fast && n.fast.drill);
+
+// --------------------------------------------------- сборка документа ----
+
+const MAT_FULL = (m, art) => (art ? `${m}\r${art}` : (m || ''));
+
+function transNode(pose) {
+  return g('Trans',
+    n5('X', pose.pos.x), n5('Y', pose.pos.y), n5('Z', pose.pos.z),
+    n5('Rx', pose.quat.x), n5('Ry', pose.quat.y), n5('Rz', pose.quat.z), n5('Rw', pose.quat.w));
+}
+
+function propsNode(props, notes = '') {
+  const vars = Object.entries(props || {}).map(([k, v]) => {
+    const val = (v && typeof v === 'object') ? JSON.stringify(v) : v;
+    return g('Var', s('Name', k), s('Value', val));
+  });
+  return g('Params', g('User', ...vars), s('ObjectNotes', notes));
+}
+
+/** Габарит контура (элементы вьюера) — { x0, y0, x1, y1 } | null. */
+export function elemExtent(contour) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, any = false;
+  for (const e of (contour && contour.elems) || []) {
+    const pts = [];
+    if (e.t === 'line') pts.push(e.p1, e.p2);
+    else if (e.t === 'arc') pts.push(e.p1, e.p2);
+    else if (e.t === 'circle') pts.push({ x: e.c.x - e.r, y: e.c.y - e.r }, { x: e.c.x + e.r, y: e.c.y + e.r });
+    else continue;
+    for (const p of pts) {
+      any = true;
+      x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
+    }
+  }
+  return any ? { x0, y0, x1, y1 } : null;
+}
+
+/**
+ * Сборка нативного документа из модели вьюера.
+ * @returns {{ header: object, document: object, warnings: string[] }}
+ */
+export function buildNativeDocument(model, opts = {}) {
+  const warnings = [];
+  const name = opts.name || (model && model.article) || 'Модель';
+  let nextid = 2;                       // ID=1 у габаритной рамки
+  const definitions = [];               // FurnList
+
+  // --- проход 1: мировые рамки и группировка ---
+  const worlds = new Map();             // узел → world
+  walkWorld(model && model.root, (node, world) => worlds.set(node, world));
+  // parent-ссылки (только локально, на копии ссылок — узел не мутируем:
+  // parent нужен хост-поиску, храним в отдельной Map)
+  const parents = new Map();
+  const setP = (node) => { for (const c of node.children || []) { parents.set(c, node); setP(c); } };
+  if (model && model.root) setP(model.root);
+  const hostBlockOf = (node) => {
+    let p = parents.get(node) || null;
+    while (p) { if (isBlockType(p.type)) return p; p = parents.get(p) || null; }
+    return null;
+  };
+
+  const panels = [];
+  const fasteners = [];
+  const dropped = new Map();            // тип узла → счётчик (не представленные нативом)
+  walkWorld(model && model.root, (node, world) => {
+    if (isPanelNode(node)) panels.push({ node, world });
+    else if (isFastNode(node)) fasteners.push({ node, world });
+    else if (node !== (model && model.root) && node.type !== 'block' && node.type !== 'root') {
+      dropped.set(node.type, (dropped.get(node.type) || 0) + 1);
+    }
+  });
+  for (const [t, n] of dropped) {
+    warnings.push(`узлы типа «${t}» (${n} шт.) нативным .b3d не записываются — в Базисе их не будет`);
+  }
+
+  // --- отверстия присадки = ФОРМА СВЕРЛЕНИЯ крепежа (fast.drill) ---
+  // Присадка в Базисе хранит сверления самого крепежа (ось/радиус/глубина
+  // каждой детали формы); отверстия панелей — производные. Источник —
+  // fast.drill (точка детали в СК крепежа, ось+знак), а не panel.holes.
+  const uidToFast = new Map();          // uid → узел крепежа
+  for (const f of fasteners) if (f.node.uid !== undefined) uidToFast.set(f.node.uid, f.node);
+  // uid → [{ p_w, d_w, h }] — отверстия в МИРЕ
+  const holesByUid = new Map();
+  for (const f of fasteners) {
+    const drill = (f.node.fast && f.node.fast.drill) || [];
+    if (!drill.length || f.node.uid === undefined) continue;
+    const q = q4(f.world.quat);
+    const arr = [];
+    for (const d of drill) {
+      const axis = Math.round(num(d.axis, -1));
+      const dir = [0, 0, 0];
+      if (axis >= 0 && axis < 3) dir[axis] = num(d.sign, 1) < 0 ? -1 : 1;
+      arr.push({
+        p: quatRot(q, [num(d.x), num(d.y), num(d.z)]).map((v, ix) => v + [f.world.pos.x, f.world.pos.y, f.world.pos.z][ix]),
+        d: quatRot(q, dir),
+        h: { r: num(d.r), depth: num(d.depth), mode: num(d.mode) === 1 ? 1 : 2 },
+      });
+    }
+    holesByUid.set(f.node.uid, arr);
+  }
+  // Отверстия панелей БЕЗ владельца в нативном контракте некуда положить:
+  // каждая присадка = крепёж. Честное предупреждение.
+  let orphans = 0;
+  for (const pn of panels) {
+    for (const h of (pn.node.panel.holes) || []) {
+      if (h.fast === undefined || !uidToFast.has(h.fast)) orphans++;
+    }
+  }
+  if (orphans) warnings.push(`отверстий без крепежа-владельца: ${orphans} — в нативный .b3d не записаны`);
+
+  // --- def FurnList: bbox + Holes в рамке блока крепежа ---
+  const defFor = (fname, fastid, holes, blockWorld) => {
+    const lo = [Infinity, Infinity, Infinity];
+    const hi = [-Infinity, -Infinity, -Infinity];
+    const conv = holes.map((hole) => {
+      const loc = blockWorld ? worldToLocal(blockWorld, hole.p[0], hole.p[1], hole.p[2], hole.d[0], hole.d[1], hole.d[2]) : { p: hole.p, d: hole.d };
+      const r = num(hole.h.r);
+      const depth = num(hole.h.depth);
+      const end = loc.p.map((v, ix) => v + loc.d[ix] * depth);
+      for (const pt of [loc.p, end]) {
+        for (let ix = 0; ix < 3; ix++) {
+          for (const sgn of [-1, 1]) {
+            const e = pt[ix] + sgn * r * Math.sqrt(Math.max(0, 1 - loc.d[ix] * loc.d[ix]));
+            lo[ix] = Math.min(lo[ix], e);
+            hi[ix] = Math.max(hi[ix], e);
+          }
+        }
+      }
+      return { p: loc.p, d: loc.d, h: hole.h };
+    });
+    if (!conv.length) { lo.fill(0); hi.fill(0); }
+    return g('F' + fastid,
+      s('Name', 'Присадка ' + fname),
+      i('FastID', fastid),
+      i('DatumMode', 2),
+      n5('ParamOffset', 0),
+      n5('MinX', lo[0]), n5('MinY', lo[1]), n5('MinZ', lo[2]),
+      n5('MaxX', hi[0]), n5('MaxY', hi[1]), n5('MaxZ', hi[2]),
+      g('Holes', ...conv.map((hole) => g('Hole',
+        n5('X', hole.p[0]), n5('Y', hole.p[1]), n5('Z', hole.p[2]),
+        n5('DirX', hole.d[0]), n5('DirY', hole.d[1]), n5('DirZ', hole.d[2]),
+        n5('Radius', num(hole.h.r)),
+        n5('Depth', num(hole.h.depth)),
+        i('DrillMode', num(hole.h.mode) === 1 ? 1 : 2)))),
+      i('RotHoleIndex', U32_MAX),
+      i('RotEdgeIndex', U32_MAX));
+  };
+
+  /** Кромка. */
+  const buttNode = (bt) => g('Butt',
+    s('Mat', MAT_FULL(bt.mat, bt.matArt)),
+    n5('Thick', num(bt.thick)),
+    n5('Width', bt.width === undefined || bt.width === null ? -1 : num(bt.width)),
+    i('Elem', num(bt.elem)),
+    s('Sign', bt.sign || bt.mat || ''),
+    n5('Overhung', num(bt.over)),
+    n5('Allowance', num(bt.allow)),
+    b3('Clip', bt.clip === undefined || bt.clip === null ? true : !!bt.clip));
+
+  /** Паз: blobs как прочитаны (prof → Contour, traj → Trajectory). */
+  const cutNode = (c, pname) => {
+    const prof = (c.prof && c.prof.elems && c.prof.elems.length) ? contourBlobOf(c.prof) : null;
+    const traj = (c.traj && c.traj.elems && c.traj.elems.length) ? contourBlobOf(c.traj) : null;
+    if (!prof && !traj) {
+      warnings.push(`паз «${c.name || '?'}» панели «${pname}» без геометрии (prof/traj) — не записан`);
+      return null;
+    }
+    return g('Cut',
+      s('Name', c.name || ''),
+      s('Sign', c.sign || c.name || ''),
+      i('Type', num(c.type)),
+      i('Elem', U32_MAX),
+      n5('Thickness', num(c.thick)),
+      b7('Contour', prof),
+      b7('Trajectory', traj),
+      b3('Front', !!num(c.front)),
+      b7('Transform', new Uint8Array(IDENTITY)));
+  };
+
+  /** Панель. */
+  const panelNode = (node, world, hostWorld) => {
+    const p = node.panel;
+    const cuts = [];
+    for (const c of p.cuts || []) {
+      const cn = cutNode(c, node.name || '');
+      if (cn) cuts.push(cn);
+    }
+    const pose = poseIn(hostWorld, world);
+    return g('Obj',
+      i('Type', 4002),
+      s('Name', node.name || ''),
+      s('ArtPos', node.artPos !== undefined && node.artPos !== null ? String(node.artPos) : ''),
+      s('Des', node.desig || ''),
+      i('ID', nextid++),
+      transNode(pose),
+      propsNode({}),
+      s('Mat', MAT_FULL(p.mat, p.matArt)),
+      n5('Thick', num(p.thickness, 16)),
+      i('FrontFace', num(p.front)),
+      b7('Contour', contourBlobOf(p.contour)),
+      g('Butts', ...(p.butts || []).map(buttNode)),
+      g('Cuts', ...cuts));
+  };
+
+  /** Присадка (Obj/3001) + def в FurnList. Возвращает Obj-узел. */
+  const holderNode = (node, world, hostWorld) => {
+    const fname = node.name || 'крепёж';
+    // СК блока Присадки: fastid и ID — ОДНО значение nextid (как в эталоне)
+    const fastid = 1000000 + nextid;
+    const oid = nextid;
+    nextid += 1;
+    const holes = (node.uid !== undefined && holesByUid.get(node.uid)) || [];
+    if (node.uid !== undefined && !holes.length) {
+      warnings.push(`крепёж «${fname}» без отверстий на панелях — записан без сверлений`);
+    }
+    definitions.push(defFor(fname, fastid, holes, hostWorld));
+    const pose = poseIn(hostWorld, world);
+    return g('Obj',
+      i('Type', 3001),
+      s('Name', 'Присадка [' + fname + ']'),
+      i('ID', oid),
+      i('FastID', fastid),
+      i('SalonType', 0),
+      transNode(pose),
+      propsNode({}));
+  };
+
+  /** Блок: Objs = панели + Присадки + вложенные блоки (в порядке дерева).
+   *  ID блок получает ПОСЛЕ построения детей (панель раньше блока). */
+  const buildBlock = (node, world, hostWorld) => {
+    const objs = [];
+    for (const c of node.children || []) {
+      const cw = worlds.get(c) || IDENTITY_POSE;
+      if (isPanelNode(c)) objs.push(panelNode(c, cw, world));
+      else if (isBlockType(c.type)) objs.push(buildBlock(c, cw, world));
+      else if (isFastNode(c)) objs.push(holderNode(c, cw, world));
+    }
+    const oid = nextid++;
+    const kids = [
+      i('Type', 1005),
+      s('Name', node.name || ''),
+      s('Des', node.name || ''),
+      i('ID', oid),
+      propsNode({}),
+      n5('JointLength', 0),
+    ];
+    const pose = poseIn(hostWorld, world);
+    const q = pose.quat;
+    const moved = Math.abs(q.x) + Math.abs(q.y) + Math.abs(q.z) > 1e-9
+      || Math.abs(pose.pos.x) + Math.abs(pose.pos.y) + Math.abs(pose.pos.z) > 1e-9;
+    if (moved) kids.push(transNode(pose));    // блок с Trans не подтверждён Базисом — пишем только когда нужно
+    kids.push(g('Objs', ...objs));
+    return g('Obj', ...kids);
+  };
+
+  // --- верхний уровень: блоки; бесхозные панели/крепёж — синтетический блок ---
+  const rootWorld = worlds.get(model && model.root) || IDENTITY_POSE;
+  const blockNodes = [];
+  const loosePanels = [];
+  const looseFasts = [];
+  for (const c of (model && model.root && model.root.children) || []) {
+    const cw = worlds.get(c) || IDENTITY_POSE;
+    if (isBlockType(c.type)) blockNodes.push(buildBlock(c, cw, rootWorld));
+    else if (isPanelNode(c)) loosePanels.push({ node: c, world: cw });
+    else if (isFastNode(c)) looseFasts.push({ node: c, world: cw });
+  }
+  if (loosePanels.length || looseFasts.length) {
+    const objs = [];
+    for (const pn of loosePanels) objs.push(panelNode(pn.node, pn.world, rootWorld));
+    for (const f of looseFasts) objs.push(holderNode(f.node, f.world, rootWorld));
+    blockNodes.push(g('Obj',
+      i('Type', 1005), s('Name', 'Корпус'), s('Des', 'Корпус'), i('ID', nextid++),
+      propsNode({}), g('Objs', ...objs)));
+  }
+
+  // --- габаритная рамка: мир-габарит панелей (контур ± толщина) ---
+  const bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (const pn of panels) {
+    const ext = elemExtent(pn.node.panel.contour);
+    if (!ext) continue;
+    const t = num(pn.node.panel.thickness, 16);
+    const q = q4(pn.world.quat);
+    for (const cx of [ext.x0, ext.x1]) for (const cy of [ext.y0, ext.y1]) for (const cz of [0, t]) {
+      const pw = quatRot(q, [cx, cy, cz]).map((v, ix) => v + [pn.world.pos.x, pn.world.pos.y, pn.world.pos.z][ix]);
+      for (let ix = 0; ix < 3; ix++) {
+        bb[ix] = Math.min(bb[ix], pw[ix]);
+        bb[3 + ix] = Math.max(bb[3 + ix], pw[ix]);
+      }
+    }
+  }
+  if (bb[0] === Infinity) bb.fill(0);
+  const limits = g('Obj',
+    i('Type', 1001),
+    s('Name', 'Габаритная рамка'),
+    i('ID', 1),
+    i('Color', 65280),
+    g('Params'),
+    n5('Width', bb[3] - bb[0]), n5('Height', bb[4] - bb[1]), n5('Depth', bb[5] - bb[2]),
+    n5('GridSize', 0),
+    n5('LDistance', 200));
+
+  const article = g('Article',
+    s('Name', name),
+    i('ID', 0),
+    g('Params'),
+    n5('LDistance', 0),
+    n5('LDistance.Min', 0),
+    n5('LDistance.Max', 0),
+    b3('Furniture', false),
+    i('FileType', 1),
+    g('ExtraInfo'),
+    g('RotationList'));
+
+  const document = g('Document',
+    i('VersionMajor', 25),
+    i('VersionMinor', 17),
+    b7('Estimate', new TextEncoder().encode(
+      '<Estimate><Order><OrderName/><CreatorName/><OrderCount>1</OrderCount></Order><Materials></Materials></Estimate>')),
+    g('FurnList', ...definitions),
+    g('Model', limits, ...blockNodes),
+    g('ModelParams', s('Name', name)));
+
+  const header = g('Header', i('Version', 17), article);
+  return { header, document, warnings };
+}
+
+/** Элементы контура вьюера → блоб геометрии b3d (0x10/0x12/0x11). */
+export function contourBlobOf(elems) {
+  return encodeBlob(elemsToPrims((elems && elems.elems) || []));
+}
+
+/**
+ * Обход дерева модели с мировыми рамками.
+ * cb(node, world) — world = { pos:{x,y,z}, quat:{x,y,z,w} }.
+ */
+export function walkWorld(root, cb) {
+  const rec = (node, pq, pp) => {
+    if (!node || typeof node !== 'object') return;
+    const q = quatMul(pq, q4(node.quat));
+    const lp = node.pos || {};
+    const p = quatRot(pq, [num(lp.x), num(lp.y), num(lp.z)]).map((v, ix) => v + pp[ix]);
+    cb(node, { pos: { x: p[0], y: p[1], z: p[2] }, quat: { x: q[0], y: q[1], z: q[2], w: q[3] } });
+    for (const c of node.children || []) rec(c, q, p);
+  };
+  rec(root, [0, 0, 0, 1], [0, 0, 0]);
+}
+
+// --------------------------------------------------- контейнер ----
+
+/**
+ * Байты нативного .b3d (BZ85, без PNG) из модели вьюера.
+ * @returns {{ bytes: Uint8Array, warnings: string[] }}
+ */
+export function writeNativeB3d(model, opts = {}) {
+  const { header, document, warnings } = buildNativeDocument(model, opts);
+  const h = encodeStream(header);
+  const d = encodeStream(document);
+  const z = deflateSync(d);
+  const out = new ByteWriter(NATIVE_MAGIC.length + h.length + BODY_MARKER.length + z.length + 64);
+  out.bytes(new Uint8Array(NATIVE_MAGIC)).bytes(h).bytes(new Uint8Array(BODY_MARKER)).bytes(z);
+  const prefix = out.done();
+  const withSalt = new Uint8Array(prefix.length + SALT85.length);
+  withSalt.set(prefix, 0);
+  withSalt.set(new Uint8Array(SALT85), prefix.length);
+  const tail = sha512(withSalt);
+  const bytes = new Uint8Array(prefix.length + tail.length);
+  bytes.set(prefix, 0);
+  bytes.set(tail, prefix.length);
+  return { bytes, warnings };
+}
+
+// --------------------------------------------------- читатель ----
+
+class BzReader {
+  constructor(data) { this.d = data; this.dv = new DataView(data.buffer, data.byteOffset, data.byteLength); this.p = 0; }
+  take(n) { const b = this.d.subarray(this.p, this.p + n); this.p += n; return b; }
+  u32() { const v = this.dv.getUint32(this.p, true); this.p += 4; return v; }
+  dictionary() {
+    const count = this.u32();
+    const keys = [];
+    for (let ix = 0; ix < count; ix++) {
+      const ln = this.u32();
+      let k = '';
+      const b = this.take(ln);
+      for (let j = 0; j < b.length; j++) k += String.fromCharCode(b[j]);
+      keys.push(k);
+    }
+    return keys;
+  }
+  node(keys) {
+    const ki = this.u32();
+    const nchild = this.u32();
+    const tag = this.d[this.p++];
+    const key = ki === U32_MAX ? null : keys[ki];
+    let v = null;
+    if (tag === TAG_GROUP) v = null;                     // group — только дети
+    else if (tag === TAG_BOOL) v = this.take(1)[0];
+    else if (tag === TAG_INT) v = this.u32();
+    else if (tag === TAG_NUM) { v = this.dv.getFloat64(this.p, true); this.p += 8; }
+    else if (tag === TAG_STR) {
+      const ln = this.u32();
+      let t = '';
+      const raw = this.take(ln * 2);
+      for (let ix = 0; ix < ln; ix++) t += String.fromCharCode(raw[ix * 2] | (raw[ix * 2 + 1] << 8));
+      v = t;
+    } else if (tag === TAG_BLOB) {
+      const ln = this.u32();
+      v = this.take(ln).slice();
+    } else if (tag === 8) v = '';
+    else throw new Error('native: неизвестный тег ' + tag);
+    const kids = [];
+    for (let ix = 0; ix < nchild; ix++) kids.push(this.node(keys));
+    return { key, tag, v, kids };
+  }
+}
+
+const kid = (nd, key) => (nd.kids || []).find((k) => k.key === key) || null;
+const kidv = (nd, key, d = undefined) => {
+  const k = kid(nd, key);
+  return k ? k.v : d;
+};
+
+/** Blob → элементы контура вьюера {ccw, elems} (пустой блоб → null). */
+function primsToContour(blobBytes) {
+  if (!blobBytes || blobBytes.length < 5) return null;
+  const prims = decodeBlob(blobBytes);
+  if (!prims || !prims.length) return null;
+  const elems = prims.map((p) => {
+    if (p.t === 'line') return { t: 'line', p1: { x: p.x1, y: p.y1 }, p2: { x: p.x2, y: p.y2 } };
+    if (p.t === 'arc') return { t: 'arc', c: { x: p.cx, y: p.cy }, p1: { x: p.x1, y: p.y1 }, p2: { x: p.x2, y: p.y2 }, dir: !!p.dir, r: p.r };
+    return { t: 'circle', c: { x: p.cx, y: p.cy }, r: p.r };
+  });
+  // ccw — по знаку площади полилинии (замкнутый внешний ход)
+  let area = 0;
+  const poly = elems.filter((e) => e.t === 'line');
+  for (let ix = 0; ix < poly.length; ix++) {
+    const a = poly[ix].p1, bq = poly[(ix + 1) % poly.length].p2;
+    if (poly[(ix + 1) % poly.length].p1 !== a) break;   // не полилиния — знак приблизительный
+    area += a.x * bq.y - bq.x * a.y;
+  }
+  return { ccw: area >= 0, elems };
+}
+
+/** Прочитать нативный .b3d (BZ85) → модель вьюера + warnings. */
+export function readNativeB3d(buf) {
+  buf = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  for (let ix = 0; ix < NATIVE_MAGIC.length; ix++) {
+    if (buf[ix] !== NATIVE_MAGIC[ix]) throw new Error('native: это не BZ85-файл');
+  }
+  // BODY_MARKER ищем после MAGIC (header-поток не сжат)
+  let mark = -1;
+  outer: for (let ix = NATIVE_MAGIC.length; ix <= buf.length - BODY_MARKER.length; ix++) {
+    for (let j = 0; j < BODY_MARKER.length; j++) {
+      if (buf[ix + j] !== BODY_MARKER[j]) continue outer;
+    }
+    mark = ix;
+    break;
+  }
+  if (mark < 0) throw new Error('native: нет маркера тела');
+  const tail = buf.length - 64;
+  if (tail < mark) throw new Error('native: файл обрезан');
+  // сверка хвоста: sha512(всё_до_хвоста ‖ SALT85)
+  const withSalt = new Uint8Array(tail + SALT85.length);
+  withSalt.set(buf.subarray(0, tail), 0);
+  withSalt.set(new Uint8Array(SALT85), tail);
+  const expect = sha512(withSalt);
+  for (let ix = 0; ix < 64; ix++) {
+    if (buf[tail + ix] !== expect[ix]) throw new Error('native: хвост SHA-512 не сошёлся');
+  }
+  const hr = new BzReader(buf.subarray(NATIVE_MAGIC.length, mark));
+  const hk = hr.dictionary();
+  const header = hr.node(hk);
+  const dr = new BzReader(inflateSync(buf, mark + BODY_MARKER.length, tail).data);
+  const dk = dr.dictionary();
+  const document = dr.node(dk);
+  return { header, document };
+}
+
+/** Прочитать нативный .b3d → модель вьюера { model } (для открытия во вьювере). */
+export function nativeToViewerModel(buf, opts = {}) {
+  const { header, document } = readNativeB3d(buf);
+  const warnings = [];
+  // имя изделия из Article.Name (или ModelParams)
+  const article = kid(header, 'Article');
+  const name = (article && kidv(article, 'Name')) || kidv(kid(document, 'ModelParams'), 'Name') || '';
+
+  // FurnList: FastID → def (отверстия в рамке блока Присадки)
+  const defsByFast = new Map();
+  const furn = kid(document, 'FurnList');
+  if (furn) for (const def of furn.kids) defsByFast.set(kidv(def, 'FastID'), def);
+
+  const modelNode = kid(document, 'Model');
+  if (!modelNode) throw new Error('native: в документе нет Model');
+  const root = { type: 'root', name, pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, children: [], visible: 1 };
+  const stats = { panels: 0, cuts: 0, nodes: 0, fasteners: 0, holes: 0, butts: 0, bodies: 0, errors: [] };
+
+  // Присадки собираем в два прохода: сперва узлы, потом отверстия (нужны
+  // мировые рамки панелей для перевода в СК панели).
+  const holders = [];   // { node(viewer), blockWorld }
+
+  const quatOfTrans = (tr) => {
+    if (!tr) return { x: 0, y: 0, z: 0, w: 1 };
+    return { x: num(kidv(tr, 'Rx')), y: num(kidv(tr, 'Ry')), z: num(kidv(tr, 'Rz')), w: num(kidv(tr, 'Rw'), 1) };
+  };
+  const posOfTrans = (tr) => {
+    if (!tr) return { x: 0, y: 0, z: 0 };
+    return { x: num(kidv(tr, 'X')), y: num(kidv(tr, 'Y')), z: num(kidv(tr, 'Z')) };
+  };
+
+  const buildPanel = (obj, blockWorld) => {
+    const node = {
+      type: 'panel',
+      name: kidv(obj, 'Name') || '',
+      artPos: kidv(obj, 'ArtPos'),
+      // uid в нативе = ID Obj (нумерация writer'а); старые uid не выживают —
+      // это свойство нативного контракта
+      uid: num(kidv(obj, 'ID')),
+      desig: kidv(obj, 'Des') || undefined,
+      pos: posOfTrans(kid(obj, 'Trans')),
+      quat: quatOfTrans(kid(obj, 'Trans')),
+      gsize: { x: 0, y: 0, z: num(kidv(obj, 'Thick'), 16) },
+      visible: 1,
+      panel: {
+        thickness: num(kidv(obj, 'Thick'), 16),
+        mat: (kidv(obj, 'Mat') || '').split('\r')[0] || undefined,
+        matArt: (kidv(obj, 'Mat') || '').split('\r')[1] || undefined,
+        front: num(kidv(obj, 'FrontFace')),
+        tex: 2,
+        contour: primsToContour(kidv(obj, 'Contour')) || { ccw: true, elems: [] },
+        cuts: [],
+        butts: [],
+        holes: [],
+      },
+      children: [],
+    };
+    const cont = kid(obj, 'Contour');
+    if (cont) {
+      const prims = decodeBlob(cont.v);
+      if (prims) {
+        const ext = elemExtent(node.panel.contour);
+        if (ext) {
+          node.gsize.x = Math.round((ext.x1 - ext.x0) * 1000) / 1000;
+          node.gsize.y = Math.round((ext.y1 - ext.y0) * 1000) / 1000;
+        }
+      }
+    }
+    const butts = kid(obj, 'Butts');
+    if (butts) {
+      for (const bt of butts.kids) {
+        const rawMat = kidv(bt, 'Mat') || '';
+        const cut = rawMat.search(/[\r\n]/);
+        node.panel.butts.push({
+          mat: cut < 0 ? rawMat : rawMat.substring(0, cut),
+          matArt: cut < 0 ? undefined : rawMat.substring(cut + 1),
+          sign: kidv(bt, 'Sign') || '',
+          thick: num(kidv(bt, 'Thick')),
+          width: num(kidv(bt, 'Width'), -1),
+          elem: num(kidv(bt, 'Elem')),
+          over: num(kidv(bt, 'Overhung')),
+          allow: num(kidv(bt, 'Allowance')),
+          clip: !!num(kidv(bt, 'Clip')),
+          cutIndex: -1,
+        });
+        stats.butts++;
+      }
+    }
+    const cuts = kid(obj, 'Cuts');
+    if (cuts) {
+      for (const cn of cuts.kids) {
+        const prof = primsToContour(kidv(cn, 'Contour'));
+        const traj = primsToContour(kidv(cn, 'Trajectory'));
+        let w = 0, d = 0;
+        if (prof) {
+          const ext = elemExtent(prof);
+          if (ext) { w = ext.x1 - ext.x0; d = ext.y1 - ext.y0; }
+        }
+        // Thickness > 0 (карман Type2) — это глубина: она и есть d, а не
+        // вертикальный габарит профиля (у круга D20 он тоже 20)
+        const thickN = num(kidv(cn, 'Thickness'));
+        if (thickN > 0) d = thickN;
+        node.panel.cuts.push({
+          name: kidv(cn, 'Name') || '',
+          sign: kidv(cn, 'Sign') || '',
+          w: Math.round(w * 1000) / 1000,
+          d: Math.round(d * 1000) / 1000,
+          type: String(num(kidv(cn, 'Type'))),
+          thick: num(kidv(cn, 'Thickness')),
+          front: num(kidv(cn, 'Front')) ? 1 : 0,
+          traj: traj || null,
+          prof: prof || null,
+        });
+        stats.cuts++;
+      }
+    }
+    stats.panels++;
+    return node;
+  };
+
+  const buildHolder = (obj, blockWorld) => {
+    const def = defsByFast.get(kidv(obj, 'FastID'));
+    const rawName = kidv(obj, 'Name') || '';
+    const m = /^Присадка \[(.*)\]$/.exec(rawName);
+    const fname = (m && m[1]) || rawName;
+    const node = {
+      type: 'fastener',
+      name: fname,
+      pos: posOfTrans(kid(obj, 'Trans')),
+      quat: quatOfTrans(kid(obj, 'Trans')),
+      uid: num(kidv(obj, 'ID')),
+      visible: 1,
+      children: [],
+    };
+    const holes = [];
+    if (def) {
+      const hg = kid(def, 'Holes');
+      for (const h of (hg && hg.kids) || []) {
+        holes.push({
+          x: num(kidv(h, 'X')), y: num(kidv(h, 'Y')), z: num(kidv(h, 'Z')),
+          dx: num(kidv(h, 'DirX')), dy: num(kidv(h, 'DirY')), dz: num(kidv(h, 'DirZ')),
+          r: num(kidv(h, 'Radius')),
+          depth: num(kidv(h, 'Depth')),
+          mode: num(kidv(h, 'DrillMode')) === 1 ? 1 : 2,
+        });
+        stats.holes++;
+      }
+    }
+    node._defHoles = holes;       // в рамке блока; перевод в СК крепежа ниже
+    node._blockWorld = blockWorld;
+    holders.push(node);
+    stats.fasteners++;
+    return node;
+  };
+
+  const buildObj = (obj, blockWorld) => {
+    const t = num(kidv(obj, 'Type'));
+    if (t === 4002) return buildPanel(obj, blockWorld);
+    if (t === 3001) return buildHolder(obj, blockWorld);
+    if (t === 1005 || t === 4001) {
+      const node = {
+        type: 'block',
+        name: kidv(obj, 'Name') || '',
+        pos: posOfTrans(kid(obj, 'Trans')),
+        quat: quatOfTrans(kid(obj, 'Trans')),
+        visible: 1,
+        children: [],
+      };
+      const world = {
+        pos: node.pos,
+        quat: node.quat,
+      };
+      const objs = kid(obj, 'Objs');
+      if (objs) {
+        for (const c of objs.kids) {
+          const child = buildObj(c, composeWorld(blockWorld, world));
+          if (child) node.children.push(child);
+        }
+      }
+      stats.nodes++;
+      return node;
+    }
+    // limits (1001) и прочее — не несём в дерево вьюера
+    return null;
+  };
+
+  for (const c of modelNode.kids) {
+    const child = buildObj(c, IDENTITY_POSE);
+    if (child) root.children.push(child);
+  }
+
+  // --- мировые рамки дерева (root = ноль документа) ---
+  const setP2 = (node, parent) => { node._parent = parent; for (const c of node.children || []) setP2(c, node); };
+  setP2(root, null);
+  const worldByNode = new Map();
+  const walkW = (node, pw) => {
+    const w = composeWorld(pw, { pos: node.pos, quat: node.quat });
+    worldByNode.set(node, w);
+    for (const c of node.children || []) walkW(c, w);
+  };
+  walkW(root, IDENTITY_POSE);
+
+  // --- отверстия Присадок: рамка блока → СК крепежа (fast.drill) и
+  // → СК панелей того же блока (panel.holes — как их дал бы движок сверления)
+  for (const holder of holders) {
+    const hw = worldByNode.get(holder);
+    const bw = holder._blockWorld || IDENTITY_POSE;
+    const drill = [];
+    const worldHoles = [];
+    for (const h of holder._defHoles) {
+      // мир отверстия: рамка блока → мир
+      const w = quatRot(q4(bw.quat), [h.x, h.y, h.z]).map((v, ix) => v + P(bw.pos, ix));
+      const wd = quatRot(q4(bw.quat), [h.dx, h.dy, h.dz]);
+      worldHoles.push({ p: w, d: wd, h });
+      // в СК крепежа (контракт fast.drill: точка детали в системе крепежа)
+      const fl = worldToLocal(hw, w[0], w[1], w[2], wd[0], wd[1], wd[2]);
+      let axis = -1, sign = 1;
+      for (let ix = 0; ix < 3; ix++) {
+        if (Math.abs(fl.d[ix]) > 0.5) { axis = ix; sign = fl.d[ix] > 0 ? 1 : -1; break; }
+      }
+      drill.push({ x: fl.p[0], y: fl.p[1], z: fl.p[2], r: h.r, depth: h.depth, axis, sign, mode: h.mode });
+    }
+    holder.fast = { mat: holder.name, art: '', drill };
+    // panel.holes: панели блока Присадки (вход на большой грани, в контуре)
+    const blkNode = holder._parent;
+    const sibs = [];
+    const collectP = (n) => {
+      for (const c of n.children || []) {
+        if (c.type === 'panel') sibs.push(c);
+        else if (c.type === 'block') collectP(c);
+      }
+    };
+    if (blkNode) collectP(blkNode);
+    for (const wh of worldHoles) {
+      for (const pn of sibs) {
+        const pwv = worldByNode.get(pn);
+        if (!pwv) continue;
+        const loc = worldToLocal(pwv, wh.p[0], wh.p[1], wh.p[2], wh.d[0], wh.d[1], wh.d[2]);
+        const t = num(pn.panel.thickness, 16);
+        const z = loc.p[2];
+        const onFace = Math.abs(z) <= 0.6 || Math.abs(z - t) <= 0.6;
+        const ext = elemExtent(pn.panel.contour);
+        const inXY = ext ? loc.p[0] >= ext.x0 - 1 && loc.p[0] <= ext.x1 + 1 && loc.p[1] >= ext.y0 - 1 && loc.p[1] <= ext.y1 + 1 : true;
+        // боковое сверление: вход в пределах толщины, направление в плоскости панели
+        const side = Math.abs(loc.d[2]) < 0.1 && z >= -0.6 && z <= t + 0.6;
+        if (!(onFace || side) || !inXY) continue;
+        pn.panel.holes.push({
+          x: loc.p[0], y: loc.p[1], z,
+          dx: loc.d[0], dy: loc.d[1], dz: loc.d[2],
+          d: Math.round(wh.h.r * 2000) / 1000,
+          depth: wh.h.depth,
+          r: wh.h.r,
+          mode: wh.h.mode,
+          fast: holder.uid,
+          name: holder.name,
+          src: 'native',
+        });
+        break;   // отверстие принадлежит одной панели
+      }
+    }
+    delete holder._defHoles;
+    delete holder._blockWorld;
+  }
+  // служебные ссылки не сериализуем
+  const strip = (node) => { delete node._parent; for (const c of node.children || []) strip(c); };
+  strip(root);
+
+  const model = {
+    file: opts.file || '',
+    article: name,
+    stats: { errors: [], panels: stats.panels, cuts: stats.cuts, nodes: stats.nodes, fasteners: stats.fasteners, holes: stats.holes, butts: stats.butts },
+    root,
+  };
+  return { model, warnings };
+}
+
+/** composeWorld(a, b) = a ∘ b (сначала b, потом a). */
+function composeWorld(a, b) {
+  const q = quatMul(q4(a.quat), q4(b.quat));
+  const p = quatRot(q4(a.quat), [b.pos.x, b.pos.y, b.pos.z]).map((v, ix) => v + P(a.pos, ix));
+  return { pos: { x: p[0], y: p[1], z: p[2] }, quat: { x: q[0], y: q[1], z: q[2], w: q[3] } };
+}

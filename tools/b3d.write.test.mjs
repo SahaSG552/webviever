@@ -21,6 +21,7 @@ import { inflateSync } from '../src/b3d/inflate.js';
 import { parseRecords } from '../src/b3d/records.js';
 import { toViewerModel } from '../src/b3d/adapter.js';
 import { writeModelB3d } from '../src/b3d/model-writer.js';
+import { nativeToViewerModel } from '../src/b3d/native-doc.js';
 import { readB3dSync } from '../src/b3d/readb3d.js';
 import { writeTemplateB3d } from '../src/b3d/template-save.js';
 import { makePreviewPng } from '../src/b3d/writer.js';
@@ -288,22 +289,26 @@ function assertCutRecord(op, label, opts = {}) {
   if (u8) assert.equal(u8.v, 2, label + ': тип паза = 2 (extrusion, как пишет Базис)');
 }
 
-// Шаблон с пазами (AR276-3.b3d: 20 пазов). Панель скрипта в него не входит,
-// контейнера операций у неё нет ⇒ запись паза клонируется. До правки шаблоном
-// становилась ПАНЕЛЬ (первый type-0 ребёнок дерева) и паз получал запись
-// панели: 4002 + uid + материал + один контур — Базис такой паз не строит.
-test('Ф6: паз в чужом шаблоне клонируется с паза, а не с панели', async () => {
+// Паз скрипта переживает сохранение: SaveModelToFile теперь пишет НАТИВНЫЙ
+// документ (контракт InsightBazis) — паз строится по prof/traj блобам, клон
+// записи чужого шаблона не нужен. Проверяем: сохранение при наличии шаблона
+// отдаёт нативный контейнер, у панели паз с сечением и траекторией.
+test('Ф6: паз скрипта переживает сохранение с шаблоном (нативный документ)', async () => {
   const tpl = new Uint8Array(fs.readFileSync(path.join(SAMPLES, 'AR276-3.b3d')));
   const w = await buildAndRead(SCENE, 'E:/out/facade-tpl.b3d', tpl);
   assert.equal(w.res.ok, true, `скрипт упал: ${w.res.error && w.res.error.message}`);
-  const c = parseContainer(w.bytes);
-  const payload = await inflatePayload(w.bytes, c.payloadStart, c.payloadEnd);
-  const { roots } = parseRecords(payload);
-  const own = selectModelPanels(roots).find(({ panel }) => panel.name === 'Фасад');
+  const { model } = nativeToViewerModel(w.bytes);
+  const flat = [];
+  const walk = (n) => { flat.push(n); for (const c of n.children || []) walk(c); };
+  walk(model.root);
+  const own = flat.find((n) => n.type === 'panel' && n.name === 'Фасад');
   assert.ok(own, 'панель скрипта есть в файле');
-  const ops = cutRecsOf(own.rec);
-  assert.equal(ops.length, 1, 'у панели ровно один паз');
-  assertCutRecord(ops[0], 'паз из чужого шаблона');
+  const cuts = own.panel.cuts || [];
+  assert.equal(cuts.length, 1, 'у панели ровно один паз');
+  assert.ok(cuts[0].prof && cuts[0].prof.elems.length, 'паз: сечение на месте');
+  // у Type2 (extrusion) траектории нет по контракту нативного документа —
+  // выемку Базис строит по контуру и знаку Thickness
+  assert.equal(cuts[0].type, '2', 'паз: тип 2 (extrusion)');
 });
 
 // В шаблоне может не быть ни одного настоящего паза (Test.b3d: 15 пазов, но

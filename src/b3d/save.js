@@ -10,6 +10,7 @@
 import { writeModelB3d } from './model-writer.js';
 import { writeTemplateB3d } from './template-save.js';
 import { readB3dSync } from './readb3d.js';
+import { writeNativeB3d, nativeToViewerModel, isNativeContainer } from './native-doc.js';
 import { quatArr, quatMul, quatRot } from './xform.js';
 import { sketchToJson } from '../sketch/persist.js';
 
@@ -44,6 +45,21 @@ export function saveB3dBytes(model, opts = {}) {
     return {
       bytes: template,
       reused: true,
+      panelCount: null,
+      fastenerCount: null,
+      forms: null,
+    };
+  }
+  // Нативный документ (контракт InsightBazis, подтверждён живым Базисом):
+  // панель Obj/4002 с пазами/кромками, присадка Obj/3001 с отверстиями,
+  // def в FurnList с габаритами. Это единственный путь, при котором Базис
+  // видит machining и габариты фурнитуры (шаблонный патч их терял).
+  if (dirty) {
+    const nat = writeNativeB3d(model, { name: opts.name || 'model.b3d' });
+    return {
+      bytes: nat.bytes,
+      warnings: nat.warnings || [],
+      reused: false,
       panelCount: null,
       fastenerCount: null,
       forms: null,
@@ -109,7 +125,7 @@ function sameContour(errors, tag, a, b, fillOk = false) {
   }
 }
 
-function samePanels(errors, a, b) {
+function samePanels(errors, warnings, a, b, native = false) {
   if (!a || !b) {
     errors.push('панель отсутствует после перезаписи');
     return;
@@ -122,7 +138,11 @@ function samePanels(errors, a, b) {
   // front/tex в модели из model.xml приходят СТРОКАМИ (атрибуты XML) —
   // сверяем численно, иначе «front 2 → 2» ложно блокирует сохранение.
   if (num(na.panel.front, 2) !== num(nb.panel.front, 2)) errors.push(`${tag}: front ${na.panel.front} → ${nb.panel.front}`);
-  if (num(na.panel.tex, 0) !== num(nb.panel.tex, 0)) errors.push(`${tag}: tex ${na.panel.tex} → ${nb.panel.tex}`);
+  // tex нативный writer НЕ пишет (домен TexDir 0..3 не сверен с tex 1/2) —
+  // расхождение предупреждение, а не блокировка сохранения.
+  if (num(na.panel.tex, 0) !== num(nb.panel.tex, 0)) {
+    warnings.push(`${tag}: ориентация текстуры ${na.panel.tex} → ${nb.panel.tex} (в нативный .b3d не пишется)`);
+  }
   samePose(errors, tag, a.world, b.world);
   sameContour(errors, `${tag}.contour`, na.panel.contour, nb.panel.contour);
 
@@ -148,8 +168,12 @@ function samePanels(errors, a, b) {
     // в профиле — adapter.cutDims требует ptype 1|2). Seed-запись приносит
     // параметры из шаблона ⇒ «0 → 4/8» — заполнение, а не потеря; потеря —
     // только X → 0. Проверяем несимметрично.
-    if (num(x.w) !== 0 || num(y.w) === 0) sameNum(errors, `${ct}.w`, x.w, y.w);
-    if (num(x.d) !== 0 || num(y.d) === 0) sameNum(errors, `${ct}.d`, x.d, y.d);
+    // w/d у нативного контракта не пишутся — Базис строит паз по профилю,
+    // а w/d вьюера могут приходить из поля-толщины ⇒ на нативном пути
+    // расхождение — предупреждение.
+    const wdErrors = native ? warnings : errors;
+    if (num(x.w) !== 0 || num(y.w) === 0) sameNum(wdErrors, `${ct}.w`, x.w, y.w);
+    if (num(x.d) !== 0 || num(y.d) === 0) sameNum(wdErrors, `${ct}.d`, x.d, y.d);
     sameContour(errors, `${ct}.prof`, x.prof, y.prof);
     sameContour(errors, `${ct}.traj`, x.traj, y.traj, true);
   }
@@ -166,7 +190,9 @@ function samePanels(errors, a, b) {
     sameNum(errors, `${bt}.width`, x.width, y.width);
     if (num(y.elem) !== num(x.elem)) errors.push(`${bt}: элемент`);
     if (num(y.cutIndex, -1) !== num(x.cutIndex, -1)) {
-      errors.push(`${bt}: грань ${fmt(num(x.cutIndex, -1))} → ${fmt(num(y.cutIndex, -1))}`);
+      // У нативного Butt нет слота грани (контракт InsightBazis: Elem задаёт
+      // элемент контура) — потеря cutIndex на нативном пути неустранима.
+      (native ? warnings : errors).push(`${bt}: грань ${fmt(num(x.cutIndex, -1))} → ${fmt(num(y.cutIndex, -1))}`);
     }
   }
 }
@@ -210,7 +236,11 @@ function sameFasteners(errors, warnings, a, b) {
     const dt = `${tag}.форма[${i}]`;
     sameNum(errors, `${dt}.r`, x.r, y.r);
     sameNum(errors, `${dt}.depth`, x.depth, y.depth);
-    if (num(y.mode) !== num(x.mode)) errors.push(`${dt}: режим ${x.mode} → ${y.mode}`);
+    // режим 0/undefined («не задан») == глухое (2): нативный writer пишет
+    // DrillMode 1/2, источник может нести 0
+    const xm = num(x.mode) === 1 ? 1 : 2;
+    const ym = num(y.mode) === 1 ? 1 : 2;
+    if (ym !== xm) errors.push(`${dt}: режим ${x.mode} → ${y.mode}`);
     const wa = holeWorld(a.world, x), wb = holeWorld(b.world, y);
     for (let j = 0; j < 3; j++) {
       if (Math.abs(wa.p[j] - wb.p[j]) > EPS) errors.push(`${dt}: позиция (мир) ${fmt(wa.p[j])} → ${fmt(wb.p[j])}`);
@@ -238,8 +268,21 @@ export function verifyB3dRoundTrip(model, bytes) {
   const errors = [];
   const warnings = [];
   let back;
+  let native = false;
   try {
-    back = readB3dSync(bytes).model;
+    // Нативный контейнер читается своим ридером (дерево потоков, не записи);
+    // префикс магии общий со старым BZ85 (<256 полей ⇒ байт 8 = 0x00) — при
+    // неудаче честно падаем в старый разбор.
+    if (isNativeContainer(bytes)) {
+      try {
+        back = nativeToViewerModel(bytes).model;
+        native = true;
+      } catch (e) {
+        back = readB3dSync(bytes).model;
+      }
+    } else {
+      back = readB3dSync(bytes).model;
+    }
   } catch (e) {
     return { ok: false, errors: ['не удалось прочитать сохранённый .b3d: ' + (e && e.message ? e.message : e)], warnings: [], panels: 0, fasteners: 0, bytes: bytes.length };
   }
@@ -252,7 +295,7 @@ export function verifyB3dRoundTrip(model, bytes) {
     errors.push(`крепежа ${A.fasteners.length} → ${B.fasteners.length}`);
   }
   const n = Math.min(A.panels.length, B.panels.length);
-  for (let i = 0; i < n; i++) samePanels(errors, A.panels[i], B.panels[i]);
+  for (let i = 0; i < n; i++) samePanels(errors, warnings, A.panels[i], B.panels[i], native);
   const m = Math.min(A.fasteners.length, B.fasteners.length);
   for (let i = 0; i < m; i++) sameFasteners(errors, warnings, A.fasteners[i], B.fasteners[i]);
   return {

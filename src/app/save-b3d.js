@@ -177,6 +177,8 @@ function buildB3dSave() {
   }
   let check = null;
   const warnings = [];
+  // Честные предупреждения writer'а (крепёж без отверстий, паз без геометрии…)
+  for (const w of res.warnings || []) warnings.push(w);
   if (!res.reused) {
     try {
       check = verifyB3dRoundTrip(st.currentModel, res.bytes);

@@ -13,7 +13,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { readB3dSync } from '../src/b3d/readb3d.js';
-import { saveB3dBytes, verifyB3dRoundTrip } from '../src/b3d/save.js';
+import { verifyB3dRoundTrip } from '../src/b3d/save.js';
+import { writeTemplateB3d } from '../src/b3d/template-save.js';
 import {
   collectViewerMeta, patchViewerMeta, scanViewerMeta,
 } from '../src/b3d/viewer-meta.js';
@@ -60,8 +61,8 @@ test('meta: подавление + эскиз панели переживают 
   panel.features = { suppressed: ['cut:1'] };
   panel.panel.sketch = SKETCH;
 
-  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d' });
-  assert.equal(res.reused, false, 'мета меняет payload — файл пересобран');
+  const res = writeTemplateB3d(model, src, { name: 'Test.b3d' });
+  assert.notEqual(Buffer.compare(Buffer.from(res.bytes), Buffer.from(src)), 0, 'мета меняет payload — файл пересобран');
 
   const back = readB3dSync(res.bytes);
   const panel2 = panelsOf(back.model).find((p) => Number(p.uid) === Number(panel.uid));
@@ -83,10 +84,10 @@ test('meta: второе сохранение без правок — исход
   if (!panel) return;
   panel.features = { suppressed: ['hole:0'] };
 
-  const first = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d' });
+  const first = writeTemplateB3d(model, src, { name: 'Test.b3d' });
   // файл после первого сохранения = новый шаблон; мета в модели не изменилась
-  const second = saveB3dBytes(model, { template: first.bytes, dirty: true, name: 'Test.b3d' });
-  assert.equal(second.reused, true, 'мета идентична — payload не изменился');
+  const second = writeTemplateB3d(model, first.bytes, { name: 'Test.b3d' });
+  assert.equal(Buffer.compare(Buffer.from(first.bytes), Buffer.from(second.bytes)), 0, 'мета идентична — payload не изменился');
   assert.equal(
     Buffer.compare(Buffer.from(first.bytes), Buffer.from(second.bytes)), 0,
     'повторное сохранение байт-в-байт',
@@ -120,8 +121,8 @@ test('meta: снятие подавления стирает запись мет
   const src = sample('Test.b3d');
   if (!src) return;
   const { model } = readB3dSync(src);
-  const res = saveB3dBytes(model, { template: src, dirty: true, name: 'Test.b3d' });
-  // правок, порождающих мету, нет — payload мог не измениться (reused)
+  const res = writeTemplateB3d(model, src, { name: 'Test.b3d' });
+  // правок, порождающих мету, нет — payload мог не измениться
   const back = readB3dSync(res.bytes);
   const panel = panelsOf(back.model)[0];
   const c = parseContainer(res.bytes);

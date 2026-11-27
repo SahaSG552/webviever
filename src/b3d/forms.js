@@ -289,13 +289,17 @@ export function ensureForm(catalog, want) {
   if (!r || !depth) return null;
   const name = str(want && want.name).split('\r')[0];
   const spec = { r, depth };
-  // 1) Та же геометрия, то же имя И те же детали (позиции/оси) — переиспользуем
-  //    форму. Без сверки деталей зеркальные крепежи (левая/правая направляющая)
-  //    ловили бы форму-зеркало с чужими координатами сверления.
+  // 1) Та же геометрия И те же детали (позиции/оси) — переиспользуем форму
+  //    КАТАЛОГА, имя не требуем: имя формы — ярлык, ключ = хеш содержимого,
+  //    а запись переиспользуется целиком (имя остаётся её родным). Это даёт
+  //    seed-формам приоритет: они вербатим-доноры текущей версии Базиса,
+  //    доказанно живые (t1/t4c). Без сверки деталей зеркальные крепежи
+  //    (левая/правая направляющая) ловили бы форму-зеркало с чужими
+  //    координатами сверления.
   const wantParts = Array.isArray(want && want.parts) ? want.parts : null;
   for (const rec of catalog.kids) {
     const info = formInfo(rec);
-    if (!sameForm(info, spec) || info.name !== name) continue;
+    if (!sameForm(info, spec)) continue;
     if (wantParts && !sameParts(rec, wantParts)) continue;
     return info.key;
   }

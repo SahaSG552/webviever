@@ -14,6 +14,7 @@
 //
 // Модуль чистый ESM: браузер + node-тесты.
 
+import { FORMS_LIBRARY } from './forms-library.js';
 import { matchDonorForm, reviveRec } from './forms-lib.js';
 
 const num = (v, d = 0) => {
@@ -449,6 +450,206 @@ export function ensureForm(catalog, want) {
  *   исходной записи (catalogParts); undefined — механизм ридера недоступен.
  * @returns {number|null} ключ формы
  */
+// ── Ригидный подбор донора (сверления не совпадают «как есть», но совпадают
+// после жёсткого перемещения якоря) ──────────────────────────────────────
+//
+// Скриптовые крепежи (Фасады_мастер и др.) ставят якорь НЕ на грань входа
+// сверла: отверстие лежит на z = толщине панели с направлением +z, тогда как
+// донорские формы Базиса описывают сверление от якоря (z = 0, −z). Форму
+// синтезировать нельзя (ключ = хеш содержимого), но ЖЁСТКОЕ перемещение не
+// меняет содержимого: поворот на 90°-краты + сдвиг переводит сверления узла
+// в детали донора, а якорь записи перепривязывается — сверления в МИРЕ не
+// меняются, меняется лишь то, где Базис считает «началом» крепежа (его
+// собственная конвенция: якорь на грани входа — так лежат родные 5x13).
+
+/** 24 осевых поворота (подстановки осей со знаками, det = +1) — матрицы 3×3. */
+const ROT24 = (() => {
+  const out = [];
+  const perm = (a) => {
+    const res = [];
+    const go = (cur, rest) => {
+      if (!rest.length) { res.push(cur); return; }
+      for (let i = 0; i < rest.length; i++) go(cur.concat(rest[i]), rest.slice(0, i).concat(rest.slice(i + 1)));
+    };
+    go([], a);
+    return res;
+  };
+  for (const p of perm([0, 1, 2])) {
+    for (const s0 of [1, -1]) for (const s1 of [1, -1]) for (const s2 of [1, -1]) {
+      const s = [s0, s1, s2];
+      const det = s[0] * s[1] * s[2] * ((p[0] === 1 && p[1] === 0 && p[2] === 2) ? -1 : 1);
+      // знак перестановки: только цикл (1,0,2) — нечётная
+      if (det !== 1) continue;
+      const m = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+      for (let i = 0; i < 3; i++) m[i][p[i]] = s[i];
+      out.push(m);
+    }
+  }
+  return out;
+})();
+
+const mulMatVec = (m, v) => [0, 1, 2].map((i) => m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2]);
+const transp = (m) => [[m[0][0], m[1][0], m[2][0]], [m[0][1], m[1][1], m[2][1]], [m[0][2], m[1][2], m[2][2]]];
+
+function quatMul(q, r) {
+  return [
+    q[3] * r[0] + q[0] * r[3] + q[1] * r[2] - q[2] * r[1],
+    q[3] * r[1] - q[0] * r[2] + q[1] * r[3] + q[2] * r[0],
+    q[3] * r[2] + q[0] * r[1] - q[1] * r[0] + q[2] * r[3],
+    q[3] * r[3] - q[0] * r[0] - q[1] * r[1] - q[2] * r[2],
+  ];
+}
+function quatRotVec(q, v) {
+  // v' = q v q⁻¹
+  const [x, y, z, w] = q;
+  const uv = [2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])];
+  return [
+    v[0] + w * uv[0] + (y * uv[2] - z * uv[1]),
+    v[1] + w * uv[1] + (z * uv[0] - x * uv[2]),
+    v[2] + w * uv[2] + (x * uv[1] - y * uv[0]),
+  ];
+}
+function quatOfMat(m) {
+  const tr = m[0][0] + m[1][1] + m[2][2];
+  if (tr > 0) {
+    const s = Math.sqrt(tr + 1) * 2;
+    return [(m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s, 0.25 * s];
+  }
+  let i = 0;
+  if (m[1][1] > m[0][0]) i = 1;
+  if (m[2][2] > m[i][i]) i = 2;
+  const j = (i + 1) % 3, k = (j + 1) % 3;
+  const s = Math.sqrt(1 + m[i][i] - m[j][j] - m[k][k]) * 2;
+  const q = [0, 0, 0, 0];
+  q[i] = 0.25 * s;
+  q[j] = (m[j][i] + m[i][j]) / s;
+  q[k] = (m[k][i] + m[i][k]) / s;
+  q[3] = (m[k][j] - m[j][k]) / s;
+  return q;
+}
+
+/** Доминирующая ось/знак вектора направления (у флагов донора бывают ~1e-16 хвосты). */
+function domDir(v) {
+  let ax = -1, m = 0.5;
+  for (let i = 0; i < 3; i++) { const a = Math.abs(v[i]); if (a > m) { m = a; ax = i; } }
+  return ax < 0 ? null : { ax, sg: v[ax] < 0 ? -1 : 1 };
+}
+const dirVecOf = (h) => {
+  const v = [0, 0, 0];
+  const ax = Math.round(num(h.axis, 2));
+  if (ax >= 0 && ax < 3) v[ax] = num(h.sign, 1) < 0 ? -1 : 1;
+  return v;
+};
+
+/** Детали записи формы каталога — те же {x,y,z,flags,r,depth,mode,hasMode}, что у библиотеки. */
+function catalogPartsOf(rec) {
+  const box = partsBoxOf(rec);
+  if (!box) return null;
+  const out = [];
+  for (const o of box.kids || []) {
+    const nums = (o.kids || []).filter(isNumT).map((k) => num(k.v));
+    if (nums.length < 7) continue;
+    out.push({ x: nums[0], y: nums[1], z: nums[2], flags: [nums[3], nums[4], nums[5]], r: Math.abs(nums[6]), depth: Math.abs(nums[7]), mode: Math.round(num(nums[8])), hasMode: true });
+  }
+  return out.length ? out : null;
+}
+
+const close3 = (a, b, eps = 1e-4) => Math.abs(a[0] - b[0]) <= eps && Math.abs(a[1] - b[1]) <= eps && Math.abs(a[2] - b[2]) <= eps;
+
+/**
+ * Подобрать форму-донор под сверления узла с жёстким перемещением:
+ * поворот R (из 24 осевых) + сдвиг t переводят позиции сверлений узла в
+ * позиции деталей донора (оси/знаки, r, depth, режим — точно). Возвращает
+ * { key, rec, R, t } или null. Каталог документа приоритетнее библиотеки
+ * (его формы уже живут в этом файле).
+ * @param {Array} holes [{x,y,z,axis,sign,r,depth,mode}]
+ * @param {Array} [catalogRecs] записи форм каталога документа
+ */
+export function matchDonorRigid(holes, catalogRecs) {
+  if (!Array.isArray(holes) || !holes.length) return null;
+  const H = holes.map((h) => ({
+    x: num(h.x), y: num(h.y), z: num(h.z),
+    r: Math.abs(num(h.r)), depth: Math.abs(num(h.depth)), mode: Math.round(num(h.mode)),
+    dir: dirVecOf(h),
+  }));
+  if (H.some((h) => !domDir(h.dir))) return null;
+  const donors = [];
+  for (const rec of (catalogRecs || [])) {
+    const info = formInfo(rec);
+    const parts = info ? catalogPartsOf(rec) : null;
+    if (info && parts) donors.push({ key: info.key >>> 0, rec, parts });
+  }
+  for (const d of FORMS_LIBRARY) {
+    if (Array.isArray(d.parts) && d.parts.length) donors.push({ key: d.key >>> 0, rec: null, parts: d.parts, lib: true });
+  }
+  for (const dn of donors) {
+    const D = dn.parts.map((p) => ({
+      x: num(p.x), y: num(p.y), z: num(p.z),
+      r: Math.abs(num(p.r)), depth: Math.abs(num(p.depth)), mode: Math.round(num(p.mode)),
+      dir: Array.isArray(p.flags) ? p.flags : dirVecOf(p),
+      hasMode: p.hasMode !== false,
+    }));
+    if (D.length !== H.length) continue;
+    if (dn.lib && D.some((p) => !p.hasMode)) continue; // деталь без режима — своё отверстие фурнитуры
+    const Dd = D.map((p) => domDir(p.dir));
+    if (Dd.some((x) => !x)) continue;
+    for (const R of ROT24) {
+      for (let j0 = 0; j0 < H.length; j0++) {
+        const dir0 = mulMatVec(R, H[0].dir);
+        if (domDir(dir0).ax !== Dd[j0].ax || domDir(dir0).sg !== Dd[j0].sg) continue;
+        const Rp0 = mulMatVec(R, [H[0].x, H[0].y, H[0].z]);
+        const t = [D[j0].x - Rp0[0], D[j0].y - Rp0[1], D[j0].z - Rp0[2]];
+        const used = new Set();
+        let ok = true;
+        for (let i = 0; i < H.length && ok; i++) {
+          const Rpi = mulMatVec(R, [H[i].x, H[i].y, H[i].z]);
+          const target = [Rpi[0] + t[0], Rpi[1] + t[1], Rpi[2] + t[2]];
+          const Ri = mulMatVec(R, H[i].dir);
+          const di = domDir(Ri);
+          let found = -1;
+          for (let k = 0; k < D.length; k++) {
+            if (used.has(k)) continue;
+            const q = D[k];
+            if (!close3([q.x, q.y, q.z], target)) continue;
+            if (Dd[k].ax !== di.ax || Dd[k].sg !== di.sg) continue;
+            if (Math.abs(q.r - H[i].r) > 1e-3) continue;
+            if (Math.abs(q.depth - H[i].depth) > 1e-3) continue;
+            if (q.mode !== H[i].mode) continue;
+            found = k; break;
+          }
+          if (found < 0) ok = false; else used.add(found);
+        }
+        if (ok) return { key: dn.key, rec: dn.rec, R, t };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Перепривязать якорь записи крепежа под ригидного донора: поза в записи
+ * читается как [x,y,z, qx,qy,qz,qw]; новые значения A' = A − M(q)·R⁻¹·t,
+ * q' = q ⊗ quat(R⁻¹) — тогда A' + M(q')·q_i = A + M(q)·p_i (сверления в мире
+ * не меняются). Группы позиции в записи нет (≥7 числовых полей) — не трогаем.
+ */
+function reanchorPose(rec, R, t) {
+  const group = ((rec && rec.kids) || []).find((k) => {
+    if (!k || k.type !== 0) return false;
+    const nums = (k.kids || []).filter((x) => (x.type === 5 || x.type === 10) && typeof x.v === 'number');
+    return nums.length >= 7 && nums.slice(0, 3).every((x) => typeof x.v === 'number');
+  });
+  if (!group) return false;
+  const fields = (group.kids || []).filter((k) => (k.type === 5 || k.type === 10) && typeof k.v === 'number');
+  const A = [num(fields[0].v), num(fields[1].v), num(fields[2].v)];
+  const q = [num(fields[3].v), num(fields[4].v), num(fields[5].v), num(fields[6].v, 1)];
+  const Rit = mulMatVec(transp(R), t);
+  const shift = quatRotVec(q, Rit);
+  const q2 = quatMul(q, quatOfMat(transp(R)));
+  const vals = [A[0] - shift[0], A[1] - shift[1], A[2] - shift[2], q2[0], q2[1], q2[2], q2[3]];
+  for (let i = 0; i < 7; i++) fields[i].v = vals[i];
+  return true;
+}
+
 export function applyFastenerForm(rec, node, catalog, seedSchema = false, origParts = undefined) {
   const drills = (node && node.fast && node.fast.drill) || [];
   const keyKid = keyKidOf(rec);
@@ -525,10 +726,25 @@ export function applyFastenerForm(rec, node, catalog, seedSchema = false, origPa
   }
   const key = ensureForm(catalog, { name, r, depth, mode: num(d.mode), parts });
   if (key === null) {
-    // Честный отказ (донора в библиотеке нет): в seed-записи прежний ключ
-    // указывает на чужую форму seed-схемы — оставлять нельзя (сверло уедет),
-    // обнуляем: крепёж без формы в Базисе просто не сверлит.
-    if (seedSchema && keyKid) keyKid.v = 0;
+    // Ригидный донор: сверления узла совпадают с деталями формы после
+    // жёсткого перемещения (поворот + сдвиг) — форма живая, якорь записи
+    // перепривязывается, сверления в мире не меняются.
+    const hit = matchDonorRigid(parts, catalog.kids || []);
+    if (hit) {
+      const present = (catalog.kids || []).some((f) => {
+        const i = formInfo(f);
+        return i && (i.key >>> 0) === hit.key;
+      });
+      if (!present && hit.rec) catalog.kids.push(hit.rec);
+      if (keyKid) keyKid.v = hit.key;
+      reanchorPose(rec, hit.R, hit.t);
+      return hit.key;
+    }
+    // Честный отказ (донора нет ни «как есть», ни под перемещением): ключ
+    // обнуляется ВСЕГДА — у клона шаблона прежний ключ указывает на чужую
+    // форму (Конфирмат вместо 5x13), и Базис сверлил бы не тем сверлом;
+    // без формы крепёж просто не сверлит (диагностика 2026-11).
+    if (keyKid) keyKid.v = 0;
     return null;
   }
   if (keyKid) keyKid.v = key;

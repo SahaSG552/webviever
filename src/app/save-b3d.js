@@ -176,17 +176,20 @@ function buildB3dSave() {
     return { ok: false, errors: [e && e.message ? e.message : String(e)] };
   }
   let check = null;
+  const warnings = [];
   if (!res.reused) {
     try {
       check = verifyB3dRoundTrip(st.currentModel, res.bytes);
     } catch (e) {
-      check = { ok: false, errors: [e && e.message ? e.message : String(e)] };
+      check = { ok: false, errors: [e && e.message ? e.message : String(e)], warnings: [] };
     }
-    if (!check.ok) return { ok: false, errors: check.errors, check, name, bytes: res.bytes };
+    // Предупреждения round-trip (нет донора формы — крепёж без сверления)
+    // не блокируют сохранение: геометрия в модели осталась, отказ честный.
+    for (const w of check.warnings || []) warnings.push(w);
+    if (!check.ok) return { ok: false, errors: check.errors, warnings, check, name, bytes: res.bytes };
   }
   // Плоскости, которые формат .b3d не дал записать (у блока в записи нет
   // листков-плоскостей) ⇒ предупреждаем: в model.xml они сохранятся.
-  const warnings = [];
   if (res.elasticLost) {
     warnings.push('плоскости эластичных блоков (' + res.elasticLost
       + ') не записаны в .b3d: в записи блока нет полей плоскостей — сохраните изделие как model.xml');
@@ -200,8 +203,8 @@ function writeB3dFile() {
   if (!built.ok) {
     const errs = built.errors || ['неизвестная ошибка'];
     deps.setStats('⚠ .b3d: расхождений ' + errs.length + ' — сохранение отменено');
-    alert('Не удалось сохранить .b3d без потерь:\n\n' + errs.slice(0, 10).join('\n')
-      + (errs.length > 10 ? '\n…' : ''));
+    alert('Не удалось сохранить .b3d без потерь:\n\n' + errs.slice(0, 20).join(';\n')
+      + (errs.length > 20 ? ';\n… (всего ' + errs.length + ')' : ''));
     return null;
   }
   deps.downloadBlob(built.bytes, 'application/octet-stream', built.name);

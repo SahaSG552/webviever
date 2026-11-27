@@ -93,10 +93,14 @@ function samePose(errors, tag, a, b) {
   for (const k of ['x', 'y', 'z', 'w']) sameNum(errors, `${tag}.quat.${k}`, a.quat[k], b.quat[k], 1e-6);
 }
 
-function sameContour(errors, tag, a, b) {
+function sameContour(errors, tag, a, b, fillOk = false) {
   const ea = (a && a.elems) || [];
   const eb = (b && b.elems) || [];
   if (ea.length !== eb.length) {
+    // Заполнение (0 → N) — не потеря: writer материализует траекторию паза
+    // из прямоугольника, контур сечения — из под-объекта параметров. Потеря —
+    // только когда элементы ИСЧЕЗАЮТ.
+    if (fillOk && ea.length === 0) return;
     errors.push(`${tag}: элементов ${ea.length} → ${eb.length}`);
     return;
   }
@@ -147,7 +151,7 @@ function samePanels(errors, a, b) {
     if (num(x.w) !== 0 || num(y.w) === 0) sameNum(errors, `${ct}.w`, x.w, y.w);
     if (num(x.d) !== 0 || num(y.d) === 0) sameNum(errors, `${ct}.d`, x.d, y.d);
     sameContour(errors, `${ct}.prof`, x.prof, y.prof);
-    sameContour(errors, `${ct}.traj`, x.traj, y.traj);
+    sameContour(errors, `${ct}.traj`, x.traj, y.traj, true);
   }
 
   const ba = na.panel.butts || [];
@@ -167,7 +171,17 @@ function samePanels(errors, a, b) {
   }
 }
 
-function sameFasteners(errors, a, b) {
+/** Сверление в мире: позиция = якорь + M(quat)·p, направление = M(quat)·ось·знак. */
+function holeWorld(world, h) {
+  const ax = Math.round(num(h.axis, -1));
+  const dir = [0, 0, 0];
+  if (ax >= 0 && ax < 3) dir[ax] = num(h.sign, 1) < 0 ? -1 : 1;
+  const q = quatArr(world.quat);
+  const p = quatRot(q, [num(h.x), num(h.y), num(h.z)]).map((v, i) => v + [world.pos.x, world.pos.y, world.pos.z][i]);
+  return { p, d: quatRot(q, dir) };
+}
+
+function sameFasteners(errors, warnings, a, b) {
   if (!a || !b) {
     errors.push('крепёж отсутствует после перезаписи');
     return;
@@ -175,19 +189,40 @@ function sameFasteners(errors, a, b) {
   const na = a.node, nb = b.node;
   const tag = `крепёж «${na.name || ''}»`;
   if (nb.name !== na.name) errors.push(`${tag}: имя «${na.name}» → «${nb.name}»`);
-  samePose(errors, tag, a.world, b.world);
   const da = (na.fast && na.fast.drill) || [];
   const db = (nb.fast && nb.fast.drill) || [];
-  if (da.length !== db.length) errors.push(`${tag}: деталей формы ${da.length} → ${db.length}`);
+  if (da.length !== db.length) {
+    if (db.length === 0) {
+      // Честный отказ writer'а: донора формы в библиотеке/каталоге нет —
+      // крепёж пишется без ссылки на форму и в Базисе не сверлит. Это
+      // предупреждение, а не потеря: геометрия в модели осталась.
+      if (warnings) warnings.push(`${tag}: сверлений ${da.length} не записано — форма сверления не найдена (в Базисе без сверления)`);
+    } else {
+      errors.push(`${tag}: деталей формы ${da.length} → ${db.length}`);
+    }
+  }
+  // Сверления сверяем В МИРЕ: якорь скриптового крепежа может быть
+  // перепривязан под донора формы (ригидный подбор), тогда локальные
+  // координаты/поза закономерно меняются — физика сверления нет.
+  let holesWorldOk = da.length === db.length;
   for (let i = 0; i < Math.min(da.length, db.length); i++) {
     const x = da[i], y = db[i];
     const dt = `${tag}.форма[${i}]`;
     sameNum(errors, `${dt}.r`, x.r, y.r);
     sameNum(errors, `${dt}.depth`, x.depth, y.depth);
-    if (num(y.axis, -1) !== num(x.axis, -1)) errors.push(`${dt}: ось ${x.axis} → ${y.axis}`);
-    if (num(y.sign, 1) !== num(x.sign, 1)) errors.push(`${dt}: знак ${x.sign} → ${y.sign}`);
     if (num(y.mode) !== num(x.mode)) errors.push(`${dt}: режим ${x.mode} → ${y.mode}`);
+    const wa = holeWorld(a.world, x), wb = holeWorld(b.world, y);
+    for (let j = 0; j < 3; j++) {
+      if (Math.abs(wa.p[j] - wb.p[j]) > EPS) errors.push(`${dt}: позиция (мир) ${fmt(wa.p[j])} → ${fmt(wb.p[j])}`);
+      if (Math.abs(wa.d[j] - wb.d[j]) > EPS) errors.push(`${dt}: направление (мир) ${fmt(wa.d[j])} → ${fmt(wb.d[j])}`);
+    }
+    if (holesWorldOk && (Math.abs(wa.p[0] - wb.p[0]) > EPS || Math.abs(wa.p[1] - wb.p[1]) > EPS || Math.abs(wa.p[2] - wb.p[2]) > EPS
+      || Math.abs(wa.d[0] - wb.d[0]) > EPS || Math.abs(wa.d[1] - wb.d[1]) > EPS || Math.abs(wa.d[2] - wb.d[2]) > EPS)) holesWorldOk = false;
   }
+  if (da.length !== db.length) holesWorldOk = false;
+  // Позу сверяем, только если сверления в мире не совпали «сами» — иначе это
+  // наш перепривязанный якорь (ригидный донор), а не расхождение.
+  if (!holesWorldOk) samePose(errors, tag, a.world, b.world);
 }
 
 /**
@@ -201,11 +236,12 @@ function sameFasteners(errors, a, b) {
  */
 export function verifyB3dRoundTrip(model, bytes) {
   const errors = [];
+  const warnings = [];
   let back;
   try {
     back = readB3dSync(bytes).model;
   } catch (e) {
-    return { ok: false, errors: ['не удалось прочитать сохранённый .b3d: ' + (e && e.message ? e.message : e)], panels: 0, fasteners: 0, bytes: bytes.length };
+    return { ok: false, errors: ['не удалось прочитать сохранённый .b3d: ' + (e && e.message ? e.message : e)], warnings: [], panels: 0, fasteners: 0, bytes: bytes.length };
   }
   const A = flatten(model && model.root);
   const B = flatten(back && back.root);
@@ -218,10 +254,11 @@ export function verifyB3dRoundTrip(model, bytes) {
   const n = Math.min(A.panels.length, B.panels.length);
   for (let i = 0; i < n; i++) samePanels(errors, A.panels[i], B.panels[i]);
   const m = Math.min(A.fasteners.length, B.fasteners.length);
-  for (let i = 0; i < m; i++) sameFasteners(errors, A.fasteners[i], B.fasteners[i]);
+  for (let i = 0; i < m; i++) sameFasteners(errors, warnings, A.fasteners[i], B.fasteners[i]);
   return {
     ok: errors.length === 0,
     errors,
+    warnings,
     panels: B.panels.length,
     fasteners: B.fasteners.length,
     bytes: bytes.length,

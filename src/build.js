@@ -539,7 +539,8 @@ export async function applyMaterialTextures(group) {
   const urls = new Map(); // url → gsize примера (для repeat)
   group.traverse((o) => {
     const node = o.userData && o.userData.node;
-    if (!node || !node.panel || !node.panel.mat || !o.isMesh) return;
+    // полосы кромок — свой слой со своим материалом, текстуру панели не носят
+    if (!node || !node.panel || !node.panel.mat || !o.isMesh || o.userData.edge) return;
     const r = resolveMaterial(map, node.panel.mat);
     if (!r.url) return;
     if (!urls.has(r.url)) urls.set(r.url, node.gsize || { x: 1000, y: 1000 });
@@ -550,7 +551,7 @@ export async function applyMaterialTextures(group) {
   let n = 0;
   group.traverse((o) => {
     const node = o.userData && o.userData.node;
-    if (!node || !node.panel || !node.panel.mat || !o.isMesh) return;
+    if (!node || !node.panel || !node.panel.mat || !o.isMesh || o.userData.edge) return;
     const r = resolveMaterial(map, node.panel.mat);
     if (!r.url) return;
     let tex = texCache.get(r.url);

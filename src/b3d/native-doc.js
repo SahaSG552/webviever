@@ -854,6 +854,10 @@ export function nativeToViewerModel(buf, opts = {}) {
     if (t === 1005 || t === 4001) {
       const node = {
         type: 'block',
+        // uid обязателен: без него выделение из дерева не находит объект
+        // (objByUid), а поиск предков (findParent/snapTargetsFor) зацикливается
+        // на 'undefined' — нативные блоки без uid подвешивали перенос фурнитуры
+        uid: num(kidv(obj, 'ID')),
         name: kidv(obj, 'Name') || '',
         pos: posOfTrans(kid(obj, 'Trans')),
         quat: quatOfTrans(kid(obj, 'Trans')),

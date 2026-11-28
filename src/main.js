@@ -706,6 +706,7 @@ function findNode(uid) {
 }
 
 function findParent(root, uid) {
+  if (uid == null) return null;   // без uid родителя нет — и это не 'undefined'-матч
   for (const c of root.children || []) {
     if (String(c.uid) === String(uid)) return root;
     const p = findParent(c, uid);
@@ -1358,7 +1359,10 @@ async function buildAllBrep(auto) {
     catch (e2) { setStats('BREP: движок не стартовал: ' + e2.message); console.error('[brep] warm failed', e2); return; }
   }
   const meshes = [];
-  st.modelGroup.traverse(o => { if (o.isMesh && o.userData.node && o.userData.node.panel && !o.userData.brep) meshes.push(o); });
+  // Полосы кромок (edge-band) несут userData.node панели для выделения,
+  // но это НЕ панели: BREP по ленте кромок — вырожденное тело и ошибка
+  // (на LERCOM1053: 24 панелей → 60 «панелей» BREP, 9 ошибок).
+  st.modelGroup.traverse(o => { if (o.isMesh && o.userData.node && o.userData.node.panel && !o.userData.edge && !o.userData.edgeLayer && !o.userData.brep) meshes.push(o); });
   console.log('[brep] start: meshes=' + meshes.length + ' auto=' + auto + ' load=' + myLoad);
   if (!meshes.length) { if (!auto) setStats('BREP: все панели уже точные'); return; }
   const endProgress = progressBegin('BREP: построение');
@@ -1538,7 +1542,7 @@ async function applyMaterial(nodes, pickedRow, db) {
     refreshRow(treeEl, it.n);
   };
   const rebuild = async it => {
-    const mesh = it.ms.find(m => m.userData.node && m.userData.node.panel) || it.ms[0];
+    const mesh = it.ms.find(m => m.userData.node && m.userData.node.panel && !m.userData.edge) || it.ms[0];
     if (mesh && it.n.panel) {
       try { await brepMesh(mesh, it.n); }
       catch (e) { st.brepErrors.push({ uid: it.n.uid, name: (it.n.artPos || '') + ' ' + (it.n.name || ''), err: e.message }); }
@@ -1625,7 +1629,7 @@ function editNode(n, label, mutate) {
   const snapNode = { name: n.name, artPos: n.artPos, desig: n.desig, pos: n.pos ? { ...n.pos } : null, quat: n.quat ? { ...n.quat } : null };
   const snapFeatures = n.features ? JSON.parse(JSON.stringify(n.features)) : null;
   const rebuild = async () => {
-    const mesh = ms.find(m => m.userData.node && m.userData.node.panel) || ms[0];
+    const mesh = ms.find(m => m.userData.node && m.userData.node.panel && !m.userData.edge) || ms[0];
     if (mesh) {
       try { await brepMesh(mesh, n); }
       catch (e) { st.brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message }); logError('пересборка', e, (n.artPos || '') + ' ' + (n.name || '')); }
@@ -4832,9 +4836,18 @@ function snapTargetsFor(node) {
   if (!root) return [];
   if (snapTargetsCache && snapTargetsCacheRoot === root) return snapTargetsCache;
   const skip = new Set();
-  const addSub = (n) => { skip.add(String(n.uid)); for (const c of n.children || []) addSub(c); };
+  const addSub = (n) => { if (n.uid != null) skip.add(String(n.uid)); for (const c of n.children || []) addSub(c); };
   addSub(node);
-  for (let p = findParent(root, node.uid); p; p = findParent(root, p.uid)) skip.add(String(p.uid));
+  // Предки: только с uid и без повторов — узлы БЕЗ uid (старые нативные
+  // блоки) ломали цикл: findParent(root, undefined) возвращал одного и того
+  // же предка вечно → браузер зависал при переносе фурнитуры магнитом.
+  for (let p = findParent(root, node.uid); p; ) {
+    if (p.uid == null) break;
+    const pk = String(p.uid);
+    if (skip.has(pk)) break;
+    skip.add(pk);
+    p = findParent(root, pk);
+  }
   const out = [];
   const walk = (n, skipped) => {
     if (!n) return;

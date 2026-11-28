@@ -137,9 +137,10 @@ export function planChangedNodes(plan) {
 /** Первый меш внутри объекта узла (панель/тело) — для пересборки BREP. */
 export function meshOf(obj) {
   if (!obj) return null;
-  if (obj.isMesh) return obj;
+  if (obj.isMesh && !obj.userData.edge) return obj;
   let found = null;
-  obj.traverse(d => { if (!found && d.isMesh && d.userData && d.userData.node) found = d; });
+  // полосы кромок (edge-band) несут node панели, но телом панели не являются
+  obj.traverse(d => { if (!found && d.isMesh && d.userData && d.userData.node && !d.userData.edge) found = d; });
   return found;
 }
 

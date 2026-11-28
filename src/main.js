@@ -38,6 +38,8 @@ import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
 import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { createHistory } from './history.js';
 import { mountPanels, addPanel, addPanelAction, resetLayout, chromeInsets, setPanelVisible, panelInsets } from './panels.js';
+import { diagAdd, diagClear, diagList, diagCounts, diagCategorize } from './diag.js';
+import { createDiagPanel } from './diag-panel.js';
 import { icon } from './ui/design/icons.js';
 import { initTheme, token } from './ui/design/theme.js';
 import { initDensity } from './ui/design/density.js';
@@ -676,6 +678,15 @@ addPanel('scripts', 'Скрипты', scriptsPanel.el, 'right', { float: true })
 // Панель быстрого запуска — обычная (не плавающая) панель правой колонки:
 // выглядит как стандартная панель вьювера и не перекрывается с «Скриптами».
 addPanel('scripts-fav', 'Быстрый запуск', scriptsFavorites.el, 'right', { float: false });
+// Панель «Диагностика»: журнал ошибок/предупреждений открытого документа
+// (тот же журнал, что отдаёт MCP get_diagnostics). По умолчанию скрыта —
+// открывается из меню панелей (ПКМ по тулбару); счётчик ошибок и так виден
+// в строке состояния.
+{
+  const diagPanel = createDiagPanel();
+  addPanel('diag', 'Диагностика', diagPanel.el, 'right', { float: true });
+  setPanelVisible('diag', false);
+}
 hist.render();
 updateChrome();
 let userInteracting = false; // пауза фонового BREP пока крутят сцену
@@ -1309,6 +1320,8 @@ function logError(scope, err, extra) {
   const msg = err && err.message ? err.message : String(err);
   appErrors.push({ scope, msg: String(msg).slice(0, 200), extra: extra ? String(extra).slice(0, 120) : '' });
   if (appErrors.length > 60) appErrors.shift();
+  // центральный журнал (панель «Диагностика» + MCP get_diagnostics)
+  diagAdd(diagCategorize(scope), 'error', scope, msg, extra);
   console.error('[' + scope + ']', err, extra || '');
   const el = document.getElementById('stStats');
   if (el) {
@@ -5332,6 +5345,7 @@ async function attachFurnitureMeshes(model, group) {
 // Загрузка разобранной модели (parse.js XML или readb3d.js .b3d) в сцену.
 function loadModel(model, name, b3dBytes) {
   const t0 = performance.now();
+  diagClear();   // журнал диагностики — журнал ОТКРЫТОГО документа
   elasticHandles.hide();   // манипулятор прошлого проекта не должен висеть над новым
   // Шаблон сохранения: байты только что загруженного .b3d, либо null (XML /
   // модель без файла) — иначе «Сохранить» патчит шаблон ПРЕДЫДУЩЕЙ модели.
@@ -5451,6 +5465,20 @@ function fitView() {
 
 // загрузчики
 
+/**
+ * Сброс журнала диагностики под новую модель + импорт-сводка:
+ * неизвестные сущности (журнал unknowns) и предупреждения читателя .b3d.
+ */
+function resetDiagForModel(readResult) {
+  diagClear();
+  const r = readResult || {};
+  for (const w of r.warnings || []) diagAdd('import', 'warning', 'b3d', w);
+  for (const u of r.unknown || []) {
+    diagAdd('import', 'warning', 'неизвестная сущность', u.kind + ' [' + u.key + ']',
+      '×' + u.count + ' в ' + u.fileCount + ' файл(ах), напр. ' + (u.samples && u.samples[0] && u.samples[0].name || '?'));
+  }
+}
+
 /** Открытие загруженного файла (input/drop/«Недавние» из кэша). */
 async function openUploaded(buf, name) {
   if (isB3d(buf)) {
@@ -5458,6 +5486,9 @@ async function openUploaded(buf, name) {
     try {
       const r = await readB3dSmart(buf);
       loadModel(r.model, name, buf);
+      // журнал диагностики — нового документа: импорт-сводка (неизвестные
+      // сущности + предупреждения читателя) вместо хвоста прошлого файла
+      resetDiagForModel(r);
       setStats('.b3d: ' + r.stats.panels + ' панелей, ' + r.stats.records + ' записей'
         + (r.stats.truncated ? ' ⚠ ' + r.stats.warning : ''));
     }
@@ -5521,6 +5552,7 @@ async function loadSampleByName(name) {
     if (isB3d(u8)) {
       const r = await readB3dSmart(u8);
       loadModel(r.model, name, u8);   // исходный .b3d — шаблон сохранения
+      resetDiagForModel(r);
       setStats('.b3d: ' + r.stats.panels + ' панелей, ' + r.stats.records + ' записей');
       return;
     }
@@ -6294,6 +6326,8 @@ function buildViewerApi() {
     get model() { return st.currentModel; },
     get brepByUid() { return brepByUid; },
     get brepErrors() { return st.brepErrors; },
+    // журнал диагностики (панель «Диагностика» + MCP get_diagnostics)
+    diag: { list: diagList, counts: diagCounts, clear: diagClear },
     // диагностика BREP для автотестов: что вырезает каждая операция (объём/габарит)
     brepDebug: { cutDebug, panelDebug },
 

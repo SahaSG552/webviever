@@ -9,6 +9,7 @@ import { panelsOfModel } from '../furn/joints.js';
 import { worldFrame } from '../geom/world.js';
 import { initMcpBridge } from '../mcpbridge.js';
 import { createRealm } from '../scripts/realm.js';
+import { diagList, diagCounts } from '../diag.js';
 
 /** Ленивый eval-realm для page_eval: создаётся один раз при первом вызове. */
 let pageEvalRealm = null;
@@ -171,6 +172,9 @@ export function createMcpApi(d = {}) {
       if (!args || !('value' in args)) throw new Error('gui_set: нужно value');
       return guiSetValue(spec, args.value);
     },
+    // Журнал диагностики открытого документа (панель «Диагностика»):
+    // counts — сводка по категориям, entries — строки с фильтром cat/sev.
+    diagnostics: async args => ({ counts: diagCounts(), entries: diagList(args || {}) }),
     saveB3d: () => {
       if (typeof saveB3d !== 'function') throw new Error('save_b3d недоступен');
       return saveB3d();

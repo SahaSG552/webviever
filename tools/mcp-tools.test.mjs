@@ -168,6 +168,34 @@ test('mcpbridge.dispatch: op скрипт-файла, журнала и GUI до
   assert.deepEqual(calls.map(c => c[0]), ['run_script_file', 'gui_click', 'gui_set', 'gui_list', 'script_logs']);
 });
 
+test('mcpbridge.dispatch: get_diagnostics — журнал диагностики из API', async () => {
+  const calls = [];
+  const api = { diagnostics: (a) => { calls.push(['get_diagnostics', a]); return { counts: { brep: 2 }, entries: [] }; } };
+  const r = await dispatch('get_diagnostics', { sev: 'error' }, api);
+  assert.deepEqual(r, { counts: { brep: 2 }, entries: [] });
+  assert.deepEqual(calls, [['get_diagnostics', { sev: 'error' }]]);
+});
+
+test('mcp-api: diagnostics — живые counts/entries из журнала diag.js', async () => {
+  const { diagAdd, diagClear, diagCounts } = await import('../src/diag.js');
+  diagClear();
+  diagAdd('brep', 'error', 'brep', 'тестовая ошибка BREP');
+  diagAdd('import', 'warning', 'b3d', 'тестовое предупреждение импорта');
+  const api = createMcpApi({});
+  const r = await api.diagnostics({ sev: 'error' });
+  assert.equal(r.counts.byCat.brep.errors, 1);
+  assert.equal(r.counts.errors, 1);
+  assert.equal(r.entries.length, 1);
+  assert.equal(r.entries[0].msg, 'тестовая ошибка BREP');
+  assert.equal(r.entries[0].cat, 'brep');
+  // фильтр без sev — обе записи
+  const all = await api.diagnostics({});
+  assert.equal(all.entries.length, 2);
+  assert.equal(all.counts.byCat.import.warnings, 1);
+  diagClear();
+  assert.deepEqual(diagCounts(), { errors: 0, warnings: 0, total: 0, byCat: {} });
+});
+
 // ─────────────────── mcp-api: зависимости скрипт-файла/GUI ───────────────────
 
 test('mcp-api: run_script_file / script_logs / GUI-опсы пробрасываются в api', async () => {
@@ -270,7 +298,7 @@ test('viewer-mcp: сервер объявляет инструменты скр�
     for (const n of ['run_script', 'list_fasteners', 'list_schemes', 'validate_scheme',
       'run_script_file', 'script_logs', 'gui_list', 'gui_click', 'gui_set',
       'run_script_path', 'preload_dir', 'set_dialogs', 'mount_scripts_dir', 'ui_click',
-      'script_source']) {
+      'script_source', 'get_diagnostics']) {
       assert.ok(names.includes(n), 'сервер должен объявлять инструмент ' + n);
     }
     // page_eval — произвольный JS во вкладке: по умолчанию НЕ объявляется

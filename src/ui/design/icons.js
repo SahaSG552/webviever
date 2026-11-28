@@ -430,6 +430,7 @@ export const PANEL_ICONS = {
   agent: 'agent',
   scripts: 'scripts',
   'scripts-fav': 'favorites',
+  diag: 'check',
   'sk-mat': 'material',
   'sk-furn': 'furniture',
   'sk-edges': 'edges',

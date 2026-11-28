@@ -1336,3 +1336,48 @@ body.sk2d #top { display: none !important; }
   0%, 100% { opacity: .65; }
   50% { opacity: 1; }
 }
+
+/* ---------- панель «Диагностика» (src/diag-panel.js) ---------- */
+.diag-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.diag-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--bv-sp-4); padding: var(--bv-sp-3) var(--bv-sp-4);
+  border-bottom: 1px solid var(--bv-line);
+}
+.diag-summary { font-size: 12px; color: var(--bv-ink-2); white-space: nowrap; }
+.diag-copy {
+  font-size: 12px; color: var(--bv-ink-2); background: var(--bv-bg-control);
+  border: 1px solid var(--bv-line-input); border-radius: var(--bv-r-sm);
+  padding: 2px var(--bv-sp-4); cursor: pointer;
+}
+.diag-copy:hover { color: var(--bv-ink); background: var(--bv-bg-hover); }
+.diag-list { overflow: auto; min-height: 0; flex: 1; }
+.diag-cats {
+  display: flex; flex-wrap: wrap; gap: var(--bv-sp-2);
+  padding: var(--bv-sp-3) var(--bv-sp-4);
+  border-bottom: 1px solid var(--bv-line);
+  position: sticky; top: 0; background: var(--bv-bg-panel); z-index: 1;
+}
+.diag-cat {
+  font-size: 11px; color: var(--bv-ink-2); background: transparent;
+  border: 1px solid var(--bv-line); border-radius: var(--bv-r-xs);
+  padding: 1px var(--bv-sp-3); cursor: pointer;
+}
+.diag-cat:hover { color: var(--bv-ink); border-color: var(--bv-line-strong); }
+.diag-cat.is-on { color: var(--bv-accent-ink); background: var(--bv-accent-weak); border-color: var(--bv-accent-line); }
+.diag-empty { padding: var(--bv-sp-6) var(--bv-sp-4); font-size: 12px; color: var(--bv-ink-3); }
+.diag-row {
+  display: flex; align-items: baseline; gap: var(--bv-sp-3);
+  padding: var(--bv-sp-2) var(--bv-sp-4);
+  border-bottom: 1px solid var(--bv-line);
+  font-size: 12px; line-height: 1.45;
+}
+.diag-row:last-child { border-bottom: none; }
+.diag-time { flex: none; color: var(--bv-ink-4); font-variant-numeric: tabular-nums; }
+.diag-catname { flex: none; width: 74px; color: var(--bv-ink-3); }
+.diag-scope { flex: none; color: var(--bv-ink-2); }
+.diag-msg { color: var(--bv-ink); overflow-wrap: anywhere; }
+.diag-count { flex: none; color: var(--bv-ink-4); font-variant-numeric: tabular-nums; }
+.diag-row.sev-error .diag-scope { color: var(--bv-danger); }
+.diag-row.sev-warning .diag-scope { color: var(--bv-warn); }
+.diag-row.sev-error .diag-msg { color: var(--bv-ink); }

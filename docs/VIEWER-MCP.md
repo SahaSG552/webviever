@@ -17,6 +17,7 @@
 | `select` | `selectByUids([...])` |
 | `set_visibility` | `setVisOp` |
 | `save_b3d` | `buildB3dSave` (тот же путь, что «Сохранить»): `bytes`/`b64`, round-trip; `path` — записать файл на диск хоста |
+| `get_diagnostics` | журнал диагностики документа (`src/diag.js`, панель «Диагностика»): `counts` — сводка по категориям `brep\|import\|save\|script\|other`, `entries` — строки; фильтры `cat`/`sev`/`limit`. Агент видит ошибки открытой модели сразу после загрузки, не дожидаясь консоли |
 | `snapshot` | canvas screenshot (PNG) — глаза агента |
 | `brep_build` | `buildPanelPart` + `panelDebug` (volume/valid) |
 | `export_step/stl/glb` | `exportDoc` (правило: выделенное, иначе видимое) |

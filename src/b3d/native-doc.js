@@ -418,24 +418,17 @@ export function buildNativeDocument(model, opts = {}) {
     return g('Obj', ...kids);
   };
 
-  // --- верхний уровень: блоки; бесхозные панели/крепёж — синтетический блок ---
+  // --- верхний уровень: блоки; бесхозные панели/крепёж — НАПРЯМУЮ под Model ---
+  // (замер по корпусу: MEBCOM1227 — 12 панелей + 50 крепежей без блока;
+  // синтетический блок «Корпус» появлялся в дереве Базиса, хотя его не было
+  // в исходной модели)
   const rootWorld = worlds.get(model && model.root) || IDENTITY_POSE;
-  const blockNodes = [];
-  const loosePanels = [];
-  const looseFasts = [];
+  const modelKids = [];
   for (const c of (model && model.root && model.root.children) || []) {
     const cw = worlds.get(c) || IDENTITY_POSE;
-    if (isBlockType(c.type)) blockNodes.push(buildBlock(c, cw, rootWorld));
-    else if (isPanelNode(c)) loosePanels.push({ node: c, world: cw });
-    else if (isFastNode(c)) looseFasts.push({ node: c, world: cw });
-  }
-  if (loosePanels.length || looseFasts.length) {
-    const objs = [];
-    for (const pn of loosePanels) objs.push(panelNode(pn.node, pn.world, rootWorld));
-    for (const f of looseFasts) objs.push(holderNode(f.node, f.world, rootWorld));
-    blockNodes.push(g('Obj',
-      i('Type', 1005), s('Name', 'Корпус'), s('Des', 'Корпус'), i('ID', nextid++),
-      propsNode({}), g('Objs', ...objs)));
+    if (isBlockType(c.type)) modelKids.push(buildBlock(c, cw, rootWorld));
+    else if (isPanelNode(c)) modelKids.push(panelNode(c, cw, rootWorld));
+    else if (isFastNode(c)) modelKids.push(holderNode(c, cw, rootWorld));
   }
 
   // --- габаритная рамка: мир-габарит панелей (контур ± толщина) ---
@@ -482,7 +475,7 @@ export function buildNativeDocument(model, opts = {}) {
     b7('Estimate', new TextEncoder().encode(
       '<Estimate><Order><OrderName/><CreatorName/><OrderCount>1</OrderCount></Order><Materials></Materials></Estimate>')),
     g('FurnList', ...definitions),
-    g('Model', limits, ...blockNodes),
+    g('Model', limits, ...modelKids),
     g('ModelParams', s('Name', name)));
 
   const header = g('Header', i('Version', 17), article);

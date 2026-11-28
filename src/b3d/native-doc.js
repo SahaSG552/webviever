@@ -432,8 +432,10 @@ export function buildNativeDocument(model, opts = {}) {
       else if (c.type === 'limits') objs.push(limitsObj(c, cw, world));
     }
     const oid = nextid++;
+    // тип контейнера переживает round-trip: блок/сборка/комплект
+    const typeCode = node.type === 'asm' ? 4001 : node.type === 'asmkit' ? 4004 : 1005;
     const kids = [
-      i('Type', 1005),
+      i('Type', typeCode),
       s('Name', node.name || ''),
       s('Des', node.name || ''),
       i('ID', oid),
@@ -851,9 +853,12 @@ export function nativeToViewerModel(buf, opts = {}) {
     const t = num(kidv(obj, 'Type'));
     if (t === 4002) return buildPanel(obj, blockWorld);
     if (t === 3001) return buildHolder(obj, blockWorld);
-    if (t === 1005 || t === 4001) {
+    // контейнеры: блок (1005), сборка (4001), КОМПЛЕКТ фурнитуры (4004) —
+    // asmkit несёт Objs из крепежей (3001) с собственными FastID; без ветки
+    // комплекты направляющих пропадали целиком (×692 по корпусу)
+    if (t === 1005 || t === 4001 || t === 4004) {
       const node = {
-        type: 'block',
+        type: t === 1005 ? 'block' : t === 4001 ? 'asm' : 'asmkit',
         // uid обязателен: без него выделение из дерева не находит объект
         // (objByUid), а поиск предков (findParent/snapTargetsFor) зацикливается
         // на 'undefined' — нативные блоки без uid подвешивали перенос фурнитуры

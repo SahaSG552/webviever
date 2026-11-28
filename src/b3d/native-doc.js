@@ -230,7 +230,8 @@ export function buildNativeDocument(model, opts = {}) {
     if (isPanelNode(node)) panels.push({ node, world });
     else if (isFastNode(node)) fasteners.push({ node, world });
     else if (node !== (model && model.root) && node.type !== 'block' && node.type !== 'root' && node.type !== 'limits'
-      && node.type !== 'extrusion' && node.type !== 'trajbody' && node.type !== 'importmesh' && node.type !== 'paramasm') {
+      && node.type !== 'extrusion' && node.type !== 'trajbody' && node.type !== 'importmesh' && node.type !== 'paramasm'
+      && node.type !== 'csg') {
       dropped.set(node.type, (dropped.get(node.type) || 0) + 1);
     }
   });
@@ -461,6 +462,34 @@ export function buildNativeDocument(model, opts = {}) {
     return g('Obj', ...kids);
   };
 
+  /** CSG-булева операция (Obj/1004): CSGType — только при объединении (1);
+   *  вычитание пишется без CSGType (по эталону). Params — вербатим. */
+  const csgObj = (node, world, hostWorld) => {
+    const objs = [];
+    for (const c of node.children || []) {
+      const cw = worlds.get(c) || IDENTITY_POSE;
+      if (c.type === 'importmesh') objs.push(importmeshObj(c, cw, world));
+      else if (c.type === 'paramasm') objs.push(paramasmObj(c, cw, world));
+      else if (c.type === 'csg') objs.push(csgObj(c, cw, world));
+      else if (isBlockType(c.type)) objs.push(buildBlock(c, cw, world));
+      else if (isFastNode(c)) objs.push(holderNode(c, cw, world));
+      else if (c.type === 'limits') objs.push(limitsObj(c, cw, world));
+      else if (c.type === 'extrusion') objs.push(extrusionObj(c, cw, world));
+      else if (c.type === 'trajbody') objs.push(trajbodyObj(c, cw, world));
+    }
+    const pose = poseIn(hostWorld, world);
+    const kids = [
+      i('Type', 1004),
+      s('Name', node.name || ''),
+      i('ID', nextid++),
+      transNode(pose),
+      node.paramsRaw || g('Params'),
+    ];
+    if (node.csgType) kids.push(b3('CSGType', true));
+    kids.push(g('Objs', ...objs));
+    return g('Obj', ...kids);
+  };
+
   /** Присадка (Obj/3001) + def в FurnList. Возвращает Obj-узел. */
   const holderNode = (node, world, hostWorld) => {
     const fname = node.name || 'крепёж';
@@ -501,6 +530,7 @@ export function buildNativeDocument(model, opts = {}) {
       }
       else if (isBlockType(c.type)) objs.push(buildBlock(c, cw, world));
       else if (c.type === 'paramasm') objs.push(paramasmObj(c, cw, world));
+      else if (c.type === 'csg') objs.push(csgObj(c, cw, world));
       else if (isFastNode(c)) objs.push(holderNode(c, cw, world));
       else if (c.type === 'limits') objs.push(limitsObj(c, cw, world));
       else if (c.type === 'extrusion') objs.push(extrusionObj(c, cw, world));
@@ -538,6 +568,7 @@ export function buildNativeDocument(model, opts = {}) {
     const cw = worlds.get(c) || IDENTITY_POSE;
     if (isBlockType(c.type)) modelKids.push(buildBlock(c, cw, rootWorld));
     else if (c.type === 'paramasm') modelKids.push(paramasmObj(c, cw, rootWorld));
+    else if (c.type === 'csg') modelKids.push(csgObj(c, cw, rootWorld));
     else if (isPanelNode(c)) {
       modelKids.push(panelNode(c, cw, rootWorld));
       for (const fk of fastKidsOf(c)) modelKids.push(holderNode(fk, worlds.get(fk) || IDENTITY_POSE, rootWorld));
@@ -1060,6 +1091,35 @@ export function nativeToViewerModel(buf, opts = {}) {
         visible: 1,
         children: [],
       };
+      stats.nodes++;
+      stats.bodies++;
+      return node;
+    }
+    // CSG-булева операция (1004): «Объединение тел» (CSGType=1) / «Вычитание
+    // тел» (нет CSGType). Операнды — дети Objs (профили 2004, вложенные 1004).
+    // Булевы вычисления — этап BREP; пока дети строятся по отдельности,
+    // тип операции и Params (User/Var) переживают round-trip.
+    if (t === 1004) {
+      const tr = kid(obj, 'Trans');
+      const node = {
+        type: 'csg',
+        uid: num(kidv(obj, 'ID')),
+        name: kidv(obj, 'Name') || '',
+        pos: posOfTrans(tr),
+        quat: quatOfTrans(tr),
+        csgType: kidv(obj, 'CSGType') ? 1 : 0,
+        paramsRaw: kid(obj, 'Params') || null,
+        visible: 1,
+        children: [],
+      };
+      const world = { pos: node.pos, quat: node.quat };
+      const objs = kid(obj, 'Objs');
+      if (objs) {
+        for (const c of objs.kids) {
+          const child = buildObj(c, composeWorld(blockWorld, world));
+          if (child) node.children.push(child);
+        }
+      }
       stats.nodes++;
       stats.bodies++;
       return node;

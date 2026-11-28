@@ -156,3 +156,64 @@ test('native: профили (2004) и тела по траектории (2001)
   assert.equal(t.body.traj.elems[0].p2.x, 128);
   assert.equal(t.body.mat, 'Металл');
 });
+
+test('native: importmesh (10000) + paramasm (10001) + csg (1004) — round-trip', () => {
+  // валидный синтетический TriData (252 байта): ver=1, имя 0, матрица нули,
+  // nTri=1, запись 112 байт — reader парсит, writer пишет сырым
+  const blob = new Uint8Array(4 + 4 + 128 + 4 + 112);
+  const bdv = new DataView(blob.buffer);
+  bdv.setUint32(0, 1, true);              // ver
+  bdv.setUint32(4, 0, true);              // имя: 0 символов
+  bdv.setUint32(136, 1, true);            // nTri (точное попадание 136+4+112=252)
+  bdv.setFloat32(140, 1.5, true);         // первая позиция, X
+  const mesh = {
+    type: 'importmesh', name: 'Комплект, Оцинков.\r20K1501', uid: 6001,
+    pos: { x: 5, y: 6, z: 7 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    body: { mat: 'Серый', matArt: '', tris: new Float32Array(18), norms: new Float32Array(18), blobRaw: blob, nTri: 2 },
+    gmin: { x: 0, y: 0, z: 0 }, gsize: { x: 10, y: 20, z: 0 },
+    visible: 1, children: [],
+  };
+  const asm = {
+    type: 'paramasm', name: 'HK-XS TIP-ON', uid: 6002,
+    pos: { x: 1, y: 2, z: 3 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    animRaw: null, visible: 1, children: [mesh],
+  };
+  const csgSub = {
+    type: 'csg', name: 'Вычитание тел1', uid: 6003,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    csgType: 0, paramsRaw: null, visible: 1,
+    children: [{
+      type: 'extrusion', name: 'Профиль3', uid: 6004,
+      pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+      body: { contour: { ccw: true, elems: [{ t: 'circle', c: { x: 0, y: 0 }, r: 5 }] }, thick: 100, mat: 'М' },
+      visible: 1, children: [],
+    }],
+  };
+  const csg = {
+    type: 'csg', name: 'Объединение тел1', uid: 6005,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    csgType: 1, paramsRaw: null, visible: 1, children: [csgSub],
+  };
+  const model = { root: { type: 'root', name: 'ТЕСТ-CSG', pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, children: [asm, csg] }, article: 'ТЕСТ-CSG' };
+  const { bytes, warnings } = writeNativeB3d(model, { name: 'ТЕСТ-CSG' });
+  const dropped = warnings.filter((w) => /нативным .b3d не записываются/.test(w));
+  assert.equal(dropped.length, 0, 'узлы потеряны: ' + dropped.join('; '));
+  const { model: back } = nativeToViewerModel(bytes);
+  const found = [];
+  const walk = (n) => { if (['importmesh', 'paramasm', 'csg', 'extrusion'].includes(n.type)) found.push(n); for (const c of n.children || []) walk(c); };
+  walk(back.root);
+  const byType = (t) => found.filter((n) => n.type === t);
+  assert.equal(byType('paramasm').length, 1);
+  assert.equal(byType('importmesh').length, 1);
+  assert.equal(byType('csg').length, 2);
+  assert.equal(byType('extrusion').length, 1);
+  const im = byType('importmesh')[0];
+  assert.equal(im.body.blobRaw.length, blob.length);
+  for (let i = 0; i < blob.length; i++) assert.equal(im.body.blobRaw[i], blob[i]);
+  const union = byType('csg').find((n) => n.name === 'Объединение тел1');
+  const sub = byType('csg').find((n) => n.name === 'Вычитание тел1');
+  assert.equal(union.csgType, 1);
+  assert.equal(sub.csgType, 0);
+  assert.equal(union.children.length, 1);
+  assert.equal(union.children[0].type, 'csg');
+});

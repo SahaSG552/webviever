@@ -390,13 +390,21 @@ export function buildNativeDocument(model, opts = {}) {
       propsNode({}));
   };
 
+  /** Крепёж-потомок панели: в нативе держатель — сосед панели в Objs
+   *  (замер: 3927/MEBCOM1227 — Obj/3001 рядом с Obj/4002), сам Obj/4002
+   *  детей не несёт. Выносим на уровень окружающего контейнера. */
+  const fastKidsOf = (panel) => (panel.children || []).filter((c) => isFastNode(c) && !isBlockType(c.type));
+
   /** Блок: Objs = панели + Присадки + вложенные блоки (в порядке дерева).
    *  ID блок получает ПОСЛЕ построения детей (панель раньше блока). */
   const buildBlock = (node, world, hostWorld) => {
     const objs = [];
     for (const c of node.children || []) {
       const cw = worlds.get(c) || IDENTITY_POSE;
-      if (isPanelNode(c)) objs.push(panelNode(c, cw, world));
+      if (isPanelNode(c)) {
+        objs.push(panelNode(c, cw, world));
+        for (const fk of fastKidsOf(c)) objs.push(holderNode(fk, worlds.get(fk) || IDENTITY_POSE, world));
+      }
       else if (isBlockType(c.type)) objs.push(buildBlock(c, cw, world));
       else if (isFastNode(c)) objs.push(holderNode(c, cw, world));
     }
@@ -427,7 +435,10 @@ export function buildNativeDocument(model, opts = {}) {
   for (const c of (model && model.root && model.root.children) || []) {
     const cw = worlds.get(c) || IDENTITY_POSE;
     if (isBlockType(c.type)) modelKids.push(buildBlock(c, cw, rootWorld));
-    else if (isPanelNode(c)) modelKids.push(panelNode(c, cw, rootWorld));
+    else if (isPanelNode(c)) {
+      modelKids.push(panelNode(c, cw, rootWorld));
+      for (const fk of fastKidsOf(c)) modelKids.push(holderNode(fk, worlds.get(fk) || IDENTITY_POSE, rootWorld));
+    }
     else if (isFastNode(c)) modelKids.push(holderNode(c, cw, rootWorld));
   }
 
@@ -478,7 +489,10 @@ export function buildNativeDocument(model, opts = {}) {
     g('Model', limits, ...modelKids),
     g('ModelParams', s('Name', name)));
 
-  const header = g('Header', i('Version', 17), article);
+  // Thumbnail — как у реальных BZ85-файлов Базиса (LERCOM1059: blob 31204b
+  // между Version и Article); без него Базис показывает пустое превью.
+  const thumbKids = (opts.thumb && opts.thumb.length) ? [b7('Thumbnail', opts.thumb)] : [];
+  const header = g('Header', i('Version', 17), ...thumbKids, article);
   return { header, document, warnings };
 }
 

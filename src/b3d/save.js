@@ -55,7 +55,7 @@ export function saveB3dBytes(model, opts = {}) {
   // def в FurnList с габаритами. Это единственный путь, при котором Базис
   // видит machining и габариты фурнитуры (шаблонный патч их терял).
   if (dirty) {
-    const nat = writeNativeB3d(model, { name: opts.name || 'model.b3d' });
+    const nat = writeNativeB3d(model, { name: opts.name || 'model.b3d', thumb: opts.thumb || null });
     return {
       bytes: nat.bytes,
       warnings: nat.warnings || [],

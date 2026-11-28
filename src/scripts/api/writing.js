@@ -506,15 +506,18 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
             thumb = window.__modelPreviewPng(modelTree) || null;
           }
         } catch (e) { /* без превью файл всё равно годен */ }
-        const res = template
-          ? saveB3dBytes(modelTree, {
-              template,
-              dirty: true,
-              name: fileName(),
-              journal: host.historyJournal ? host.historyJournal() : null,
-              thumb,
-            })
-          : writeModelB3d(modelTree, { header: { name: fileName() }, thumb });
+        // Всегда через saveB3dBytes: при dirty он пишет НАТИВНЫЙ документ
+        // (writeNativeB3d, контракт InsightBazis) — и с шаблоном, и без.
+        // Раньше без шаблона (пустая модель + скрипт) уходили в writeModelB3d
+        // (seed-схема): формы только из библиотеки доноров («сверления только
+        // 5x13»), старая сигнатура пазов — «пазы не на местах».
+        const res = saveB3dBytes(modelTree, {
+          template,
+          dirty: true,
+          name: fileName(),
+          journal: host.historyJournal ? host.historyJournal() : null,
+          thumb,
+        });
         if (host.writeFileBytes) {
           host.writeFileBytes(path, res.bytes);
         }

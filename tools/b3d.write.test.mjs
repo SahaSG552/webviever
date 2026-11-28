@@ -21,7 +21,7 @@ import { inflateSync } from '../src/b3d/inflate.js';
 import { parseRecords } from '../src/b3d/records.js';
 import { toViewerModel } from '../src/b3d/adapter.js';
 import { writeModelB3d } from '../src/b3d/model-writer.js';
-import { nativeToViewerModel } from '../src/b3d/native-doc.js';
+import { nativeToViewerModel, isNativeContainer, writeNativeB3d } from '../src/b3d/native-doc.js';
 import { readB3dSync } from '../src/b3d/readb3d.js';
 import { writeTemplateB3d } from '../src/b3d/template-save.js';
 import { makePreviewPng } from '../src/b3d/writer.js';
@@ -148,10 +148,16 @@ async function buildAndRead(text = SCENE, out = OUT, template = null) {
   const bytes = rt.vfs.bytes(out);
   let model = null;
   if (bytes) {
-    const c = parseContainer(bytes);
-    const payload = await inflatePayload(bytes, c.payloadStart, c.payloadEnd);
-    const { roots } = parseRecords(payload);
-    model = toViewerModel(roots);
+    // SaveModelToFile без шаблона пишет НАТИВНЫЙ документ (контракт
+    // InsightBazis) — читаем нативным ридером; иначе (seed/шаблон) — старым.
+    if (isNativeContainer(bytes)) {
+      model = nativeToViewerModel(bytes).model;
+    } else {
+      const c = parseContainer(bytes);
+      const payload = await inflatePayload(bytes, c.payloadStart, c.payloadEnd);
+      const { roots } = parseRecords(payload);
+      model = toViewerModel(roots);
+    }
   }
   return { rt, res, logs, bytes, model };
 }
@@ -233,7 +239,7 @@ test('Ф6: паз и кромка читаются без расхождений
   assert.equal(c.sign, 'A', 'знак паза');
   assert.equal(c.thick, -10, 'толщина паза (со знаком)');
   assert.equal(c.front, 1, 'паз на лицевой грани');
-  assert.equal(c.type, '0', 'тип паза: в записях 2026.x нет u8-слота CutType (t4=-1, как в боевых файлах) — ридер даёт 0');
+  assert.equal(c.type, '2', 'тип паза: нативный writer пишет CutType экструзии (extrusion=2) в слот Type');
   assert.equal(c.w, 200, 'ширина паза (из параметров)');
   assert.equal(c.d, 100, 'глубина паза (из параметров)');
   assert.ok(c.prof && c.prof.elems.length === 4, 'профиль паза — 4 прямые');
@@ -249,7 +255,10 @@ test('Ф6: паз и кромка читаются без расхождений
   assert.equal(b.thick, 2, 'толщина кромки');
   assert.equal(b.elem, 0, 'индекс элемента контура');
   assert.equal(b.clip, true, 'признак подрезки панели');
-  assert.equal(b.cutIndex, 0, 'грань кромки (cutIndex)');
+  // В нативном формате отдельного слота cutIndex нет: грань кромки = Elem
+  // (замер MEBCOM1221: elem=0..3, cutIndex=-1 у всех). Шаблонный путь
+  // (writeTemplateB3d) вставляет слот cutIndex в запись — см. тест выше.
+  assert.equal(b.cutIndex, -1, 'в нативе слота cutIndex нет — ридер даёт -1');
 });
 
 /** Записи пазов панели: type-0 контейнер, у операции есть 128-байтовый blob. */
@@ -375,11 +384,9 @@ test('Ф6: крепёж, форма сверления и отверстие в 
   const f2 = fasts.find((n) => n.name === 'Полкодержатель 8x12');
   assert.ok(f2, 'крепёж 8x12 на месте');
   const drill2 = (f2.fast && f2.fast.drill) || [];
-  // NewHole() дал комбинацию деталей (штатная 3x1 + Ø8 сквозное), донорской
-  // записи с такой геометрией в библиотеке нет, а синтезировать форму нельзя
-  // (ключ = хеш содержимого) ⇒ форма не пишется вовсе — честный отказ:
-  // крепёж без формы в Базисе не сверлит, но и не сверлит ЧУЖИМ сверлом.
-  assert.equal(drill2.length, 0, 'донора нет — форма не пишется (ключ 0)');
+  // Нативный def несёт отверстия ВЕРБАТИМ (Holes в FurnList) — формы/доноры
+  // не нужны: штатная 3x1 + Ø8 сквозное от NewHole() доезжают обе.
+  assert.equal(drill2.length, 2, 'нативный def: обе детали формы (3x1 + Ø8) без донора');
 
   const p = panelsOf(model)[0];
   const holes = p.panel.holes || [];
@@ -394,11 +401,9 @@ test('Ф6: крепёж, форма сверления и отверстие в 
 test('Ф6: прочитанная модель переписывается без расхождений (путь «из .b3d»)', async () => {
   const { model } = built;
   assert.ok(model, 'модель прочитана');
-  const again = writeModelB3d({ root: model.root, file: 'E:/out/again.b3d', article: { name: 'Фасад-01' } });
-  const c = parseContainer(again.bytes);
-  const payload = await inflatePayload(again.bytes, c.payloadStart, c.payloadEnd);
-  const { roots } = parseRecords(payload);
-  const model2 = toViewerModel(roots);
+  // перезапись тем же нативным writer'ом (SaveModelToFile без шаблона)
+  const again = writeNativeB3d({ root: model.root, file: 'E:/out/again.b3d', article: { name: 'Фасад-01' } });
+  const model2 = nativeToViewerModel(again.bytes).model;
   const p1 = panelsOf(model)[0];
   const p2 = panelsOf(model2)[0];
   assert.ok(p2, 'после перезаписи панель на месте');
@@ -413,7 +418,7 @@ test('Ф6: прочитанная модель переписывается бе
   assert.equal(p2.panel.cuts[0].thick, -10, 'толщина паза');
   assert.equal(p2.panel.butts.length, 1, 'кромка на месте');
   assert.equal(p2.panel.butts[0].mat, 'ABS 2мм', 'материал кромки');
-  assert.equal(p2.panel.butts[0].cutIndex, 0, 'cutIndex пережил round-trip');
+  assert.equal(p2.panel.butts[0].elem, 0, 'элемент контура кромки пережил round-trip (cutIndex в нативе нет)');
   const f2 = fastsOf(model2).find((n) => n.name === 'Полкодержатель 5x10');
   assert.ok(f2, 'крепёж на месте');
   assert.equal((f2.fast.drill || []).length, 1, 'форма сверления — одна деталь');

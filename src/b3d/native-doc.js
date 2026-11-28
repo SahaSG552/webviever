@@ -228,7 +228,8 @@ export function buildNativeDocument(model, opts = {}) {
   walkWorld(model && model.root, (node, world) => {
     if (isPanelNode(node)) panels.push({ node, world });
     else if (isFastNode(node)) fasteners.push({ node, world });
-    else if (node !== (model && model.root) && node.type !== 'block' && node.type !== 'root' && node.type !== 'limits') {
+    else if (node !== (model && model.root) && node.type !== 'block' && node.type !== 'root' && node.type !== 'limits'
+      && node.type !== 'extrusion' && node.type !== 'trajbody') {
       dropped.set(node.type, (dropped.get(node.type) || 0) + 1);
     }
   });
@@ -389,6 +390,38 @@ export function buildNativeDocument(model, opts = {}) {
       n5('LDistance', 200));
   };
 
+  /** Профиль (Obj/2004): сечение Contour + длина протяжки Thickness
+   *  (порядок полей — по замеру эталона LERCOM1059). */
+  const extrusionObj = (node, world, hostWorld) => {
+    const b = node.body || {};
+    const pose = poseIn(hostWorld, world);
+    return g('Obj',
+      i('Type', 2004),
+      s('Name', node.name || ''),
+      i('ID', nextid++),
+      transNode(pose),
+      g('Params'),
+      s('Mat', MAT_FULL(b.mat, b.matArt)),
+      n5('Thickness', num(b.thick, 16)),
+      b7('Contour', contourBlobOf(b.contour)));
+  };
+
+  /** Тело по траектории (Obj/2001): профиль Contour + Trajectory. */
+  const trajbodyObj = (node, world, hostWorld) => {
+    const b = node.body || {};
+    const pose = poseIn(hostWorld, world);
+    return g('Obj',
+      i('Type', 2001),
+      s('Name', node.name || ''),
+      i('ID', nextid++),
+      i('BazisFlags', 0),
+      transNode(pose),
+      g('Params'),
+      s('Mat', MAT_FULL(b.mat, b.matArt)),
+      b7('Trajectory', contourBlobOf(b.traj)),
+      b7('Contour', contourBlobOf(b.prof)));
+  };
+
   /** Присадка (Obj/3001) + def в FurnList. Возвращает Obj-узел. */
   const holderNode = (node, world, hostWorld) => {
     const fname = node.name || 'крепёж';
@@ -430,6 +463,8 @@ export function buildNativeDocument(model, opts = {}) {
       else if (isBlockType(c.type)) objs.push(buildBlock(c, cw, world));
       else if (isFastNode(c)) objs.push(holderNode(c, cw, world));
       else if (c.type === 'limits') objs.push(limitsObj(c, cw, world));
+      else if (c.type === 'extrusion') objs.push(extrusionObj(c, cw, world));
+      else if (c.type === 'trajbody') objs.push(trajbodyObj(c, cw, world));
     }
     const oid = nextid++;
     // тип контейнера переживает round-trip: блок/сборка/комплект
@@ -467,6 +502,8 @@ export function buildNativeDocument(model, opts = {}) {
     }
     else if (isFastNode(c)) modelKids.push(holderNode(c, cw, rootWorld));
     else if (c.type === 'limits') { modelKids.push(limitsObj(c, cw, rootWorld)); explicitLimits = true; }
+    else if (c.type === 'extrusion') modelKids.push(extrusionObj(c, cw, rootWorld));
+    else if (c.type === 'trajbody') modelKids.push(trajbodyObj(c, cw, rootWorld));
   }
 
   // --- габаритная рамка: мир-габарит панелей (контур ± толщина) ---
@@ -881,6 +918,48 @@ export function nativeToViewerModel(buf, opts = {}) {
         }
       }
       stats.nodes++;
+      return node;
+    }
+    // профили (2004, extrusion) и тела по траектории (2001, trajbody):
+    // Contour — сечение (blob 0x10/0x11/0x12), для 2001 ещё Trajectory;
+    // Thickness у 2004 — длина протяжки; Mat — «имя\rартикул»
+    if (t === 2004 || t === 2001) {
+      const tr = kid(obj, 'Trans');
+      const matRaw = kidv(obj, 'Mat') || '';
+      const mParts = matRaw.split('\r');
+      const body = {};
+      if (t === 2004) {
+        const contour = primsToContour(kidv(obj, 'Contour'));
+        if (!contour || !contour.elems.length) {
+          if (ulog) ulog.add('nativeType', '2004-empty', { file: fileName, name: kidv(obj, 'Name') || '', parent: blockWorld && blockWorld.blockName ? blockWorld.blockName : 'Model' });
+          return null;
+        }
+        body.contour = contour;
+        body.thick = num(kidv(obj, 'Thickness'), 16);
+      } else {
+        const prof = primsToContour(kidv(obj, 'Contour'));
+        const traj = primsToContour(kidv(obj, 'Trajectory'));
+        if (!prof || !prof.elems.length || !traj || !traj.elems.length) {
+          if (ulog) ulog.add('nativeType', '2001-empty', { file: fileName, name: kidv(obj, 'Name') || '', parent: blockWorld && blockWorld.blockName ? blockWorld.blockName : 'Model' });
+          return null;
+        }
+        body.prof = prof;
+        body.traj = traj;
+      }
+      if (mParts[0]) body.mat = mParts[0];
+      if (mParts[1]) body.matArt = mParts[1];
+      const node = {
+        type: t === 2004 ? 'extrusion' : 'trajbody',
+        name: kidv(obj, 'Name') || '',
+        uid: num(kidv(obj, 'ID')),
+        pos: posOfTrans(tr),
+        quat: quatOfTrans(tr),
+        body,
+        visible: 1,
+        children: [],
+      };
+      stats.nodes++;
+      stats.bodies++;
       return node;
     }
     // limits (1001): габаритная рамка — чертёжное тело с явными габаритами

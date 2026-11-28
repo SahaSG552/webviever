@@ -109,3 +109,50 @@ test('native: saveB3dBytes(dirty) → нативный контейнер, verif
     assert.equal(blk.type, 'block');
   });
 });
+
+test('native: профили (2004) и тела по траектории (2001) — round-trip', () => {
+  const extr = {
+    type: 'extrusion', name: 'штанга 25', uid: 5001,
+    pos: { x: 10, y: 20, z: 30 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    body: {
+      contour: { ccw: true, elems: [{ t: 'circle', c: { x: 0, y: 0 }, r: 12.5 }] },
+      thick: 800, mat: 'Штанга хром', matArt: 'FRM7051',
+    },
+    children: [],
+  };
+  const tb = {
+    type: 'trajbody', name: 'ручка', uid: 5002,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    body: {
+      prof: { ccw: true, elems: [
+        { t: 'line', p1: { x: 0, y: 0 }, p2: { x: 8, y: 0 } },
+        { t: 'line', p1: { x: 8, y: 0 }, p2: { x: 8, y: 20 } },
+        { t: 'line', p1: { x: 8, y: 20 }, p2: { x: 0, y: 20 } },
+        { t: 'line', p1: { x: 0, y: 20 }, p2: { x: 0, y: 0 } },
+      ] },
+      traj: { ccw: true, elems: [{ t: 'line', p1: { x: 0, y: 0, z: 0 }, p2: { x: 128, y: 0, z: 0 } }] },
+      mat: 'Металл', matArt: 'М-1',
+    },
+    children: [],
+  };
+  const model = { root: { type: 'root', name: 'ТЕСТ-ТЕЛА', pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, children: [extr, tb] }, article: 'ТЕСТ-ТЕЛА' };
+  const { bytes, warnings } = writeNativeB3d(model, { name: 'ТЕСТ-ТЕЛА' });
+  const noDrop = warnings.filter((w) => /экструзия|trajbody|профил/i.test(w));
+  assert.equal(noDrop.length, 0, 'лишние предупреждения: ' + noDrop.join('; '));
+  const { model: back } = nativeToViewerModel(bytes);
+  const bodies = back.root.children.filter((c) => c.type === 'extrusion' || c.type === 'trajbody');
+  assert.equal(bodies.length, 2);
+  const e = bodies.find((n) => n.type === 'extrusion');
+  assert.equal(e.name, 'штанга 25');
+  assert.equal(e.body.thick, 800);
+  assert.equal(e.body.mat, 'Штанга хром');
+  assert.equal(e.body.matArt, 'FRM7051');
+  assert.equal(e.body.contour.elems[0].t, 'circle');
+  assert.equal(e.body.contour.elems[0].r, 12.5);
+  const t = bodies.find((n) => n.type === 'trajbody');
+  assert.equal(t.name, 'ручка');
+  assert.equal(t.body.prof.elems.length, 4);
+  assert.equal(t.body.traj.elems[0].t, 'line');
+  assert.equal(t.body.traj.elems[0].p2.x, 128);
+  assert.equal(t.body.mat, 'Металл');
+});

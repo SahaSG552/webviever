@@ -12,10 +12,22 @@ import { parseRecords } from './records.js';
 import { toViewerModel } from './adapter.js';
 import { modelFromTree, countersFromExtras } from './readb3d.js';
 import { readHeaderArticle } from './header.js';
+import { isNativeContainer, nativeToViewerModel } from './native-doc.js';
+import { createUnknownLog } from './unknowns.js';
 
 self.onmessage = async (ev) => {
   const { id, buf, opts } = ev.data || {};
   try {
+    // Нативный BZ85 — та же приоритетная ветка, что в readB3d (§readb3d.js):
+    // без неё крупные (>8 МБ) нативные файлы читались шаблонным пайплайном и
+    // теряли importmesh/paramasm (мешы фурнитуры TriData).
+    if ((opts || {}).native !== false && isNativeContainer(buf)) {
+      try {
+        const ulog = createUnknownLog();
+        const nat = nativeToViewerModel(buf, { ...(opts || {}), unknownLog: ulog });
+        return void self.postMessage({ id, ok: true, result: { model: nat.model, stats: nat.model.stats, warnings: nat.warnings, unknown: ulog.summarize() } });
+      } catch (e) { /* не нативный — старый контейнер */ }
+    }
     const c = parseContainer(buf);
     const payload = await inflatePayload(buf, c.payloadStart, c.payloadEnd);
     const tree = parseRecords(payload);

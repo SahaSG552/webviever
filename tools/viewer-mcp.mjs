@@ -128,6 +128,7 @@ const TOOLS = [
   { name: 'edit_panel', description: 'Правка panel-полей узла (cuts/holes/thickness…) с пересборкой BREP', inputSchema: { type: 'object', properties: { uid: { type: 'string' }, patch: { type: 'object' } }, required: ['uid', 'patch'] } },
   { name: 'open_sketch', description: 'Открыть 2D-редактор (скетч) панели', inputSchema: { type: 'object', properties: { uid: { type: 'string' }, face: { type: 'string', enum: ['top', 'bottom', 'side'] } }, required: ['uid'] } },
   { name: 'save_b3d', description: 'Сохранить текущую модель в .b3d (тот же путь, что «Сохранить»): bytes + verify; path — записать файл на диск хоста', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } },
+  { name: 'open_b3d', description: 'Открыть .b3d в текущей вкладке вьювера (b64 — содержимое файла, name — имя для заголовка)', inputSchema: { type: 'object', properties: { b64: { type: 'string' }, name: { type: 'string' } }, required: ['b64'] } },
   { name: 'get_diagnostics', description: 'Журнал диагностики открытого документа (ошибки/предупреждения brep/import/save/script): counts — сводка по категориям, entries — строки. cat: brep|import|save|script|other; sev: error|warning; limit — сколько строк (по умолчанию 100)', inputSchema: { type: 'object', properties: { cat: { type: 'string', enum: ['brep', 'import', 'save', 'script', 'other'] }, sev: { type: 'string', enum: ['error', 'warning'] }, limit: { type: 'number' } } } },
   { name: 'snapshot', description: 'PNG-снимок сцены (base64)', inputSchema: { type: 'object', properties: { w: { type: 'number' }, h: { type: 'number' } } } },
   { name: 'export_step', description: 'Экспорт STEP выделенного/видимого (base64)', inputSchema: { type: 'object', properties: {} } },
@@ -368,12 +369,13 @@ createServer((req, res) => {
     return;
   }
   if (req.method === 'POST' && req.url === '/call') {
-    // лимит тела: локальный канал, но gigantный POST не должен есть память
+    // лимит тела: локальный канал; 256 МБ — чтобы проходили open_b3d
+    // с крупными моделями (b64 ≈ 4/3 от размера файла)
     let body = '';
     let tooBig = false;
     req.on('data', c => {
       body += c;
-      if (body.length > 10 * 1024 * 1024) { tooBig = true; req.destroy(); }
+      if (body.length > 256 * 1024 * 1024) { tooBig = true; req.destroy(); }
     });
     req.on('close', () => { if (tooBig && !res.writableEnded) { /* уже destroyed */ } });
     req.on('end', async () => {

@@ -37,7 +37,7 @@ export function createMcpApi(d = {}) {
     exportStepWorld, exportMeshWorld, loadText, runtime, loadCatalog,
     rebuildScene, buildAllBrep,
     scriptRun, scriptLogs, guiList, guiClick, guiSetValue, uiClickBid,
-    mountScriptsDirHost, saveB3d,
+    mountScriptsDirHost, saveB3d, openB3d,
   } = d;
 
   const mcpTools = createMcpTools({
@@ -178,6 +178,17 @@ export function createMcpApi(d = {}) {
     saveB3d: () => {
       if (typeof saveB3d !== 'function') throw new Error('save_b3d недоступен');
       return saveB3d();
+    },
+    // Открыть .b3d в текущей вкладке (base64) — как «Открыть файл».
+    openB3d: async args => {
+      if (typeof openB3d !== 'function') throw new Error('open_b3d недоступен');
+      const b64 = String((args && args.b64) || '');
+      if (!b64) throw new Error('open_b3d: нужен b64');
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      await openB3d(bytes, args && args.name);
+      return { ok: true, bytes: bytes.length };
     },
     mountScriptsDirHost: async args => {
       if (typeof mountScriptsDirHost !== 'function') throw new Error('mount_scripts_dir: панель скриптов недоступна');

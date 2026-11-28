@@ -6304,6 +6304,7 @@ initMcpApi({
     const b = window.__fileops.b3dBytes();
     return { ok: true, name: b.name, bytes: b.bytes.length, b64: bytesB64(b.bytes), reused: !!b.reused, check: b.check };
   },
+  openB3d: async (buf, name) => { await openUploaded(buf, name || 'mcp-open.b3d'); return { ok: true }; },
 });
 // debug hook (ponytail: временно для валидации скетча; убрать после QA)
 window.__sel = uid => selectByUids([String(uid)]);

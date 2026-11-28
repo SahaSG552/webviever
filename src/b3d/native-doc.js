@@ -44,6 +44,7 @@ import { ByteWriter, deflateSync, sha512, encodeBlob, elemsToPrims } from './wri
 import { decodeBlob } from './geom.js';
 import { inflateSync } from './inflate.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
+import { parseTriData, triExtent } from './tridata.js';
 
 export const NATIVE_MAGIC = [0x42, 0x5a, 0x38, 0x35, 0x01, 0x00, 0x00, 0xff, 0x00];
 const BODY_MARKER = [0x01, 0x00, 0x00, 0xff, 0x01];
@@ -229,7 +230,7 @@ export function buildNativeDocument(model, opts = {}) {
     if (isPanelNode(node)) panels.push({ node, world });
     else if (isFastNode(node)) fasteners.push({ node, world });
     else if (node !== (model && model.root) && node.type !== 'block' && node.type !== 'root' && node.type !== 'limits'
-      && node.type !== 'extrusion' && node.type !== 'trajbody') {
+      && node.type !== 'extrusion' && node.type !== 'trajbody' && node.type !== 'importmesh' && node.type !== 'paramasm') {
       dropped.set(node.type, (dropped.get(node.type) || 0) + 1);
     }
   });
@@ -422,6 +423,44 @@ export function buildNativeDocument(model, opts = {}) {
       b7('Contour', contourBlobOf(b.prof)));
   };
 
+  /** importmesh (Obj/10000): TriData пишется СЫРЫМ блобом (байт-в-байт,
+   *  §b3d/tridata.js) — парсинг только для рендера, запись без потерь. */
+  const importmeshObj = (node, world, hostWorld) => {
+    const b = node.body || {};
+    const pose = poseIn(hostWorld, world);
+    return g('Obj',
+      i('Type', 10000),
+      s('Name', node.name || ''),
+      i('ID', nextid++),
+      transNode(pose),
+      g('Params'),
+      s('Mat', MAT_FULL(b.mat, b.matArt)),
+      b7('TriData', b.blobRaw));
+  };
+
+  /** Параметрическая сборка (Obj/10001): контейнер importmesh-деталей.
+   *  Anim (ось движения TIP-ON и т.п.) — проносится сырым поддеревом. */
+  const paramasmObj = (node, world, hostWorld) => {
+    const objs = [];
+    for (const c of node.children || []) {
+      const cw = worlds.get(c) || IDENTITY_POSE;
+      if (c.type === 'importmesh') objs.push(importmeshObj(c, cw, world));
+      else if (isBlockType(c.type)) objs.push(buildBlock(c, cw, world));
+      else if (isFastNode(c)) objs.push(holderNode(c, cw, world));
+    }
+    const pose = poseIn(hostWorld, world);
+    const kids = [
+      i('Type', 10001),
+      s('Name', node.name || ''),
+      i('ID', nextid++),
+      transNode(pose),
+      g('Params'),
+    ];
+    if (node.animRaw) kids.push(node.animRaw);
+    kids.push(g('Objs', ...objs));
+    return g('Obj', ...kids);
+  };
+
   /** Присадка (Obj/3001) + def в FurnList. Возвращает Obj-узел. */
   const holderNode = (node, world, hostWorld) => {
     const fname = node.name || 'крепёж';
@@ -461,10 +500,12 @@ export function buildNativeDocument(model, opts = {}) {
         for (const fk of fastKidsOf(c)) objs.push(holderNode(fk, worlds.get(fk) || IDENTITY_POSE, world));
       }
       else if (isBlockType(c.type)) objs.push(buildBlock(c, cw, world));
+      else if (c.type === 'paramasm') objs.push(paramasmObj(c, cw, world));
       else if (isFastNode(c)) objs.push(holderNode(c, cw, world));
       else if (c.type === 'limits') objs.push(limitsObj(c, cw, world));
       else if (c.type === 'extrusion') objs.push(extrusionObj(c, cw, world));
       else if (c.type === 'trajbody') objs.push(trajbodyObj(c, cw, world));
+      else if (c.type === 'importmesh') objs.push(importmeshObj(c, cw, world));
     }
     const oid = nextid++;
     // тип контейнера переживает round-trip: блок/сборка/комплект
@@ -496,6 +537,7 @@ export function buildNativeDocument(model, opts = {}) {
   for (const c of (model && model.root && model.root.children) || []) {
     const cw = worlds.get(c) || IDENTITY_POSE;
     if (isBlockType(c.type)) modelKids.push(buildBlock(c, cw, rootWorld));
+    else if (c.type === 'paramasm') modelKids.push(paramasmObj(c, cw, rootWorld));
     else if (isPanelNode(c)) {
       modelKids.push(panelNode(c, cw, rootWorld));
       for (const fk of fastKidsOf(c)) modelKids.push(holderNode(fk, worlds.get(fk) || IDENTITY_POSE, rootWorld));
@@ -504,6 +546,7 @@ export function buildNativeDocument(model, opts = {}) {
     else if (c.type === 'limits') { modelKids.push(limitsObj(c, cw, rootWorld)); explicitLimits = true; }
     else if (c.type === 'extrusion') modelKids.push(extrusionObj(c, cw, rootWorld));
     else if (c.type === 'trajbody') modelKids.push(trajbodyObj(c, cw, rootWorld));
+    else if (c.type === 'importmesh') modelKids.push(importmeshObj(c, cw, rootWorld));
   }
 
   // --- габаритная рамка: мир-габарит панелей (контур ± толщина) ---
@@ -890,6 +933,65 @@ export function nativeToViewerModel(buf, opts = {}) {
     const t = num(kidv(obj, 'Type'));
     if (t === 4002) return buildPanel(obj, blockWorld);
     if (t === 3001) return buildHolder(obj, blockWorld);
+    // параметрическая сборка фурнитуры (10001): контейнер с Objs из
+    // importmesh-деталей (10000) — направляющие, силовые механизмы, замки.
+    // Anim (ось движения, редко) — проносим сырым поддеревом для round-trip.
+    if (t === 10001) {
+      const tr = kid(obj, 'Trans');
+      const node = {
+        type: 'paramasm',
+        uid: num(kidv(obj, 'ID')),
+        name: kidv(obj, 'Name') || '',
+        pos: posOfTrans(tr),
+        quat: quatOfTrans(tr),
+        animRaw: kid(obj, 'Anim') || null,
+        visible: 1,
+        children: [],
+      };
+      const world = { pos: node.pos, quat: node.quat };
+      const objs = kid(obj, 'Objs');
+      if (objs) {
+        for (const c of objs.kids) {
+          const child = buildObj(c, composeWorld(blockWorld, world));
+          if (child) node.children.push(child);
+        }
+      }
+      stats.nodes++;
+      return node;
+    }
+    // importmesh (10000): готовый треугольный меш детали фурнитуры (TriData).
+    // Геометрия парсится для рендера, сырой блоб хранится для записи
+    // байт-в-байт (§b3d/tridata.js — формат по эталону LTVDFG659).
+    if (t === 10000) {
+      const tr = kid(obj, 'Trans');
+      const matRaw = String(kidv(obj, 'Mat') || '');
+      const mParts = matRaw.split('\r');
+      const blob = kidv(obj, 'TriData');
+      const mesh = blob && blob.length > 155 ? parseTriData(blob) : null;
+      if (!mesh || !mesh.nTri) {
+        if (ulog) ulog.add('nativeType', '10000-empty', { file: fileName, name: kidv(obj, 'Name') || '', parent: blockWorld && blockWorld.blockName ? blockWorld.blockName : 'Model' });
+        return null;
+      }
+      const body = { tris: mesh.tris, norms: mesh.norms, blobRaw: blob, nTri: mesh.nTri };
+      if (mParts[0]) body.mat = mParts[0];
+      if (mParts[1]) body.matArt = mParts[1];
+      const ext = triExtent(mesh.tris);
+      const node = {
+        type: 'importmesh',
+        name: kidv(obj, 'Name') || '',
+        uid: num(kidv(obj, 'ID')),
+        pos: posOfTrans(tr),
+        quat: quatOfTrans(tr),
+        body,
+        gmin: ext ? ext.gmin : undefined,
+        gsize: ext ? ext.gsize : undefined,
+        visible: 1,
+        children: [],
+      };
+      stats.nodes++;
+      stats.bodies++;
+      return node;
+    }
     // контейнеры: блок (1005), сборка (4001), КОМПЛЕКТ фурнитуры (4004) —
     // asmkit несёт Objs из крепежей (3001) с собственными FastID; без ветки
     // комплекты направляющих пропадали целиком (×692 по корпусу)

@@ -710,9 +710,23 @@ export function buildNode(n, parent) {
       if (frame) o.add(frame);
     }
   } else if (n.type === 'importmesh') {
-    // треугольников в выгрузке нет — аккуратный сплошной габарит вместо прозрачного артефакта
-    const b = boxFromG(n, new THREE.MeshStandardMaterial({ color: 0x9aa3b0, roughness: 0.6, metalness: 0.3 }));
-    if (b) { b.userData.node = n; o.add(b); }
+    // importmesh нативного .b3d (класс 10000): настоящий треугольный меш
+    // фурнитуры из TriData (§b3d/tridata.js). Без tris — бокс по габариту.
+    const tris = n.body && n.body.tris;
+    if (tris && tris.length >= 9) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(tris, 3));
+      if (n.body.norms && n.body.norms.length === tris.length) {
+        geo.setAttribute('normal', new THREE.BufferAttribute(n.body.norms, 3));
+      } else geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x9aa3b0, roughness: 0.6, metalness: 0.3 }));
+      mesh.userData.node = n;
+      o.add(mesh);
+    } else {
+      // треугольников нет — аккуратный сплошной габарит вместо прозрачного артефакта
+      const b = boxFromG(n, new THREE.MeshStandardMaterial({ color: 0x9aa3b0, roughness: 0.6, metalness: 0.3 }));
+      if (b) { b.userData.node = n; o.add(b); }
+    }
   } else if (n.type === 'pyramid' || n.type === 'sphere') {
     const s = n.gsize || { x: 10, y: 10, z: 10 };
     const g = n.gmin || { x: 0, y: 0, z: 0 };

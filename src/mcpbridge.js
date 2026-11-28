@@ -74,6 +74,7 @@ export async function dispatch(op, args, api) {
     case 'find_joints': return api.findJoints(args);
     case 'import_model_xml': return api.importModelB64(args.b64);
     case 'save_b3d': return api.saveB3d();
+    case 'open_b3d': return api.openB3d(args);
     case 'get_diagnostics': return api.diagnostics(args);
     case 'mount_scripts_dir_host': return api.mountScriptsDirHost(args);
     case 'ui_click': return api.uiClick(args);

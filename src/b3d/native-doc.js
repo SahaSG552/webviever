@@ -1088,7 +1088,7 @@ export function nativeToViewerModel(buf, opts = {}) {
   const model = {
     file: opts.file || '',
     article: { name, order, fileType: ftype === undefined || ftype === null ? '1' : String(ftype) },
-    stats: { errors: [], panels: stats.panels, cuts: stats.cuts, nodes: stats.nodes, fasteners: stats.fasteners, holes: stats.holes, butts: stats.butts },
+    stats: { errors: [], panels: stats.panels, cuts: stats.cuts, nodes: stats.nodes, fasteners: stats.fasteners, holes: stats.holes, butts: stats.butts, bodies: stats.bodies },
     root,
   };
   return { model, warnings };

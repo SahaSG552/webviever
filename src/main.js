@@ -5489,7 +5489,9 @@ async function openUploaded(buf, name) {
       // журнал диагностики — нового документа: импорт-сводка (неизвестные
       // сущности + предупреждения читателя) вместо хвоста прошлого файла
       resetDiagForModel(r);
-      setStats('.b3d: ' + r.stats.panels + ' панелей, ' + r.stats.records + ' записей'
+      // records есть только у шаблонного пути (нативный writer записей не имеет)
+      setStats('.b3d: ' + r.stats.panels + ' панелей'
+        + (r.stats.records != null ? ', ' + r.stats.records + ' записей' : '')
         + (r.stats.truncated ? ' ⚠ ' + r.stats.warning : ''));
     }
     catch (eb) { console.error(eb); setStats('ошибка чтения .b3d: ' + eb.message); }
@@ -5553,7 +5555,9 @@ async function loadSampleByName(name) {
       const r = await readB3dSmart(u8);
       loadModel(r.model, name, u8);   // исходный .b3d — шаблон сохранения
       resetDiagForModel(r);
-      setStats('.b3d: ' + r.stats.panels + ' панелей, ' + r.stats.records + ' записей');
+      setStats('.b3d: ' + r.stats.panels + ' панелей'
+        + (r.stats.records != null ? ', ' + r.stats.records + ' записей' : '')
+        + (r.stats.truncated ? ' ⚠ ' + r.stats.warning : ''));
       return;
     }
     loadText(new TextDecoder('windows-1251').decode(buf), name);

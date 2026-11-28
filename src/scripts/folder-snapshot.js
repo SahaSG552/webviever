@@ -68,6 +68,19 @@ const chunk = (arr, n) => {
   return out;
 };
 
+/**
+ * Одна строка журнала на пачку недоступных файлов (rel + причина), вместо
+ * строки на каждый: при массовом пропуске (синхронизация облака, гонка
+ * удаления) тысячи warn-строк вешают панель скриптов.
+ */
+function warnSkipped(host, skipped) {
+  if (!host || !skipped.length) return;
+  const SHOW = 3;
+  const head = skipped.slice(0, SHOW).map((s) => `${s.rel} (${s.msg})`).join('; ');
+  const tail = skipped.length > SHOW ? `; +${skipped.length - SHOW} остальных` : '';
+  host.warn(`пропущено недоступных файлов: ${skipped.length} — ${head}${tail}`);
+}
+
 function joinBytes(parts) {
   if (parts.length === 1) return parts[0];
   let len = 0;
@@ -124,15 +137,20 @@ export async function createFolderSnapshot(opts = {}) {
   async function scanFsa(dirHandle) {
     const raw = [];
     await collectHandles(dirHandle, '', raw);
+    // Пачка недоступных файлов (например, Яндекс.Диск удаляет/перемещает файлы
+    // посреди обхода) — одна строка журнала вместо строки на каждый файл:
+    // тысячи warn-строк сами по себе вешают панель.
+    const skipped = [];
     const metas = await pool(concurrency, raw, async (x) => {
       try {
         const f = await x.handle.getFile();
         return { rel: x.rel, size: f.size, mtime: f.lastModified, handle: x.handle };
       } catch (e) {
-        host.warn(`пропущен недоступный файл ${x.rel}: ${e && e.message}`);
+        skipped.push({ rel: x.rel, msg: (e && e.message) || String(e) });
         return null;
       }
     });
+    warnSkipped(host, skipped);
     return metas.filter(Boolean);
   }
 
@@ -320,14 +338,16 @@ export async function createFolderSnapshot(opts = {}) {
         // 2. Свежие (и нечитаемые из кэша) файлы окна — с диска.
         const diskItems = win.filter((it) => !it.c || !relBytes.has(it.e.rel));
         if (diskItems.length) {
+          const skippedDisk = [];
           const res = await pool(concurrency, diskItems, async (it) => {
             try {
               return { it, bytes: await readBytes(it.e) };
             } catch (err) {
-              host.warn(`пропущен недоступный файл ${it.e.rel}: ${err && err.message}`);
+              skippedDisk.push({ rel: it.e.rel, msg: (err && err.message) || String(err) });
               return null;
             }
           });
+          warnSkipped(host, skippedDisk);
           for (const r of res) {
             if (!r || !r.bytes) continue;
             if (r.it.c) fallbackRels.add(r.it.e.rel); // кэш-куск не прочитался

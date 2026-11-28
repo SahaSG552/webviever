@@ -25,7 +25,20 @@
 
 import { normalizePath, pathKey, baseName } from './paths.js';
 import { createFolderSnapshot } from './folder-snapshot.js';
-import { createFsWatch } from './fs-watch.js';
+import { createFsWatch, createRescanGate } from './fs-watch.js';
+
+/**
+ * Одна строка журнала на пачку недоступных файлов (rel + причина), вместо
+ * строки на каждый: при массовом пропуске (синхронизация облака, гонка
+ * удаления) тысячи warn-строк вешают панель скриптов.
+ */
+function warnSkipped(host, skipped) {
+  if (!host || !skipped.length) return;
+  const SHOW = 3;
+  const head = skipped.slice(0, SHOW).map((s) => `${s.rel} (${s.msg})`).join('; ');
+  const tail = skipped.length > SHOW ? `; +${skipped.length - SHOW} остальных` : '';
+  host.warn(`пропущено недоступных файлов: ${skipped.length} — ${head}${tail}`);
+}
 
 /** Нормализовать префикс папки: без завершающего слэша. */
 function normPrefix(p) {
@@ -74,16 +87,32 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
   // рескан ТОЛЬКО этой папки (см. fs-watch.js). Полный перескан всех папок
   // ради одного файла — больше не нужен.
   let fsWatch = null; // создаётся позже (manager объявлен ниже)
+
+  // Антишторм облачного синхронизатора (Яндекс.Диск волнами трогает десятки
+  // файлов → без шлюза ресканы шли подряд без паузы): одна волна = один скан,
+  // кулдаун 30 с на папку; события во время скана — один хвостовой скан.
+  const FS_RESCAN_COOLDOWN_MS = 30000;
+  const fsGates = new Map(); // key → createRescanGate
+
   function onFsChange(key) {
     const m = mounts.get(key);
     if (!m || m.kind !== 'fsa' || !m.handle) return;
+    let gate = fsGates.get(key);
+    if (!gate) {
+      gate = createRescanGate({ cooldownMs: FS_RESCAN_COOLDOWN_MS, fire: () => fsRefresh(m.prefix) });
+      fsGates.set(key, gate);
+    }
+    gate.event();
+  }
+
+  function fsRefresh(prefix) {
     // без force: diff по size+mtime найдёт единственные изменившиеся файлы
     // (mode cache+append); force перезаписывал бы весь OPFS-контейнер заново
-    manager.refresh(m.prefix).then((rep) => {
-      if (host) host.log(`папка обновилась на диске: ${m.prefix}` +
+    return manager.refresh(prefix).then((rep) => {
+      if (host) host.log(`папка обновилась на диске: ${prefix}` +
         (rep && rep.count != null ? ` (${rep.count} файлов)` : ''));
-      if (host && typeof host.onMountsChanged === 'function') { try { host.onMountsChanged(m.prefix); } catch (e) { /* панель */ } }
-    }).catch(() => { /* потерян доступ — ждём подтверждения пользователем */ });
+      if (host && typeof host.onMountsChanged === 'function') { try { host.onMountsChanged(prefix); } catch (e) { /* панель */ } }
+    });
   }
 
 
@@ -159,9 +188,12 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
    * Обход УСТОЙЧИВ: файл может исчезнуть или оказаться недоступным между
    * выбором папки и чтением (Chromium бросает `NotFoundError`: «A requested file
    * or directory could not be found…»). Такой элемент пропускаем с предупреждением —
-   * иначе не подключалась бы папка целиком из-за одного файла.
+   * иначе не подключалась бы папка целиком из-за одного файла. Предупреждения
+   * копятся в `skipped` и выводятся ОДНОЙ строкой (тысячи warn-строк — сами по
+   * себе нагрузка и спам).
    */
-  async function walkHandle(dirHandle, prefixRel, out) {
+  async function walkHandle(dirHandle, prefixRel, out, skipped = null, top = true) {
+    const skip = skipped || [];
     let entries;
     try {
       entries = [];
@@ -174,16 +206,17 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
       const rel = prefixRel ? `${prefixRel}/${entry.name}` : entry.name;
       try {
         if (entry.kind === 'directory') {
-          await walkHandle(entry, rel, out);
+          await walkHandle(entry, rel, out, skip, false);
         } else {
           const file = await entry.getFile();
           const bytes = new Uint8Array(await file.arrayBuffer());
           out.push({ rel, bytes });
         }
       } catch (e) {
-        if (host) host.warn(`пропущен недоступный файл ${rel}: ${e && e.message}`);
+        skip.push({ rel, msg: (e && e.message) || String(e) });
       }
     }
+    if (top) warnSkipped(host, skip);
     return out;
   }
 
@@ -235,13 +268,15 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
     if (m.kind === 'fsa') {
       files = await walkHandle(m.handle, '', []);
     } else {
+      const skipped = [];
       for (const s of m.sources) {
         try {
           files.push({ rel: s.rel, bytes: new Uint8Array(await s.file.arrayBuffer()) });
         } catch (e) {
-          if (host) host.warn(`не удалось прочитать ${s.rel}: ${e && e.message}`);
+          skipped.push({ rel: s.rel, msg: (e && e.message) || String(e) });
         }
       }
+      warnSkipped(host, skipped);
     }
     m.files.clear();
     for (const f of files) {
@@ -310,6 +345,8 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
       const m = mounts.get(k);
       mounts.delete(k);
       if (fsWatch) fsWatch.unwatch(k);
+      const gate = fsGates.get(k);
+      if (gate) { gate.dispose(); fsGates.delete(k); }
       return !!m;
     },
 

@@ -16,6 +16,56 @@ export function debounceChange(timers, key, debounceMs, fire, schedule, cancel) 
 }
 
 /**
+ * Шлюз фоновых ресканов папки (антишторм облачного синхронизатора).
+ *
+ * Боль: Яндекс.Диск волнами трогает десятки файлов; каждая волна событий
+ * разворачивала рескан подключённой папки (обход метаданных большой папки —
+ * секунды), волны шли подряд — постоянная нагрузка без паузы. Шлюз:
+ *   • скан не стартует чаще раза в `cooldownMs`;
+ *   • события, пришедшие во время скана или в кулдауне, схлопываются в ОДИН
+ *     хвостовой скан (после кулдауна/окончания скана), а не на каждое событие;
+ *   • fire() — асинхронный рескан; ошибка гасится (потерян доступ — ждём
+ *     подтверждения пользователя, как и раньше).
+ * schedule/cancel инъектятся для тестов.
+ */
+export function createRescanGate({ cooldownMs = 30000, fire, now = () => Date.now(), schedule = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t) } = {}) {
+  let busy = false;
+  let queued = false;
+  let lastAt = null;
+  let timer = null;
+
+  function event() {
+    if (busy) { queued = true; return; }
+    const since = lastAt != null ? now() - lastAt : Infinity;
+    if (since < cooldownMs) {
+      queued = true;
+      if (!timer) timer = schedule(() => { timer = null; event(); }, cooldownMs - since);
+      return;
+    }
+    start();
+  }
+
+  function start() {
+    busy = true;
+    queued = false;
+    lastAt = now();
+    Promise.resolve().then(() => fire())
+      .catch(() => { /* потерян доступ — ждём подтверждения пользователем */ })
+      .finally(() => {
+        busy = false;
+        if (queued) event();
+      });
+  }
+
+  return {
+    event,
+    dispose() { if (timer) { cancel(timer); timer = null; } busy = false; queued = false; },
+    /** Для тестов: скан в полёте / есть отложенный хвост. */
+    state: () => ({ busy, queued, lastAt }),
+  };
+}
+
+/**
  * @param {object} opts
  *   Observer  — конструктор FileSystemObserver (подставляется в тестах);
  *   debounceMs — окно тишины батча событий;

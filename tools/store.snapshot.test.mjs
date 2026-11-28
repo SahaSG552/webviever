@@ -303,3 +303,25 @@ test('snapshot: scanFsa — вложенность и метаданные', asy
   assert.deepEqual(m.map((x) => x.rel), ['root.txt', 'd1/inner.txt', 'd1/d2/deep.txt']);
   assert.deepEqual(m.map((x) => x.size), [2, 2, 2]);
 });
+
+test('snapshot: пачка недоступных файлов — одна строка журнала, не на каждый', async () => {
+  const tree = makeTree({
+    'a.js': 'AAA',
+    'b1.js': 'B1', 'b2.js': 'B2', 'b3.js': 'B3', 'b4.js': 'B4', 'b5.js': 'B5',
+  });
+  for (const n of ['b1.js', 'b2.js', 'b3.js', 'b4.js', 'b5.js']) {
+    tree.fileBy(n).arrayBuffer = async () => { throw new Error('gone'); };
+  }
+  const { snap, warns } = await snapTest(tree);
+  const r = await snap.refresh({
+    prefix: 'E:/E',
+    entries: await snap.scanFsa(tree.rootHandle),
+    readBytes: readFromTree(tree),
+    putFile: () => {},
+  });
+  assert.equal(r.count, 1);
+  const skipWarns = warns.filter((w) => w.includes('недоступных файлов'));
+  assert.equal(skipWarns.length, 1, 'одна агрегированная строка');
+  assert.ok(skipWarns[0].includes(': 5'), 'счётчик: ' + skipWarns[0]);
+  assert.ok(skipWarns[0].includes('b1.js') && skipWarns[0].includes('+2 остальных'), 'примеры и хвост: ' + skipWarns[0]);
+});

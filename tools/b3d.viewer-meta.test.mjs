@@ -55,7 +55,7 @@ test('meta: пустая модель не даёт записей', () => {
 test('meta: подавление + эскиз панели переживают сохранение .b3d (template-путь)', () => {
   const src = sample('Test.b3d');
   if (!src) return;
-  const { model } = readB3dSync(src);
+  const { model } = readB3dSync(src, { native: false });
   const panel = panelsOf(model).find((p) => (p.panel.cuts || []).length);
   assert.ok(panel, 'в образце есть панель с пазами');
   panel.features = { suppressed: ['cut:1'] };
@@ -64,7 +64,7 @@ test('meta: подавление + эскиз панели переживают 
   const res = writeTemplateB3d(model, src, { name: 'Test.b3d' });
   assert.notEqual(Buffer.compare(Buffer.from(res.bytes), Buffer.from(src)), 0, 'мета меняет payload — файл пересобран');
 
-  const back = readB3dSync(res.bytes);
+  const back = readB3dSync(res.bytes, { native: false });
   const panel2 = panelsOf(back.model).find((p) => Number(p.uid) === Number(panel.uid));
   assert.ok(panel2, 'панель найдена по uid');
   assert.deepEqual(panel2.features && panel2.features.suppressed, ['cut:1'], 'suppression восстановлен');
@@ -72,14 +72,14 @@ test('meta: подавление + эскиз панели переживают 
   assert.deepEqual(panel2.panel.sketch.entities, SKETCH.entities, 'эскиз: геометрия');
   assert.equal(sketchToJson(panel2.panel.sketch), sketchToJson(SKETCH), 'эскиз восстановлен букв-в-букв');
 
-  const v = verifyB3dRoundTrip(model, res.bytes);
+  const v = verifyB3dRoundTrip(model, res.bytes, { native: false });
   assert.equal(v.ok, true, 'verify: ' + v.errors.join('; '));
 });
 
 test('meta: второе сохранение без правок — исходные байты (замена, не накопление)', () => {
   const src = sample('Test.b3d');
   if (!src) return;
-  const { model } = readB3dSync(src);
+  const { model } = readB3dSync(src, { native: false });
   const panel = panelsOf(model).find((p) => (p.panel.cuts || []).length);
   if (!panel) return;
   panel.features = { suppressed: ['hole:0'] };
@@ -120,16 +120,16 @@ test('meta: запись меты в payload единственная (заме�
 test('meta: снятие подавления стирает запись меты', () => {
   const src = sample('Test.b3d');
   if (!src) return;
-  const { model } = readB3dSync(src);
+  const { model } = readB3dSync(src, { native: false });
   const res = writeTemplateB3d(model, src, { name: 'Test.b3d' });
   // правок, порождающих мету, нет — payload мог не измениться
-  const back = readB3dSync(res.bytes);
+  const back = readB3dSync(res.bytes, { native: false });
   const panel = panelsOf(back.model)[0];
   const c = parseContainer(res.bytes);
   const roots = parseRecords(inflateSync(res.bytes, c.payloadStart, c.payloadEnd).data).roots;
   assert.equal(scanViewerMeta(roots[0]).length, 0, 'меты нет');
   if (panel) assert.equal(panel.features, undefined, 'suppression не выдумывается');
-  const v = verifyB3dRoundTrip(model, res.bytes);
+  const v = verifyB3dRoundTrip(model, res.bytes, { native: false });
   assert.equal(v.ok, true, 'verify: ' + v.errors.join('; '));
 });
 

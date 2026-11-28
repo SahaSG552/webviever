@@ -54,10 +54,10 @@ function testModel() {
   };
   const fastener = {
     type: 'fastener', name: '1', uid: hwUid,
-    pos: { x: 100, y: 100, z: 8 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    pos: { x: 100, y: 100, z: 16 }, quat: { x: 0, y: 0, z: 0, w: 1 },
     fast: { mat: '1', art: '', drill: [
-      { x: 0, y: 0, z: 8, r: 2.5, depth: 12, axis: 2, sign: -1, mode: 2 },
-      { x: 200, y: 260, z: 8, r: 2.5, depth: 16, axis: 2, sign: -1, mode: 1 },
+      { x: 0, y: 0, z: 0, r: 2.5, depth: 12, axis: 2, sign: -1, mode: 2 },
+      { x: 200, y: 260, z: 0, r: 2.5, depth: 16, axis: 2, sign: -1, mode: 1 },
     ] },
     children: [],
   };

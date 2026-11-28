@@ -40,7 +40,7 @@ test('save: .b3d без правок сохраняется байт-в-байт
 test('save: dirty без правок возвращает исходный контейнер', () => {
   const src = sample('Test.b3d');
   if (!src) return;
-  const { model } = readB3dSync(src);
+  const { model } = readB3dSync(src, { native: false });
   // Свойство payload-диффа принадлежит шаблонному writer'у (UI при отсутствии
   // правок идёт по clean-пути, при правках — в нативный документ).
   const res = writeTemplateB3d(model, src, { journal: [] });
@@ -50,11 +50,11 @@ test('save: dirty без правок возвращает исходный ко
 test('save: параметры изделия пишутся в header .b3d', () => {
   const src = sample('Test.b3d');
   if (!src) return;
-  const { model } = readB3dSync(src);
+  const { model } = readB3dSync(src, { native: false });
   model.article = { ...model.article, name: 'Изделие-X', order: 'Изделие-X' };
   const res = writeTemplateB3d(model, src, { name: 'Test.b3d' });
   assert.notEqual(Buffer.compare(Buffer.from(res.bytes), Buffer.from(src)), 0, 'header изменился — файл пересобран');
-  const back = readB3dSync(res.bytes).model;
+  const back = readB3dSync(res.bytes, { native: false }).model;
   assert.equal(back.article.name, 'Изделие-X', 'имя изделия из header');
   assert.equal(back.article.order, 'Изделие-X', 'заказ из header');
 });
@@ -62,10 +62,10 @@ test('save: параметры изделия пишутся в header .b3d', ()
 test('save: правка кода/префикса изделия переживает сохранение', () => {
   const src = sample('MEBCOM1221.b3d');
   if (!src) return;
-  const { model } = readB3dSync(src);
+  const { model } = readB3dSync(src, { native: false });
   model.article = { ...model.article, code: 'ART-001', shortSign: 'АР' };
   const res = writeTemplateB3d(model, src, { name: 'MEBCOM1221.b3d' });
-  const back = readB3dSync(res.bytes).model;
+  const back = readB3dSync(res.bytes, { native: false }).model;
   assert.equal(back.article.code, 'ART-001');
   assert.equal(back.article.shortSign, 'АР');
 });
@@ -98,9 +98,9 @@ test('save: реальный заказ с крепежом проходит rou
 test('save: правка панели не теряет чертёжные сущности шаблона', () => {
   const src = sample('Test.b3d');
   if (!src) return;
-  const { model } = readB3dSync(src);
+  const { model } = readB3dSync(src, { native: false });
   const res = writeTemplateB3d(model, src, { name: 'Test.b3d' });
-  const back = readB3dSync(res.bytes).model;
+  const back = readB3dSync(res.bytes, { native: false }).model;
   const types = back.root.children.map((n) => n.type);
   assert.equal(types.filter((t) => t === 'limits').length, 1, 'габаритная рамка сохранена');
   assert.equal(types.filter((t) => t === 'auxline').length, 2, 'вспомогательные линии сохранены');
@@ -124,10 +124,10 @@ function panelNames(model) {
 test('save: dirty без правок не меняет ни одной записи (Test.b3d)', () => {
   const src = sample('Test.b3d');
   if (!src) return;
-  const { model } = readB3dSync(src);
+  const { model } = readB3dSync(src, { native: false });
   const res = writeTemplateB3d(model, src, { journal: [] });
-  const a = flatten(readB3dSync(src).model.root.children);
-  const b = flatten(readB3dSync(res.bytes).model.root.children);
+  const a = flatten(readB3dSync(src, { native: false }).model.root.children);
+  const b = flatten(readB3dSync(res.bytes, { native: false }).model.root.children);
   assert.equal(b.length, a.length, 'число узлов не изменилось');
   for (let i = 0; i < a.length; i++) {
     assert.equal(b[i].type, a[i].type, `тип узла ${i}`);
@@ -140,13 +140,13 @@ test('save: dirty без правок не меняет ни одной запи
 test('save: правка панели не переставляет ветки корня (Test.b3d)', () => {
   const src = sample('Test.b3d');
   if (!src) return;
-  const { model } = readB3dSync(src);
+  const { model } = readB3dSync(src, { native: false });
   const before = model.root.children.map((n) => n.type + ':' + (n.children || []).length);
   const panel = model.root.children.find((n) => n.type === 'panel');
   assert.ok(panel);
   panel.name += ' (rename)';
   const res = writeTemplateB3d(model, src, { name: 'Test.b3d' });
-  const back = readB3dSync(res.bytes).model;
+  const back = readB3dSync(res.bytes, { native: false }).model;
   const after = back.root.children.map((n) => n.type + ':' + (n.children || []).length);
   assert.deepEqual(after, before, 'порядок и состав детей корня сохранены');
 });
@@ -217,7 +217,7 @@ function inflated(bytes) {
 test('save: dirty без правок оставляет payload байт-в-байт (Test.b3d)', () => {
   const src = sample('Test.b3d');
   if (!src) return;
-  const { model } = readB3dSync(src);
+  const { model } = readB3dSync(src, { native: false });
   const res = writeTemplateB3d(model, src, { name: 'Test.b3d' });
   const a = inflated(src);
   const b = inflated(res.bytes);
@@ -228,7 +228,7 @@ test('save: dirty без правок оставляет payload байт-в-б�
 test('save: dirty без правок оставляет payload байт-в-байт (MEBCOM1221.b3d)', () => {
   const src = sample('MEBCOM1221.b3d');
   if (!src) return;
-  const { model } = readB3dSync(src);
+  const { model } = readB3dSync(src, { native: false });
   const res = writeTemplateB3d(model, src, { name: 'MEBCOM1221.b3d' });
   const a = inflated(src);
   const b = inflated(res.bytes);
@@ -242,12 +242,12 @@ test('save: кватернион крепежа ~0.0001 не обнуляетс�
   // («quat.x: 0.0001 → 0») отменял сохранение.
   const src = sample('MEBCOM1221.b3d');
   if (!src) return;
-  const { model } = readB3dSync(src);
+  const { model } = readB3dSync(src, { native: false });
   const fast = flatten(model.root.children).find((n) => n.type === 'fastener'
     && Math.abs(Number(n.quat && n.quat.x)) > 0 && Math.abs(Number(n.quat.x)) < 0.001);
   if (!fast) return; // в образце нет такого крепежа — проверка не применима
   const res = writeTemplateB3d(model, src, { name: 'MI.b3d' });
-  const check = verifyB3dRoundTrip(model, res.bytes);
+  const check = verifyB3dRoundTrip(model, res.bytes, { native: false });
   assert.equal(check.ok, true, (check.errors || []).slice(0, 10).join('\n'));
 });
 

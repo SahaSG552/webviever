@@ -90,7 +90,9 @@ export async function readB3d(buf, opts = {}) {
   // Нативный BZ85 (записан нативным writer'ом / Базисом нового контракта):
   // префикс магии общий со старым контейнером, поэтому сначала пробуем
   // нативный разбор, при неудаче — старый пайплайн ниже.
-  if (isNativeContainer(buf)) {
+  // opts.native === false — форсировать старый (шаблонный) разбор, минуя
+  // нативную ветку (нужно тестам writeTemplateB3d, патчащим записи payload)
+  if (opts.native !== false && isNativeContainer(buf)) {
     try {
       const nat = nativeToViewerModel(buf);
       // контракт readB3d: { model, stats }; model.stats уже в форме вьюера
@@ -133,7 +135,7 @@ export async function readB3d(buf, opts = {}) {
  * Модель и счётчики — те же, что у асинхронного `readB3d`.
  */
 export function readB3dSync(buf, opts = {}) {
-  if (isNativeContainer(buf)) {
+  if (opts.native !== false && isNativeContainer(buf)) {
     try {
       const nat = nativeToViewerModel(buf);
       // контракт readB3d: { model, stats }; model.stats уже в форме вьюера

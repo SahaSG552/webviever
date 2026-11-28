@@ -24,16 +24,18 @@
 //                    FrontFace, Contour, Butts, Cuts
 //   кромка Butt: Mat, Thick, Width, Elem, Sign, Overhung, Allowance, Clip
 //   паз Cut: Name, Sign, Type, Elem=-1, Thickness, Contour, Trajectory,
-//            Front, Transform=IDENTITY (нет traj/prof → blob U32(0), как у
+//            Front (пустой узел, тег 1=front/2=back — как у Базиса),
+//            Transform=IDENTITY (нет traj/prof → blob U32(0), как у
 //            InsightBazis; нет ОБОИХ — паз не пишется, честный warning)
-//   присадка Obj/3001: Name='Присадка [имя]', ID, FastID, SalonType=0, Trans,
-//                      Params — в Objs блока рядом с панелями
-//   def FurnList: group('F{fastid}', Name, FastID, DatumMode=2, ParamOffset=0,
-//          MinX..MaxZ (bbox отверстий — ЭТО габариты крепежа в Базисе),
+//   присадка Obj/3001: Name=имя крепежа, ID, FastID, SalonType=0, Trans
+//            (СК блока), Params — в Objs блока рядом с панелями
+//   def FurnList: group('F{fastid}', Name, FastID, DatumMode=1, ParamOffset=0,
+//          MinX..MaxZ (габарит тела — у нас bbox отверстий),
 //          Holes, RotHoleIndex=-1, RotEdgeIndex=-1)
 //   hole: number X,Y,Z (вход), DirX..DirZ (норм.), Radius, Depth, DrillMode
-//         (1 сквозное / 2 глухое). Координаты — в рамке блока-родителя
-//         Присадки (рамки блока и панели совпадают у идемпотентных сборок).
+//         (1 сквозное / 2 глухое). Координаты — в СК datum Присадки, т.е.
+//         ЛОКАЛЬНЫЕ относительно её Trans (снято с базисовских файлов:
+  //         99,7% holes |xyz|<300; мир отверстия = Trans ⊕ hole).
 //
 // Читатель (readNativeB3d) возвращает модель вьюера: открытие нативного файла
 // во вьювере + сверка round-trip. Модуль чистый ESM: браузер + node-тесты.
@@ -82,6 +84,8 @@ const i = (key, v) => ({ key, tag: TAG_INT, v: Math.trunc(num(v)) >>> 0, kids: [
 const n5 = (key, v) => ({ key, tag: TAG_NUM, v: num(v), kids: [] });
 const b3 = (key, v) => ({ key, tag: TAG_BOOL, v: v ? 1 : 0, kids: [] });
 const b7 = (key, v) => ({ key, tag: TAG_BLOB, v: v || EMPTY_BLOB, kids: [] });
+/** Пустой узел, тег которого несёт значение (как Front у Cut в Базисе: 1=front, 2=back). */
+const eTag = (key, tag) => ({ key, tag, v: null, kids: [] });
 
 function* walkNode(nd) {
   yield nd;
@@ -198,7 +202,9 @@ export function elemExtent(contour) {
  */
 export function buildNativeDocument(model, opts = {}) {
   const warnings = [];
-  const name = opts.name || (model && model.article) || 'Модель';
+  const art = model && model.article;
+  const artName = typeof art === 'string' ? art : (art && art.name);
+  const name = opts.name || artName || 'Модель';
   let nextid = 2;                       // ID=1 у габаритной рамки
   const definitions = [];               // FurnList
 
@@ -265,12 +271,14 @@ export function buildNativeDocument(model, opts = {}) {
   }
   if (orphans) warnings.push(`отверстий без крепежа-владельца: ${orphans} — в нативный .b3d не записаны`);
 
-  // --- def FurnList: bbox + Holes в рамке блока крепежа ---
-  const defFor = (fname, fastid, holes, blockWorld) => {
+  // --- def FurnList: bbox + Holes в СК datum Присадки (контракт Базиса:
+  // отверстия ЛОКАЛЬНЫЕ относительно Trans присадки — подтверждено разбором
+  // базисовских файлов: 99,7% holes |xyz|<300; Min/Max = габарит тела) ---
+  const defFor = (fname, fastid, holes, fastWorld) => {
     const lo = [Infinity, Infinity, Infinity];
     const hi = [-Infinity, -Infinity, -Infinity];
     const conv = holes.map((hole) => {
-      const loc = blockWorld ? worldToLocal(blockWorld, hole.p[0], hole.p[1], hole.p[2], hole.d[0], hole.d[1], hole.d[2]) : { p: hole.p, d: hole.d };
+      const loc = fastWorld ? worldToLocal(fastWorld, hole.p[0], hole.p[1], hole.p[2], hole.d[0], hole.d[1], hole.d[2]) : { p: hole.p, d: hole.d };
       const r = num(hole.h.r);
       const depth = num(hole.h.depth);
       const end = loc.p.map((v, ix) => v + loc.d[ix] * depth);
@@ -287,9 +295,9 @@ export function buildNativeDocument(model, opts = {}) {
     });
     if (!conv.length) { lo.fill(0); hi.fill(0); }
     return g('F' + fastid,
-      s('Name', 'Присадка ' + fname),
+      s('Name', fname),
       i('FastID', fastid),
-      i('DatumMode', 2),
+      i('DatumMode', 1),
       n5('ParamOffset', 0),
       n5('MinX', lo[0]), n5('MinY', lo[1]), n5('MinZ', lo[2]),
       n5('MaxX', hi[0]), n5('MaxY', hi[1]), n5('MaxZ', hi[2]),
@@ -330,7 +338,7 @@ export function buildNativeDocument(model, opts = {}) {
       n5('Thickness', num(c.thick)),
       b7('Contour', prof),
       b7('Trajectory', traj),
-      b3('Front', !!num(c.front)),
+      eTag('Front', num(c.front) ? 2 : 1),    // Базис: Front — пустой узел, тег 1|2 (связан со стороной)
       b7('Transform', new Uint8Array(IDENTITY)));
   };
 
@@ -370,11 +378,11 @@ export function buildNativeDocument(model, opts = {}) {
     if (node.uid !== undefined && !holes.length) {
       warnings.push(`крепёж «${fname}» без отверстий на панелях — записан без сверлений`);
     }
-    definitions.push(defFor(fname, fastid, holes, hostWorld));
+    definitions.push(defFor(fname, fastid, holes, world));
     const pose = poseIn(hostWorld, world);
     return g('Obj',
       i('Type', 3001),
-      s('Name', 'Присадка [' + fname + ']'),
+      s('Name', fname),
       i('ID', oid),
       i('FastID', fastid),
       i('SalonType', 0),
@@ -550,10 +558,10 @@ class BzReader {
     const tag = this.d[this.p++];
     const key = ki === U32_MAX ? null : keys[ki];
     let v = null;
-    if (tag === TAG_GROUP) v = null;                     // group — только дети
+    if (tag === TAG_GROUP || tag === 1 || tag === 2) v = null;   // группа/пустые контейнеры — только дети
     else if (tag === TAG_BOOL) v = this.take(1)[0];
     else if (tag === TAG_INT) v = this.u32();
-    else if (tag === TAG_NUM) { v = this.dv.getFloat64(this.p, true); this.p += 8; }
+    else if (tag === TAG_NUM || tag === 9) { v = this.dv.getFloat64(this.p, true); this.p += 8; }
     else if (tag === TAG_STR) {
       const ln = this.u32();
       let t = '';
@@ -742,7 +750,9 @@ export function nativeToViewerModel(buf, opts = {}) {
           d: Math.round(d * 1000) / 1000,
           type: String(num(kidv(cn, 'Type'))),
           thick: num(kidv(cn, 'Thickness')),
-          front: num(kidv(cn, 'Front')) ? 1 : 0,
+          // Front в нативе — пустой узел с тегом-значением: 1 = front(0), 2 = back(1);
+          // старый bool (тег 3) — прежние наши записи
+          front: (kid(cn, 'Front') || {}).tag === 2 ? 1 : num(kidv(cn, 'Front')) ? 1 : 0,
           traj: traj || null,
           prof: prof || null,
         });
@@ -781,8 +791,7 @@ export function nativeToViewerModel(buf, opts = {}) {
         stats.holes++;
       }
     }
-    node._defHoles = holes;       // в рамке блока; перевод в СК крепежа ниже
-    node._blockWorld = blockWorld;
+    node._defHoles = holes;       // в СК datum присадки (контракт Базиса)
     holders.push(node);
     stats.fasteners++;
     return node;
@@ -835,25 +844,23 @@ export function nativeToViewerModel(buf, opts = {}) {
   };
   walkW(root, IDENTITY_POSE);
 
-  // --- отверстия Присадок: рамка блока → СК крепежа (fast.drill) и
-  // → СК панелей того же блока (panel.holes — как их дал бы движок сверления)
+  // --- отверстия Присадок: def Holes в СК datum присадки (контракт Базиса);
+  // СК крепежа = datum ⇒ drill — как есть; мир отверстия = holderWorld ⊕ hole
   for (const holder of holders) {
     const hw = worldByNode.get(holder);
-    const bw = holder._blockWorld || IDENTITY_POSE;
     const drill = [];
     const worldHoles = [];
     for (const h of holder._defHoles) {
-      // мир отверстия: рамка блока → мир
-      const w = quatRot(q4(bw.quat), [h.x, h.y, h.z]).map((v, ix) => v + P(bw.pos, ix));
-      const wd = quatRot(q4(bw.quat), [h.dx, h.dy, h.dz]);
-      worldHoles.push({ p: w, d: wd, h });
-      // в СК крепежа (контракт fast.drill: точка детали в системе крепежа)
-      const fl = worldToLocal(hw, w[0], w[1], w[2], wd[0], wd[1], wd[2]);
+      // СК крепежа — сам hole (локальные координаты def)
       let axis = -1, sign = 1;
       for (let ix = 0; ix < 3; ix++) {
-        if (Math.abs(fl.d[ix]) > 0.5) { axis = ix; sign = fl.d[ix] > 0 ? 1 : -1; break; }
+        if (Math.abs([h.dx, h.dy, h.dz][ix]) > 0.5) { axis = ix; sign = [h.dx, h.dy, h.dz][ix] > 0 ? 1 : -1; break; }
       }
-      drill.push({ x: fl.p[0], y: fl.p[1], z: fl.p[2], r: h.r, depth: h.depth, axis, sign, mode: h.mode });
+      drill.push({ x: h.x, y: h.y, z: h.z, r: h.r, depth: h.depth, axis, sign, mode: h.mode });
+      // мир отверстия: datum (Trans присадки) ⊕ hole
+      const w = quatRot(q4(hw.quat), [h.x, h.y, h.z]).map((v, ix) => v + P(hw.pos, ix));
+      const wd = quatRot(q4(hw.quat), [h.dx, h.dy, h.dz]);
+      worldHoles.push({ p: w, d: wd, h });
     }
     holder.fast = { mat: holder.name, art: '', drill };
     // panel.holes: панели блока Присадки (вход на большой грани, в контуре)
@@ -894,15 +901,17 @@ export function nativeToViewerModel(buf, opts = {}) {
       }
     }
     delete holder._defHoles;
-    delete holder._blockWorld;
   }
   // служебные ссылки не сериализуем
   const strip = (node) => { delete node._parent; for (const c of node.children || []) strip(c); };
   strip(root);
 
+  // article — та же форма, что у шаблонного readHeaderArticle: {name, order, fileType}
+  const order = (article && kidv(article, 'OrderName')) || name;
+  const ftype = (article && kidv(article, 'FileType'));
   const model = {
     file: opts.file || '',
-    article: name,
+    article: { name, order, fileType: ftype === undefined || ftype === null ? '1' : String(ftype) },
     stats: { errors: [], panels: stats.panels, cuts: stats.cuts, nodes: stats.nodes, fasteners: stats.fasteners, holes: stats.holes, butts: stats.butts },
     root,
   };

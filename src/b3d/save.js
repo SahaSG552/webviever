@@ -264,7 +264,7 @@ function sameFasteners(errors, warnings, a, b) {
  *
  * @returns {{ok: boolean, errors: string[], panels: number, fasteners: number, bytes: number}}
  */
-export function verifyB3dRoundTrip(model, bytes) {
+export function verifyB3dRoundTrip(model, bytes, opts = {}) {
   const errors = [];
   const warnings = [];
   let back;
@@ -273,7 +273,9 @@ export function verifyB3dRoundTrip(model, bytes) {
     // Нативный контейнер читается своим ридером (дерево потоков, не записи);
     // префикс магии общий со старым BZ85 (<256 полей ⇒ байт 8 = 0x00) — при
     // неудаче честно падаем в старый разбор.
-    if (isNativeContainer(bytes)) {
+    if (opts.native === false) {
+      back = readB3dSync(bytes, { native: false }).model;
+    } else if (isNativeContainer(bytes)) {
       try {
         back = nativeToViewerModel(bytes).model;
         native = true;

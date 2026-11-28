@@ -693,7 +693,7 @@ test('Ф6: превью .b3d подменяется кадром модели (�
 test('Ф6: большой uid панели — в слот записи, без лишнего поля', async () => {
   const tpl = new Uint8Array(fs.readFileSync(path.join(SAMPLES, 'Test.b3d')));
   const before = panelRecOf(tpl);
-  const { model } = readB3dSync(tpl);
+  const { model } = readB3dSync(tpl, { native: false });
   const panel = model.root.children.find((n) => n.type === 'panel');
   assert.ok(panel, 'в шаблоне есть панель');
   panel.uid = 900001;

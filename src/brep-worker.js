@@ -391,10 +391,73 @@ function nudgesTowardCuts(c, cutTools) {
   return out;
 }
 
+/**
+ * Boolean с проверкой результата. Кернел в конфигурации «инструмент частично
+ * залезает в пустоту ранее вырезанного паза» кроме SM_ERR умеет и МОЛЧА
+ * возвращать мусор: замер LERCOM1053, диск Ø35 z12..13.5 у паза «Профиль I» →
+ * v=0 без ошибки. Контракт: результат валиден по объёму (не пуст и не больше
+ * исходника) — иначе исключение, чтобы сработал следующий обход.
+ */
+function saneCut(part, tool) {
+  const v0 = part.volume;
+  const r = part.cut(tool);
+  const v1 = r.volume;
+  const tol = Math.max(1e-6, Math.abs(v0) * 1e-9);
+  if (!(v1 > tol) || v1 > v0 + tol) {
+    try { r.dispose && r.dispose(); } catch (e) {}
+    throw new Error('boolean: подозрительный результат (v ' + v0.toFixed(1) + ' → ' + v1.toFixed(1) + ')');
+  }
+  return r;
+}
+
+/** Призма-«цилиндр» с n гранями в позиции сверла (см. faceted fallback в cutHole). */
+function facetedDrill(c, n) {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = 2 * Math.PI * i / n;
+    pts.push([c.r * Math.cos(a), c.r * Math.sin(a)]);
+  }
+  // центр призмы в нуле (как у S.Cylinder): вращение orientZtoDir вокруг
+  // происхождения, затем перенос в точку сверла
+  let pr = S.extrude(S.Polygon(pts), c.depth + 2).moved(S.Pos(0, 0, -(c.depth + 2) / 2));
+  pr = orientZtoDir(pr, c.dir);
+  return pr.moved(S.Pos(c.center.x, c.center.y, c.center.z));
+}
+
 function cutWithDrill(part, c) {
   const tool = drillCylinder(c);
-  try { return part.cut(tool); }
+  try { return saneCut(part, tool); }
   finally { try { tool.dispose && tool.dispose(); } catch (e) {} }
+}
+
+/**
+ * Рецепт кернела из текста ошибки: «a tool overlaps an earlier cut or boss
+ * along a parallel face (combine the tools first and apply them at once:
+ * part.cut(tool1.fuse(tool2)))». Инструмент отверстия после трима копланарен
+ * стенке/дну паза (SM: degenerate touch), без трима — залезает в объём паза
+ * (SM: parallel face). Обход: обрезать инструмент по пазам, склеить (fuse)
+ * с инструментами пересекающихся пазов и вырезать ОДНИМ boolean.
+ * Возвращает новую деталь или null (если пересечений нет/не вышло).
+ */
+function fusedWithCuts(part, trimmed, cutTools) {
+  let tb = null;
+  try { tb = trimmed.bbox(); } catch (e) { return null; }
+  const ovl = [];
+  for (const ct of cutTools || []) {
+    let cb = null;
+    try { cb = ct.bbox(); } catch (e) { continue; }
+    if (bboxOverlaps(tb, cb)) ovl.push(ct);
+  }
+  if (!ovl.length) return null;
+  let fused = null;
+  try {
+    fused = trimmed.fuse(ovl);
+    return saneCut(part, fused);
+  } catch (e) {
+    return null;
+  } finally {
+    try { fused && fused.dispose && fused.dispose(); } catch (e) {}
+  }
 }
 
 function cutHole(part, prism, c, contourElems, cutTools = []) {
@@ -433,8 +496,30 @@ function cutHole(part, prism, c, contourElems, cutTools = []) {
         try { return cutWithDrill(part, Object.assign({}, c, { r: r2 })); } catch (e4) { /* не вышло */ }
       }
     }
-    // Отверстие касается стенки ранее вырезанного паза/отверстия. Пробуем
-    // сдвинуть сверло на доли миллиметра, чтобы boolean увидел объём.
+    // Отверстие касается стенки ранее вырезанного паза/отверстия. Сперва —
+    // рецепт кернела (fusedWithCuts): trim+fuse и один boolean. Только потом
+    // сдвиги сверла на доли миллиметра.
+    try {
+      const trimmed = trimTool(drillCylinder(c), cutTools);
+      if (trimmed && trimmed.volume > 1e-5) {
+        const rf = fusedWithCuts(part, trimmed, cutTools);
+        try { trimmed.dispose && trimmed.dispose(); } catch (e) {}
+        if (rf) return rf;
+      } else {
+        try { trimmed && trimmed.dispose && trimmed.dispose(); } catch (e) {}
+      }
+    } catch (e) { /* ниже — сдвиги */ }
+    // Точный цилиндр против поверхностей sweep-паза валит кернел (замер:
+    // LERCOM1053, Ø35 у паза «Профиль I»: SM_ERR на любых сдвигах/триме/fuse,
+    // при этом многогранная призма режет ту же зону без проблем). Пробуем
+    // 96-гранную призму (погрешность радиуса ~0.01 мм — на экране круг).
+    if (c.r >= 2) {
+      try {
+        const fp = facetedDrill(c, 96);
+        try { return saneCut(part, fp); }
+        finally { try { fp.dispose && fp.dispose(); } catch (e) {} }
+      } catch (e) { /* ниже — сдвиги */ }
+    }
     const nudges = nudgesTowardCuts(c, cutTools);
     for (const d of HOLE_NUDGES) nudges.push(d);
     for (const d of nudges) {
@@ -616,8 +701,15 @@ function buildPanel(panel, uid) {
       }
       tool = tool2;
       if (!tool || tool.volume < 1e-5) continue;
-      try { part = part.cut(tool); }
-      catch (e) { part = cutHole(part, prism, c, panel.contour?.elems || [], cutTools); }
+      try { part = saneCut(part, tool); }
+      catch (e) {
+        // обрезанный инструмент копланарен стенке паза — рецепт кернела:
+        // fuse с инструментами пазов и один boolean (замер: LERCOM1053,
+        // «Профиль I» Ø35 у паза — оба прямых пути падали SM_ERR)
+        const rf = fusedWithCuts(part, tool, cutTools);
+        if (rf) part = rf;
+        else part = cutHole(part, prism, c, panel.contour?.elems || [], cutTools);
+      }
     } catch (e) {
       // Ошибку не глотаем — иначе отверстие молча пропадает.
       holeFails.push({ x: h.x, y: h.y, d: h.d, err: String(e && e.message || e) });

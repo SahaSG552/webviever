@@ -228,7 +228,7 @@ export function buildNativeDocument(model, opts = {}) {
   walkWorld(model && model.root, (node, world) => {
     if (isPanelNode(node)) panels.push({ node, world });
     else if (isFastNode(node)) fasteners.push({ node, world });
-    else if (node !== (model && model.root) && node.type !== 'block' && node.type !== 'root') {
+    else if (node !== (model && model.root) && node.type !== 'block' && node.type !== 'root' && node.type !== 'limits') {
       dropped.set(node.type, (dropped.get(node.type) || 0) + 1);
     }
   });
@@ -367,6 +367,28 @@ export function buildNativeDocument(model, opts = {}) {
       g('Cuts', ...cuts));
   };
 
+  /** Габаритная рамка (Obj/1001): явные Width/Height/Depth + Trans
+   *  (замер по корпусу: Trans есть у ВСЕХ нативных рамок, в т.ч. нулевых
+   *  по глубине внутри блоков «открывание»). Габариты — из body, фолбэк gsize. */
+  const limitsObj = (node, world, hostWorld) => {
+    const body = node.body || {};
+    const gs = node.gsize || {};
+    const w = num(body.w, num(gs.x, 0));
+    const h = num(body.h, num(gs.y, 0));
+    const d = num(body.d, num(gs.z, 0));
+    const pose = poseIn(hostWorld, world);
+    return g('Obj',
+      i('Type', 1001),
+      s('Name', node.name || 'Габаритная рамка'),
+      i('ID', nextid++),
+      i('Color', num(node.color, 65280)),
+      g('Params'),
+      transNode(pose),
+      n5('Width', w), n5('Height', h), n5('Depth', d),
+      n5('GridSize', 0),
+      n5('LDistance', 200));
+  };
+
   /** Присадка (Obj/3001) + def в FurnList. Возвращает Obj-узел. */
   const holderNode = (node, world, hostWorld) => {
     const fname = node.name || 'крепёж';
@@ -407,6 +429,7 @@ export function buildNativeDocument(model, opts = {}) {
       }
       else if (isBlockType(c.type)) objs.push(buildBlock(c, cw, world));
       else if (isFastNode(c)) objs.push(holderNode(c, cw, world));
+      else if (c.type === 'limits') objs.push(limitsObj(c, cw, world));
     }
     const oid = nextid++;
     const kids = [
@@ -432,6 +455,7 @@ export function buildNativeDocument(model, opts = {}) {
   // в исходной модели)
   const rootWorld = worlds.get(model && model.root) || IDENTITY_POSE;
   const modelKids = [];
+  let explicitLimits = false;           // явная рамка из открытого файла — синтетическую не дублируем
   for (const c of (model && model.root && model.root.children) || []) {
     const cw = worlds.get(c) || IDENTITY_POSE;
     if (isBlockType(c.type)) modelKids.push(buildBlock(c, cw, rootWorld));
@@ -440,6 +464,7 @@ export function buildNativeDocument(model, opts = {}) {
       for (const fk of fastKidsOf(c)) modelKids.push(holderNode(fk, worlds.get(fk) || IDENTITY_POSE, rootWorld));
     }
     else if (isFastNode(c)) modelKids.push(holderNode(c, cw, rootWorld));
+    else if (c.type === 'limits') { modelKids.push(limitsObj(c, cw, rootWorld)); explicitLimits = true; }
   }
 
   // --- габаритная рамка: мир-габарит панелей (контур ± толщина) ---
@@ -458,7 +483,9 @@ export function buildNativeDocument(model, opts = {}) {
     }
   }
   if (bb[0] === Infinity) bb.fill(0);
-  const limits = g('Obj',
+  // Синтетическая рамка по габариту панелей — ТОЛЬКО когда в модели нет
+  // явной (пришедшей из открытого файла): иначе в Базисе их две.
+  const synthLimits = explicitLimits ? null : g('Obj',
     i('Type', 1001),
     s('Name', 'Габаритная рамка'),
     i('ID', 1),
@@ -486,7 +513,7 @@ export function buildNativeDocument(model, opts = {}) {
     b7('Estimate', new TextEncoder().encode(
       '<Estimate><Order><OrderName/><CreatorName/><OrderCount>1</OrderCount></Order><Materials></Materials></Estimate>')),
     g('FurnList', ...definitions),
-    g('Model', limits, ...modelKids),
+    g('Model', ...(synthLimits ? [synthLimits] : []), ...modelKids),
     g('ModelParams', s('Name', name)));
 
   // Thumbnail — как у реальных BZ85-файлов Базиса (LERCOM1059: blob 31204b
@@ -847,7 +874,37 @@ export function nativeToViewerModel(buf, opts = {}) {
       stats.nodes++;
       return node;
     }
-    // limits (1001) и прочее — не несём в дерево вьюера;
+    // limits (1001): габаритная рамка — чертёжное тело с явными габаритами
+    // Width/Height/Depth и позой Trans (тот же узел, что даёт шаблонный
+    // путь через limitsDims; рисует build.js → draftGeometry, базовый слой)
+    if (t === 1001) {
+      const tr = kid(obj, 'Trans');
+      const node = {
+        type: 'limits',
+        name: kidv(obj, 'Name') || '',
+        uid: num(kidv(obj, 'ID')),
+        pos: posOfTrans(tr),
+        quat: quatOfTrans(tr),
+        gsize: {
+          x: num(kidv(obj, 'Width')),
+          y: num(kidv(obj, 'Height')),
+          z: num(kidv(obj, 'Depth')),
+        },
+        body: {
+          w: num(kidv(obj, 'Width')),
+          h: num(kidv(obj, 'Height')),
+          d: num(kidv(obj, 'Depth')),
+        },
+        draft: 'limits',
+        // цвет рамки (косметика) — переживает round-trip
+        color: num(kidv(obj, 'Color'), 65280),
+        visible: 1,
+        children: [],
+      };
+      stats.nodes++;
+      return node;
+    }
+    // limits и прочее — не несём в дерево вьюера;
     // в журнал — тип и имя, чтобы такие сущности попадали в исследование
     if (ulog) {
       ulog.add('nativeType', String(t), {

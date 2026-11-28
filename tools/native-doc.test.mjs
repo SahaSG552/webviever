@@ -43,8 +43,11 @@ test('native: write→read round-trip (панели/пазы/кромки/кре
   const { bytes } = writeNativeB3d(model, { name: 'ТЕСТ-NATIVE' });
   const { model: back } = nativeToViewerModel(bytes);
   const root = back.root;
-  assert.equal(root.children.length, 1);
-  const blk = root.children[0];
+  // writer добавляет синтетическую габаритную рамку (Obj/1001) — теперь она
+  // и читается обратно узлом limits
+  const lims = root.children.filter((c) => c.type === 'limits');
+  assert.equal(lims.length, 1);
+  const blk = root.children.find((c) => c.type === 'block');
   assert.equal(blk.type, 'block');
   assert.equal(blk.name, 'ТЕСТ-NATIVE корпус');
   const panels = blk.children.filter((c) => c.type === 'panel');
@@ -102,7 +105,7 @@ test('native: saveB3dBytes(dirty) → нативный контейнер, verif
     assert.equal(stats.fasteners, 1);
     assert.equal(stats.holes, 2);
     assert.equal(stats.cuts, 2);
-    const blk = back.root.children[0];
+    const blk = back.root.children.find((c) => c.type === 'block');
     assert.equal(blk.type, 'block');
   });
 });

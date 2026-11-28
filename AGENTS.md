@@ -33,6 +33,7 @@
 | `docs/agents/catalog-editors.md` | редакторы каталогов: UI/UX, локальный слой, 2D/3D-предпросмотр фурнитуры, мост в Firebird |
 | `docs/agents/edges-plan.md` | кромки: назначение/замена, 3D- и 2D-показ, клик по торцу, каталог кромочных материалов, этапы E0–E7 |
 | `docs/agents/b3d2xml.md` | связь со standalone B3D2XML (реверс, lossless, стороны независимы) |
+| `docs/agents/b3d-native-research.md` | исследование формата BZ85: метод (контрольные опыты/REA), контракты, пи-эталон в `research/b3d-native/` |
 | `docs/agents/phases.md` | итог фаз 1–6 |
 | `docs/agents/script-engine.md` | движок скриптов Базиса: фазы Ф0–Ф7, контракты realm/ФС/API/GUI, инварианты, сводка боевого прогона |
 | `docs/agents/script-engine-plan.md` | план развития движка: панель свойств `Action.Properties`, интерактивный `Action`, доступ на запись, остаточные API |

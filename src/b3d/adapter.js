@@ -47,7 +47,7 @@ import { primExtent } from './geom.js';
 import {
   selectModelPanels, nameKid, posKid, posComponents, quatOf, propsOf, uidOf,
   objectType, childListKid, edgeListKid, edgeOf, classCodeOf,
-  modelRootIndex, buildPanel, modelMeta, PANEL_CLASS_CODE,
+  modelRootIndex, buildPanel, modelMeta, PANEL_CLASS_CODE, NON_MODEL_ROOTS,
   fastenerCatalog, formPartsOf, weightOf, FASTENER_CLASS_CODE, bodyOf, trajBodyOf,
   limitsDims, sizeDims, linePoints, visibleAttr, contourBlobOf,
   frontTexCarriers, frontTexOf, materialKid,
@@ -1327,9 +1327,28 @@ function plainNode(rec, classmap, plan) {
  */
 export function collectModel(roots, opts = {}) {
   const classmap = opts.classmap || null;
+  const ulog = opts.unknownLog || null;      // журнал неизвестных сущностей
+  const fileName = opts.fileName || '';
   const rootKids = ((roots && roots[0] && roots[0].kids) || []);
   const mi = modelRootIndex(roots, opts);
   const branch = mi >= 0 ? rootKids[mi] : null;
+
+  // журнал: корневые ветки, которых ридер не знает (не ветка модели и не
+  // служебная из NON_MODEL_ROOTS) — кандидаты на исследование
+  if (ulog) {
+    const branchName = (rec) => {
+      const nk = nameKid(rec);
+      const n = (nk && nk.v) || rec.name || '';
+      return String(n).toLowerCase();
+    };
+    rootKids.forEach((rec, i) => {
+      if (i === mi) return;
+      const n = branchName(rec);
+      if (!n || !NON_MODEL_ROOTS.has(n)) {
+        ulog.add('rootBranch', '#' + i + (n ? ' «' + n + '»' : ''), { file: fileName, name: n || ('#' + i), parent: 'root' });
+      }
+    });
+  }
 
   // Носители front/tex по ФАЙЛУ: имена u8-полей пляшут от файла к файлу,
   // поэтому их подбирает статистика записей-панелей модели (roles.js).
@@ -1351,9 +1370,18 @@ export function collectModel(roots, opts = {}) {
   const panelList = [];     // панели с мировыми рамками: {node, q, p}
 
   /** Рекурсивная сборка узла: дети — из поля-списка. */
-  const build = (rec, parentQ, parentP) => {
+  const build = (rec, parentQ, parentP, parentType) => {
     const type = objectType(rec);
     if (!type) return null;
+    // журнал: код класса вне CLASS_TYPES — неизвестная сущность
+    if (ulog && type === 'object') {
+      const nk = nameKid(rec);
+      ulog.add('objType', String(classCodeOf(rec)), {
+        file: fileName,
+        name: (nk && nk.v) || rec.name || '',
+        parent: parentType || 'root',
+      });
+    }
     const pre = preCounter++;
     counters.nodes++;
     // мировая рамка узла (для движка сверления)
@@ -1365,7 +1393,7 @@ export function collectModel(roots, opts = {}) {
     const kidNodes = [];
     if (lk) {
       for (const c of lk.kids) {
-        const n = build(c, q, p);
+        const n = build(c, q, p, type);
         if (n) kidNodes.push(n);
       }
     }
@@ -1420,7 +1448,7 @@ export function collectModel(roots, opts = {}) {
   const children = [];
   if (branch) {
     for (const c of branch.kids || []) {
-      const n = build(c, [0, 0, 0, 1], [0, 0, 0]);
+      const n = build(c, [0, 0, 0, 1], [0, 0, 0], 'model');
       if (n) children.push(n);
     }
   }

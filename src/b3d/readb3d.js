@@ -14,6 +14,7 @@ import { parseRecords } from './records.js';
 import { toViewerModel } from './adapter.js';
 import { readHeaderArticle } from './header.js';
 import { isNativeContainer, nativeToViewerModel } from './native-doc.js';
+import { createUnknownLog } from './unknowns.js';
 
 export { isB3d };
 
@@ -87,6 +88,8 @@ export function statsFromTree(root) {
  * Любая ошибка чтения → Error('не удалось прочитать .b3d: …').
  */
 export async function readB3d(buf, opts = {}) {
+  const ulog = createUnknownLog();
+  const io = { ...opts, unknownLog: ulog };
   // Нативный BZ85 (записан нативным writer'ом / Базисом нового контракта):
   // префикс магии общий со старым контейнером, поэтому сначала пробуем
   // нативный разбор, при неудаче — старый пайплайн ниже.
@@ -94,9 +97,9 @@ export async function readB3d(buf, opts = {}) {
   // нативную ветку (нужно тестам writeTemplateB3d, патчащим записи payload)
   if (opts.native !== false && isNativeContainer(buf)) {
     try {
-      const nat = nativeToViewerModel(buf);
+      const nat = nativeToViewerModel(buf, io);
       // контракт readB3d: { model, stats }; model.stats уже в форме вьюера
-      return { model: nat.model, stats: nat.model.stats, warnings: nat.warnings };
+      return { model: nat.model, stats: nat.model.stats, warnings: nat.warnings, unknown: ulog.summarize() };
     } catch (e) { /* не нативный — старый контейнер */ }
   }
   try {
@@ -104,7 +107,7 @@ export async function readB3d(buf, opts = {}) {
     const info = await inflatePayloadInfo(buf, c.payloadStart, c.payloadEnd);
     const payload = info.data;
     const tree = parseRecords(payload);
-    const { root, extras } = toViewerModel(tree.roots, opts);
+    const { root, extras } = toViewerModel(tree.roots, io);
     const model = modelFromTree(root, extras, readHeaderArticle(buf, c));
     const stats = countersFromExtras(extras);
     // файл может быть обрезан (zlib-поток без хвоста/обрыв записи) — читаем
@@ -117,7 +120,7 @@ export async function readB3d(buf, opts = {}) {
       stats.truncated = true;
       stats.warning = 'файл обрезан: распаковано ' + payload.length + ' байт';
     }
-    return { model, stats };
+    return { model, stats, unknown: ulog.summarize() };
   } catch (err) {
     throw new Error('не удалось прочитать .b3d: ' + (err && err.message ? err.message : err), { cause: err });
   }
@@ -135,11 +138,13 @@ export async function readB3d(buf, opts = {}) {
  * Модель и счётчики — те же, что у асинхронного `readB3d`.
  */
 export function readB3dSync(buf, opts = {}) {
+  const ulog = createUnknownLog();
+  const io = { ...opts, unknownLog: ulog };
   if (opts.native !== false && isNativeContainer(buf)) {
     try {
-      const nat = nativeToViewerModel(buf);
+      const nat = nativeToViewerModel(buf, io);
       // контракт readB3d: { model, stats }; model.stats уже в форме вьюера
-      return { model: nat.model, stats: nat.model.stats, warnings: nat.warnings };
+      return { model: nat.model, stats: nat.model.stats, warnings: nat.warnings, unknown: ulog.summarize() };
     } catch (e) { /* не нативный — старый контейнер */ }
   }
   try {
@@ -147,7 +152,7 @@ export function readB3dSync(buf, opts = {}) {
     const info = inflateSync(buf, c.payloadStart, c.payloadEnd);
     const payload = info.data;
     const tree = parseRecords(payload);
-    const { root, extras } = toViewerModel(tree.roots, opts);
+    const { root, extras } = toViewerModel(tree.roots, io);
     const model = modelFromTree(root, extras, readHeaderArticle(buf, c));
     const stats = countersFromExtras(extras);
     if (tree.truncated) {
@@ -157,7 +162,7 @@ export function readB3dSync(buf, opts = {}) {
       stats.truncated = true;
       stats.warning = 'файл обрезан: распаковано ' + payload.length + ' байт';
     }
-    return { model, stats };
+    return { model, stats, unknown: ulog.summarize() };
   } catch (err) {
     throw new Error('не удалось прочитать .b3d: ' + (err && err.message ? err.message : err), { cause: err });
   }

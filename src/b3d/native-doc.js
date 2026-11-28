@@ -652,6 +652,8 @@ export function readNativeB3d(buf) {
 export function nativeToViewerModel(buf, opts = {}) {
   const { header, document } = readNativeB3d(buf);
   const warnings = [];
+  const ulog = opts.unknownLog || null;      // журнал неизвестных сущностей
+  const fileName = opts.fileName || '';
   // имя изделия из Article.Name (или ModelParams)
   const article = kid(header, 'Article');
   const name = (article && kidv(article, 'Name')) || kidv(kid(document, 'ModelParams'), 'Name') || '';
@@ -772,6 +774,20 @@ export function nativeToViewerModel(buf, opts = {}) {
 
   const buildHolder = (obj, blockWorld) => {
     const def = defsByFast.get(kidv(obj, 'FastID'));
+    // журнал: необычные поля def FurnList — вне дефолтного контракта
+    if (ulog && def) {
+      const dm = num(kidv(def, 'DatumMode'), 1);
+      if (dm !== 1) ulog.add('defField', 'DatumMode=' + dm, { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
+      const u32max = 4294967295;
+      const rhi = num(kidv(def, 'RotHoleIndex'), u32max);
+      const rei = num(kidv(def, 'RotEdgeIndex'), u32max);
+      if (rhi !== u32max && rhi !== -1) ulog.add('defField', 'RotHoleIndex=' + rhi, { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
+      if (rei !== u32max && rei !== -1) ulog.add('defField', 'RotEdgeIndex=' + rei, { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
+      const pt = kid(def, 'ParamType');
+      if (pt) ulog.add('defField', 'ParamType=' + JSON.stringify(kidv(def, 'ParamType')), { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
+      const po = num(kidv(def, 'ParamOffset'), 0);
+      if (po !== 0) ulog.add('defField', 'ParamOffset=' + po, { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
+    }
     const rawName = kidv(obj, 'Name') || '';
     const m = /^Присадка \[(.*)\]$/.exec(rawName);
     const fname = (m && m[1]) || rawName;
@@ -831,7 +847,15 @@ export function nativeToViewerModel(buf, opts = {}) {
       stats.nodes++;
       return node;
     }
-    // limits (1001) и прочее — не несём в дерево вьюера
+    // limits (1001) и прочее — не несём в дерево вьюера;
+    // в журнал — тип и имя, чтобы такие сущности попадали в исследование
+    if (ulog) {
+      ulog.add('nativeType', String(t), {
+        file: fileName,
+        name: kidv(obj, 'Name') || '',
+        parent: blockWorld && blockWorld.blockName ? blockWorld.blockName : 'Model',
+      });
+    }
     return null;
   };
 

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import BrepWorker from './brep-worker.js?worker';
 import { createWatchdog } from './brep-watchdog.js';
+import { diagAdd } from './diag.js';
 
 let worker = null;
 let seq = 0;
@@ -20,6 +21,9 @@ function killWorker(reason) {
   pending.clear();
   watchdog.clear();
   if (w) { try { w.terminate(); } catch (e) { /* уже мёртв */ } }
+  // гибель/перезапуск движка — в журнал диагностики (раньше только статус-бар:
+  // агент по get_diagnostics не видел, почему BREP не построился)
+  diagAdd('brep', 'error', 'BREP воркер', reason);
 }
 
 // Сторож: зависшая операция воркера не должна оставлять мёртвый воркер

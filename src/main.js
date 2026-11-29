@@ -1369,7 +1369,7 @@ async function buildAllBrep(auto) {
     await warmWorker();
   } catch (e) {
     try { await warmWorker(); }
-    catch (e2) { setStats('BREP: движок не стартовал: ' + e2.message); console.error('[brep] warm failed', e2); return; }
+    catch (e2) { setStats('BREP: движок не стартовал: ' + e2.message); logError('BREP движок', e2); console.error('[brep] warm failed', e2); return; }
   }
   const meshes = [];
   // Полосы кромок (edge-band) несут userData.node панели для выделения,

@@ -114,6 +114,54 @@ export function rebuildNodeInPlace(node, objByUid) {
 }
 
 /**
+ * Внешний CSG-предок объекта (§L14): последний вверх по цепочке родителей
+ * узел-булева (класс 1004). Вложенные булевы (1004 в 1004, §L13) пересчитываются
+ * целиком пересборкой внешнего — collectCsgOps собирает операнды рекурсивно.
+ *
+ * @param {object} obj объект узла в сцене (three.Object3D)
+ * @returns {object|null} группа внешнего CSG-узла (null — объекта нет вне CSG)
+ */
+export function csgOuterAncestor(obj) {
+  let found = null;
+  for (let x = obj && obj.parent; x; x = x.parent) {
+    const n = x.userData && x.userData.node;
+    if (n && n.type === 'csg' && n.csgType !== undefined) found = x;
+  }
+  return found;
+}
+
+/**
+ * Пересчитать результаты CSG после сдвига/перестройки операндов (§L14):
+ * булев результат — меш-ребёнок группы CSG, при переносе операнда манипулятором
+ * или его точечной пересборке (ресайз) он остаётся старым. Пересобираем
+ * внешнего CSG-предка каждого затронутого узла на месте (buildNode перезапустит
+ * булеву в BREP-воркере; в node-тестах воркера нет — остаёмся на частях).
+ * Каждый CSG-предок пересобирается не более одного раза за вызов.
+ *
+ * @param {object[]} nodes затронутые узлы модели (сдвинутые/перестроенные)
+ * @param {Map} objByUid карта uid → объект сцены
+ * @returns {object[]} пересобранные CSG-узлы
+ */
+export function refireCsgResults(nodes, objByUid) {
+  const out = [];
+  const seen = new Set();
+  for (const n of nodes || []) {
+    if (!n || n.uid === undefined || n.uid === null) continue;
+    const o = objByUid.get(String(n.uid));
+    if (!o) continue;
+    const a = csgOuterAncestor(o);
+    const an = a && a.userData && a.userData.node;
+    if (!an || an.uid === undefined || an.uid === null) continue;
+    const key = String(an.uid);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const fresh = rebuildNodeInPlace(an, objByUid);
+    if (fresh) out.push(fresh);
+  }
+  return out;
+}
+
+/**
  * Разбор плана эластичного ресайза: какие узлы изменили ГЕОМЕТРИЮ
  * (растянутые панели и выросшие рамки), а какие только сдвинулись.
  *

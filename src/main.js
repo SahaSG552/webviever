@@ -14,7 +14,7 @@ import { initSaveB3d, isB3dDoc, writeModelFile, bytesB64, modelPreviewPng, build
 import { frameSelectionMaterial } from './furn/view.js';
 import { styleOf, edgePlan, SEL_EDGE_COLOR, modeMaterialProps, applyModePropsTo, kindOfSceneObject, kindOfNode, NODE_KIND } from './viewmodes.js';
 import { collectSceneNodes, cameraOf, sceneSignature, normalizeNode, occludes, xrayMaterialState, applyXrayMaterial } from './xray.js';
-import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, meshOf, syncSceneTree, stampSceneSignatures } from './scene-sync.js';
+import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, meshOf, syncSceneTree, stampSceneSignatures, refireCsgResults } from './scene-sync.js';
 import { parseContainer, inflatePayload } from './b3d/container.js';
 import { parseRecords } from './b3d/records.js';
 import { toViewerModel } from './b3d/adapter.js';
@@ -2772,12 +2772,14 @@ async function handleElasticRotate(node, rot) {
       syncNodeTransform(objByUid.get(uk(node.uid)), node);
       refreshFastenerHoles(node);
     }
+    refireCsgResults([node], objByUid);                    // §L14: операнд CSG
     reselect();
   };
   const revert = () => {
     node.pos = { ...before.pos };
     node.quat = before.quat ? { ...before.quat } : { x: 0, y: 0, z: 0, w: 1 };
     syncNodeTransform(objByUid.get(uk(node.uid)), node);
+    refireCsgResults([node], objByUid);                    // §L14
     if (furn) {
       restorePanelFurniture(furn);
       for (const fr of furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
@@ -2820,6 +2822,7 @@ async function handleElasticMove(node, delta) {
         for (const p of moved) rebuildNodeObject(p);
         for (const fr of furn.frames) rebuildNodeObject(fr.node);
       }
+      refireCsgResults(before.map(b => b.n), objByUid);   // §L14: операнды CSG
       for (const b of before) refreshFastenerHoles(b.n);
       refreshElasticHandles();
     };
@@ -2828,6 +2831,7 @@ async function handleElasticMove(node, delta) {
         b.n.pos = { ...b.pos };
         syncNodeTransform(objByUid.get(uk(b.n.uid)), b.n);
       }
+      refireCsgResults(before.map(b => b.n), objByUid);   // §L14
       if (furn) {
         restorePanelFurniture(furn);
         for (const fr of furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
@@ -2872,12 +2876,14 @@ async function handleElasticMove(node, delta) {
     } else {
       refreshFastenerHoles(node);                          // присадка едет вместе с фурнитурой
     }
+    refireCsgResults([node], objByUid);                    // §L14: операнд CSG
     const a2 = findNode(node.uid);
     if (a2) { selectByUids([uk(a2.uid)]); updateElasticHandles(a2); }
   };
   const revert = () => {
     node.pos = { ...before };
     syncNodeTransform(objByUid.get(uk(node.uid)), node);
+    refireCsgResults([node], objByUid);                    // §L14
     if (furn) {
       restorePanelFurniture(furn);
       for (const fr of furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
@@ -2964,6 +2970,7 @@ function applyPlansToScene(plans) {
     for (const d of (plan.dims || [])) geom.add(String(d.uid));
   }
   const panels = [];
+  const touched = [];
   for (const plan of list) {
     for (const n of (plan.tree ? plan.tree.nodes : [])) {
       const key = String(n.uid);
@@ -2972,12 +2979,16 @@ function applyPlansToScene(plans) {
       if (geom.has(key)) {
         const fresh = rebuildNodeInPlace(node, objByUid);
         if (fresh && node.panel) panels.push({ node, mesh: meshOf(fresh) });
+        if (fresh) touched.push(node);
       } else if (moved.has(key)) {
         const o = objByUid.get(key);
-        if (o) syncNodeTransform(o, node);
+        if (o) { syncNodeTransform(o, node); touched.push(node); }
       }
     }
   }
+  // §L14: операнд CSG сдвинулся/перестроился — булев результат устарел,
+  // пересчитываем его (внешний CSG-предок каждого затронутого узла)
+  refireCsgResults(touched, objByUid);
   // BREP — только у изменившихся панелей, в фоне (геометрия уже в сцене)
   for (const p of panels) {
     if (!p.mesh) continue;

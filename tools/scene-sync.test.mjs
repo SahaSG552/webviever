@@ -169,3 +169,73 @@ test('meshOf: находит меш панели внутри группы уз�
   const m = meshOf(g);
   assert.ok(m && m.isMesh);
 });
+
+// --- §L14 unknown-log: пересчёт CSG после сдвига/перестройки операндов ---
+
+import { csgOuterAncestor, refireCsgResults } from '../src/scene-sync.js';
+
+const RECT_ELEMS = [
+  { t: 'line', p1: { x: 0, y: 0 }, p2: { x: 100, y: 0 } },
+  { t: 'line', p1: { x: 100, y: 0 }, p2: { x: 100, y: 100 } },
+  { t: 'line', p1: { x: 100, y: 100 }, p2: { x: 0, y: 100 } },
+  { t: 'line', p1: { x: 0, y: 100 }, p2: { x: 0, y: 0 } },
+];
+
+function extNode(uid, x) {
+  return {
+    uid, name: 'Ext ' + uid, type: 'extrusion',
+    pos: { x: x || 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    body: { thick: 50, matColor: 'b8a89a', contour: { elems: RECT_ELEMS } },
+  };
+}
+
+function csgOf(uid, children, csgType) {
+  return { uid, name: 'CSG ' + uid, type: 'csg', csgType: csgType ?? 0, pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, children };
+}
+
+test('refireCsgResults: перенос операнда пересобирает CSG-предка на месте', () => {
+  const e1 = extNode('e1', 0), e2 = extNode('e2', 50);
+  const csg = csgOf('c1', [e1, e2]);
+  const { map } = sceneWith(modelWith([csg]));
+  const before = map.get('c1');
+  e1.pos = { x: 30, y: 0, z: 0 };
+  syncNodeTransform(map.get('e1'), e1);
+  const fired = refireCsgResults([e1], map);
+  assert.equal(fired.length, 1, 'один CSG пересобран');
+  assert.notEqual(map.get('c1'), before, 'объект CSG заменён');
+  assert.equal(map.get('e1').parent, map.get('c1'), 'операнд в новом CSG-объекте');
+});
+
+test('refireCsgResults: два операнда одного CSG — одна пересборка', () => {
+  const e1 = extNode('e1', 0), e2 = extNode('e2', 50);
+  const csg = csgOf('c1', [e1, e2]);
+  const { map } = sceneWith(modelWith([csg]));
+  const once = map.get('c1');
+  const fired = refireCsgResults([e1, e2], map);
+  assert.equal(fired.length, 1, 'дедупликация по CSG-предку');
+  assert.notEqual(map.get('c1'), once);
+});
+
+test('refireCsgResults: вложенные CSG — пересобирается только внешний', () => {
+  const e1 = extNode('e1', 0), e2 = extNode('e2', 50);
+  const inner = csgOf('ci', [e1, e2], 0);
+  const e3 = extNode('e3', 0);
+  const outer = csgOf('co', [inner, e3], 0);
+  const { map } = sceneWith(modelWith([outer]));
+  const beforeOut = map.get('co');
+  e1.pos = { x: 10, y: 0, z: 0 };
+  syncNodeTransform(map.get('e1'), e1);
+  const fired = refireCsgResults([e1], map);
+  assert.equal(fired.length, 1, 'внешний CSG один');
+  assert.equal(fired[0].userData.node.uid, 'co', 'это внешний CSG');
+  assert.notEqual(map.get('co'), beforeOut, 'внешний пересобран');
+  assert.notEqual(map.get('ci'), undefined, 'вложенный пересобран вместе с ним');
+});
+
+test('refireCsgResults: узел вне CSG и без объекта — тихий холостой ход', () => {
+  const a = panelNode('a');
+  const { map } = sceneWith(modelWith([a]));
+  assert.equal(csgOuterAncestor(map.get('a')), null, 'панель вне CSG');
+  assert.deepEqual(refireCsgResults([a], map), [], 'пересборок нет');
+  assert.deepEqual(refireCsgResults([{ uid: 'ghost' }], map), [], 'нет объекта — нет пересборки');
+});

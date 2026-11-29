@@ -768,7 +768,40 @@ export function buildNode(n, parent) {
   }
 
   for (const c of n.children || []) buildNode(c, o);
+  // CSG-булева операция (1004): дети-экструзии построены по частям (fallback);
+  // если операндов ≥2 — реальная булева в BREP-воркере, части скрываются,
+  // показывается результат. Сбой — молча остаёмся на частях (§L8 unknown-log).
+  if (n.type === 'csg' && n.csgType !== undefined) fireCsgBrep(n, o);
   return o;   // объект узла нужен точечной пересборке (src/scene-sync.js)
+}
+
+/** СК CSG: реальные булевы fuse/cut над телами-операндами (1004).
+ *  brep.js импортируется динамически: в node-тестах build.js собирается без
+ *  воркера ('?worker' — только vite), булевы там не вызываются. */
+function fireCsgBrep(n, o) {
+  const UNIT = new THREE.Vector3(1, 1, 1);
+  const ops = [];
+  for (const g of o.children) {
+    const c = g.userData.node;
+    if (!c || c.type !== 'extrusion' || !c.body || !c.body.contour || !c.body.contour.elems) continue;
+    const m = new THREE.Matrix4().compose(g.position, g.quaternion, UNIT);
+    ops.push({ elems: c.body.contour.elems, thick: c.body.thick, matrix: Array.from(m.elements) });
+  }
+  if (ops.length < 2) return;
+  const matColor = (n.children.find(c => c.type === 'extrusion' && c.body) || {}).body?.matColor;
+  import('./brep.js').then(({ buildCsgMesh, partGeometry }) => {
+    return buildCsgMesh(n.csgType, ops).then(r => {
+      if (!r || !r.tris || !r.tris.length || o.parent === null) return;
+      // части-операнды больше не нужны — показываем результат булевой
+      for (const g of o.children) {
+        const c = g.userData.node;
+        if (c && c.type === 'extrusion') g.visible = false;
+      }
+      const mesh = new THREE.Mesh(partGeometry(r.verts, r.tris, 0.1), matFromColor(matColor, 0xb8a89a));
+      mesh.userData.node = n;
+      o.add(mesh);
+    });
+  }).catch(() => { /* fallback: рисуем по частям */ });
 }
 
 /**

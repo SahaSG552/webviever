@@ -108,6 +108,12 @@ export async function brepClear() {
   try { await call('clear', {}); } catch (e) {}
 }
 
+// CSG-булева операция (1004): csgType=1 — объединение, иначе вычитание;
+// ops: [{elems, thick, matrix}] — экструзии в СК CSG (matrix — column-major 16)
+export async function buildCsgMesh(csgType, ops) {
+  return call('buildCsg', { csgType, ops });
+}
+
 export function partGeometry(verts, tris, tol) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3));

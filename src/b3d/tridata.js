@@ -35,7 +35,9 @@ export function parseTriData(blob) {
   if (!blob || blob.length < 155) return null;         // 4+4+…минимум: заголовок+счётчик
   const dv = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
   const count = dv.getUint32(0, true);
-  if (count === 0 || count > 64) return null;          // sanity, не жёсткий гейт
+  // sanity только на абсурд: в корпусе блобы до 157+ суб-мешей (MEBKOM1238 —
+  // пакет «Сталь» ×157, §L16); от мусора защищает строгая посадка off === L
+  if (count === 0 || count > 65535) return null;
   const strict = parseSubmeshes(dv, blob.length, count);
   if (strict) return strict;
   return parseSingleScan(dv, blob.length);
@@ -57,7 +59,9 @@ function parseSubmeshes(dv, L, count) {
     for (let k = 0; k < 16; k++) { matrix[k] = dv.getFloat64(off, true); off += 8; }
     off += 1;                                          // u8 bool
     const nTri = dv.getUint32(off, true); off += 4;
-    if (nTri < 1 || nTri > 2e6 || off + nTri * 112 > L) return null;
+    // nTri = 0 допустим: пустой суб-меш «Noname» в конце пакета (фиксаторы
+    // Quadro, §L16 — 12 блобов корпуса); строгость — в посадке off === L
+    if (nTri > 2e6 || off + nTri * 112 > L) return null;
     parts.push({ name, matrix, nTri, off });
     off += nTri * 112;
     if (!first) first = { name, matrix };

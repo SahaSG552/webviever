@@ -1,0 +1,371 @@
+{
+  "dir": "E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ",
+  "scannedAt": "2026-11-29T17:47:36.355Z",
+  "files": 664,
+  "opened": 663,
+  "failed": 0,
+  "skipped": 1,
+  "unknown": [
+    {
+      "kind": "defField",
+      "key": "DatumMode=4",
+      "count": 495,
+      "fileCount": 90,
+      "files": [
+        "LERCOM1058.b3d",
+        "LERCOM1059.b3d",
+        "LMMF023OBR.b3d",
+        "LMRF191D1.b3d",
+        "LPPFG505.b3d",
+        "LRAYF918.b3d",
+        "MEBCOM1169.b3d",
+        "MEBCOM1217.b3d"
+      ],
+      "samples": [
+        {
+          "file": "LERCOM1058.b3d",
+          "name": "Петля Firmax Advanced PLUS 110° с доводчиком угловая 90°",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LERCOM1058.b3d",
+          "name": "Петля Firmax Advanced PLUS 110° с доводчиком угловая 90°",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LERCOM1059.b3d",
+          "name": "Шкант мебельный 8*30 мм, бук\rFRM0687",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LMMF023OBR.b3d",
+          "name": "Петля Sensys 8639i, угол корпуса W90, угол 95°, чашка TH52, D35, накладная навеска (B 26), никелированная\r9087529",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LMMF023OBR.b3d",
+          "name": "Петля Sensys 8639i, угол корпуса W90, угол 95°, чашка TH52, D35, накладная навеска (B 26), никелированная\r9087529",
+          "parent": "FurnList"
+        }
+      ]
+    },
+    {
+      "kind": "defField",
+      "key": "ParamType=8",
+      "count": 214,
+      "fileCount": 9,
+      "files": [
+        "LPPF012OBR.b3d",
+        "LRAYF914.b3d",
+        "MEBKOM1238.b3d",
+        "PRZ\\2026\\03 March\\CHH980\\CHH980-2.b3d",
+        "PRZ\\2026\\03 March\\MB030326\\MEBCOM1121.b3d",
+        "PRZ\\2026\\04 April\\BZ060426\\LMRF171.b3d",
+        "PRZ\\2026\\08 August\\BZ100826\\LKPF336.b3d",
+        "PRZ\\2026\\08 August\\MB100826\\LERCOM1045.b3d"
+      ],
+      "samples": [
+        {
+          "file": "LPPF012OBR.b3d",
+          "name": "K-LINE Полкодержатель с дополнительным упором для стеклянных полок без фиксации, никель\r1 02080 30 YA SET",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LPPF012OBR.b3d",
+          "name": "K-LINE Полкодержатель с дополнительным упором для стеклянных полок без фиксации, никель\r1 02080 30 YA SET",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LPPF012OBR.b3d",
+          "name": "K-LINE Полкодержатель с дополнительным упором для стеклянных полок без фиксации, никель\r1 02080 30 YA SET",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LPPF012OBR.b3d",
+          "name": "K-LINE Полкодержатель с дополнительным упором для стеклянных полок без фиксации, никель\r1 02080 30 YA SET",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LRAYF914.b3d",
+          "name": "GRACE Полкодержатель для стеклянных полок толщиной 5-6 мм, под саморез, никель\r1 61200 10 YA",
+          "parent": "FurnList"
+        }
+      ]
+    },
+    {
+      "kind": "defField",
+      "key": "ParamType=12",
+      "count": 132,
+      "fileCount": 32,
+      "files": [
+        "LERCOM1058.b3d",
+        "LMMF023OBR.b3d",
+        "LRAYF918.b3d",
+        "MEBCOM1250.b3d",
+        "MEBKOM1247.b3d",
+        "MEBKOM1249.b3d",
+        "MEBKOMS1001.b3d",
+        "PRZ\\2026\\02 February\\LMRFG164PR\\LMRFG164.b3d"
+      ],
+      "samples": [
+        {
+          "file": "LERCOM1058.b3d",
+          "name": "Петля Firmax Advanced PLUS 110° с доводчиком угловая 90°",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LERCOM1058.b3d",
+          "name": "Петля Firmax Advanced PLUS 110° с доводчиком угловая 90°",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LMMF023OBR.b3d",
+          "name": "Петля Sensys 8639i, угол корпуса W90, угол 95°, чашка TH52, D35, накладная навеска (B 26), никелированная\r9087529",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LMMF023OBR.b3d",
+          "name": "Петля Sensys 8639i, угол корпуса W90, угол 95°, чашка TH52, D35, накладная навеска (B 26), никелированная\r9087529",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LRAYF918.b3d",
+          "name": "МakMart Corso Петля 90 (105) терминальная с доводчиком, Clip-on (cam), отделка никель\rMH.614.21.P90.N",
+          "parent": "FurnList"
+        }
+      ]
+    },
+    {
+      "kind": "defField",
+      "key": "ParamType=9",
+      "count": 103,
+      "fileCount": 18,
+      "files": [
+        "LMMF023OBR.b3d",
+        "NOR457.b3d",
+        "PRZ\\2026\\03 March\\CHH978\\CHH978-2.b3d",
+        "PRZ\\2026\\03 March\\CHH980\\CHH980-3.b3d",
+        "PRZ\\2026\\04 April\\BZ060426\\OSK14126Ar.b3d",
+        "PRZ\\2026\\05 May\\BZ180526\\LMRFG176.b3d",
+        "PRZ\\2026\\06 June\\BZ010626\\LIM1206_1.b3d",
+        "PRZ\\2026\\07 July\\BZ210726\\LIM1211.b3d"
+      ],
+      "samples": [
+        {
+          "file": "LMMF023OBR.b3d",
+          "name": "Шток двойной с кольцом 34/34мм для 16мм ДСП, для стяжки эксцентриковой, отделка цинк\rMCF.01.D916.3434.ZN",
+          "parent": "FurnList"
+        },
+        {
+          "file": "LMMF023OBR.b3d",
+          "name": "Шток двойной с кольцом 34/34мм для 16мм ДСП, для стяжки эксцентриковой, отделка цинк\rMCF.01.D916.3434.ZN",
+          "parent": "FurnList"
+        },
+        {
+          "file": "NOR457.b3d",
+          "name": "Эксцентриковая стяжка для плит толщиной от 16мм, двусторонняя (равные расстояния)",
+          "parent": "FurnList"
+        },
+        {
+          "file": "NOR457.b3d",
+          "name": "Эксцентриковая стяжка для плит толщиной от 16мм, двусторонняя (равные расстояния)",
+          "parent": "FurnList"
+        },
+        {
+          "file": "NOR457.b3d",
+          "name": "Эксцентриковая стяжка для плит толщиной от 16мм, двусторонняя (равные расстояния)",
+          "parent": "FurnList"
+        }
+      ]
+    },
+    {
+      "kind": "defField",
+      "key": "DatumMode=6",
+      "count": 4,
+      "fileCount": 1,
+      "files": [
+        "PRZ\\2026\\03 March\\MB030326\\MEBCOM1121.b3d"
+      ],
+      "samples": [
+        {
+          "file": "PRZ\\2026\\03 March\\MB030326\\MEBCOM1121.b3d",
+          "name": "Корзина",
+          "parent": "FurnList"
+        },
+        {
+          "file": "PRZ\\2026\\03 March\\MB030326\\MEBCOM1121.b3d",
+          "name": "Поддон",
+          "parent": "FurnList"
+        },
+        {
+          "file": "PRZ\\2026\\03 March\\MB030326\\MEBCOM1121.b3d",
+          "name": "Держатель поддона",
+          "parent": "FurnList"
+        },
+        {
+          "file": "PRZ\\2026\\03 March\\MB030326\\MEBCOM1121.b3d",
+          "name": "Держатель поддона",
+          "parent": "FurnList"
+        }
+      ]
+    },
+    {
+      "kind": "defField",
+      "key": "DatumMode=5",
+      "count": 1,
+      "fileCount": 1,
+      "files": [
+        "PRZ\\2026\\05 May\\BZ120526\\LIM1204d2.b3d"
+      ],
+      "samples": [
+        {
+          "file": "PRZ\\2026\\05 May\\BZ120526\\LIM1204d2.b3d",
+          "name": "KLOK механизм подъемный/откидной (ДСП)\rKLOK",
+          "parent": "FurnList"
+        }
+      ]
+    },
+    {
+      "kind": "nativeType",
+      "key": "10000-unparsed",
+      "count": 66,
+      "fileCount": 7,
+      "files": [
+        "MEBKOM1238.b3d",
+        "PRZ\\2026\\07 July\\BZ210726\\LPUShFG1076.b3d",
+        "PRZ\\2026\\07 July\\BZ210726\\LTVDFG665.b3d",
+        "PRZ\\2026\\07 July\\BZ280726\\LIM1211d3.b3d",
+        "PRZ\\2026\\08 August\\BZ030826\\LMMFG421.b3d",
+        "PRZ\\2026\\09 September\\BZ140926\\LAYTF1049.b3d",
+        "PRZ\\2026\\09 September\\BZ140926\\LMAR050.b3d"
+      ],
+      "samples": [
+        {
+          "file": "MEBKOM1238.b3d",
+          "name": "Объект_1",
+          "parent": "Model"
+        },
+        {
+          "file": "MEBKOM1238.b3d",
+          "name": "Объект_1",
+          "parent": "Model"
+        },
+        {
+          "file": "PRZ\\2026\\07 July\\BZ210726\\LPUShFG1076.b3d",
+          "name": "Объект_1",
+          "parent": "Model"
+        },
+        {
+          "file": "PRZ\\2026\\07 July\\BZ210726\\LPUShFG1076.b3d",
+          "name": "Объект_4",
+          "parent": "Model"
+        },
+        {
+          "file": "PRZ\\2026\\07 July\\BZ210726\\LPUShFG1076.b3d",
+          "name": "Объект_1",
+          "parent": "Model"
+        }
+      ]
+    },
+    {
+      "kind": "nativeType",
+      "key": "10000-empty",
+      "count": 6,
+      "fileCount": 2,
+      "files": [
+        "MEBCOM1222.b3d",
+        "MEBCOM1223.b3d"
+      ],
+      "samples": [
+        {
+          "file": "MEBCOM1222.b3d",
+          "name": "Профиль",
+          "parent": "Model"
+        },
+        {
+          "file": "MEBCOM1222.b3d",
+          "name": "Профиль",
+          "parent": "Model"
+        },
+        {
+          "file": "MEBCOM1222.b3d",
+          "name": "Профиль",
+          "parent": "Model"
+        },
+        {
+          "file": "MEBCOM1223.b3d",
+          "name": "Профиль",
+          "parent": "Model"
+        },
+        {
+          "file": "MEBCOM1223.b3d",
+          "name": "Профиль",
+          "parent": "Model"
+        }
+      ]
+    },
+    {
+      "kind": "objType",
+      "key": "3000",
+      "count": 5,
+      "fileCount": 1,
+      "files": [
+        "PRZ\\2026\\02 February\\MB020226\\MEBCOM1107.b3d"
+      ],
+      "samples": [
+        {
+          "file": "PRZ\\2026\\02 February\\MB020226\\MEBCOM1107.b3d",
+          "name": "Отверстие",
+          "parent": "block"
+        },
+        {
+          "file": "PRZ\\2026\\02 February\\MB020226\\MEBCOM1107.b3d",
+          "name": "Отверстие",
+          "parent": "block"
+        },
+        {
+          "file": "PRZ\\2026\\02 February\\MB020226\\MEBCOM1107.b3d",
+          "name": "Отверстие",
+          "parent": "block"
+        },
+        {
+          "file": "PRZ\\2026\\02 February\\MB020226\\MEBCOM1107.b3d",
+          "name": "Отверстие",
+          "parent": "block"
+        },
+        {
+          "file": "PRZ\\2026\\02 February\\MB020226\\MEBCOM1107.b3d",
+          "name": "Отверстие",
+          "parent": "block"
+        }
+      ]
+    },
+    {
+      "kind": "objType",
+      "key": "8002",
+      "count": 3,
+      "fileCount": 1,
+      "files": [
+        "PRZ\\2026\\05 May\\MB040526\\MEBCOM1151.b3d"
+      ],
+      "samples": [
+        {
+          "file": "PRZ\\2026\\05 May\\MB040526\\MEBCOM1151.b3d",
+          "name": "Окружность",
+          "parent": "block"
+        },
+        {
+          "file": "PRZ\\2026\\05 May\\MB040526\\MEBCOM1151.b3d",
+          "name": "Окружность",
+          "parent": "block"
+        },
+        {
+          "file": "PRZ\\2026\\05 May\\MB040526\\MEBCOM1151.b3d",
+          "name": "Окружность",
+          "parent": "block"
+        }
+      ]
+    }
+  ],
+  "failures": []
+}

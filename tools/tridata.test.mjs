@@ -57,13 +57,26 @@ test('tridata: синтетический блоб разбирается (с п
 test('tridata: битые блобы → null', () => {
   assert.equal(parseTriData(null), null);
   assert.equal(parseTriData(new Uint8Array(16)), null);
-  // sanity-гейт по ver (реальные файлы: ver=1, 4, 22 — гейт только на абсурд)
+  // sanity-гейт: count=0 и абсурдный count (§L16: кап поднят с 64 — в корпусе
+  // пакеты до 157+ суб-мешей; строгая посадка off===L защищает от мусора)
   const b9 = synthTriData();
   b9[0] = 0;
   assert.equal(parseTriData(b9), null);
+  const bBig = synthTriData();
+  const dvb = new DataView(bBig.buffer);
+  dvb.setUint32(0, 0x7fffffff, true);
+  assert.equal(parseTriData(bBig), null);
+});
+
+test('tridata: count не сходится, но тело — валидный одиночный меш → фолбэк single-scan', () => {
+  // count=100 при теле одного меша: строгий разбор не сел, скан нашёл меш —
+  // геометрию не теряем (§L16)
   const b100 = synthTriData();
   b100[0] = 100;
-  assert.equal(parseTriData(b100), null);
+  const m = parseTriData(b100);
+  assert.ok(m, 'фолбэк на одиночный меш');
+  assert.equal(m.nTri, 2);
+  assert.equal(m.innerName, 'Серый');
 });
 
 test('tridata: габарит меша', () => {
@@ -259,4 +272,67 @@ const haveCorpusEdges = fs.existsSync(path.join(CORPUS_EDGES, 'MEBCOM1222.b3d'))
   }
   assert.ok(blobs > 100, `блобов Edges в 20 файлах: ${blobs}`);
   assert.equal(ptIn, ptAll, 'все точки краёв в габарите меша (±2 мм)');
+});
+
+// --- §L16 unknown-log: гейт count > 64 резал реальные пакеты (157 суб-мешей),
+//     гейт nTri < 1 резал пустые суб-меши «Noname» (фиксаторы Quadro) ---
+
+/** Синтетический блоб из N суб-мешей (последний может быть пустым). */
+function synthMulti(nMesh, { lastEmpty = false } = {}) {
+  const parts = [];
+  const u32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v, true); parts.push(b); };
+  const f32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setFloat32(0, v, true); parts.push(b); };
+  const f64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v, true); parts.push(b); };
+  const wname = (name) => {
+    u32(name.length);
+    const nb = new Uint8Array(name.length * 2);
+    for (let i = 0; i < name.length; i++) new DataView(nb.buffer).setUint16(i * 2, name.charCodeAt(i), true);
+    parts.push(nb);
+  };
+  const rec = (p) => {
+    for (let v = 0; v < 3; v++) { f32(p[v][0]); f32(p[v][1]); f32(p[v][2]); }
+    for (let v = 0; v < 4; v++) { f32(0); f32(0); f32(1); }
+    for (let i = 0; i < 6; i++) f32(0);
+    u32(4);
+  };
+  u32(nMesh);
+  for (let m = 0; m < nMesh; m++) {
+    wname(m === nMesh - 1 && lastEmpty ? 'Noname\r' : 'Серый');
+    for (const v of [0.001, 0, 0, 0, 0, -0.001, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) f64(v);
+    parts.push(new Uint8Array([0]));                       // u8 bool
+    const nTri = (m === nMesh - 1 && lastEmpty) ? 0 : 2;
+    u32(nTri);
+    for (let t = 0; t < nTri; t++) {
+      rec([[0, 0, 0], [10, 0, 0], [0, 20, 0]]);
+    }
+  }
+  const len = parts.reduce((s, b) => s + b.length, 0);
+  const out = new Uint8Array(len);
+  let o = 0; for (const b of parts) { out.set(b, o); o += b.length; }
+  return out;
+}
+
+test('tridata: пакет из 157 суб-мешей (бывший гейт count>64) разбирается', () => {
+  const m = parseTriData(synthMulti(157));
+  assert.ok(m, 'разбор');
+  assert.equal(m.ver, 157);
+  assert.equal(m.parts.length, 157);
+  assert.equal(m.nTri, 314);
+});
+
+test('tridata: пустой суб-меш nTri=0 («Noname», фиксаторы Quadro) — не отказ', () => {
+  const m = parseTriData(synthMulti(2, { lastEmpty: true }));
+  assert.ok(m, 'разбор');
+  assert.equal(m.ver, 2);
+  assert.equal(m.parts.length, 2);
+  assert.equal(m.parts[1].name, 'Noname\r');
+  assert.equal(m.parts[1].nTri, 0);
+  assert.equal(m.nTri, 2);
+  assert.equal(m.tris.length, 18);
+});
+
+test('tridata: мусорный count всё ещё отбрасывается', () => {
+  const b = synthMulti(2);
+  b[0] = 0xff; b[1] = 0xff; b[2] = 0xff; b[3] = 0x7f;   // count = 0x7fffffff
+  assert.equal(parseTriData(b), null);
 });

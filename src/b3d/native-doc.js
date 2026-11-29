@@ -44,6 +44,7 @@ import { ByteWriter, deflateSync, sha512, encodeBlob, elemsToPrims } from './wri
 import { decodeBlob } from './geom.js';
 import { inflateSync } from './inflate.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
+import { drillHoles } from './adapter.js';
 import { parseTriData, parseTriDataTail, triExtent } from './tridata.js';
 
 export const NATIVE_MAGIC = [0x42, 0x5a, 0x38, 0x35, 0x01, 0x00, 0x00, 0xff, 0x00];
@@ -1009,19 +1010,16 @@ export function nativeToViewerModel(buf, opts = {}) {
 
   const buildHolder = (obj, blockWorld) => {
     const def = defsByFast.get(kidv(obj, 'FastID'));
-    // журнал: необычные поля def FurnList — вне дефолтного контракта
+    // журнал: поля def FurnList вне изученных наборов (§unknown-log L6 —
+    // DatumMode 1..3, ParamType 1..7, ParamOffset, RotHole/RotEdgeIndex
+    // изучены и на корпусе 664 файлов не влияют на чтение отверстий)
     if (ulog && def) {
       const dm = num(kidv(def, 'DatumMode'), 1);
-      if (dm !== 1) ulog.add('defField', 'DatumMode=' + dm, { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
-      const u32max = 4294967295;
-      const rhi = num(kidv(def, 'RotHoleIndex'), u32max);
-      const rei = num(kidv(def, 'RotEdgeIndex'), u32max);
-      if (rhi !== u32max && rhi !== -1) ulog.add('defField', 'RotHoleIndex=' + rhi, { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
-      if (rei !== u32max && rei !== -1) ulog.add('defField', 'RotEdgeIndex=' + rei, { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
-      const pt = kid(def, 'ParamType');
-      if (pt) ulog.add('defField', 'ParamType=' + JSON.stringify(kidv(def, 'ParamType')), { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
-      const po = num(kidv(def, 'ParamOffset'), 0);
-      if (po !== 0) ulog.add('defField', 'ParamOffset=' + po, { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
+      if (dm !== 1 && dm !== 2 && dm !== 3) ulog.add('defField', 'DatumMode=' + dm, { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
+      const ptv = kidv(def, 'ParamType');
+      if (ptv !== undefined && ptv !== null && !(num(ptv) >= 1 && num(ptv) <= 7)) {
+        ulog.add('defField', 'ParamType=' + JSON.stringify(ptv), { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
+      }
     }
     const rawName = kidv(obj, 'Name') || '';
     const m = /^Присадка \[(.*)\]$/.exec(rawName);
@@ -1501,63 +1499,51 @@ export function nativeToViewerModel(buf, opts = {}) {
   };
   walkW(root, IDENTITY_POSE);
 
-  // --- отверстия Присадок: def Holes в СК datum присадки (контракт Базиса);
-  // СК крепежа = datum ⇒ drill — как есть; мир отверстия = holderWorld ⊕ hole
+  // --- отверстия Присадок: ДВИЖОК СВЕРЛЕНИЯ (тот же, что в шаблонном пути —
+  // adapter.js drillHoles, сверен с model.xml на корпусе 100 %). def Holes =
+  // форма сверления {x,y,z,Dir,Radius,Depth,DrillMode} — те же поля, что у
+  // детали формы из каталога; fast.drill — как есть (СК крепежа = datum).
+  // Прежняя эвристика «первая панель блока Присадки» с break теряла 2/3
+  // отверстий и не знала грань входа/зеркальные пары (LERCOM1059: 42 панели
+  // с отверстиями из 144 у движка).
+  const panelList = [];
+  const fastParts = [];
+  const walkP = (node) => {
+    const w = worldByNode.get(node);
+    if (node.type === 'panel' && node.panel && w) {
+      panelList.push({ node, q: q4(w.quat), p: [P(w.pos, 0), P(w.pos, 1), P(w.pos, 2)] });
+    }
+    for (const c of node.children || []) walkP(c);
+  };
+  walkP(root);
   for (const holder of holders) {
     const hw = worldByNode.get(holder);
     const drill = [];
-    const worldHoles = [];
-    for (const h of holder._defHoles) {
-      // СК крепежа — сам hole (локальные координаты def)
+    (holder._defHoles || []).forEach((h, partIndex) => {
       let axis = -1, sign = 1;
       for (let ix = 0; ix < 3; ix++) {
         if (Math.abs([h.dx, h.dy, h.dz][ix]) > 0.5) { axis = ix; sign = [h.dx, h.dy, h.dz][ix] > 0 ? 1 : -1; break; }
       }
       drill.push({ x: h.x, y: h.y, z: h.z, r: h.r, depth: h.depth, axis, sign, mode: h.mode });
-      // мир отверстия: datum (Trans присадки) ⊕ hole
-      const w = quatRot(q4(hw.quat), [h.x, h.y, h.z]).map((v, ix) => v + P(hw.pos, ix));
-      const wd = quatRot(q4(hw.quat), [h.dx, h.dy, h.dz]);
-      worldHoles.push({ p: w, d: wd, h });
-    }
-    holder.fast = { mat: holder.name, art: '', drill };
-    // panel.holes: панели блока Присадки (вход на большой грани, в контуре)
-    const blkNode = holder._parent;
-    const sibs = [];
-    const collectP = (n) => {
-      for (const c of n.children || []) {
-        if (c.type === 'panel') sibs.push(c);
-        else if (c.type === 'block') collectP(c);
-      }
-    };
-    if (blkNode) collectP(blkNode);
-    for (const wh of worldHoles) {
-      for (const pn of sibs) {
-        const pwv = worldByNode.get(pn);
-        if (!pwv) continue;
-        const loc = worldToLocal(pwv, wh.p[0], wh.p[1], wh.p[2], wh.d[0], wh.d[1], wh.d[2]);
-        const t = num(pn.panel.thickness, 16);
-        const z = loc.p[2];
-        const onFace = Math.abs(z) <= 0.6 || Math.abs(z - t) <= 0.6;
-        const ext = elemExtent(pn.panel.contour);
-        const inXY = ext ? loc.p[0] >= ext.x0 - 1 && loc.p[0] <= ext.x1 + 1 && loc.p[1] >= ext.y0 - 1 && loc.p[1] <= ext.y1 + 1 : true;
-        // боковое сверление: вход в пределах толщины, направление в плоскости панели
-        const side = Math.abs(loc.d[2]) < 0.1 && z >= -0.6 && z <= t + 0.6;
-        if (!(onFace || side) || !inXY) continue;
-        pn.panel.holes.push({
-          x: loc.p[0], y: loc.p[1], z,
-          dx: loc.d[0], dy: loc.d[1], dz: loc.d[2],
-          d: Math.round(wh.h.r * 2000) / 1000,
-          depth: wh.h.depth,
-          r: wh.h.r,
-          mode: wh.h.mode,
-          fast: holder.uid,
+      // деталь формы для движка: позиция в мире присадки + флаги направления
+      if (hw && holder.uid !== undefined) {
+        fastParts.push({
+          uid: holder.uid,
           name: holder.name,
-          src: 'native',
+          partIndex,
+          part: { x: h.x, y: h.y, z: h.z, flags: [h.dx, h.dy, h.dz], r: h.r, depth: h.depth, mode: h.mode },
+          p: quatRot(q4(hw.quat), [h.x, h.y, h.z]).map((v, ix) => v + P(hw.pos, ix)),
+          q: q4(hw.quat),
+          p0: [P(hw.pos, 0), P(hw.pos, 1), P(hw.pos, 2)],
         });
-        break;   // отверстие принадлежит одной панели
       }
-    }
+    });
+    holder.fast = { mat: holder.name, art: '', drill };
     delete holder._defHoles;
+  }
+  if (fastParts.length && panelList.length) {
+    drillHoles(panelList, fastParts, opts.drillRules);
+    stats.holes = panelList.reduce((s, pl) => s + ((pl.node.panel.holes || []).length), 0);
   }
   // служебные ссылки не сериализуем
   const strip = (node) => { delete node._parent; for (const c of node.children || []) strip(c); };

@@ -112,6 +112,11 @@ export const NON_MODEL_ROOTS = new Set([
   'jointdata', 'measure', 'offset', 'ordername', 'pardata', 'shortsign',
   'signformula', 'signoffset', 'startindent', 'startname', 'trajectory',
   'usecolor', 'параметры', 'formulas', 'formula',
+  // служебные ветки корня из корпуса report6 (§unknown-log L6): property-bag
+  // корня переиспользует имена полей def FurnList и служебные контейнеры
+  // («edges» — шаблоны кромок, кромки панелей лежат в записях панелей)
+  'edges', 'model', 'plane', 'fixed', 'trans', 'depth', 'thick', 'owner',
+  'scale', 'transparency', 'firstoperationnumber',
 ]);
 
 /** Кэш декода blob'ов по ссылке raw (raw не меняется; decodeBlob дорогой). */

@@ -303,3 +303,26 @@ test('корпус: панели из .b3d совпадают с эталоно�
   assert.equal(totalRef, totalHit, `полнота ${totalHit}/${totalRef}`);
   assert.ok(exactFiles >= filesWithRef - 1, `точных файлов ${exactFiles} из ${filesWithRef}`);
 });
+
+test('корпус: 7004 bxf2 (REVEGO) — контейнер-блок с панелями-детьми (§L11)', { skip: !haveCorpus && 'корпус недоступен' }, async () => {
+  const file = path.join(CORPUS, 'PRZ', '2026', '07 July', 'BZ130726', 'LPUSHF1075.b3d');
+  if (!fs.existsSync(file)) return;
+  const b = new Uint8Array(fs.readFileSync(file));
+  const cc = parseContainer(b);
+  const pl = await inflatePayload(b, cc.payloadStart, cc.payloadEnd);
+  const tree = parseRecords(pl);
+  const { toViewerModel } = await import('../src/b3d/adapter.js');
+  const { root } = toViewerModel(tree.roots, {});
+  let wrapper = null;
+  const walk = (n) => {
+    if (!n) return;
+    if (n.type === 'block' && String(n.name || '').includes('bxf2')) wrapper = n;
+    for (const c of n.children || []) walk(c);
+  };
+  walk(root);
+  assert.ok(wrapper, 'обёртка bxf2 найдена как block');
+  let panels = 0;
+  const count = (n) => { if (n.type === 'panel') panels++; for (const c of n.children || []) count(c); };
+  count(wrapper);
+  assert.ok(panels >= 7, `панелей REVEGO в обёртке: ${panels}`);
+});

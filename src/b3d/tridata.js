@@ -10,8 +10,11 @@
  *                          в корпусе встречаются 4, 14, 22)
  *   count × суб-меш:
  *     u32  nameLen + UTF-16LE — имя материала суб-меша («Серый», «Золото»)
- *     16 × f64           — матрица 4×4 (в эталоне diag(0.001, −0.001, 1, 1);
- *                          смысл уточняется — при рендере не применяется)
+ *     16 × f64           — матрица суб-меша (метаданные исходной сцены; в
+ *                          корпусе identity ×3600 и diag(0.001, −0.001, 1, 1)
+ *                          ×524 — НЕ применяется при рендере, §L12 unknown-log:
+ *                          LEGRABOX L=500 → сырой габарит 498 мм, царга 177 мм
+ *                          → 177.7; применение дало бы 0.5/0.18 мм)
  *     u8   bool          — флаг (в корпусе 0)
  *     u32  nTri
  *     nTri × запись 112 байт:
@@ -23,7 +26,9 @@
  */
 
 /** Разобрать TriData в меш. Возвращает null при коротком/битом блобе.
- *  Строгий разбор: count суб-мешей подряд, слияние в один меш.
+ *  Строгий разбор: count суб-мешей подряд, слияние в один меш; parts —
+ *  суб-меши поимённо (имя = имя материала суб-меша: «Серый», «Золото»),
+ *  для будущего раскрашивания по материалам (сейчас не используется).
  *  Если строгий разбор не сёлся (нестандартный пэддинг) — одиночный меш
  *  со сканом счётчика (старое поведение); последний рубеж — parseTriDataTail. */
 export function parseTriData(blob) {
@@ -70,7 +75,8 @@ function parseSubmeshes(dv, L, count) {
       w++;
     }
   }
-  return { ver: count, innerName: first.name, matrix: first.matrix, nTri, tris, norms };
+  return { ver: count, innerName: first.name, matrix: first.matrix, nTri, tris, norms,
+           parts: parts.map((p) => ({ name: p.name, matrix: p.matrix, nTri: p.nTri, off: p.off })) };
 }
 
 /** Одиночный суб-меш со сканом счётчика (пэддинг 0..16 байт) — старое поведение. */
@@ -219,7 +225,8 @@ export function parseTriDataTail(blob) {
   return null;
 }
 
-/** Габарит меша (локальная СК узла) → { gmin, gsize } для boxFromG/выбора. */export function triExtent(tris) {
+/** Габарит меша (локальная СК узла) → { gmin, gsize } для boxFromG/выбора. */
+export function triExtent(tris) {
   const bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   for (let i = 0; i < tris.length; i += 3) {
     for (let ax = 0; ax < 3; ax++) {

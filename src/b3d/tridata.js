@@ -2,43 +2,88 @@
  * TriData — блоб готового треугольного меша узла importmesh (класс 10000).
  *
  * Формат восстановлен по эталону LTVDFG659.b3d (пробник tools/_probe.tridata.mjs,
- * 2026-11): все смещения проверены, контрольные точки — ниже.
+ * 2026-11) и подтверждён REA LibKernel3D.dll (обёртки 0x12A75B0/0x12A7770 —
+ * «count + элементы», плоский элемент 0x12aa930/0x12aa140; MEBCOM1222.b3d —
+ * контрольная посадка ровно до конца блоба при count=4/14/22, §L7 unknown-log):
  *
- *   u32  ver             — версия блоба: в эталоне 1, в корпусе встречаются
- *                          и другие (4, 22 — MEBCOM1222.b3d); раскладка после
- *                          ver не меняется (матрица/запись проверены)
- *   u32  len + UTF-16LE  — имя материала внутри меша («Серый»)
- *   16 × f64             — матрица 4×4 (в эталоне diag(0.001, −0.001, 1, 1);
+ *   u32  count           — ЧИСЛО СУБ-МЕШЕЙ (в эталоне 1; раньше считалось «ver» —
+ *                          в корпусе встречаются 4, 14, 22)
+ *   count × суб-меш:
+ *     u32  nameLen + UTF-16LE — имя материала суб-меша («Серый», «Золото»)
+ *     16 × f64           — матрица 4×4 (в эталоне diag(0.001, −0.001, 1, 1);
  *                          смысл уточняется — при рендере не применяется)
- *   u32  nTri
- *   nTri × запись 112 байт:
- *     f32 × 9   — позиции 3 вершин (мм, СК узла)
- *     f32 × 12  — нормали: 3 вершинные (единичные — проверено 5/5) +
- *                 1 граничная (= нормализованный cross рёбер — проверено)
- *     f32 × 6   — UV (в эталоне нули)
- *     u32       — тег 0..7 (группа сглаживания/подмеша; на геометрию не влияет)
+ *     u8   bool          — флаг (в корпусе 0)
+ *     u32  nTri
+ *     nTri × запись 112 байт:
+ *       f32 × 9   — позиции 3 вершин (мм, СК узла)
+ *       f32 × 12  — нормали: 3 вершинные (единичные — проверено 5/5) +
+ *                   1 граничная (= нормализованный cross рёбер — проверено)
+ *       f32 × 6   — UV (в эталоне нули)
+ *       u32       — тег 0..7 (группа сглаживания/подмеша; на геометрию не влияет)
  */
 
 /** Разобрать TriData в меш. Возвращает null при коротком/битом блобе.
- *  Смещение счётчика треугольников не фиксировано (после матрицы встречается
- *  1 байт пэддинга) — находится перебором по точному попаданию
- *  off + 4 + nTri·112 в длину блоба. */
+ *  Строгий разбор: count суб-мешей подряд, слияние в один меш.
+ *  Если строгий разбор не сёлся (нестандартный пэддинг) — одиночный меш
+ *  со сканом счётчика (старое поведение); последний рубеж — parseTriDataTail. */
 export function parseTriData(blob) {
   if (!blob || blob.length < 155) return null;         // 4+4+…минимум: заголовок+счётчик
   const dv = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
-  let off = 0;
-  const ver = dv.getUint32(off, true); off += 4;
-  if (ver === 0 || ver > 64) return null;              // sanity, не жёсткий гейт
+  const count = dv.getUint32(0, true);
+  if (count === 0 || count > 64) return null;          // sanity, не жёсткий гейт
+  const strict = parseSubmeshes(dv, blob.length, count);
+  if (strict) return strict;
+  return parseSingleScan(dv, blob.length);
+}
+
+/** Строгий разбор count суб-мешей [nameLen][имя][матрица 128][u8][nTri][nTri·112]. */
+function parseSubmeshes(dv, L, count) {
+  let off = 4;
+  let first = null;
+  const parts = [];
+  for (let i = 0; i < count; i++) {
+    if (off + 4 > L) return null;
+    const nameLen = dv.getUint32(off, true); off += 4;
+    if (nameLen > 256 || off + nameLen * 2 + 128 + 5 > L) return null;
+    let name = '';
+    for (let k = 0; k < nameLen; k++) name += String.fromCharCode(dv.getUint16(off + k * 2, true));
+    off += nameLen * 2;
+    const matrix = new Float64Array(16);
+    for (let k = 0; k < 16; k++) { matrix[k] = dv.getFloat64(off, true); off += 8; }
+    off += 1;                                          // u8 bool
+    const nTri = dv.getUint32(off, true); off += 4;
+    if (nTri < 1 || nTri > 2e6 || off + nTri * 112 > L) return null;
+    parts.push({ name, matrix, nTri, off });
+    off += nTri * 112;
+    if (!first) first = { name, matrix };
+  }
+  if (off !== L) return null;                          // должно сесть ровно
+  const nTri = parts.reduce((s, p) => s + p.nTri, 0);
+  const tris = new Float32Array(nTri * 9);
+  const norms = new Float32Array(nTri * 9);
+  let w = 0;
+  for (const p of parts) {
+    for (let r = 0; r < p.nTri; r++) {
+      const base = p.off + r * 112;
+      for (let i = 0; i < 9; i++) tris[w * 9 + i] = dv.getFloat32(base + i * 4, true);
+      for (let i = 0; i < 9; i++) norms[w * 9 + i] = dv.getFloat32(base + 36 + i * 4, true);
+      w++;
+    }
+  }
+  return { ver: count, innerName: first.name, matrix: first.matrix, nTri, tris, norms };
+}
+
+/** Одиночный суб-меш со сканом счётчика (пэддинг 0..16 байт) — старое поведение. */
+function parseSingleScan(dv, L) {
+  let off = 4;
   const nameLen = dv.getUint32(off, true); off += 4;
-  if (nameLen > 256 || off + nameLen * 2 > blob.length) return null;
+  if (nameLen > 256 || off + nameLen * 2 > L) return null;
   let innerName = '';
   for (let i = 0; i < nameLen; i++) innerName += String.fromCharCode(dv.getUint16(off + i * 2, true));
   off += nameLen * 2;
-  if (off + 128 + 4 > blob.length) return null;
+  if (off + 128 + 4 > L) return null;
   const matrix = new Float64Array(16);
   for (let i = 0; i < 16; i++) { matrix[i] = dv.getFloat64(off, true); off += 8; }
-  // счётчик: точное попадание nTri·112 в остаток (пэддинг 0..16 байт)
-  const L = blob.length;
   let nTri = 0, nOff = -1;
   for (let cand = off; cand <= off + 16 && cand + 8 <= L; cand++) {
     const k = dv.getUint32(cand, true);
@@ -54,17 +99,16 @@ export function parseTriData(blob) {
     for (let i = 0; i < 9; i++) tris[r * 9 + i] = f32(base + i * 4);
     for (let i = 0; i < 9; i++) norms[r * 9 + i] = f32(base + 36 + i * 4);
   }
-  return { ver, innerName, matrix, nTri, tris, norms };
+  return { ver: 1, innerName, matrix, nTri, tris, norms };
 }
 
 /**
- * Разобрать TriData, тело которого не парсится целиком (в корпусе встречаются
- * блобы ver=4/22 — MEBCOM1222.b3d, писались другой веткой сериализации: перед
- * секцией треугольников лежит непонятый блок). Хвост при этом — стандартные
- * записи 112 байт (подтверждено REA LibKernel3D.dll, SaveTriData 0x12aa930:
- * 21 f32 [9 позиций + 9 вершинных нормалей + 3 граничной] + 6 u32 + u32 флагов).
- * Ищем самую раннюю точную посадку [u32 nTri][nTri × 112] до конца блоба с
- * валидацией первой записи — отдаём частичный меш (partial: true).
+ * Последний рубеж: TriData, тело которого не парсится строгим разбором
+ * (parseSubmeshes) и сканом одиночного меша. Ищем самую раннюю точную посадку
+ * [u32 nTri][nTri × 112] до конца блоба с валидацией первой записи —
+ * отдаём частичный меш (partial: true). Записи 112 байт подтверждены REA
+ * LibKernel3D.dll (SaveTriData 0x12aa930: 21 f32 [9 позиций + 9 вершинных
+ * нормалей + 3 граничной] + 6 u32 + u32 флагов).
  */
 export function parseTriDataTail(blob) {
   if (!blob || blob.length < 155) return null;

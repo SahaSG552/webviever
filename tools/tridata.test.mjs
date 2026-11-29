@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTriData, triExtent } from '../src/b3d/tridata.js';
+import { parseTriData, parseTriDataTail, triExtent } from '../src/b3d/tridata.js';
 import { nativeToViewerModel, writeNativeB3d } from '../src/b3d/native-doc.js';
 
 // Синтетический TriData: ver=1, «Серый», матрица 4×4, пэддинг 1 байт,
@@ -57,9 +57,13 @@ test('tridata: синтетический блоб разбирается (с п
 test('tridata: битые блобы → null', () => {
   assert.equal(parseTriData(null), null);
   assert.equal(parseTriData(new Uint8Array(16)), null);
-  const blob = synthTriData();
-  blob[0] = 9;                                          // неверный ver
-  assert.equal(parseTriData(blob), null);
+  // sanity-гейт по ver (реальные файлы: ver=1, 4, 22 — гейт только на абсурд)
+  const b9 = synthTriData();
+  b9[0] = 0;
+  assert.equal(parseTriData(b9), null);
+  const b100 = synthTriData();
+  b100[0] = 100;
+  assert.equal(parseTriData(b100), null);
 });
 
 test('tridata: габарит меша', () => {
@@ -100,4 +104,39 @@ test('tridata: importmesh переживает writeNativeB3d → nativeToViewer
   for (let i = 0; i < blob.length; i++) assert.equal(mesh.body.blobRaw[i], blob[i], `байт ${i}`);
   assert.equal(mesh.body.tris[3], 10);
   assert.deepEqual(mesh.gsize, { x: 10, y: 20, z: 0 });
+});
+
+test('tridata: чужое тело (ver=4) — parseTriDataTail достаёт хвостовую секцию', () => {
+  const mk = () => {
+    const parts = [];
+    const u32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v, true); parts.push(b); };
+    const f32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setFloat32(0, v, true); parts.push(b); };
+    const f64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v, true); parts.push(b); };
+    const name = 'МДФ 6мм';
+    u32(4); u32(name.length);
+    const nameBytes = new Uint8Array(name.length * 2);
+    for (let i = 0; i < name.length; i++) new DataView(nameBytes.buffer).setUint16(i * 2, name.charCodeAt(i), true);
+    parts.push(nameBytes);
+    for (const v of [0.001, 0, 0, 0, 0, -0.001, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) f64(v);
+    // непонятое тело (как у ver=4/22 MEBCOM1222 — не count+записи)
+    for (let i = 0; i < 37; i++) u32(0x23000000 + i);
+    // хвост: [u32 1][запись 112]
+    u32(1);
+    for (const v of [0, 0, 0, 10, 0, 0, 0, 10, 0]) f32(v);          // 9 позиций
+    for (let i = 0; i < 12; i++) f32(i === 8 ? 1 : 0);              // нормали (последняя (0,0,1)?)
+    for (let i = 0; i < 6; i++) f32(0);                             // uv
+    u32(0);                                                         // флаги
+    const n = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
+    let o = 0; for (const b of parts) { n.set(b, o); o += b.length; }
+    return n;
+  };
+  const blob = mk();
+  assert.equal(parseTriData(blob), null);          // полный парс обязан отказать
+  const t = parseTriDataTail(blob);
+  assert.ok(t, 'хвост не найден');
+  assert.equal(t.ver, 4);
+  assert.equal(t.nTri, 1);
+  assert.equal(t.partial, true);
+  assert.equal(t.tris[3], 10);
+  assert.equal(t.innerName, 'МДФ 6мм');
 });

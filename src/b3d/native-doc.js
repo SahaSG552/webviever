@@ -44,7 +44,7 @@ import { ByteWriter, deflateSync, sha512, encodeBlob, elemsToPrims } from './wri
 import { decodeBlob } from './geom.js';
 import { inflateSync } from './inflate.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
-import { parseTriData, triExtent } from './tridata.js';
+import { parseTriData, parseTriDataTail, triExtent } from './tridata.js';
 
 export const NATIVE_MAGIC = [0x42, 0x5a, 0x38, 0x35, 0x01, 0x00, 0x00, 0xff, 0x00];
 const BODY_MARKER = [0x01, 0x00, 0x00, 0xff, 0x01];
@@ -998,12 +998,21 @@ export function nativeToViewerModel(buf, opts = {}) {
       const matRaw = String(kidv(obj, 'Mat') || '');
       const mParts = matRaw.split('\r');
       const blob = kidv(obj, 'TriData');
-      const mesh = blob && blob.length > 155 ? parseTriData(blob) : null;
+      let mesh = blob && blob.length > 155 ? parseTriData(blob) : null;
+      if ((!mesh || !mesh.nTri) && blob && blob.length > 155) {
+        // тело не парсится (чужая ветка сериализации, напр. ver=4/22) — берём
+        // хвостовую секцию записей 112 байт: узел остаётся в модели с частичным
+        // мешем, сырой блоб всё равно пишется байт-в-байт
+        mesh = parseTriDataTail(blob);
+        if (mesh && mesh.nTri) {
+          if (ulog) ulog.add('nativeType', '10000-unparsed', { file: fileName, name: kidv(obj, 'Name') || '', ver: mesh.ver, nTri: mesh.nTri, parent: blockWorld && blockWorld.blockName ? blockWorld.blockName : 'Model' });
+        }
+      }
       if (!mesh || !mesh.nTri) {
-        if (ulog) ulog.add('nativeType', '10000-empty', { file: fileName, name: kidv(obj, 'Name') || '', parent: blockWorld && blockWorld.blockName ? blockWorld.blockName : 'Model' });
+        if (ulog) ulog.add('nativeType', blob ? '10000-unparsed' : '10000-empty', { file: fileName, name: kidv(obj, 'Name') || '', parent: blockWorld && blockWorld.blockName ? blockWorld.blockName : 'Model' });
         return null;
       }
-      const body = { tris: mesh.tris, norms: mesh.norms, blobRaw: blob, nTri: mesh.nTri };
+      const body = { tris: mesh.tris, norms: mesh.norms, blobRaw: blob, nTri: mesh.nTri, ...(mesh.partial ? { partial: true } : {}) };
       if (mParts[0]) body.mat = mParts[0];
       if (mParts[1]) body.matArt = mParts[1];
       const ext = triExtent(mesh.tris);

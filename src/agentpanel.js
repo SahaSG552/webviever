@@ -191,7 +191,7 @@ export function mountAgentPanel(el, api) {
     const spec = buildSpecFromForm(f);
     try {
       const r = await bridgeCall('agent_task_put', { task, spec: Object.keys(spec).length ? spec : null });
-      setStatus('Задание ' + r.id + ' в очереди (мост :' + MCP_PORT + ')');
+      setStatus('Задание ' + r.id + ' в очереди (мост :' + MCP_PORT + ') — ждёт агента');
       const ts = loadTasks().filter(t => t.task !== task);
       ts.unshift({ task, at: Date.now(), status: 'отправлено ' + r.id, id: r.id });
       saveTasks(ts);
@@ -202,7 +202,7 @@ export function mountAgentPanel(el, api) {
     }
   });
 
-  // ── опрос ответов агента ──
+  // ── опрос ответов агента и статуса очереди ──
   let polling = false;
   const renderAnswers = (results) => {
     answers.innerHTML = '';
@@ -220,17 +220,30 @@ export function mountAgentPanel(el, api) {
       if (r.status === 'done') markTask(r.id, r.status);
     }
   };
+  // строка очереди: пользователь видит, что задание живёт — в очереди / взято агентом
+  const qline = mk('<div id="agentqueue"></div>');
+  answers.before(qline);
+  const renderQueue = (info) => {
+    const pend = (info.pending || []).map(p => p.id);
+    const infl = info.inflight || [];
+    if (!pend.length && !infl.length) { qline.textContent = ''; return; }
+    const parts = [];
+    if (pend.length) parts.push('в очереди: ' + pend.join(', '));
+    if (infl.length) parts.push('агент работает: ' + infl.join(', '));
+    qline.textContent = '⏳ ' + parts.join(' · ');
+  };
   const pollResults = async () => {
     if (polling) return;
     polling = true;
-    try {
-      for (let i = 0; i < 100; i++) {
+    for (;;) {
+      try {
         const r = await bridgeCall('agent_result_get', {});
         const results = (r && r.results) || [];
         if (results.length) renderAnswers(results);
-        await new Promise(res => setTimeout(res, 3000));
-      }
-    } catch (e) { /* мост ушёл — прекращаем */ }
+        renderQueue(await bridgeCall('agent_task_list', {}));
+      } catch (e) { break; }              // мост ушёл — опрос прекращается
+      await new Promise(res => setTimeout(res, 3000));
+    }
     polling = false;
   };
   if (MCP_PORT) pollResults();

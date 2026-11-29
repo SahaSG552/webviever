@@ -140,3 +140,123 @@ test('tridata: чужое тело (ver=4) — parseTriDataTail достаёт �
   assert.equal(t.tris[3], 10);
   assert.equal(t.innerName, 'МДФ 6мм');
 });
+
+// ---- Edges (§L10 unknown-log): чёткие рёбра importmesh ----
+
+import { parseTriEdges, edgeSegments } from '../src/b3d/tridata.js';
+import { readNativeB3d } from '../src/b3d/native-doc.js';
+import fs from 'node:fs';
+import path from 'node:path';
+
+/** Синтетический Edges: линия + кривая (по формату FUN_012acd50 LibKernel3D). */
+function synthEdges() {
+  const parts = [];
+  const u32 = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v, true); parts.push(b); };
+  const f64 = (v) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v, true); parts.push(b); };
+  const pt = (x, y, z) => { f64(x); f64(y); f64(z); };
+  u32(2);                       // N = 2 края
+  u32(1); u32(2); pt(0, 0, 0); pt(10, 0, 0);            // линия
+  u32(3); pt(1, 2, 3); pt(0, 0, 1); u32(3);              // кривая: A, B, 3 точки
+  pt(1, 2, 3); pt(4, 5, 6); pt(7, 8, 9);
+  const out = new Uint8Array(parts.reduce((s, b) => s + b.length, 0));
+  let o = 0; for (const b of parts) { out.set(b, o); o += b.length; }
+  return out;
+}
+
+test('edges: синтетический блоб разбирается ровно', () => {
+  const blob = synthEdges();
+  const e = parseTriEdges(blob);
+  assert.ok(e, 'разбор');
+  assert.equal(e.edges.length, 2);
+  assert.equal(e.edges[0].t, 1);
+  assert.equal(e.edges[0].pts.length, 2);
+  assert.deepEqual(e.edges[0].pts[1], [10, 0, 0]);
+  assert.equal(e.edges[1].t, 3);
+  assert.equal(e.edges[1].pts.length, 3);
+  assert.deepEqual(e.edges[1].pts[2], [7, 8, 9]);
+  const segs = edgeSegments(e.edges);
+  assert.equal(segs.length, (1 + 2) * 6);   // линия 1 сегмент + кривая 2 сегмента
+  assert.equal(segs[3], 10);
+});
+
+test('edges: битые блобы → null', () => {
+  assert.equal(parseTriEdges(null), null);
+  assert.equal(parseTriEdges(new Uint8Array(3)), null);
+  const b = synthEdges();
+  const dv = new DataView(b.buffer);
+  dv.setUint32(0, 999999, true);            // абсурдный N
+  assert.equal(parseTriEdges(b), null);
+  const b2 = synthEdges();
+  const dv2 = new DataView(b2.buffer);
+  dv2.setUint32(4 + 4 + 4 + 48, 3000, true); // n кривой > 2000
+  assert.equal(parseTriEdges(b2), null);
+});
+
+test('edges: importmesh с Edges переживает round-trip байт-в-байт', () => {
+  const blob = synthTriData();
+  const edgesBlob = synthEdges();
+  const mesh = parseTriData(blob);
+  const meshNode = {
+    type: 'importmesh', name: 'Комплект, Оцинков.\r20K1501', uid: 7,
+    pos: { x: 100, y: 50, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    body: { mat: 'Серый', matArt: '', tris: mesh.tris, norms: mesh.norms, blobRaw: blob, nTri: 2, edgesRaw: edgesBlob, edgesSeg: edgeSegments(parseTriEdges(edgesBlob).edges) },
+    gmin: { x: 0, y: 0, z: 0 }, gsize: { x: 10, y: 20, z: 0 },
+    visible: 1, children: [],
+  };
+  const root = { type: 'root', name: 'Тест', pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, children: [meshNode], visible: 1 };
+  const w = writeNativeB3d({ root, file: 'E:/out/test.b3d', article: { name: 'Тест' } });
+  const { model } = nativeToViewerModel(w.bytes);
+  let found = null;
+  const walk = (n) => { if (n.type === 'importmesh') found = n; for (const c of n.children || []) walk(c); };
+  walk(model.root);
+  assert.ok(found, 'importmesh прочитан');
+  assert.ok(found.body.edgesRaw, 'Edges прочитан');
+  assert.equal(found.body.edgesRaw.length, edgesBlob.length);
+  for (let i = 0; i < edgesBlob.length; i++) assert.equal(found.body.edgesRaw[i], edgesBlob[i], `байт ${i}`);
+  assert.ok(found.body.edgesSeg, 'сегменты для рендера');
+  assert.equal(found.body.edgesSeg.length, (1 + 2) * 6);
+});
+
+const CORPUS_EDGES = 'E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ';
+const haveCorpusEdges = fs.existsSync(path.join(CORPUS_EDGES, 'MEBCOM1222.b3d'));
+(haveCorpusEdges ? test : test.skip)('edges: корпус — блобы разбираются ровно, точки в габарите меша', () => {
+  const files = fs.readdirSync(CORPUS_EDGES).filter((f) => f.toLowerCase().endsWith('.b3d') && !f.includes('.rebuilt.')).slice(0, 20);
+  let blobs = 0, ptIn = 0, ptAll = 0;
+  for (const f of files) {
+    const { document } = readNativeB3d(new Uint8Array(fs.readFileSync(path.join(CORPUS_EDGES, f))));
+    const kidv = (nd, key) => { const k = (nd.kids || []).find((x) => x.key === key); return k ? k.v : undefined; };
+    (function walkNode2(nd) {
+      if (!nd || typeof nd !== 'object') return;
+      if (kidv(nd, 'Type') === 10000) {
+        const eb = kidv(nd, 'Edges');
+        const tb = kidv(nd, 'TriData');
+        if (eb && eb.length > 4) {
+          const e = parseTriEdges(eb);
+          assert.ok(e, `${f}: Edges не сел ровно`);
+          blobs++;
+          let bb = null;
+          if (tb && tb.length > 155) {
+            const m = parseTriData(tb);
+            if (m) {
+              bb = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9];
+              for (let j = 0; j < m.tris.length; j += 3) for (let ax = 0; ax < 3; ax++) {
+                const v = m.tris[j + ax];
+                if (v < bb[ax]) bb[ax] = v;
+                if (v > bb[3 + ax]) bb[3 + ax] = v;
+              }
+            }
+          }
+          if (bb) for (const ed of e.edges) for (const p of ed.pts) {
+            ptAll++;
+            let hit = 0;
+            for (let ax = 0; ax < 3; ax++) if (p[ax] >= bb[ax] - 2 && p[ax] <= bb[3 + ax] + 2) hit++;
+            if (hit === 3) ptIn++;
+          }
+        }
+      }
+      for (const c of nd.kids || []) walkNode2(c);
+    })(document);
+  }
+  assert.ok(blobs > 100, `блобов Edges в 20 файлах: ${blobs}`);
+  assert.equal(ptIn, ptAll, 'все точки краёв в габарите меша (±2 мм)');
+});

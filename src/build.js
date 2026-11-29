@@ -748,6 +748,14 @@ export function buildNode(n, parent) {
       const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x9aa3b0, roughness: 0.6, metalness: 0.3 }));
       mesh.userData.node = n;
       o.add(mesh);
+      // чёткие рёбра из Edges (§b3d/tridata.js parseTriEdges) — поверх тесселляции
+      if (n.body.edgesSeg) {
+        const eg = new THREE.BufferGeometry();
+        eg.setAttribute('position', new THREE.BufferAttribute(n.body.edgesSeg, 3));
+        const lines = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0x30343c }));
+        lines.userData.node = n;
+        o.add(lines);
+      }
     } else {
       // треугольников нет — аккуратный сплошной габарит вместо прозрачного артефакта
       const b = boxFromG(n, new THREE.MeshStandardMaterial({ color: 0x9aa3b0, roughness: 0.6, metalness: 0.3 }));

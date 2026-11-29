@@ -45,7 +45,7 @@ import { decodeBlob } from './geom.js';
 import { inflateSync } from './inflate.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
 import { drillHoles } from './adapter.js';
-import { parseTriData, parseTriDataTail, triExtent } from './tridata.js';
+import { parseTriData, parseTriDataTail, triExtent, parseTriEdges, edgeSegments } from './tridata.js';
 
 export const NATIVE_MAGIC = [0x42, 0x5a, 0x38, 0x35, 0x01, 0x00, 0x00, 0xff, 0x00];
 const BODY_MARKER = [0x01, 0x00, 0x00, 0xff, 0x01];
@@ -452,8 +452,8 @@ export function buildNativeDocument(model, opts = {}) {
       b7('Contour', prof));
   };
 
-  /** importmesh (Obj/10000): TriData пишется СЫРЫМ блобом (байт-в-байт,
-   *  §b3d/tridata.js) — парсинг только для рендера, запись без потерь. */
+  /** importmesh (Obj/10000): TriData и Edges пишутся СЫРЫМИ блобами
+   *  (байт-в-байт, §b3d/tridata.js) — парсинг только для рендера, запись без потерь. */
   const importmeshObj = (node, world, hostWorld) => {
     const b = node.body || {};
     const pose = poseIn(hostWorld, world);
@@ -464,7 +464,8 @@ export function buildNativeDocument(model, opts = {}) {
       transNode(pose),
       g('Params'),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
-      b7('TriData', b.blobRaw));
+      b7('TriData', b.blobRaw),
+      ...(b.edgesRaw ? [b7('Edges', b.edgesRaw)] : []));
   };
 
   /** Параметрическая сборка (Obj/10001): контейнер importmesh-деталей.
@@ -1106,6 +1107,15 @@ export function nativeToViewerModel(buf, opts = {}) {
         return null;
       }
       const body = { tris: mesh.tris, norms: mesh.norms, blobRaw: blob, nTri: mesh.nTri, ...(mesh.partial ? { partial: true } : {}) };
+      // Edges — чёткие рёбра меша (§b3d/tridata.js parseTriEdges): сырой блоб
+      // обязателен для записи байт-в-байт, пары точек — для рендера
+      const eblob = kidv(obj, 'Edges');
+      if (eblob) {
+        body.edgesRaw = eblob;
+        const eparse = parseTriEdges(eblob);
+        const segs = eparse ? edgeSegments(eparse.edges) : null;
+        if (segs) body.edgesSeg = segs;
+      }
       if (mParts[0]) body.mat = mParts[0];
       if (mParts[1]) body.matArt = mParts[1];
       const ext = triExtent(mesh.tris);

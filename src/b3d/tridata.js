@@ -103,6 +103,81 @@ function parseSingleScan(dv, L) {
 }
 
 /**
+ * Edges — блоб чётких рёбер меша importmesh (класс 10000, свойство Edges
+ * рядом с TriData). Формат подтверждён REA LibKernel3D.dll: читатель
+ * FUN_012acd50 (плоский поток, 0x8234a0 read u32 / 0x823530 read point) —
+ * сёлся ровно на конец блоба на всех 1683 блобах корпуса; 250 692/250 692
+ * точек кривых внутри габарита меша (§L10 unknown-log):
+ *
+ *   u32  N                          — число краёв
+ *   N × край:
+ *     u32  type
+ *     type 0/1/4: [u32 n][n × 24]   — ломаная; тип 1 = линия (используются
+ *                                    первые 2 точки, хвост читателем
+ *                                    Базиса отбрасывается)
+ *     type 2/3:   [A: 3×f64][B: 3×f64][u32 n][n × 24]
+ *                                   — кривая: опорная точка A (старт) +
+ *                                   B (в корпусе (0,0,1) — направление) +
+ *                                   n точек полилинии
+ *   точка = 3 × f64 (мм, СК узла)
+ */
+export function parseTriEdges(blob) {
+  if (!blob || blob.length < 4) return null;
+  const dv = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
+  const N = dv.getUint32(0, true);
+  if (N > 100000) return null;
+  const L = blob.length;
+  let off = 4;
+  const edges = [];
+  for (let i = 0; i < N; i++) {
+    if (off + 4 > L) return null;
+    const t = dv.getUint32(off, true); off += 4;
+    if (t === 2 || t === 3) {
+      if (off + 48 + 4 > L) return null;
+      off += 48;                                    // A + B
+      const n = dv.getUint32(off, true); off += 4;
+      if (n > 2000 || off + n * 24 > L) return null;
+      edges.push({ t, pts: readPts(dv, off, n) });
+      off += n * 24;
+    } else {
+      if (off + 4 > L) return null;
+      const n = dv.getUint32(off, true); off += 4;
+      if (n > 100000 || off + n * 24 > L) return null;
+      edges.push({ t, pts: readPts(dv, off, n) });
+      off += n * 24;
+    }
+  }
+  if (off !== L) return null;                       // должно сесть ровно
+  return { edges };
+}
+
+/** Пары точек (LineSegments) из краёв: тип 1 — первые 2 точки, прочие — цепь. */
+export function edgeSegments(edges) {
+  if (!edges || !edges.length) return null;
+  const out = [];
+  for (const e of edges) {
+    const pts = e.pts;
+    if (!pts || pts.length < 2) continue;
+    if (e.t === 1) {
+      out.push(pts[0][0], pts[0][1], pts[0][2], pts[1][0], pts[1][1], pts[1][2]);
+    } else {
+      for (let i = 0; i + 1 < pts.length; i++) {
+        out.push(pts[i][0], pts[i][1], pts[i][2], pts[i + 1][0], pts[i + 1][1], pts[i + 1][2]);
+      }
+    }
+  }
+  return out.length ? new Float32Array(out) : null;
+}
+
+function readPts(dv, off, n) {
+  const pts = new Array(n);
+  for (let p = 0; p < n; p++) {
+    pts[p] = [dv.getFloat64(off + p * 24, true), dv.getFloat64(off + p * 24 + 8, true), dv.getFloat64(off + p * 24 + 16, true)];
+  }
+  return pts;
+}
+
+/**
  * Последний рубеж: TriData, тело которого не парсится строгим разбором
  * (parseSubmeshes) и сканом одиночного меша. Ищем самую раннюю точную посадку
  * [u32 nTri][nTri × 112] до конца блоба с валидацией первой записи —

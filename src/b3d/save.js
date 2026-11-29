@@ -81,6 +81,7 @@ export function saveB3dBytes(model, opts = {}) {
 function flatten(root) {
   const panels = [];
   const fasteners = [];
+  const meshes = [];
   const walk = (node, parentQ, parentP) => {
     if (!node || typeof node !== 'object') return;
     const q = quatMul(parentQ, quatArr(node.quat));
@@ -92,10 +93,11 @@ function flatten(root) {
     };
     if (node.panel && node.panel.contour) panels.push({ node, world });
     else if (node.type === 'fastener' || (node.fast && node.fast.drill)) fasteners.push({ node, world });
+    if (node.type === 'importmesh' && node.body) meshes.push(node.body);
     for (const c of node.children || []) walk(c, q, p);
   };
   walk(root, [0, 0, 0, 1], [0, 0, 0]);
-  return { panels, fasteners };
+  return { panels, fasteners, meshes };
 }
 
 function sameNum(errors, tag, a, b, eps = EPS) {
@@ -300,6 +302,23 @@ export function verifyB3dRoundTrip(model, bytes, opts = {}) {
   for (let i = 0; i < n; i++) samePanels(errors, warnings, A.panels[i], B.panels[i], native);
   const m = Math.min(A.fasteners.length, B.fasteners.length);
   for (let i = 0; i < m; i++) sameFasteners(errors, warnings, A.fasteners[i], B.fasteners[i]);
+  // importmesh (10000): TriData/Edges — сырые блобы, обязаны переживать
+  // round-trip байт-в-байт (§b3d/tridata.js)
+  if (A.meshes.length !== B.meshes.length) {
+    errors.push(`importmesh ${A.meshes.length} → ${B.meshes.length}`);
+  }
+  const k = Math.min(A.meshes.length, B.meshes.length);
+  for (let i = 0; i < k; i++) {
+    const a = A.meshes[i], b = B.meshes[i];
+    const cmp = (x, y, what) => {
+      if (!x && !y) return;
+      if (!x || !y || x.length !== y.length || Buffer.compare(Buffer.from(x), Buffer.from(y)) !== 0) {
+        errors.push(`importmesh[${i}]: ${what} не совпал байт-в-байт`);
+      }
+    };
+    cmp(a.blobRaw, b.blobRaw, 'TriData');
+    cmp(a.edgesRaw, b.edgesRaw, 'Edges');
+  }
   return {
     ok: errors.length === 0,
     errors,

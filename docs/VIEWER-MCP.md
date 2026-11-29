@@ -72,7 +72,33 @@
 2. `<node>…</node>` — фрагмент model.xml по `skills/smlib-modeling/SKILL.md`.
 3. Проверки: объём по формуле ≈ `panelDebug().volume`, bbox tools, скриншот.
 
-## Панель «Агент» во вьювере (этот ход)
+## Панель «Агент» во вьювере (`src/agentpanel.js`)
 
-Поле задачи → «Собрать промпт» (дерево-контекст + задача + формат ответа) → clipboard.
-История задач (LS). Вставка результата — через Файл → Открыть.
+Поле задачи + структурный бриф (build-spec, §build-spec в
+`docs/agents/model-builder.md`) → кнопка «Отправить агенту» кладёт задание в
+очередь моста; агент забирает, отвечает — панель опрашивает ответы каждые 3 с и
+показывает статус `done`/`error`/`question` (вопросы — списком). Без моста —
+fallback «Скопировать промпт» (clipboard, старое поведение). История задач —
+localStorage (`bv.agenttasks`). HTTP-порт моста панель определяет пробой
+(`mcp+1`, затем `mcp`) и кэширует: WS-порт из `?mcp=` ≠ HTTP-порту.
+
+## Канал «панель Агент ⇄ внешний агент» (agent_task_* / agent_result_*)
+
+Задания и результаты живут в памяти процесса моста (перезапуск моста очередь
+теряет — панель может переотправить из истории). Панель кладёт задания через
+HTTP; внешний агент работает теми же инструментами (stdio-клиент или
+`POST http://127.0.0.1:8766/call {"name":...,"args":{...}}`).
+
+| Инструмент | Семантика |
+|------------|-----------|
+| `agent_task_put` | Задание в очередь (FIFO, ≤ 50): `task` — текст брифа, `spec` — build-spec (объект), `images` — data-URL/b64 (≤ 8), `id` — свой id (иначе `T<n>`). → `{ok, id, pending}` |
+| `agent_task_next` | Взять следующее задание (уходит в inflight, не теряется). `{task:null}` — очередь пуста |
+| `agent_task_list` | `{pending:[{id,at,task}], inflight:[id], results:[{id,status,summary}]}` |
+| `agent_result_post` | Ответ агента: `id`, `status` `done\|error\|question`, `summary`, `questions[]` (≤ 20). Повторный post по тому же id — обновление результата |
+| `agent_result_get` | `{id}` → `{result}`; без id → `{results}` (последние 20, панель чистит после показа) |
+
+Типовой цикл агента: `agent_task_next` → (уточнения? `agent_result_post
+question`) → сборка по `docs/agents/model-builder.md` (SKILL + build-spec,
+инструменты моста `run_script`/`import_model_xml`/`panel_debug`/`snapshot`/
+`get_diagnostics`) → `agent_result_post done` → пользователь открывает модель.
+Результаты держатся последними 20.

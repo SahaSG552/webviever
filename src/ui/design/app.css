@@ -916,6 +916,24 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #agent #agenthist .hitem { display: flex; gap: var(--bv-sp-4); align-items: center; padding: 4px 8px; border-radius: var(--bv-r-sm); cursor: pointer; font-size: var(--bv-fs); color: var(--bv-ink); }
 #agent #agenthist .hitem:hover { background: var(--bv-bg-hover); }
 #agent #agenthist .hname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#agent #agenthist .hstat { color: var(--bv-ink-3); font-size: var(--bv-fs-xs); flex: none; }
+
+/* структурный бриф (build-spec) */
+#agent .agbrief { margin-top: var(--bv-sp-2); }
+#agent .agbrief summary { cursor: pointer; color: var(--bv-ink-2); font-size: var(--bv-fs-sm); }
+#agent .aggrid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--bv-sp-2) var(--bv-sp-4); margin-top: var(--bv-sp-2); }
+#agent .agfield { display: flex; flex-direction: column; gap: 2px; font-size: var(--bv-fs-xs); color: var(--bv-ink-2); }
+#agent .agfield input { padding: 4px 6px; }
+
+/* ответы агента */
+#agent #agentanswers { display: flex; flex-direction: column; gap: var(--bv-sp-2); margin-top: var(--bv-sp-3); }
+#agent .aganswer { border: 1px solid var(--bv-line); border-left: 2px solid var(--bv-accent-quiet); border-radius: var(--bv-r-sm); padding: 6px 8px; font-size: var(--bv-fs-sm); color: var(--bv-ink); }
+#agent .aganswer.ag-done { border-left-color: var(--bv-ok); }
+#agent .aganswer.ag-error { border-left-color: var(--bv-danger); }
+#agent .aganswer.ag-question { border-left-color: var(--bv-warn); }
+#agent .aganswer .agsum { margin-top: 2px; color: var(--bv-ink-2); white-space: pre-wrap; }
+#agent .aganswer .agq { margin: 4px 0 0 var(--bv-sp-5); color: var(--bv-ink-2); }
+#agent .aganswer .agq li + li { margin-top: 2px; }
 
 /* ===================== сечение ===================== */
 

@@ -343,3 +343,98 @@ test('viewer-mcp: page_eval объявляется и работает при VI
     child.kill();
   }
 });
+
+// ─────────────── сервер: HTTP-канал «панель Агент ⇄ внешний агент» ───────────────
+
+/** POST /call к HTTP-каналу моста; возвращает result или кидает error. */
+async function call(httpPort, name, args) {
+  const r = await fetch(`http://127.0.0.1:${httpPort}/call`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name, args: args || {} }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error);
+  return j.result;
+}
+
+test('viewer-mcp: агентский канал — put → next → result_post → result_get → list', async () => {
+  const port = 8900 + Math.floor(Math.random() * 90);
+  const child = spawn(process.execPath, [path.resolve(import.meta.dirname, 'viewer-mcp.mjs')], {
+    env: { ...process.env, VIEWER_WS_PORT: String(port) },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const httpPort = port + 1;
+  try {
+    // объявление инструментов (stdio tools/list)
+    const names = await new Promise((resolve, reject) => {
+      let buf = '';
+      const timer = setTimeout(() => reject(new Error('сервер MCP не ответил')), 15000);
+      child.stdout.on('data', chunk => {
+        buf += chunk.toString('utf8');
+        for (;;) {
+          const m = /Content-Length:\s*(\d+)\r\n\r\n/.exec(buf);
+          if (!m) return;
+          const start = m.index + m[0].length;
+          const len = +m[1];
+          const body = buf.slice(start);
+          if (Buffer.byteLength(body, 'utf8') < len) return;
+          buf = buf.slice(start + len);
+          let msg;
+          try { msg = JSON.parse(body.slice(0, len)); } catch { continue; }
+          if (msg.id === 2) { clearTimeout(timer); resolve(msg.result.tools.map(t => t.name)); return; }
+        }
+      });
+      child.stdin.write(frame({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }));
+      child.stdin.write(frame({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }));
+    });
+    for (const n of ['agent_task_put', 'agent_task_next', 'agent_task_list', 'agent_result_post', 'agent_result_get']) {
+      assert.ok(names.includes(n), 'сервер должен объявлять инструмент ' + n);
+    }
+
+    // пустая очередь: next без put — task:null
+    assert.deepEqual(await call(httpPort, 'agent_task_next'), { task: null });
+
+    // put с брифом и build-spec → очередь
+    const put = await call(httpPort, 'agent_task_put', {
+      task: 'ШВГ 600×1200×530 навесной, 2 полки',
+      spec: { product: { type: 'wall', dimensions: { w: 600, h: 1200, d: 530 } }, shelves: { count: 2 } },
+    });
+    assert.ok(put.id, 'put возвращает id задания');
+    const id = put.id;
+
+    const list0 = await call(httpPort, 'agent_task_list');
+    assert.equal(list0.pending.length, 1);
+    assert.equal(list0.pending[0].id, id);
+
+    // next → inflight (не теряется), повторный next — пусто
+    const t = await call(httpPort, 'agent_task_next');
+    assert.equal(t.task, 'ШВГ 600×1200×530 навесной, 2 полки');
+    assert.deepEqual(t.spec.product.dimensions, { w: 600, h: 1200, d: 530 });
+    assert.equal((await call(httpPort, 'agent_task_next')).task, null);
+    assert.deepEqual((await call(httpPort, 'agent_task_list')).inflight, [id]);
+
+    // результат question — панель покажет уточняющие вопросы
+    await call(httpPort, 'agent_result_post', {
+      id, status: 'question', summary: 'Нужны уточнения',
+      questions: ['Материал корпуса: ЛДСП 16 или 18?'],
+    });
+    const got = await call(httpPort, 'agent_result_get', { id });
+    assert.equal(got.result.status, 'question');
+    assert.deepEqual(got.result.questions, ['Материал корпуса: ЛДСП 16 или 18?']);
+
+    const list1 = await call(httpPort, 'agent_task_list');
+    assert.equal(list1.pending.length, 0);
+    assert.deepEqual(list1.inflight, []);
+    assert.equal(list1.results.length, 1);
+    assert.equal(list1.results[0].id, id);
+
+    // результат done без вопросов
+    await call(httpPort, 'agent_result_post', { id, status: 'done', summary: 'Модель собрана' });
+    const got2 = await call(httpPort, 'agent_result_get', { id });
+    assert.equal(got2.result.status, 'done');
+  } finally {
+    child.kill();
+  }
+});

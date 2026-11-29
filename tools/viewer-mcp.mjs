@@ -257,6 +257,33 @@ const TOOLS = [
     description: 'Клик по кнопке интерфейса вьювера по data-bid («bv.filetb:Создать») или подстроке title кнопки (тулбар/панели)',
     inputSchema: { type: 'object', properties: { bid: { type: 'string' }, title: { type: 'string' } } },
   },
+  // --- канал «панель Агент ⇄ внешний агент» (docs/agents/model-builder.md):
+  // задания и результаты живут в памяти процесса моста ---
+  {
+    name: 'agent_task_put',
+    description: 'Положить задание агенту-сборщику (панель «Агент» → очередь моста): task — текст брифа, spec — машиночитаемый build-spec (docs/agents/model-builder.md §build-spec), images — data-URL/png-b64 (до 8)',
+    inputSchema: { type: 'object', properties: { task: { type: 'string' }, spec: { type: 'object' }, images: { type: 'array', items: { type: 'string' } }, id: { type: 'string' } }, required: ['task'] },
+  },
+  {
+    name: 'agent_task_next',
+    description: 'Взять следующее задание из очереди (FIFO; задание переходит в inflight). task:null — очередь пуста',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'agent_task_list',
+    description: 'Состояние очереди заданий: pending / inflight / результаты',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'agent_result_post',
+    description: 'Ответ агента на задание: status done|error|question (question — нужны уточнения, questions — список вопросов панель покажет пользователю)',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string', enum: ['done', 'error', 'question'] }, summary: { type: 'string' }, questions: { type: 'array', items: { type: 'string' } } }, required: ['id', 'status'] },
+  },
+  {
+    name: 'agent_result_get',
+    description: 'Прочитать результат(-ы) агента (панель опрашивает после отправки задания); id — конкретное задание',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } } },
+  },
   {
     name: 'page_eval',
     description: 'Выполнить JS в контексте вкладки вьювера (диагностика: DOM, консольные ошибки, состояние). Не для постоянного использования.',
@@ -305,7 +332,89 @@ function assertRoot(p, tool) {
   }
 }
 
+// --- канал «панель Агент ⇄ внешний агент» (см. docs/agents/model-builder.md) ---
+// Панель вьювера кладёт задания (POST /call agent_task_put), внешний агент
+// забирает (agent_task_next), отвечает (agent_result_post), панель читает
+// ответ (agent_result_get). Очередь — в памяти процесса моста: живёт, пока
+// жив мост; после перезапуска задания панель может переотправить (история
+// задач в панели хранит их текст).
+
+const agentQueue = [];          // pending: {id, task, spec, images, at}
+const agentInflight = new Map(); // id → задание, взятое агентом
+const agentResults = new Map(); // id → результат агента
+let agentTaskSeq = 0;
+const AGENT_QUEUE_MAX = 50;
+const AGENT_IMAGES_MAX = 8;
+
+function agentTaskPut(args) {
+  const task = String((args && args.task) || '').trim();
+  if (!task) throw new Error('agent_task_put: нужен task (текст задания)');
+  if (agentQueue.length >= AGENT_QUEUE_MAX) throw new Error('agent_task_put: очередь переполнена (' + AGENT_QUEUE_MAX + ')');
+  const images = Array.isArray(args && args.images) ? args.images.slice(0, AGENT_IMAGES_MAX) : [];
+  const id = args && args.id ? String(args.id) : 'T' + (++agentTaskSeq);
+  const item = {
+    id,
+    task,
+    spec: (args && args.spec && typeof args.spec === 'object') ? args.spec : null,
+    images,
+    at: new Date().toISOString(),
+  };
+  agentQueue.push(item);
+  return { ok: true, id, pending: agentQueue.length };
+}
+
+function agentTaskNext() {
+  const item = agentQueue.shift();
+  if (!item) return { task: null };
+  agentInflight.set(item.id, item);
+  return item;
+}
+
+function agentResultPost(args) {
+  const id = String((args && args.id) || '');
+  const item = agentInflight.get(id) || agentQueue.find(q => q.id === id);
+  // повторный post по отвеченному заданию — обновление результата (агент дополнил ответ)
+  if (!item && !agentResults.has(id)) throw new Error('agent_result_post: задание не найдено: ' + id);
+  if (item) {
+    agentInflight.delete(id);
+    const qi = agentQueue.indexOf(item);
+    if (qi >= 0) agentQueue.splice(qi, 1);
+  }
+  agentResults.set(id, {
+    id,
+    status: (args && (args.status === 'done' || args.status === 'error' || args.status === 'question')) ? args.status : 'done',
+    summary: String((args && args.summary) || ''),
+    questions: Array.isArray(args && args.questions) ? args.questions.map(String).slice(0, 20) : [],
+    at: new Date().toISOString(),
+  });
+  // результаты держим последними 20 — панель читает и чистит сама
+  while (agentResults.size > 20) agentResults.delete(agentResults.keys().next().value);
+  return { ok: true, id };
+}
+
+function agentResultGet(args) {
+  const id = args && args.id ? String(args.id) : null;
+  if (id) {
+    const r = agentResults.get(id);
+    return { result: r || null };
+  }
+  return { results: [...agentResults.values()] };
+}
+
+function agentTaskList() {
+  return {
+    pending: agentQueue.map(q => ({ id: q.id, at: q.at, task: q.task.slice(0, 120) })),
+    inflight: [...agentInflight.keys()],
+    results: [...agentResults.values()].map(r => ({ id: r.id, status: r.status, summary: r.summary.slice(0, 120) })),
+  };
+}
+
 async function runTool(name, args) {
+  if (name === 'agent_task_put') return agentTaskPut(args);
+  if (name === 'agent_task_next') return agentTaskNext();
+  if (name === 'agent_result_post') return agentResultPost(args);
+  if (name === 'agent_result_get') return agentResultGet(args);
+  if (name === 'agent_task_list') return agentTaskList();
   if (name === 'page_eval' && !ALLOW_PAGE_EVAL) {
     throw new Error('page_eval отключён: запустите мост с VIEWER_MCP_ALLOW_PAGE_EVAL=1 (см. docs/VIEWER-MCP.md)');
   }
@@ -360,12 +469,34 @@ async function runTool(name, args) {
 }
 
 // --- HTTP-канал агента: POST /call {name,args} — без перекодировок ConPTY ---
+// CORS: панель «Агент» (страница вьювера) дергает этот канал fetch-ом — ей нужно
+// читать ответы. Отдаём Access-Control-Allow-Origin только разрешённым
+// localhost-origin-ам (ORIGIN_OK) — чужим сайтам канал по-прежнему закрыт reqAllowed.
+function corsHeaders(req, methods, headers) {
+  const origin = req.headers.origin || '';
+  const h = { 'content-type': 'application/json' };
+  if (origin && ORIGIN_OK(origin)) {
+    h['access-control-allow-origin'] = origin;
+    h['vary'] = 'origin';
+    if (methods) {
+      h['access-control-allow-methods'] = methods.join(', ');
+      if (headers) h['access-control-allow-headers'] = headers.join(', ');
+    }
+  }
+  return h;
+}
 createServer((req, res) => {
   // Host/Origin/токен: CSRF и DNS-rebinding отсекаются до разбора тела
   if (!reqAllowed(req)) { res.writeHead(403); res.end(JSON.stringify({ error: 'forbidden' })); return; }
   if (req.method === 'GET' && req.url === '/status') {
-    res.writeHead(200, { 'content-type': 'application/json' });
+    res.writeHead(200, corsHeaders(req));
     res.end(JSON.stringify({ connected: !!pickViewer(), port: PORT }));
+    return;
+  }
+  if (req.method === 'OPTIONS') {
+    // preflight для fetch-канала панели «Агент» (страница вьювера → мост)
+    res.writeHead(204, corsHeaders(req, ['POST', 'OPTIONS'], ['content-type', 'x-viewer-token']));
+    res.end();
     return;
   }
   if (req.method === 'POST' && req.url === '/call') {
@@ -385,10 +516,10 @@ createServer((req, res) => {
       catch (e) { res.writeHead(400); res.end(JSON.stringify({ error: 'bad json' })); return; }
       try {
         const result = await runTool(name, args);
-        res.writeHead(200, { 'content-type': 'application/json' });
+        res.writeHead(200, corsHeaders(req));
         res.end(JSON.stringify({ result }));
       } catch (e) {
-        res.writeHead(500, { 'content-type': 'application/json' });
+        res.writeHead(500, corsHeaders(req));
         res.end(JSON.stringify({ error: e.message }));
       }
     });

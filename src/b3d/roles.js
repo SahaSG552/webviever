@@ -75,6 +75,12 @@ export const CLASS_TYPES = {
   999: 'extrusion',
   8100: 'contour3d',
   4005: 'draft',
+  // замер корпуса report4/report5: 10001 — контейнер paramasm (Anim-поддерево
+  // проносится детьми), 2002 — тело вращения (профиль Contour, build.js →
+  // bodyMesh('rotbody') LatheGeometry); 3000/8002/4006/7004 в шаблонном
+  // пути остаются в журнале (разобраны только в нативном — §unknown-log)
+  10001: 'paramasm',
+  2002: 'rotbody',
 };
 
 /** Коды классов, встречающиеся в записях объектов (для надёжного поиска поля). */
@@ -84,12 +90,28 @@ const KNOWN_CODES = new Set(Object.keys(CLASS_TYPES).map(Number));
 /** Индекс ребёнка корня, в котором лежит дерево модели (инвариант контейнера XBS). */
 export const MODEL_ROOT_INDEX = 4;
 
-/** Ветки корня, которые НЕ являются деревом модели (журнал, каталог, копии). */
+/** Ветки корня, которые НЕ являются деревом модели (журнал, каталог, копии).
+ *  Список — по замеру корпуса 663 файла (research/unknowns/report4): корень
+ *  «Furniture» — property-bag служебных полей (Undo-журнал «Opers», счётчики,
+ *  DatumMode с F-hash-дефами крепежа, настройки вида), модель — всегда #4. */
 export const NON_MODEL_ROOTS = new Set([
   'front', 'cuttinginfo', 'drillmode', 'holes', 'limit', 'movex', 'movey',
   'scheme', 'index', 'weight', 'versionmajor', 'versionminor', 'texdir',
   'extrainfo', 'materials', 'angley', 'rotationlist', 'rotholeindex',
-  'rotedgeindex', 'materialattendance', 'symmetrize', 'allowance', 'datummode',
+  'rotedgeindex', 'materialattendance', 'symmetrize', 'symmetrized',
+  'allowance', 'datummode',
+  // служебные поля корня из корпуса (см. выше)
+  'datetimelastsaved', 'filetype', 'appversion', 'navangleofview',
+  'perspective', 'perspaspect', 'navpos', 'navangle', 'shadow',
+  'opers', 'operations', 'furniture', 'furntype', 'furnlist',
+  'axisstart', 'axisend', 'gridsize', 'ldistance', 'ldistance.min',
+  'ldistance.max', 'radius', 'overhung', 'inverted', 'texangle', 'texdy',
+  'grooveparams', 'specific', 'estimate', 'planes', 'maproughness',
+  'activeindex', 'allowfurnintersection', 'areamax', 'areamin', 'bazisflags',
+  'contour', 'dirlength', 'drawing', 'elastic', 'fixedpos', 'frontface',
+  'jointdata', 'measure', 'offset', 'ordername', 'pardata', 'shortsign',
+  'signformula', 'signoffset', 'startindent', 'startname', 'trajectory',
+  'usecolor', 'параметры', 'formulas', 'formula',
 ]);
 
 /** Кэш декода blob'ов по ссылке raw (raw не меняется; decodeBlob дорогой). */

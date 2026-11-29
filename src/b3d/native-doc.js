@@ -230,8 +230,11 @@ export function buildNativeDocument(model, opts = {}) {
     if (isPanelNode(node)) panels.push({ node, world });
     else if (isFastNode(node)) fasteners.push({ node, world });
     else if (node !== (model && model.root) && node.type !== 'block' && node.type !== 'root' && node.type !== 'limits'
+      && node.type !== 'asm' && node.type !== 'asmkit'
       && node.type !== 'extrusion' && node.type !== 'trajbody' && node.type !== 'importmesh' && node.type !== 'paramasm'
-      && node.type !== 'csg') {
+      && node.type !== 'csg' && node.type !== 'layer' && node.type !== 'rotbody'
+      && node.type !== 'size3d' && node.type !== 'line3d' && node.type !== 'contour3d'
+      && node.type !== 'auxline' && node.type !== 'hole' && node.type !== 'holedes') {
       dropped.set(node.type, (dropped.get(node.type) || 0) + 1);
     }
   });
@@ -394,24 +397,48 @@ export function buildNativeDocument(model, opts = {}) {
 
   /** Профиль (Obj/2004): сечение Contour + длина протяжки Thickness
    *  (порядок полей — по замеру эталона LERCOM1059). */
+  /** Профиль (Obj/2004) и «Гнутая» (Obj/999 — тот же TExtrusionBody, но
+   *  порядок полей Mat/Thickness/Contour/ClipPlanes/MatThick, эталон
+   *  MEBCOM1222): сечение Contour + длина протяжки Thickness. */
   const extrusionObj = (node, world, hostWorld) => {
     const b = node.body || {};
     const pose = poseIn(hostWorld, world);
-    return g('Obj',
-      i('Type', 2004),
+    const old999 = node.typeCode === 999;
+    const kids = [
+      i('Type', old999 ? 999 : 2004),
       s('Name', node.name || ''),
       i('ID', nextid++),
       transNode(pose),
       g('Params'),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
       n5('Thickness', num(b.thick, 16)),
-      b7('Contour', contourBlobOf(b.contour)));
+      b7('Contour', contourBlobOf(b.contour)),
+    ];
+    if (old999) {
+      if (b.clipPlanes) kids.push(g('ClipPlanes'));
+      if (b.matThick !== undefined) kids.push(n5('MatThick', num(b.matThick)));
+    }
+    return g('Obj', ...kids);
   };
 
-  /** Тело по траектории (Obj/2001): профиль Contour + Trajectory. */
+  /** Тело по траектории (Obj/2001) и паз по траектории (Obj/4006 «паз_двп»,
+   *  Contour/Trajectory внутри под-объекта GrooveParams, эталон CHH980-1). */
   const trajbodyObj = (node, world, hostWorld) => {
     const b = node.body || {};
     const pose = poseIn(hostWorld, world);
+    const prof = contourBlobOf(b.prof);
+    const traj = contourBlobOf(b.traj);
+    if (node.typeCode === 4006) {
+      return g('Obj',
+        i('Type', 4006),
+        s('Name', node.name || ''),
+        i('ID', nextid++),
+        i('BazisFlags', 30),
+        transNode(pose),
+        g('Params'),
+        s('Mat', MAT_FULL(b.mat, b.matArt)),
+        g('GrooveParams', b7('Contour', prof), b7('Trajectory', traj)));
+    }
     return g('Obj',
       i('Type', 2001),
       s('Name', node.name || ''),
@@ -420,8 +447,8 @@ export function buildNativeDocument(model, opts = {}) {
       transNode(pose),
       g('Params'),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
-      b7('Trajectory', contourBlobOf(b.traj)),
-      b7('Contour', contourBlobOf(b.prof)));
+      b7('Trajectory', traj),
+      b7('Contour', prof));
   };
 
   /** importmesh (Obj/10000): TriData пишется СЫРЫМ блобом (байт-в-байт,
@@ -460,6 +487,66 @@ export function buildNativeDocument(model, opts = {}) {
     if (node.animRaw) kids.push(node.animRaw);
     kids.push(g('Objs', ...objs));
     return g('Obj', ...kids);
+  };
+
+  /** Чертёжные тела с явными полями (замер корпуса report5):
+   *  9000 размер — Size/Length/Value/TextOffset/SignOffset;
+   *  8001 отрезок — Pos1/Pos2 (под-объекты x/y/z);
+   *  8100 контур — blob Contour; 6000 параллельная линия — без геометрии;
+   *  3000 отверстие-тело — X/Y/Z/Dir/Radius/Depth; 8002 обозначение — Radius. */
+  const draftObj = (node, world, hostWorld) => {
+    const b = node.body || {};
+    const pose = poseIn(hostWorld, world);
+    const code = node.type === 'size3d' ? 9000 : node.type === 'line3d' ? 8001
+      : node.type === 'contour3d' ? 8100 : node.type === 'auxline' ? 6000
+      : node.type === 'hole' ? 3000 : 8002;
+    const kids = [i('Type', code)];
+    if (node.type !== 'hole') kids.push(i('Color', num(node.color, 65280)));
+    kids.push(s('Name', node.name || ''), i('ID', nextid++));
+    if (node.type === 'hole') kids.push(i('Color', num(node.color, 65280)));
+    kids.push(transNode(pose), g('Params'));
+    if (node.type === 'size3d') {
+      kids.push(
+        n5('Size', num(b.size)),
+        n5('Length', num(b.len)),
+        n5('Value', num(b.val, num(b.size))),
+      );
+      if (b.textOffset !== undefined) kids.push(n5('TextOffset', num(b.textOffset)));
+      if (b.signOffset !== undefined) kids.push(n5('SignOffset', num(b.signOffset)));
+    } else if (node.type === 'line3d') {
+      const pt = (key, p) => g(key, n5('x', num(p && p.x)), n5('y', num(p && p.y)), n5('z', num(p && p.z)));
+      kids.push(pt('Pos1', b.line && b.line.p1), pt('Pos2', b.line && b.line.p2));
+    } else if (node.type === 'contour3d') {
+      kids.push(b7('Contour', contourBlobOf(b.contour)));
+    } else if (node.type === 'hole') {
+      const dir = Array.isArray(b.dir) ? b.dir : [0, 0, 1];
+      kids.push(
+        s('Mat', b.mat || 'Noname'),
+        n5('X', num(b.x)), n5('Y', num(b.y)), n5('Z', num(b.z)),
+        n5('DirX', num(dir[0])), n5('DirY', num(dir[1])), n5('DirZ', num(dir[2])),
+        n5('Radius', num(b.r)),
+        n5('Depth', num(b.depth)),
+      );
+    } else if (node.type === 'holedes') {
+      kids.push(n5('Radius', num(b.r)));
+    }
+    return g('Obj', ...kids);
+  };
+
+  /** Тело вращения (Obj/2002 «Вращение»): профиль Contour вокруг оси
+   *  (MtWidth — толщина материала). Рендер — bodyMesh('rotbody'). */
+  const rotbodyObj = (node, world, hostWorld) => {
+    const b = node.body || {};
+    const pose = poseIn(hostWorld, world);
+    return g('Obj',
+      i('Type', 2002),
+      s('Name', node.name || ''),
+      i('ID', nextid++),
+      transNode(pose),
+      g('Params'),
+      s('Mat', MAT_FULL(b.mat, b.matArt)),
+      n5('MtWidth', num(b.mtWidth, 1)),
+      b7('Contour', contourBlobOf(b.contour)));
   };
 
   /** CSG-булева операция (Obj/1004): CSGType — только при объединении (1);
@@ -531,15 +618,19 @@ export function buildNativeDocument(model, opts = {}) {
       else if (isBlockType(c.type)) objs.push(buildBlock(c, cw, world));
       else if (c.type === 'paramasm') objs.push(paramasmObj(c, cw, world));
       else if (c.type === 'csg') objs.push(csgObj(c, cw, world));
+      else if (c.type === 'layer') objs.push(buildBlock(c, cw, world));
       else if (isFastNode(c)) objs.push(holderNode(c, cw, world));
       else if (c.type === 'limits') objs.push(limitsObj(c, cw, world));
       else if (c.type === 'extrusion') objs.push(extrusionObj(c, cw, world));
       else if (c.type === 'trajbody') objs.push(trajbodyObj(c, cw, world));
       else if (c.type === 'importmesh') objs.push(importmeshObj(c, cw, world));
+      else if (c.type === 'rotbody') objs.push(rotbodyObj(c, cw, world));
+      else if (c.type === 'size3d' || c.type === 'line3d' || c.type === 'contour3d'
+        || c.type === 'auxline' || c.type === 'hole' || c.type === 'holedes') objs.push(draftObj(c, cw, world));
     }
     const oid = nextid++;
-    // тип контейнера переживает round-trip: блок/сборка/комплект
-    const typeCode = node.type === 'asm' ? 4001 : node.type === 'asmkit' ? 4004 : 1005;
+    // тип контейнера переживает round-trip: блок/сборка/комплект/слой
+    const typeCode = node.type === 'asm' ? 4001 : node.type === 'asmkit' ? 4004 : node.type === 'layer' ? 1002 : 1005;
     const kids = [
       i('Type', typeCode),
       s('Name', node.name || ''),
@@ -578,6 +669,10 @@ export function buildNativeDocument(model, opts = {}) {
     else if (c.type === 'extrusion') modelKids.push(extrusionObj(c, cw, rootWorld));
     else if (c.type === 'trajbody') modelKids.push(trajbodyObj(c, cw, rootWorld));
     else if (c.type === 'importmesh') modelKids.push(importmeshObj(c, cw, rootWorld));
+    else if (c.type === 'rotbody') modelKids.push(rotbodyObj(c, cw, rootWorld));
+    else if (c.type === 'layer') modelKids.push(buildBlock(c, cw, rootWorld));
+    else if (c.type === 'size3d' || c.type === 'line3d' || c.type === 'contour3d'
+      || c.type === 'auxline' || c.type === 'hole' || c.type === 'holedes') modelKids.push(draftObj(c, cw, rootWorld));
   }
 
   // --- габаритная рамка: мир-габарит панелей (контур ± толщина) ---
@@ -1035,9 +1130,11 @@ export function nativeToViewerModel(buf, opts = {}) {
     // контейнеры: блок (1005), сборка (4001), КОМПЛЕКТ фурнитуры (4004) —
     // asmkit несёт Objs из крепежей (3001) с собственными FastID; без ветки
     // комплекты направляющих пропадали целиком (×692 по корпусу)
-    if (t === 1005 || t === 4001 || t === 4004) {
+    if (t === 1005 || t === 4001 || t === 4004 || t === 1002) {
       const node = {
-        type: t === 1005 ? 'block' : t === 4001 ? 'asm' : 'asmkit',
+        // 1002 «слой» (CLASS_TYPES шаблонного пути): контейнер верхнего
+        // уровня с блоками 1005 и размерами 9000 внутри («Низ левый», …)
+        type: t === 1005 ? 'block' : t === 4001 ? 'asm' : t === 4004 ? 'asmkit' : 'layer',
         // uid обязателен: без него выделение из дерева не находит объект
         // (objByUid), а поиск предков (findParent/snapTargetsFor) зацикливается
         // на 'undefined' — нативные блоки без uid подвешивали перенос фурнитуры
@@ -1161,6 +1258,219 @@ export function nativeToViewerModel(buf, opts = {}) {
         children: [],
       };
       stats.nodes++;
+      return node;
+    }
+    // --- чертёжные и служебные тела (замер корпуса report5, §drawing-entities;
+    // в нативных записях поля ЯВНЫЕ — по имени, не по позиции) ---
+    // 9000 «Размер»: Size/Length/Value (+TextOffset/SignOffset — сырьём в body
+    // для записи), тот же узел, что даёт шаблонный sizeDims
+    if (t === 9000) {
+      const node = {
+        type: 'size3d',
+        name: kidv(obj, 'Name') || '',
+        uid: num(kidv(obj, 'ID')),
+        pos: posOfTrans(kid(obj, 'Trans')),
+        quat: quatOfTrans(kid(obj, 'Trans')),
+        color: num(kidv(obj, 'Color'), 16711680),
+        body: {
+          size: num(kidv(obj, 'Size')),
+          len: num(kidv(obj, 'Length')),
+          val: num(kidv(obj, 'Value'), num(kidv(obj, 'Size'))),
+        },
+        draft: 'size3d',
+        visible: 1,
+        children: [],
+      };
+      if (kid(obj, 'TextOffset')) node.body.textOffset = num(kidv(obj, 'TextOffset'));
+      if (kid(obj, 'SignOffset')) node.body.signOffset = num(kidv(obj, 'SignOffset'));
+      stats.nodes++;
+      return node;
+    }
+    // 8001 «Отрезок»: две точки Pos1/Pos2 (под-объекты x/y/z)
+    if (t === 8001) {
+      const pt = (key) => {
+        const p = kid(obj, key);
+        return { x: num(kidv(p, 'x')), y: num(kidv(p, 'y')), z: num(kidv(p, 'z')) };
+      };
+      const node = {
+        type: 'line3d',
+        name: kidv(obj, 'Name') || '',
+        uid: num(kidv(obj, 'ID')),
+        pos: posOfTrans(kid(obj, 'Trans')),
+        quat: quatOfTrans(kid(obj, 'Trans')),
+        color: num(kidv(obj, 'Color'), 48751),
+        body: { line: { p1: pt('Pos1'), p2: pt('Pos2') } },
+        draft: 'line3d',
+        visible: 1,
+        children: [],
+      };
+      stats.nodes++;
+      return node;
+    }
+    // 8100 «Текст»/контуры (в корпусе и «Петли»): единственный blob Contour
+    if (t === 8100) {
+      const contour = primsToContour(kidv(obj, 'Contour'));
+      if (!contour || !contour.elems.length) {
+        if (ulog) ulog.add('nativeType', '8100-empty', { file: fileName, name: kidv(obj, 'Name') || '', parent: blockWorld && blockWorld.blockName ? blockWorld.blockName : 'Model' });
+        return null;
+      }
+      const node = {
+        type: 'contour3d',
+        name: kidv(obj, 'Name') || '',
+        uid: num(kidv(obj, 'ID')),
+        pos: posOfTrans(kid(obj, 'Trans')),
+        quat: quatOfTrans(kid(obj, 'Trans')),
+        color: num(kidv(obj, 'Color'), 16776960),
+        body: { contour },
+        draft: 'contour3d',
+        visible: 1,
+        children: [],
+      };
+      stats.nodes++;
+      return node;
+    }
+    // 6000 «Параллельная линия»: геометрии в файле нет (pos+quat) —
+    // build.js рисует линию вдоль локальной Z по габариту модели
+    if (t === 6000) {
+      const node = {
+        type: 'auxline',
+        name: kidv(obj, 'Name') || '',
+        uid: num(kidv(obj, 'ID')),
+        pos: posOfTrans(kid(obj, 'Trans')),
+        quat: quatOfTrans(kid(obj, 'Trans')),
+        color: num(kidv(obj, 'Color'), 65280),
+        visible: 1,
+        children: [],
+      };
+      stats.nodes++;
+      return node;
+    }
+    // 2002 «Вращение»: тело вращения — профиль Contour вокруг оси
+    // (Mat/MtWidth); рендер — build.js → bodyMesh('rotbody') LatheGeometry
+    if (t === 2002) {
+      const contour = primsToContour(kidv(obj, 'Contour'));
+      if (!contour || !contour.elems.length) {
+        if (ulog) ulog.add('nativeType', '2002-empty', { file: fileName, name: kidv(obj, 'Name') || '', parent: blockWorld && blockWorld.blockName ? blockWorld.blockName : 'Model' });
+        return null;
+      }
+      const matRaw = kidv(obj, 'Mat') || '';
+      const body = { contour, mtWidth: num(kidv(obj, 'MtWidth'), 1) };
+      if (matRaw.split('\r')[0]) body.mat = matRaw.split('\r')[0];
+      if (matRaw.split('\r')[1]) body.matArt = matRaw.split('\r')[1];
+      const node = {
+        type: 'rotbody',
+        name: kidv(obj, 'Name') || '',
+        uid: num(kidv(obj, 'ID')),
+        pos: posOfTrans(kid(obj, 'Trans')),
+        quat: quatOfTrans(kid(obj, 'Trans')),
+        body,
+        typeCode: 2002,
+        visible: 1,
+        children: [],
+      };
+      stats.nodes++;
+      stats.bodies++;
+      return node;
+    }
+    // 3000 «Отверстие»: тело-отверстие X/Y/Z + DirX..Z + Radius/Depth + Mat;
+    // рисуем каркас (два круга по оси) — draftGeometry('hole')
+    if (t === 3000) {
+      const node = {
+        type: 'hole',
+        name: kidv(obj, 'Name') || '',
+        uid: num(kidv(obj, 'ID')),
+        pos: posOfTrans(kid(obj, 'Trans')),
+        quat: quatOfTrans(kid(obj, 'Trans')),
+        color: num(kidv(obj, 'Color'), 65280),
+        body: {
+          x: num(kidv(obj, 'X')), y: num(kidv(obj, 'Y')), z: num(kidv(obj, 'Z')),
+          dir: [num(kidv(obj, 'DirX')), num(kidv(obj, 'DirY')), num(kidv(obj, 'DirZ'))],
+          r: num(kidv(obj, 'Radius')),
+          depth: num(kidv(obj, 'Depth')),
+          mat: kidv(obj, 'Mat') || '',
+        },
+        draft: 'hole',
+        visible: 1,
+        children: [],
+      };
+      stats.nodes++;
+      return node;
+    }
+    // 8002 «Обозначение отверстия»: маркер-окружность радиуса Radius
+    if (t === 8002) {
+      const node = {
+        type: 'holedes',
+        name: kidv(obj, 'Name') || '',
+        uid: num(kidv(obj, 'ID')),
+        pos: posOfTrans(kid(obj, 'Trans')),
+        quat: quatOfTrans(kid(obj, 'Trans')),
+        color: num(kidv(obj, 'Color'), 8388608),
+        body: { r: num(kidv(obj, 'Radius')) },
+        draft: 'holedes',
+        visible: 1,
+        children: [],
+      };
+      stats.nodes++;
+      return node;
+    }
+    // 999 «Гнутая» (TExtrusionBody, старый код экструзии): как 2004, но
+    // порядок полей иной (Mat/Thickness/Contour/ClipPlanes/MatThick) —
+    // typeCode несёт исходный код класса для writer'а
+    if (t === 999) {
+      const contour = primsToContour(kidv(obj, 'Contour'));
+      if (!contour || !contour.elems.length) {
+        if (ulog) ulog.add('nativeType', '999-empty', { file: fileName, name: kidv(obj, 'Name') || '', parent: blockWorld && blockWorld.blockName ? blockWorld.blockName : 'Model' });
+        return null;
+      }
+      const matRaw = kidv(obj, 'Mat') || '';
+      const body = { contour, thick: num(kidv(obj, 'Thickness'), 16) };
+      if (matRaw.split('\r')[0]) body.mat = matRaw.split('\r')[0];
+      if (matRaw.split('\r')[1]) body.matArt = matRaw.split('\r')[1];
+      if (kid(obj, 'MatThick')) body.matThick = num(kidv(obj, 'MatThick'));
+      if (kid(obj, 'ClipPlanes')) body.clipPlanes = true;
+      const node = {
+        type: 'extrusion',
+        name: kidv(obj, 'Name') || '',
+        uid: num(kidv(obj, 'ID')),
+        pos: posOfTrans(kid(obj, 'Trans')),
+        quat: quatOfTrans(kid(obj, 'Trans')),
+        body,
+        typeCode: 999,
+        visible: 1,
+        children: [],
+      };
+      stats.nodes++;
+      stats.bodies++;
+      return node;
+    }
+    // 4006 «паз_двп» (паз по траектории): Contour+Trajectory внутри
+    // под-объекта GrooveParams; тот же узел bodyMesh('groove'/'trajbody'),
+    // что и у 2001 — typeCode несёт код класса
+    if (t === 4006) {
+      const gp = kid(obj, 'GrooveParams');
+      const prof = primsToContour(kidv(gp, 'Contour'));
+      const traj = primsToContour(kidv(gp, 'Trajectory'));
+      if (!prof || !prof.elems.length || !traj || !traj.elems.length) {
+        if (ulog) ulog.add('nativeType', '4006-empty', { file: fileName, name: kidv(obj, 'Name') || '', parent: blockWorld && blockWorld.blockName ? blockWorld.blockName : 'Model' });
+        return null;
+      }
+      const matRaw = kidv(obj, 'Mat') || '';
+      const body = { prof, traj };
+      if (matRaw.split('\r')[0]) body.mat = matRaw.split('\r')[0];
+      if (matRaw.split('\r')[1]) body.matArt = matRaw.split('\r')[1];
+      const node = {
+        type: 'trajbody',
+        name: kidv(obj, 'Name') || '',
+        uid: num(kidv(obj, 'ID')),
+        pos: posOfTrans(kid(obj, 'Trans')),
+        quat: quatOfTrans(kid(obj, 'Trans')),
+        body,
+        typeCode: 4006,
+        visible: 1,
+        children: [],
+      };
+      stats.nodes++;
+      stats.bodies++;
       return node;
     }
     // limits и прочее — не несём в дерево вьюера;

@@ -273,6 +273,8 @@ const DRAFT_COLORS = {
   line3d: 0xff8a3d,     // отрезок — оранжевый
   contour3d: 0xffd23d,  // контур-текст — жёлтый
   auxline: 0x9aa3b0,    // параллельная линия — серый
+  hole: 0x2fbf6f,       // отверстие-тело (3000) — зелёный каркас
+  holedes: 0x9aa3b0,    // обозначение отверстия (8002) — серый маркер
 };
 /**
  * Базовый слой: виден всегда (габаритные рамки, отрезки, параллельные линии).
@@ -283,7 +285,7 @@ const DRAFT_COLORS = {
  * visible='0' (⇒ не строятся вовсе), а `auxline`/`line3d` попадали в
  * дополнительный слой, который по умолчанию выключен.
  */
-export const DRAFT_BASE_TYPES = new Set(['limits', 'line3d', 'auxline']);
+export const DRAFT_BASE_TYPES = new Set(['limits', 'line3d', 'auxline', 'hole']);
 /** Цвет выделения чертёжного узла (как у объёмных — SEL_EDGE_COLOR). */
 export const DRAFT_SEL_COLOR = 0x8fd8ff;
 const draftMats = new Map();
@@ -503,10 +505,34 @@ function draftGeometry(n) {
     return geo;
   }
   if (n.type === 'contour3d') return contourLinesGeometry(b.contour);
+  if (n.type === 'hole') {
+    // тело-отверстие (3000): два круга по оси — вход (z=0) и дно (z=depth);
+    // ось отверстия — локальная Z записи (Dir учтён позой Trans в reader'е… в
+    // файлах корпусе Dir совпадает с локальной Z; круги рисуем вдоль Z)
+    const r = b.r || 0;
+    if (r <= 0) return null;
+    const d = b.depth || 0;
+    const circle = (z) => {
+      const n = 32, pos = [];
+      for (let i = 0; i < n; i++) {
+        const t1 = (i / n) * Math.PI * 2, t2 = ((i + 1) / n) * Math.PI * 2;
+        pos.push(r * Math.cos(t1), r * Math.sin(t1), z, r * Math.cos(t2), r * Math.sin(t2), z);
+      }
+      return pos;
+    };
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([...circle(0), ...(d ? circle(d) : [])], 3));
+    return geo;
+  }
+  if (n.type === 'holedes') {
+    // обозначение отверстия (8002): окружность радиуса b.r в локальной XY
+    if (!b.r || b.r <= 0) return null;
+    return contourLinesGeometry({ elems: [{ t: 'circle', c: { x: 0, y: 0 }, r: b.r }] });
+  }
   return null;
 }
 
-const DRAFT_TYPES = new Set(['limits', 'size3d', 'line3d', 'contour3d', 'auxline']);
+const DRAFT_TYPES = new Set(['limits', 'size3d', 'line3d', 'contour3d', 'auxline', 'hole', 'holedes']);
 
 
 export function buildScene(model, scene) {

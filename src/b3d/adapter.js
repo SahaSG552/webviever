@@ -1262,6 +1262,19 @@ function plainNode(rec, classmap, plan) {
       }
     }
   }
+  // ТЕЛО ВРАЩЕНИЯ (класс 2002 «Вращение»): единственный blob — профиль;
+  // рендер — build.js → bodyMesh('rotbody') LatheGeometry вокруг Y.
+  if (type === 'rotbody') {
+    const body = bodyOf(rec);
+    if (body) {
+      node.body = { contour: contourFromPrims(body.prims) };
+      if (body.mat !== undefined) {
+        const sp = splitNameArt(String(body.mat));
+        node.body.mat = sp.name;
+        if (sp.art) node.body.matArt = sp.art;
+      }
+    }
+  }
   // ЧЕРТЁЖНЫЕ тела: габаритная рамка/линия (limits), размер (size3d),
   // отрезок (line3d), контур-текст (contour3d).
   // Правила — по ПОЗИЦИИ полей (names пляшут), см. roles.js → limitsDims/sizeDims/linePoints.
@@ -1334,19 +1347,28 @@ export function collectModel(roots, opts = {}) {
   const branch = mi >= 0 ? rootKids[mi] : null;
 
   // журнал: корневые ветки, которых ридер не знает (не ветка модели и не
-  // служебная из NON_MODEL_ROOTS) — кандидаты на исследование
+  // служебная из NON_MODEL_ROOTS) — кандидаты на исследование. Имя ветки —
+  // собственное (rec.name); первая строка-ребёнок (nameKid) —fallback: у
+  // «DateTimeLastSaved» ребёнок Model="Model" давал ложное «model».
+  // Безымянные скаляры (счётчики, bigint) и формульные ветки F<hash> —
+  // служебные, не журналируются (замер корпуса report4: 100 % таких веток).
   if (ulog) {
     const branchName = (rec) => {
+      const n = rec.name || '';
+      if (n) return String(n).toLowerCase();
       const nk = nameKid(rec);
-      const n = (nk && nk.v) || rec.name || '';
-      return String(n).toLowerCase();
+      return String((nk && nk.v) || '').toLowerCase();
+    };
+    const isServiceBranch = (rec) => {
+      const n = branchName(rec);
+      if (!n) return !((rec.kids || []).length);   // безымянный скаляр — служебный
+      return NON_MODEL_ROOTS.has(n) || /^f\d+$/.test(n);
     };
     rootKids.forEach((rec, i) => {
       if (i === mi) return;
+      if (isServiceBranch(rec)) return;
       const n = branchName(rec);
-      if (!n || !NON_MODEL_ROOTS.has(n)) {
-        ulog.add('rootBranch', '#' + i + (n ? ' «' + n + '»' : ''), { file: fileName, name: n || ('#' + i), parent: 'root' });
-      }
+      ulog.add('rootBranch', '#' + i + (n ? ' «' + n + '»' : ''), { file: fileName, name: n || ('#' + i), parent: 'root' });
     });
   }
 

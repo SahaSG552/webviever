@@ -217,3 +217,126 @@ test('native: importmesh (10000) + paramasm (10001) + csg (1004) — round-trip'
   assert.equal(union.children.length, 1);
   assert.equal(union.children[0].type, 'csg');
 });
+
+test('native: чертёжные и служебные тела (9000/8100/6000/8001/999/1002/2002/3000/8002/4006) — round-trip', () => {
+  const size3d = {
+    type: 'size3d', name: 'Размер', uid: 7001,
+    pos: { x: 18.5, y: 2898.5, z: 20 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    color: 16711680,
+    body: { size: 1482, len: 92.06, val: 1482, textOffset: 0, signOffset: 1 },
+    draft: 'size3d', children: [],
+  };
+  const line3d = {
+    type: 'line3d', name: 'Отрезок1', uid: 7002,
+    pos: { x: 0, y: 144.5, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    color: 48751,
+    body: { line: { p1: { x: 0, y: 244.5, z: 0 }, p2: { x: 451, y: 50, z: 0 } } },
+    draft: 'line3d', children: [],
+  };
+  const contour3d = {
+    type: 'contour3d', name: 'Текст', uid: 7003,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    body: { contour: { ccw: true, elems: [{ t: 'line', p1: { x: 0, y: 0 }, p2: { x: 100, y: 0 } }] } },
+    draft: 'contour3d', children: [],
+  };
+  const auxline = {
+    type: 'auxline', name: 'Параллельная линия', uid: 7004,
+    pos: { x: 1100, y: 1201, z: 0 }, quat: { x: -0.7071, y: 0, z: 0, w: 0.7071 },
+    color: 65280, children: [],
+  };
+  const gnut = {
+    type: 'extrusion', name: 'Гнутая', uid: 7005, typeCode: 999,
+    pos: { x: 34, y: -20.3, z: 544 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    body: {
+      contour: { ccw: true, elems: [
+        { t: 'line', p1: { x: 0, y: 0 }, p2: { x: 600, y: 0 } },
+        { t: 'line', p1: { x: 600, y: 0 }, p2: { x: 600, y: 17 } },
+        { t: 'line', p1: { x: 600, y: 17 }, p2: { x: 0, y: 17 } },
+        { t: 'line', p1: { x: 0, y: 17 }, p2: { x: 0, y: 0 } },
+      ] },
+      thick: 17, mat: 'Хром', matThick: 5, clipPlanes: true,
+    },
+    children: [],
+  };
+  const rotbody = {
+    type: 'rotbody', name: 'Вращение', uid: 7006, typeCode: 2002,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    body: { contour: { ccw: true, elems: [{ t: 'line', p1: { x: 0, y: 0 }, p2: { x: 5, y: 10 } }] }, mat: 'Пластмасса черная', mtWidth: 1 },
+    children: [],
+  };
+  const hole = {
+    type: 'hole', name: 'Отверстие', uid: 7007,
+    pos: { x: 10, y: -19, z: 0 }, quat: { x: 0, y: 1, z: 0, w: 0 },
+    body: { x: 0, y: 0, z: 0, dir: [0, 0, 1], r: 5, depth: 4, mat: 'Noname' },
+    draft: 'hole', children: [],
+  };
+  const holedes = {
+    type: 'holedes', name: 'Обозначение отверстия', uid: 7008,
+    pos: { x: 802.6, y: -5.5, z: -7.4 }, quat: { x: 0, y: 0.7071, z: 0, w: 0.7071 },
+    color: 8388608,
+    body: { r: 2 }, draft: 'holedes', children: [],
+  };
+  const groove4006 = {
+    type: 'trajbody', name: 'паз_двп', uid: 7009, typeCode: 4006,
+    pos: { x: 281.98, y: 21.51, z: 19 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    body: {
+      prof: { ccw: true, elems: [
+        { t: 'line', p1: { x: 0, y: 0 }, p2: { x: 3.5, y: 0 } },
+        { t: 'line', p1: { x: 3.5, y: 0 }, p2: { x: 3.5, y: 10.5 } },
+        { t: 'line', p1: { x: 3.5, y: 10.5 }, p2: { x: 0, y: 10.5 } },
+        { t: 'line', p1: { x: 0, y: 10.5 }, p2: { x: 0, y: 0 } },
+      ] },
+      traj: { ccw: true, elems: [{ t: 'line', p1: { x: 0, y: 0, z: 0 }, p2: { x: 114, y: 0, z: 0 } }] },
+      mat: 'Вырез',
+    },
+    children: [],
+  };
+  const layer = {
+    type: 'layer', name: 'Низ левый', uid: 7010,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    children: [{ ...size3d, name: 'Размер слоя', uid: 7011 }],
+  };
+  const model = { root: { type: 'root', name: 'ТЕСТ-ЧЕРТ', pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, children: [size3d, line3d, contour3d, auxline, gnut, rotbody, hole, holedes, groove4006, layer] }, article: 'ТЕСТ-ЧЕРТ' };
+  const { bytes, warnings } = writeNativeB3d(model, { name: 'ТЕСТ-ЧЕРТ' });
+  const dropped = warnings.filter((w) => /нативным .b3d не записываются/.test(w));
+  assert.equal(dropped.length, 0, 'узлы потеряны: ' + dropped.join('; '));
+  const { model: back } = nativeToViewerModel(bytes);
+  const found = [];
+  const walk = (n) => { found.push(n); for (const c of n.children || []) walk(c); };
+  walk(back.root);
+  const byType = (t) => found.filter((n) => n.type === t);
+  assert.equal(byType('size3d').length, 2, 'size3d (верхний + внутри слоя)');
+  const s = byType('size3d').find((n) => n.name === 'Размер');
+  assert.equal(s.body.size, 1482);
+  assert.equal(s.body.val, 1482);
+  assert.equal(s.body.signOffset, 1);
+  const l = byType('line3d')[0];
+  assert.equal(l.body.line.p2.x, 451);
+  assert.equal(l.body.line.p1.y, 244.5);
+  assert.equal(byType('contour3d').length, 1);
+  assert.equal(byType('contour3d')[0].body.contour.elems[0].p2.x, 100);
+  assert.equal(byType('auxline').length, 1);
+  const g = byType('extrusion').find((n) => n.name === 'Гнутая');
+  assert.equal(g.body.thick, 17);
+  assert.equal(g.body.mat, 'Хром');
+  assert.equal(g.body.matThick, 5);
+  assert.equal(g.body.clipPlanes, true);
+  const r = byType('rotbody')[0];
+  assert.equal(r.body.mat, 'Пластмасса черная');
+  assert.equal(r.body.mtWidth, 1);
+  assert.equal(r.body.contour.elems[0].p2.y, 10);
+  const h = byType('hole')[0];
+  assert.equal(h.body.r, 5);
+  assert.equal(h.body.depth, 4);
+  const hd = byType('holedes')[0];
+  assert.equal(hd.body.r, 2);
+  const gr = byType('trajbody').find((n) => n.name === 'паз_двп');
+  assert.equal(gr.body.prof.elems.length, 4);
+  assert.equal(gr.body.traj.elems[0].p2.x, 114);
+  // слой-контейнер: тип переживает round-trip (1002)
+  const ly = byType('layer')[0];
+  assert.equal(ly.name, 'Низ левый');
+  assert.equal(ly.children.length, 1);
+  assert.equal(ly.children[0].type, 'size3d');
+  assert.equal(ly.children[0].name, 'Размер слоя');
+});

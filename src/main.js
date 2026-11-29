@@ -6335,6 +6335,9 @@ function buildViewerApi() {
     diag: { list: diagList, counts: diagCounts, clear: diagClear },
     // диагностика BREP для автотестов: что вырезает каждая операция (объём/габарит)
     brepDebug: { cutDebug, panelDebug },
+    // диагностика переноса: тот же путь, что drag манипулятором (поиск зависаний
+    // переноса фурнитуры — жалоба на LERCOM1053)
+    debugMove: handleElasticMove,
 
     get xrayFacets() { return xrayFacets; },    get viewMode() { return viewMode; },
     get gumballOn() { return gumballState.on; },

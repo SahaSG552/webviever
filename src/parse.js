@@ -92,6 +92,11 @@ function parseNode(el) {
   if (fastEl) {
     const f = attrs(fastEl);
     f.holes = parseHoles(fastEl);
+    // fast.drill — форма сверления в СК крепежа {x,y,z,r,depth,axis,sign,mode}:
+    // нативный writer .b3d пишет присадку только по drill (native-doc.js), а
+    // model.xml несёт дыры как <h dx/dy/dz> — конвертируем при чтении
+    // (зеркально нативному читателю; в XML drill не сериализуется).
+    f.drill = fastDrillOf(f.holes);
     n.fast = f;
   }
 
@@ -153,6 +158,18 @@ function parseHoles(parentEl) {
     r.d = num(r.d); r.depth = num(r.depth); r.r = num(r.r);
     r.fast = num(r.fast) || null;
     return r;
+  });
+}
+
+/** Дыры <h> крепежа → форма сверления fast.drill (формат нативного слоя .b3d). */
+function fastDrillOf(holes) {
+  return (holes || []).map(h => {
+    let axis = -1, sign = 1;
+    for (let i = 0; i < 3; i++) {
+      const c = [h.dx, h.dy, h.dz][i];
+      if (Math.abs(c) > 0.5) { axis = i; sign = c > 0 ? 1 : -1; break; }
+    }
+    return { x: h.x, y: h.y, z: h.z, r: h.r > 0 ? h.r : h.d / 2, depth: h.depth, axis, sign, mode: h.mode };
   });
 }
 

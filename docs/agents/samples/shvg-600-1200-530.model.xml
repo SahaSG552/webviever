@@ -1,0 +1,540 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<bazis ver="2.0">
+<article name="( 600x1200x530" code="SHVG600" order="SHVG600" shortSign="(600" fileType="1"/>
+ <node type="model" uid="1" name=">45;L" desig="SHVG600.00.00" visible="1" asmUnit="1" pos="0;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="600;1200;548" gsize="600;1200;548" gabmin="0;0;0" gabmax="600;1200;548" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+  <children>
+   <node type="block" uid="2" name="( 600x1200x530" artPos="1" desig="SHVG600.01.00" visible="1" asmUnit="1" salonType="0" pos="0;0;0" quat="0;0;0;1" gmin="0;0;0" gmax="600;1200;548" gsize="600;1200;548" gabmin="0;0;0" gabmax="600;1200;548" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+    <children>
+    <node type="panel" uid="138" name=">: ;52" artPos="1" desig="SHVG600.01.01" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;0;0" quat="0;-0.7071;0;0.7071" gmin="0;0;0" gmax="530;1200;16" gsize="530;1200;16" gabmin="0;0;0" gabmax="16.01;1200;529.99">
+     <props>
+      <p n="UID" v="1"/>
+     </props>
+     <panel thickness="16" front="0" tex="0" mat="! 16<< H1242 ST10 :0F8O (5DD8;4 =0BC@0;L=K9" matWidth="0" matColor="788ba0" highZ="16" lowZ="0" zthick="16">
+<contour ccw="1">
+       <e t="line" p1="0;0" p2="530;0"/>
+       <e t="line" p1="530;0" p2="530;1200"/>
+       <e t="line" p1="530;1200" p2="0;1200"/>
+       <e t="line" p1="0;1200" p2="0;0"/>
+      </contour>
+      <butts>
+       <butt elem="1" mat="@><:0 Egger 1E19 H1242 ST10" matArt="H1242_ST10_1E19<<" thick="1" width="19" sign="H1242_ST10_1E19<<" allow="1" clip="1" over="0" cutIndex="-1" len="1200"/>
+      </butts>
+      <cuts>
+       <cut name="04=OO AB5=:0 2 ?07" sign="! 3E8" type="0" front="0" thick="0" ptype="2" w="3" d="8" ang="0" r="0" off="-1.5" off2="0" pname="!" psign="! 3E8">
+        <traj ccw="0"><e t="line" p1="10;0" p2="10;1200"/></traj>
+        <prof ccw="0"><e t="line" p1="-1.5;0" p2="1.5;0"/><e t="line" p1="1.5;0" p2="1.5;8"/><e t="line" p1="1.5;8" p2="-1.5;8"/><e t="line" p1="-1.5;8" p2="-1.5;0"/></prof>
+       </cut>
+      </cuts>
+      <holes>
+       <h src="engine" x="492.991" y="100" z="0.009" dx="0" dy="0" dz="1" d="5" depth="12" mode="0" fast="101"/>
+       <h src="engine" x="492.991" y="132" z="0.009" dx="0" dy="0" dz="1" d="5" depth="12" mode="0" fast="101"/>
+       <h src="engine" x="492.991" y="600" z="0.009" dx="0" dy="0" dz="1" d="5" depth="12" mode="0" fast="102"/>
+       <h src="engine" x="492.991" y="632" z="0.009" dx="0" dy="0" dz="1" d="5" depth="12" mode="0" fast="102"/>
+       <h src="engine" x="492.991" y="1100" z="0.009" dx="0" dy="0" dz="1" d="5" depth="12" mode="0" fast="103"/>
+       <h src="engine" x="492.991" y="1132" z="0.009" dx="0" dy="0" dz="1" d="5" depth="12" mode="0" fast="103"/>
+       <h src="engine" x="81.998" y="8" z="16.001" dx="0" dy="0" dz="-1" d="8" depth="16" mode="1" fast="104"/>
+       <h src="engine" x="81.998" y="8" z="0.002" dx="0" dy="0" dz="-1" d="5" depth="34" mode="2" fast="104"/>
+       <h src="engine" x="447.991" y="8" z="16.008" dx="0" dy="0" dz="-1" d="8" depth="16" mode="1" fast="105"/>
+       <h src="engine" x="447.991" y="8" z="0.009" dx="0" dy="0" dz="-1" d="5" depth="34" mode="2" fast="105"/>
+       <h src="engine" x="81.998" y="1192" z="16.001" dx="0" dy="0" dz="-1" d="8" depth="16" mode="1" fast="106"/>
+       <h src="engine" x="81.998" y="1192" z="0.002" dx="0" dy="0" dz="-1" d="5" depth="34" mode="2" fast="106"/>
+       <h src="engine" x="447.991" y="1192" z="16.008" dx="0" dy="0" dz="-1" d="8" depth="16" mode="1" fast="107"/>
+       <h src="engine" x="447.991" y="1192" z="0.009" dx="0" dy="0" dz="-1" d="5" depth="34" mode="2" fast="107"/>
+       <h src="engine" x="49.999" y="8" z="0.001" dx="0" dy="0" dz="1" d="8" depth="15" mode="0" fast="112"/>
+       <h src="engine" x="113.998" y="8" z="0.002" dx="0" dy="0" dz="1" d="8" depth="15" mode="0" fast="113"/>
+       <h src="engine" x="415.992" y="8" z="0.008" dx="0" dy="0" dz="1" d="8" depth="15" mode="0" fast="114"/>
+       <h src="engine" x="479.991" y="8" z="0.009" dx="0" dy="0" dz="1" d="8" depth="15" mode="0" fast="115"/>
+       <h src="engine" x="49.999" y="1192" z="0.001" dx="0" dy="0" dz="1" d="8" depth="15" mode="0" fast="116"/>
+       <h src="engine" x="113.998" y="1192" z="0.002" dx="0" dy="0" dz="1" d="8" depth="15" mode="0" fast="117"/>
+       <h src="engine" x="415.992" y="1192" z="0.008" dx="0" dy="0" dz="1" d="8" depth="15" mode="0" fast="118"/>
+       <h src="engine" x="479.991" y="1192" z="0.009" dx="0" dy="0" dz="1" d="8" depth="15" mode="0" fast="119"/>
+       <h src="engine" x="99.998" y="458" z="0.002" dx="0" dy="0" dz="1" d="5" depth="13" mode="0" fast="128"/>
+       <h src="engine" x="459.991" y="458" z="0.009" dx="0" dy="0" dz="1" d="5" depth="13" mode="0" fast="129"/>
+       <h src="engine" x="99.998" y="858" z="0.002" dx="0" dy="0" dz="1" d="5" depth="13" mode="0" fast="130"/>
+       <h src="engine" x="459.991" y="858" z="0.009" dx="0" dy="0" dz="1" d="5" depth="13" mode="0" fast="131"/>
+       <h src="engine" x="99.998" y="1150" z="0.002" dx="0" dy="0" dz="1" d="5" depth="13" mode="0" fast="136"/>
+       <h src="engine" x="67.999" y="1150" z="0.001" dx="0" dy="0" dz="1" d="5" depth="13" mode="0" fast="136"/>
+      </holes>
+     </panel>
+    </node>
+    <node type="panel" uid="139" name=">: ?@02" artPos="1" desig="SHVG600.01.02" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="600;0;0" quat="0;-0.7071;0;0.7071" gmin="0;0;0" gmax="530;1200;16" gsize="530;1200;16" gabmin="584;0;0" gabmax="600.01;1200;529.99">
+     <props>
+      <p n="UID" v="1"/>
+     </props>
+     <panel thickness="16" front="0" tex="0" mat="! 16<< H1242 ST10 :0F8O (5DD8;4 =0BC@0;L=K9" matWidth="0" matColor="788ba0" highZ="16" lowZ="0" zthick="16">
+<contour ccw="1">
+       <e t="line" p1="0;0" p2="530;0"/>
+       <e t="line" p1="530;0" p2="530;1200"/>
+       <e t="line" p1="530;1200" p2="0;1200"/>
+       <e t="line" p1="0;1200" p2="0;0"/>
+      </contour>
+      <butts>
+       <butt elem="1" mat="@><:0 Egger 1E19 H1242 ST10" matArt="H1242_ST10_1E19<<" thick="1" width="19" sign="H1242_ST10_1E19<<" allow="1" clip="1" over="0" cutIndex="-1" len="1200"/>
+      </butts>
+      <cuts>
+       <cut name="04=OO AB5=:0 2 ?07" sign="! 3E8" type="0" front="0" thick="0" ptype="2" w="3" d="8" ang="0" r="0" off="-1.5" off2="0" pname="!" psign="! 3E8">
+        <traj ccw="0"><e t="line" p1="10;0" p2="10;1200"/></traj>
+        <prof ccw="0"><e t="line" p1="-1.5;8" p2="1.5;8"/><e t="line" p1="1.5;8" p2="1.5;16"/><e t="line" p1="1.5;16" p2="-1.5;16"/><e t="line" p1="-1.5;16" p2="-1.5;8"/></prof>
+       </cut>
+      </cuts>
+      <holes>
+       <h src="engine" x="81.998" y="8" z="0.002" dx="0" dy="0" dz="1" d="8" depth="16" mode="1" fast="108"/>
+       <h src="engine" x="81.998" y="8" z="16.001" dx="0" dy="0" dz="1" d="5" depth="34" mode="2" fast="108"/>
+       <h src="engine" x="447.991" y="8" z="0.009" dx="0" dy="0" dz="1" d="8" depth="16" mode="1" fast="109"/>
+       <h src="engine" x="447.991" y="8" z="16.008" dx="0" dy="0" dz="1" d="5" depth="34" mode="2" fast="109"/>
+       <h src="engine" x="81.998" y="1192" z="0.002" dx="0" dy="0" dz="1" d="8" depth="16" mode="1" fast="110"/>
+       <h src="engine" x="81.998" y="1192" z="16.001" dx="0" dy="0" dz="1" d="5" depth="34" mode="2" fast="110"/>
+       <h src="engine" x="447.991" y="1192" z="0.009" dx="0" dy="0" dz="1" d="8" depth="16" mode="1" fast="111"/>
+       <h src="engine" x="447.991" y="1192" z="16.008" dx="0" dy="0" dz="1" d="5" depth="34" mode="2" fast="111"/>
+       <h src="engine" x="49.999" y="8" z="16.001" dx="0" dy="0" dz="-1" d="8" depth="15" mode="0" fast="120"/>
+       <h src="engine" x="113.998" y="8" z="16.002" dx="0" dy="0" dz="-1" d="8" depth="15" mode="0" fast="121"/>
+       <h src="engine" x="415.992" y="8" z="16.008" dx="0" dy="0" dz="-1" d="8" depth="15" mode="0" fast="122"/>
+       <h src="engine" x="479.99" y="8" z="16.009" dx="0" dy="0" dz="-1" d="8" depth="15" mode="0" fast="123"/>
+       <h src="engine" x="49.999" y="1192" z="16.001" dx="0" dy="0" dz="-1" d="8" depth="15" mode="0" fast="124"/>
+       <h src="engine" x="113.998" y="1192" z="16.002" dx="0" dy="0" dz="-1" d="8" depth="15" mode="0" fast="125"/>
+       <h src="engine" x="415.992" y="1192" z="16.008" dx="0" dy="0" dz="-1" d="8" depth="15" mode="0" fast="126"/>
+       <h src="engine" x="479.99" y="1192" z="16.009" dx="0" dy="0" dz="-1" d="8" depth="15" mode="0" fast="127"/>
+       <h src="engine" x="99.998" y="458" z="16.002" dx="0" dy="0" dz="-1" d="5" depth="13" mode="0" fast="132"/>
+       <h src="engine" x="459.991" y="458" z="16.009" dx="0" dy="0" dz="-1" d="5" depth="13" mode="0" fast="133"/>
+       <h src="engine" x="99.998" y="858" z="16.002" dx="0" dy="0" dz="-1" d="5" depth="13" mode="0" fast="134"/>
+       <h src="engine" x="459.991" y="858" z="16.009" dx="0" dy="0" dz="-1" d="5" depth="13" mode="0" fast="135"/>
+       <h src="engine" x="99.998" y="1150" z="16.002" dx="0" dy="0" dz="-1" d="5" depth="13" mode="0" fast="137"/>
+       <h src="engine" x="67.998" y="1150" z="16.001" dx="0" dy="0" dz="-1" d="5" depth="13" mode="0" fast="137"/>
+      </holes>
+     </panel>
+    </node>
+    <node type="panel" uid="140" name="=>" artPos="1" desig="SHVG600.01.03" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;16;0" quat="0.7071;0;0;0.7071" gmin="0;0;0" gmax="568;530;16" gsize="568;530;16" gabmin="16;0;0" gabmax="584;16.01;529.99">
+     <props>
+      <p n="UID" v="1"/>
+     </props>
+     <panel thickness="16" front="0" tex="0" mat="! 16<< H1242 ST10 :0F8O (5DD8;4 =0BC@0;L=K9" matWidth="0" matColor="788ba0" highZ="16" lowZ="0" zthick="16">
+<contour ccw="1">
+       <e t="line" p1="0;0" p2="568;0"/>
+       <e t="line" p1="568;0" p2="568;530"/>
+       <e t="line" p1="568;530" p2="0;530"/>
+       <e t="line" p1="0;530" p2="0;0"/>
+      </contour>
+      <butts>
+       <butt elem="2" mat="@><:0 Egger 1E19 H1242 ST10" matArt="H1242_ST10_1E19<<" thick="1" width="19" sign="H1242_ST10_1E19<<" allow="1" clip="1" over="0" cutIndex="-1" len="568"/>
+      </butts>
+      <cuts>
+       <cut name="04=OO AB5=:0 2 ?07" sign="! 3E8" type="0" front="0" thick="0" ptype="2" w="3" d="8" ang="0" r="0" off="-1.5" off2="0" pname="!" psign="! 3E8">
+        <traj ccw="0"><e t="line" p1="0;10" p2="568;10"/></traj>
+        <prof ccw="0"><e t="line" p1="-1.5;0" p2="1.5;0"/><e t="line" p1="1.5;0" p2="1.5;8"/><e t="line" p1="1.5;8" p2="-1.5;8"/><e t="line" p1="-1.5;8" p2="-1.5;0"/></prof>
+       </cut>
+      </cuts>
+      <holes>
+       <h src="engine" x="0" y="81.998" z="8.001" dx="1" dy="0" dz="0" d="5" depth="34" mode="2" fast="104"/>
+       <h src="engine" x="0" y="447.991" z="8.008" dx="1" dy="0" dz="0" d="5" depth="34" mode="2" fast="105"/>
+       <h src="engine" x="568" y="81.998" z="8.001" dx="-1" dy="0" dz="0" d="5" depth="34" mode="2" fast="108"/>
+       <h src="engine" x="568" y="447.991" z="8.008" dx="-1" dy="0" dz="0" d="5" depth="34" mode="2" fast="109"/>
+       <h src="engine" x="0" y="49.999" z="8.001" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0" fast="112"/>
+       <h src="engine" x="0" y="113.998" z="8.002" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0" fast="113"/>
+       <h src="engine" x="0" y="415.992" z="8.008" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0" fast="114"/>
+       <h src="engine" x="0" y="479.991" z="8.009" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0" fast="115"/>
+       <h src="engine" x="568" y="49.999" z="8.001" dx="1" dy="0" dz="0" d="8" depth="15" mode="0" fast="120"/>
+       <h src="engine" x="568" y="113.998" z="8.002" dx="1" dy="0" dz="0" d="8" depth="15" mode="0" fast="121"/>
+       <h src="engine" x="568" y="415.992" z="8.008" dx="1" dy="0" dz="0" d="8" depth="15" mode="0" fast="122"/>
+       <h src="engine" x="568" y="479.991" z="8.009" dx="1" dy="0" dz="0" d="8" depth="15" mode="0" fast="123"/>
+      </holes>
+     </panel>
+    </node>
+    <node type="panel" uid="141" name="@KH:0" artPos="1" desig="SHVG600.01.04" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;1200;0" quat="0.7071;0;0;0.7071" gmin="0;0;0" gmax="568;530;16" gsize="568;530;16" gabmin="16;1184;0" gabmax="584;1200.01;529.99">
+     <props>
+      <p n="UID" v="1"/>
+     </props>
+     <panel thickness="16" front="0" tex="0" mat="! 16<< H1242 ST10 :0F8O (5DD8;4 =0BC@0;L=K9" matWidth="0" matColor="788ba0" highZ="16" lowZ="0" zthick="16">
+<contour ccw="1">
+       <e t="line" p1="0;0" p2="568;0"/>
+       <e t="line" p1="568;0" p2="568;530"/>
+       <e t="line" p1="568;530" p2="0;530"/>
+       <e t="line" p1="0;530" p2="0;0"/>
+      </contour>
+      <butts>
+       <butt elem="2" mat="@><:0 Egger 1E19 H1242 ST10" matArt="H1242_ST10_1E19<<" thick="1" width="19" sign="H1242_ST10_1E19<<" allow="1" clip="1" over="0" cutIndex="-1" len="568"/>
+      </butts>
+      <cuts>
+       <cut name="04=OO AB5=:0 2 ?07" sign="! 3E8" type="0" front="0" thick="0" ptype="2" w="3" d="8" ang="0" r="0" off="-1.5" off2="0" pname="!" psign="! 3E8">
+        <traj ccw="0"><e t="line" p1="0;10" p2="568;10"/></traj>
+        <prof ccw="0"><e t="line" p1="-1.5;8" p2="1.5;8"/><e t="line" p1="1.5;8" p2="1.5;16"/><e t="line" p1="1.5;16" p2="-1.5;16"/><e t="line" p1="-1.5;16" p2="-1.5;8"/></prof>
+       </cut>
+      </cuts>
+      <holes>
+       <h src="engine" x="0" y="81.998" z="8.001" dx="1" dy="0" dz="0" d="5" depth="34" mode="2" fast="106"/>
+       <h src="engine" x="0" y="447.991" z="8.008" dx="1" dy="0" dz="0" d="5" depth="34" mode="2" fast="107"/>
+       <h src="engine" x="568" y="81.998" z="8.001" dx="-1" dy="0" dz="0" d="5" depth="34" mode="2" fast="110"/>
+       <h src="engine" x="568" y="447.991" z="8.008" dx="-1" dy="0" dz="0" d="5" depth="34" mode="2" fast="111"/>
+       <h src="engine" x="0" y="49.999" z="8.001" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0" fast="116"/>
+       <h src="engine" x="0" y="113.998" z="8.002" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0" fast="117"/>
+       <h src="engine" x="0" y="415.992" z="8.008" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0" fast="118"/>
+       <h src="engine" x="0" y="479.991" z="8.009" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0" fast="119"/>
+       <h src="engine" x="568" y="49.999" z="8.001" dx="1" dy="0" dz="0" d="8" depth="15" mode="0" fast="124"/>
+       <h src="engine" x="568" y="113.998" z="8.002" dx="1" dy="0" dz="0" d="8" depth="15" mode="0" fast="125"/>
+       <h src="engine" x="568" y="415.992" z="8.008" dx="1" dy="0" dz="0" d="8" depth="15" mode="0" fast="126"/>
+       <h src="engine" x="568" y="479.991" z="8.009" dx="1" dy="0" dz="0" d="8" depth="15" mode="0" fast="127"/>
+      </holes>
+     </panel>
+    </node>
+    <node type="panel" uid="142" name=">;:0" artPos="1" desig="SHVG600.01.05" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="17;466;0" quat="0.7071;0;0;0.7071" gmin="0;0;0" gmax="566;500;16" gsize="566;500;16" gabmin="17;450;0" gabmax="583;466.01;499.991">
+     <props>
+      <p n="UID" v="1"/>
+     </props>
+     <panel thickness="16" front="0" tex="0" mat="! 16<< H1242 ST10 :0F8O (5DD8;4 =0BC@0;L=K9" matWidth="0" matColor="788ba0" highZ="16" lowZ="0" zthick="16">
+<contour ccw="1">
+       <e t="line" p1="0;0" p2="566;0"/>
+       <e t="line" p1="566;0" p2="566;500"/>
+       <e t="line" p1="566;500" p2="0;500"/>
+       <e t="line" p1="0;500" p2="0;0"/>
+      </contour>
+      <butts>
+       <butt elem="2" mat="@><:0 Egger 1E19 H1242 ST10" matArt="H1242_ST10_1E19<<" thick="1" width="19" sign="H1242_ST10_1E19<<" allow="1" clip="1" over="0" cutIndex="-1" len="566"/>
+      </butts>
+     </panel>
+    </node>
+    <node type="panel" uid="143" name=">;:0" artPos="1" desig="SHVG600.01.06" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="17;866;0" quat="0.7071;0;0;0.7071" gmin="0;0;0" gmax="566;500;16" gsize="566;500;16" gabmin="17;850;0" gabmax="583;866.01;499.991">
+     <props>
+      <p n="UID" v="1"/>
+     </props>
+     <panel thickness="16" front="0" tex="0" mat="! 16<< H1242 ST10 :0F8O (5DD8;4 =0BC@0;L=K9" matWidth="0" matColor="788ba0" highZ="16" lowZ="0" zthick="16">
+<contour ccw="1">
+       <e t="line" p1="0;0" p2="566;0"/>
+       <e t="line" p1="566;0" p2="566;500"/>
+       <e t="line" p1="566;500" p2="0;500"/>
+       <e t="line" p1="0;500" p2="0;0"/>
+      </contour>
+      <butts>
+       <butt elem="2" mat="@><:0 Egger 1E19 H1242 ST10" matArt="H1242_ST10_1E19<<" thick="1" width="19" sign="H1242_ST10_1E19<<" allow="1" clip="1" over="0" cutIndex="-1" len="566"/>
+      </butts>
+     </panel>
+    </node>
+    <node type="panel" uid="144" name="04=OO AB5=:0" artPos="1" desig="SHVG600.01.07" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;8;8.5" quat="0;0;0;1" gmin="0;0;0" gmax="568;1184;3" gsize="568;1184;3" gabmin="16;8;8.5" gabmax="584;1192;11.5">
+     <props>
+      <p n="UID" v="1"/>
+     </props>
+     <panel thickness="3" front="0" tex="0" mat="%$ 5;K9 >4=>AB>@>==89" matWidth="0" matColor="ffffff" highZ="3" lowZ="0" zthick="3">
+<contour ccw="1">
+       <e t="line" p1="0;0" p2="568;0"/>
+       <e t="line" p1="568;0" p2="568;1184"/>
+       <e t="line" p1="568;1184" p2="0;1184"/>
+       <e t="line" p1="0;1184" p2="0;0"/>
+      </contour>
+     </panel>
+    </node>
+    <node type="panel" uid="145" name="$0A04" artPos="1" desig="SHVG600.01.08" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="0;0;530" quat="0;0;0;1" gmin="0;0;0" gmax="600;1200;18" gsize="600;1200;18" gabmin="0;0;530" gabmax="600;1200;548">
+     <props>
+      <p n="UID" v="1"/>
+     </props>
+     <panel thickness="18" front="0" tex="0" mat="AGT TRENDY3 $, >4=>AB>@., AC?5@<0B A25B;>-A5@K9 3001" matWidth="0" matColor="c8c8c8" highZ="18" lowZ="0" zthick="18">
+<contour ccw="1">
+       <e t="line" p1="0;0" p2="600;0"/>
+       <e t="line" p1="600;0" p2="600;1200"/>
+       <e t="line" p1="600;1200" p2="0;1200"/>
+       <e t="line" p1="0;1200" p2="0;0"/>
+      </contour>
+      <holes>
+       <h src="engine" x="21" y="100" z="0" dx="0" dy="0" dz="1" d="35" depth="13.5" mode="0" fast="101"/>
+       <h src="engine" x="21" y="600" z="0" dx="0" dy="0" dz="1" d="35" depth="13.5" mode="0" fast="102"/>
+       <h src="engine" x="21" y="1100" z="0" dx="0" dy="0" dz="1" d="35" depth="13.5" mode="0" fast="103"/>
+      </holes>
+     </panel>
+    </node>
+    <node type="block" uid="146" name="5B;8 Blum Clip 110" visible="1" salonType="0" pos="0;0;0" quat="0;0;0;1" gmin="-10;-10;-40" gmax="610;1210;560" gsize="620;1220;600" gabmin="-10;-10;-40" gabmax="610;1210;560" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+     <children>
+       <node type="fastener" uid="101" name="5B;O Clip t. B. 110° =0:;. ?.A0<>@." visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="21;100;530" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="17;96;526" gabmax="25;104;534">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="35" depth="13.5" mode="0"/>
+          <h src="furn" x="-5" y="0" z="-37" dx="-1" dy="0" dz="0" d="5" depth="12" mode="0"/>
+          <h src="furn" x="-5" y="32" z="-37" dx="-1" dy="0" dz="0" d="5" depth="12" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="102" name="5B;O Clip t. B. 110° =0:;. ?.A0<>@." visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="21;600;530" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="17;596;526" gabmax="25;604;534">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="35" depth="13.5" mode="0"/>
+          <h src="furn" x="-5" y="0" z="-37" dx="-1" dy="0" dz="0" d="5" depth="12" mode="0"/>
+          <h src="furn" x="-5" y="32" z="-37" dx="-1" dy="0" dz="0" d="5" depth="12" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="103" name="5B;O Clip t. B. 110° =0:;. ?.A0<>@." visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="21;1100;530" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="17;1096;526" gabmax="25;1104;534">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="0" dy="0" dz="1" d="35" depth="13.5" mode="0"/>
+          <h src="furn" x="-5" y="0" z="-37" dx="-1" dy="0" dz="0" d="5" depth="12" mode="0"/>
+          <h src="furn" x="-5" y="32" z="-37" dx="-1" dy="0" dz="0" d="5" depth="12" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+     </children>
+    </node>
+    <node type="block" uid="147" name=">=D8@<0BK 7E50" visible="1" salonType="0" pos="0;0;0" quat="0;0;0;1" gmin="-10;-10;-40" gmax="610;1210;560" gsize="620;1220;600" gabmin="-10;-10;-40" gabmax="610;1210;560" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+     <children>
+       <node type="fastener" uid="104" name=">=D8@<0B 7E50<< >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="0;8;82" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="-4;4;78" gabmax="4;12;86">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="8" depth="16" mode="1"/>
+          <h src="furn" x="16" y="0" z="0" dx="1" dy="0" dz="0" d="5" depth="34" mode="2"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="105" name=">=D8@<0B 7E50<< >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="0;8;448" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="-4;4;444" gabmax="4;12;452">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="8" depth="16" mode="1"/>
+          <h src="furn" x="16" y="0" z="0" dx="1" dy="0" dz="0" d="5" depth="34" mode="2"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="106" name=">=D8@<0B 7E50<< >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="0;1192;82" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="-4;1188;78" gabmax="4;1196;86">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="8" depth="16" mode="1"/>
+          <h src="furn" x="16" y="0" z="0" dx="1" dy="0" dz="0" d="5" depth="34" mode="2"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="107" name=">=D8@<0B 7E50<< >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="0;1192;448" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="-4;1188;444" gabmax="4;1196;452">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="8" depth="16" mode="1"/>
+          <h src="furn" x="16" y="0" z="0" dx="1" dy="0" dz="0" d="5" depth="34" mode="2"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="108" name=">=D8@<0B 7E50<< >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="600;8;82" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="596;4;78" gabmax="604;12;86">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="8" depth="16" mode="1"/>
+          <h src="furn" x="-16" y="0" z="0" dx="-1" dy="0" dz="0" d="5" depth="34" mode="2"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="109" name=">=D8@<0B 7E50<< >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="600;8;448" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="596;4;444" gabmax="604;12;452">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="8" depth="16" mode="1"/>
+          <h src="furn" x="-16" y="0" z="0" dx="-1" dy="0" dz="0" d="5" depth="34" mode="2"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="110" name=">=D8@<0B 7E50<< >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="600;1192;82" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="596;1188;78" gabmax="604;1196;86">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="8" depth="16" mode="1"/>
+          <h src="furn" x="-16" y="0" z="0" dx="-1" dy="0" dz="0" d="5" depth="34" mode="2"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="111" name=">=D8@<0B 7E50<< >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="600;1192;448" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="596;1188;444" gabmax="604;1196;452">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="8" depth="16" mode="1"/>
+          <h src="furn" x="-16" y="0" z="0" dx="-1" dy="0" dz="0" d="5" depth="34" mode="2"/>
+         </holes>
+        </fast>
+       </node>
+     </children>
+    </node>
+    <node type="block" uid="148" name="(:0=BK 8E30" visible="1" salonType="0" pos="0;0;0" quat="0;0;0;1" gmin="-10;-10;-40" gmax="610;1210;560" gsize="620;1220;600" gabmin="-10;-10;-40" gabmax="610;1210;560" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+     <children>
+       <node type="fastener" uid="112" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;8;50" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;4;46" gabmax="20;12;54">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="113" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;8;114" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;4;110" gabmax="20;12;118">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="114" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;8;416" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;4;412" gabmax="20;12;420">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="115" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;8;480" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;4;476" gabmax="20;12;484">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="116" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;1192;50" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;1188;46" gabmax="20;1196;54">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="117" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;1192;114" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;1188;110" gabmax="20;1196;118">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="118" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;1192;416" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;1188;412" gabmax="20;1196;420">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="119" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;1192;480" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;1188;476" gabmax="20;1196;484">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="120" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;8;50" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;4;46" gabmax="588;12;54">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="121" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;8;114" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;4;110" gabmax="588;12;118">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="122" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;8;416" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;4;412" gabmax="588;12;420">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="123" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;8;480" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;4;476" gabmax="588;12;484">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="124" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;1192;50" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;1188;46" gabmax="588;1196;54">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="125" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;1192;114" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;1188;110" gabmax="588;1196;118">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="126" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;1192;416" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;1188;412" gabmax="588;1196;420">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="127" name="(:0=B :0;81@>20==K9 <515;L=K9 8E30<<" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;1192;480" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;1188;476" gabmax="588;1196;484">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="8" depth="15" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+     </children>
+    </node>
+    <node type="block" uid="149" name=">;:>45@60B5;8" visible="1" salonType="0" pos="0;0;0" quat="0;0;0;1" gmin="-10;-10;-40" gmax="610;1210;560" gsize="620;1220;600" gabmin="-10;-10;-40" gabmax="610;1210;560" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+     <children>
+       <node type="fastener" uid="128" name=">;:>45@60B5;L 4;O 45@52O==KE ?>;>:, >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;458;100" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;454;96" gabmax="20;462;104">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="5" depth="13" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="129" name=">;:>45@60B5;L 4;O 45@52O==KE ?>;>:, >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;458;460" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;454;456" gabmax="20;462;464">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="5" depth="13" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="130" name=">;:>45@60B5;L 4;O 45@52O==KE ?>;>:, >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;858;100" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;854;96" gabmax="20;862;104">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="5" depth="13" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="131" name=">;:>45@60B5;L 4;O 45@52O==KE ?>;>:, >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;858;460" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;854;456" gabmax="20;862;464">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="5" depth="13" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="132" name=">;:>45@60B5;L 4;O 45@52O==KE ?>;>:, >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;458;100" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;454;96" gabmax="588;462;104">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="5" depth="13" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="133" name=">;:>45@60B5;L 4;O 45@52O==KE ?>;>:, >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;458;460" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;454;456" gabmax="588;462;464">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="5" depth="13" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="134" name=">;:>45@60B5;L 4;O 45@52O==KE ?>;>:, >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;858;100" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;854;96" gabmax="588;862;104">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="5" depth="13" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="135" name=">;:>45@60B5;L 4;O 45@52O==KE ?>;>:, >F8=:>20==K9" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;858;460" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;854;456" gabmax="588;862;464">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="5" depth="13" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+     </children>
+    </node>
+    <node type="block" uid="150" name="025A:0 CAMAR 806" visible="1" salonType="0" pos="0;0;0" quat="0;0;0;1" gmin="-10;-10;-40" gmax="610;1210;560" gsize="620;1220;600" gabmin="-10;-10;-40" gabmax="610;1210;560" color="536870911" cutting="1" docs="1" estimate="1" inspect="1">
+     <children>
+       <node type="fastener" uid="136" name="025A:0 CAMAR 806 ;52" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="16;1150;100" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="12;1146;96" gabmax="20;1154;104">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="-1" dy="0" dz="0" d="5" depth="13" mode="0"/>
+          <h src="furn" x="0" y="0" z="-32" dx="-1" dy="0" dz="0" d="5" depth="13" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+       <node type="fastener" uid="137" name="025A:0 CAMAR 806 ?@02" visible="1" salonType="0" color="536870911" cutting="1" docs="1" estimate="1" inspect="1" pos="584;1150;100" quat="0;0;0;1" gmin="-4;-4;-4" gmax="4;4;4" gsize="8;8;8" gabmin="580;1146;96" gabmax="588;1154;104">
+        <fast datum="1">
+         <holes>
+          <h src="furn" x="0" y="0" z="0" dx="1" dy="0" dz="0" d="5" depth="13" mode="0"/>
+          <h src="furn" x="0" y="0" z="-32" dx="1" dy="0" dz="0" d="5" depth="13" mode="0"/>
+         </holes>
+        </fast>
+       </node>
+     </children>
+    </node>
+    </children>
+   </node>
+  </children>
+ </node>
+</bazis>

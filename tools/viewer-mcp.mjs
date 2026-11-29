@@ -130,6 +130,7 @@ const TOOLS = [
   { name: 'save_b3d', description: 'Сохранить текущую модель в .b3d (тот же путь, что «Сохранить»): bytes + verify; path — записать файл на диск хоста', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } },
   { name: 'open_b3d', description: 'Открыть .b3d в текущей вкладке вьювера (b64 — содержимое файла, name — имя для заголовка)', inputSchema: { type: 'object', properties: { b64: { type: 'string' }, name: { type: 'string' } }, required: ['b64'] } },
   { name: 'get_diagnostics', description: 'Журнал диагностики открытого документа (ошибки/предупреждения brep/import/save/script): counts — сводка по категориям, entries — строки. cat: brep|import|save|script|other; sev: error|warning; limit — сколько строк (по умолчанию 100)', inputSchema: { type: 'object', properties: { cat: { type: 'string', enum: ['brep', 'import', 'save', 'script', 'other'] }, sev: { type: 'string', enum: ['error', 'warning'] }, limit: { type: 'number' } } } },
+  { name: 'brep_build', description: 'BREP-самопроверка панелей: volume/valid/cutFails/holeFails по каждой панели (uid — список; пусто — все панели модели). Инструмент самопроверки агента-сборщика: объём ≈ (площадь контура − вырезы) × толщина', inputSchema: { type: 'object', properties: { uids: { type: 'array', items: { type: 'string' } } } } },
   { name: 'snapshot', description: 'PNG-снимок сцены (base64)', inputSchema: { type: 'object', properties: { w: { type: 'number' }, h: { type: 'number' } } } },
   { name: 'export_step', description: 'Экспорт STEP выделенного/видимого (base64)', inputSchema: { type: 'object', properties: {} } },
   { name: 'export_stl', description: 'Экспорт STL выделенного/видимого (base64)', inputSchema: { type: 'object', properties: {} } },
@@ -256,6 +257,11 @@ const TOOLS = [
     name: 'ui_click',
     description: 'Клик по кнопке интерфейса вьювера по data-bid («bv.filetb:Создать») или подстроке title кнопки (тулбар/панели)',
     inputSchema: { type: 'object', properties: { bid: { type: 'string' }, title: { type: 'string' } } },
+  },
+  {
+    name: 'page_reload',
+    description: 'Перезагрузить вкладку вьювера: после правок кода src/ агент должен вызвать page_reload, иначе вкладка продолжает работать на старых модулях. Модель вкладки при этом теряется (загрузить заново)',
+    inputSchema: { type: 'object', properties: {} },
   },
   // --- канал «панель Агент ⇄ внешний агент» (docs/agents/model-builder.md):
   // задания и результаты живут в памяти процесса моста ---

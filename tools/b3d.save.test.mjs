@@ -263,3 +263,29 @@ test('save: seed-путь (без шаблона) сохраняет квате�
   // до правки здесь падало «quat.x: 0.0001 → 0».
   assert.ok(check.fasteners > 0, 'крепёж сохранён весь');
 });
+
+test('save: без шаблона и без правок — нативный writer, присадка не теряется (AB2)', () => {
+  // Раньше template=null && dirty=false уходил в writeModelB3d (seed-схема),
+  // который пишет присадку только формами из библиотеки по хешу: из 37
+  // присадок эталона выживали 2 (эталон AB2, ШВГ 600x1200x530).
+  const src = sample('MEBCOM1221.b3d');
+  if (!src) return;
+  const { model } = readB3dSync(src);
+  const drillBefore = countDrill(model.root);
+  assert.ok(drillBefore > 0, 'в модели есть fast.drill');
+  const res = saveB3dBytes(model, { template: null, dirty: false, name: 'MI.b3d' });
+  const { model: back } = readB3dSync(res.bytes);
+  assert.equal(countDrill(back.root), drillBefore, 'все drill-записи пережили round-trip');
+  const check = verifyB3dRoundTrip(model, res.bytes);
+  assert.equal(check.ok, true, (check.errors || []).slice(0, 10).join('\n'));
+});
+
+function countDrill(root) {
+  let n = 0;
+  const walk = (nd) => {
+    if (nd.type === 'fastener' && nd.fast && Array.isArray(nd.fast.drill)) n += nd.fast.drill.length;
+    for (const c of nd.children || []) walk(c);
+  };
+  walk(root);
+  return n;
+}

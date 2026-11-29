@@ -35,7 +35,7 @@ export function createMcpApi(d = {}) {
     partVisibleFace, editNode, renderer, scene, getActiveCam, controls,
     setDraft, setDraftBaseVisible, getModelGroup, collectBrepItems,
     exportStepWorld, exportMeshWorld, loadText, runtime, loadCatalog,
-    rebuildScene, buildAllBrep,
+    rebuildScene, buildAllBrep, panelDebug,
     scriptRun, scriptLogs, guiList, guiClick, guiSetValue, uiClickBid,
     mountScriptsDirHost, saveB3d, openB3d,
   } = d;
@@ -175,6 +175,32 @@ export function createMcpApi(d = {}) {
     // Журнал диагностики открытого документа (панель «Диагностика»):
     // counts — сводка по категориям, entries — строки с фильтром cat/sev.
     diagnostics: async args => ({ counts: diagCounts(), entries: diagList(args || {}) }),
+    // BREP-самопроверка панелей (для агента-сборщика): volume/valid/cutFails/
+    // holeFails из BREP-воркера. uids — список панелей; пусто — все панели модели.
+    brepBuild: async args => {
+      if (typeof panelDebug !== 'function') throw new Error('brep_build: BREP-воркер недоступен');
+      const model = getModel();
+      const root = model && model.root;
+      if (!root) throw new Error('brep_build: модель не открыта');
+      const want = args && Array.isArray(args.uids) && args.uids.length ? args.uids.map(String) : null;
+      const nodes = [];
+      const walk = n => {
+        if (!n) return;
+        if (n.type === 'panel' && n.panel) nodes.push(n);
+        for (const c of n.children || []) walk(c);
+      };
+      walk(root);
+      const items = [];
+      for (const n of nodes.filter(n => !want || want.includes(String(n.uid)))) {
+        try {
+          const r = await panelDebug(n.panel);
+          items.push({ uid: String(n.uid), name: n.name || '', ...r });
+        } catch (e) {
+          items.push({ uid: String(n.uid), name: n.name || '', buildErr: String(e.message).slice(0, 120) });
+        }
+      }
+      return { count: items.length, items };
+    },
     saveB3d: () => {
       if (typeof saveB3d !== 'function') throw new Error('save_b3d недоступен');
       return saveB3d();
@@ -201,6 +227,13 @@ export function createMcpApi(d = {}) {
     uiClick: async args => {
       if (typeof uiClickBid !== 'function') throw new Error('ui_click недоступен');
       return uiClickBid(args);
+    },
+    // Перезагрузить вкладку вьювера: агент правит код src/, а вкладка держит
+    // старые модули — без reload последующие вызовы идут по старой логике.
+    pageReload: () => {
+      if (typeof window === 'undefined') throw new Error('page_reload: доступен только в браузерной вкладке');
+      setTimeout(() => window.location.reload(), 50);
+      return { ok: true, reloaded: true };
     },
     listFasteners: mcpTools.list_fasteners,
     listSchemes: mcpTools.list_schemes,

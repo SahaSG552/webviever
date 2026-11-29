@@ -76,8 +76,10 @@ export async function dispatch(op, args, api) {
     case 'save_b3d': return api.saveB3d();
     case 'open_b3d': return api.openB3d(args);
     case 'get_diagnostics': return api.diagnostics(args);
+    case 'brep_build': return api.brepBuild(args);
     case 'mount_scripts_dir_host': return api.mountScriptsDirHost(args);
     case 'ui_click': return api.uiClick(args);
+    case 'page_reload': return api.pageReload(args);
     // Диагностика моста: выполнить JS в контексте страницы (?mcp=… вкладки).
     // Ошибки обработчиков обычно видны только в консоли вкладки — мостом их
     // удобно собрать именно отсюда.

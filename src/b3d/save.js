@@ -54,7 +54,10 @@ export function saveB3dBytes(model, opts = {}) {
   // панель Obj/4002 с пазами/кромками, присадка Obj/3001 с отверстиями,
   // def в FurnList с габаритами. Это единственный путь, при котором Базис
   // видит machining и габариты фурнитуры (шаблонный патч их терял).
-  if (dirty) {
+  // Без шаблона — ВСЕГДА нативный writer: writeModelB3d пишет присадку только
+  // формами из библиотеки (совпадение по хешу), теряя drill остального крепежа
+  // (эталон AB2: модель из model.xml, 37 присадок → 2 defs).
+  if (dirty || !template) {
     const nat = writeNativeB3d(model, { name: opts.name || 'model.b3d', thumb: opts.thumb || null });
     return {
       bytes: nat.bytes,

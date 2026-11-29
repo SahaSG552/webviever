@@ -6304,6 +6304,7 @@ initMcpApi({
   loadCatalog: loadFurniture,
   rebuildScene: () => rebuildScene(),
   buildAllBrep,
+  panelDebug,
   scriptRun: name => scriptsRt.run(name),
   scriptLogs: () => scriptsRt.lines(),
   guiList: mcpGuiList,

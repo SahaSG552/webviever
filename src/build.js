@@ -784,17 +784,12 @@ export function buildNode(n, parent) {
 }
 
 /** СК CSG: реальные булевы fuse/cut над телами-операндами (1004).
+ *  Операнды — дети-экструзии и вложенные CSG-дети (класс 1004 в 1004, §L13):
+ *  сбор рекурсивный, вложенная булева — операнд {nested, matrix}.
  *  brep.js импортируется динамически: в node-тестах build.js собирается без
  *  воркера ('?worker' — только vite), булевы там не вызываются. */
 function fireCsgBrep(n, o) {
-  const UNIT = new THREE.Vector3(1, 1, 1);
-  const ops = [];
-  for (const g of o.children) {
-    const c = g.userData.node;
-    if (!c || c.type !== 'extrusion' || !c.body || !c.body.contour || !c.body.contour.elems) continue;
-    const m = new THREE.Matrix4().compose(g.position, g.quaternion, UNIT);
-    ops.push({ elems: c.body.contour.elems, thick: c.body.thick, matrix: Array.from(m.elements) });
-  }
+  const ops = collectCsgOps(o, o);
   if (ops.length < 2) return;
   const matColor = (n.children.find(c => c.type === 'extrusion' && c.body) || {}).body?.matColor;
   import('./brep.js').then(({ buildCsgMesh, partGeometry }) => {
@@ -803,13 +798,40 @@ function fireCsgBrep(n, o) {
       // части-операнды больше не нужны — показываем результат булевой
       for (const g of o.children) {
         const c = g.userData.node;
-        if (c && c.type === 'extrusion') g.visible = false;
+        if (c && (c.type === 'extrusion' || (c.type === 'csg' && c.csgType !== undefined))) g.visible = false;
       }
       const mesh = new THREE.Mesh(partGeometry(r.verts, r.tris, 0.1), matFromColor(matColor, 0xb8a89a));
       mesh.userData.node = n;
       o.add(mesh);
     });
   }).catch(() => { /* fallback: рисуем по частям */ });
+}
+
+/** Операнды CSG из сцены: экструзии детей + рекурсивно вложенные CSG (§L13).
+ *  matrix — локальная матрица узла в СК корневого CSG (корень = группа o).
+ *  Экспортируется для node-тестов сборки операндов по корпусу. */
+export function collectCsgOps(o, root) {
+  const UNIT = new THREE.Vector3(1, 1, 1);
+  const ops = [];
+  const localMatrix = (g) => {
+    // произведение compose от корня root вниз до g (g в поддереве root)
+    const chain = [];
+    for (let x = g; x && x !== root; x = x.parent) chain.unshift(x);
+    const m = new THREE.Matrix4();
+    for (const x of chain) m.multiply(new THREE.Matrix4().compose(x.position, x.quaternion, UNIT));
+    return Array.from(m.elements);
+  };
+  for (const g of o.children) {
+    const c = g.userData.node;
+    if (!c || !c.body) continue;
+    if (c.type === 'extrusion' && c.body.contour && c.body.contour.elems) {
+      ops.push({ elems: c.body.contour.elems, thick: c.body.thick, matrix: localMatrix(g) });
+    } else if (c.type === 'csg' && c.csgType !== undefined) {
+      const nested = collectCsgOps(g, g);
+      if (nested.length >= 2) ops.push({ nested: { csgType: c.csgType, ops: nested }, matrix: localMatrix(g) });
+    }
+  }
+  return ops;
 }
 
 /**

@@ -737,43 +737,22 @@ function locFromMatrix16(e) {
 
 /**
  * CSG-булева операция над телами (Obj/1004): объединение (csgType=1) или
- * вычитание. Операнды — экструзии: {elems, thick, matrix} — контур в ЛСК
- * операнда, протяжка (знак = направление, как в extrudeMesh build.js),
- * matrix — операнд → СК CSG (column-major 16, локальная матрица дочернего
- * узла). Первый операнд — база: fuse(csgType=1) добавляет остальные,
+ * вычитание. Операнды — экструзии и вложенные CSG:
+ *   {elems, thick, matrix}            — контур в ЛСК операнда, протяжка (знак =
+ *                                       направление, как в extrudeMesh build.js),
+ *                                       matrix — операнд → СК CSG (column-major 16);
+ *   {nested: {csgType, ops}, matrix}  — вложенная булева (класс 1004 в 1004):
+ *                                       вычисляется рекурсивно в BREP, результат
+ *                                       — тело-операнд в своей СК, matrix — в СК CSG.
+ * Первый операнд — база: fuse(csgType=1) добавляет остальные,
  * cut — вычитает их из базы. Возвращает тесселляцию {verts, tris, volume, valid}.
  * Чистая функция — экспортируется для node-тестов.
  */
 function buildCsg(csgType, ops) {
   if (!Array.isArray(ops) || ops.length < 2) throw new Error('булева операция требует ≥2 операндов');
-  const solids = [];
   const fails = [];
-  for (let i = 0; i < ops.length; i++) {
-    const o = ops[i];
-    try {
-      const { outer, holes } = contourWires(o.elems);
-      if (!outer) throw new Error('нет замкнутого контура');
-      const th = o.thick || 0;
-      let s = Math.abs(th) < 1e-9 ? null : S.extrude(S.makeFace(outer, ...holes), Math.abs(th));
-      if (s && th < 0) s = s.moved(S.Pos(0, 0, th));       // отрицательная протяжка — в −Z
-      if (s && o.matrix) s = s.moved(locFromMatrix16(o.matrix));
-      if (s) solids.push(s);
-      else fails.push(i);
-    } catch (e) {
-      fails.push({ i, err: String(e && e.message || e) });
-    }
-  }
-  if (solids.length < 2) {
-    for (const s of solids) { try { s.dispose && s.dispose(); } catch (e) {} }
-    throw new Error('операндов не построено: ' + JSON.stringify(fails));
-  }
-  let res = null;
-  try {
-    res = csgType === 1 ? solids[0].fuse(...solids.slice(1)) : solids[0].cut(...solids.slice(1));
-  } catch (e) {
-    for (const s of solids) { try { s.dispose && s.dispose(); } catch (e2) {} }
-    throw new Error('boolean failed: ' + (e && e.message || e));
-  }
+  const res = csgSolve(csgType, ops, fails, '');
+  if (!res) throw new Error('операндов не построено: ' + JSON.stringify(fails));
   const m = res.mesh(0.1);
   const verts = new Float64Array(m.vertices);
   const tris = new Uint32Array(m.triangles);
@@ -781,8 +760,48 @@ function buildCsg(csgType, ops) {
   try { valid = res.isValid(); } catch (e) {}
   const volume = res.volume;
   try { res.dispose && res.dispose(); } catch (e) {}
-  for (const s of solids) { try { s.dispose && s.dispose(); } catch (e) {} }
   return { verts, tris, volume, valid, opFails: fails };
+}
+
+/** Булево решение как BREP-тело (для вложенных операндов): строит тела из
+ *  операндов (экструзия или рекурсивный nested), fuse/cut, возвращает Part.
+ *  fails — сюда складываются отказы операндов (индекс/путь + причина). */
+function csgSolve(csgType, ops, fails, path) {
+  const solids = [];
+  for (let i = 0; i < ops.length; i++) {
+    const o = ops[i];
+    const at = path + i;
+    try {
+      let s = null;
+      if (o.nested) {
+        // вложенная булева: её отказ — отказ операнда, тело не строится
+        s = csgSolve(o.nested.csgType, o.nested.ops, fails, at + '.');
+        if (s && o.matrix) s = s.moved(locFromMatrix16(o.matrix));
+      } else {
+        const { outer, holes } = contourWires(o.elems);
+        if (!outer) throw new Error('нет замкнутого контура');
+        const th = o.thick || 0;
+        s = Math.abs(th) < 1e-9 ? null : S.extrude(S.makeFace(outer, ...holes), Math.abs(th));
+        if (s && th < 0) s = s.moved(S.Pos(0, 0, th));      // отрицательная протяжка — в −Z
+        if (s && o.matrix) s = s.moved(locFromMatrix16(o.matrix));
+      }
+      if (s) solids.push(s);
+      else fails.push(at);
+    } catch (e) {
+      fails.push({ i: at, err: String(e && e.message || e) });
+    }
+  }
+  if (solids.length < 2) {
+    for (const s of solids) { try { s.dispose && s.dispose(); } catch (e) {} }
+    return null;
+  }
+  try {
+    return csgType === 1 ? solids[0].fuse(...solids.slice(1)) : solids[0].cut(...solids.slice(1));
+  } catch (e) {
+    for (const s of solids) { try { s.dispose && s.dispose(); } catch (e2) {} }
+    fails.push({ err: 'boolean failed: ' + (e && e.message || e) });
+    return null;
+  }
 }
 
 // Сторож и кэш плиты: чистые функции экспортируются для node-тестов

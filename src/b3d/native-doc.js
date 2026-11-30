@@ -1011,14 +1011,15 @@ export function nativeToViewerModel(buf, opts = {}) {
 
   const buildHolder = (obj, blockWorld) => {
     const def = defsByFast.get(kidv(obj, 'FastID'));
-    // журнал: поля def FurnList вне изученных наборов (§unknown-log L6 —
-    // DatumMode 1..3, ParamType 1..7, ParamOffset, RotHole/RotEdgeIndex
-    // изучены и на корпусе 664 файлов не влияют на чтение отверстий)
+    // журнал: поля def FurnList вне известных перечислений (§unknown-log L6/L18:
+    // RTTI LibKernel3D — TFastenerDatumMode 0..7 fdm*, TParamFastType 0..14 pft*;
+    // на корпусе 664 файлов на чтение отверстий не влияют)
     if (ulog && def) {
       const dm = num(kidv(def, 'DatumMode'), 1);
-      if (dm !== 1 && dm !== 2 && dm !== 3) ulog.add('defField', 'DatumMode=' + dm, { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
+      if (dm < 0 || dm > 7) ulog.add('defField', 'DatumMode=' + dm, { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
       const ptv = kidv(def, 'ParamType');
-      if (ptv !== undefined && ptv !== null && !(num(ptv) >= 1 && num(ptv) <= 7)) {
+      const pt = num(ptv);
+      if (ptv !== undefined && ptv !== null && !(pt >= 0 && pt <= 14)) {
         ulog.add('defField', 'ParamType=' + JSON.stringify(ptv), { file: fileName, name: kidv(obj, 'Name') || '', parent: 'FurnList' });
       }
     }

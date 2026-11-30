@@ -204,3 +204,25 @@ CAMAR 806. Всё из `public/db/materials.json` / `public/furniture.json`.
    формами из библиотеки по хешу — терять её (регресс-тест в b3d.save.test.mjs).
 7. **Мост**: после правок `src/` — `page_reload` (вкладка держит старый бандл);
    при двух открытых вкладках команды уходят в пиннутую — держать одну.
+
+## 10. Словарь крепежа .b3d (ParamFastType / DatumMode)
+
+Из RTTI LibKernel3D.dll (unknown-log §L18). При чтении боевых моделей и
+подборе фурнитуры тип присадки определяется полем `ParamType` def FurnList
+(0..14): pftNone(0), **pftScrew(1)** конфирмат/винт, **pftMiniFix(2)**
+эксцентриковая стяжка, **pftPin(3)** шкант, **pftHinge(4)** петля, pftHole(5),
+pftBlindHole(6), pftLCorner(7), **pftShelfPin(8)** полкодержатель,
+**pftDblMiniFix(9)** шток двойной, pftKnobHandle(10) ручка-кнопка,
+pftCabHandle(11) ручка-скоба, **pftHinge180(12)** петля 180°, pftJoint(13),
+pftBox(14).
+
+Систематика datum присадки (`DatumMode`, 0..7): fdmFace(1) — от грани;
+fdmFaceFace(2) — грань-грань (offset = толщина панели); fdmFaceButt(3) —
+грань-торец (offset = толщина); fdmFaceEdge(4) — грань-ребро (offset ≈ 0,
+петли 180° и штоки); fdmParallelFaces(5) — параллельные грани (механизмы);
+fdmBox(6) — габаритный (корзины, holes=0); fdmJoint(7) — соединение.
+
+Практика для сборки: конфирмат+шкант → Butt-стяжка от торца; минификс —
+FaceFace; петли накладные — FaceFace (offset = 14.5…16 от грани, чашка Ø35
+на 21 мм от края); угловые петли 180° и штоки — FaceEdge. Режим отверстия
+(DrillMode): hdmAutomatic(0)/hdmThrough(1)/hdmBlind(2) → `fast.drill.mode`.

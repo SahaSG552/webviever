@@ -162,15 +162,19 @@ Mat — «имя
    чертёжные, служебные и малые тела нативного пути читаются, рисуются и
    переживают round-trip. 1004 CSG — §L4 + коммит 79d87e4; остаток —
    BREP-fuse/cut вычисления (реальное вырезание/объединение тел).
-3. **7004 bxf2 ×1** (REVEGO-импорт, шаблонный путь), 4006 ×2 и 3000/8002 в
-   ШАБЛОННОМ пути (×5/×3) — редкие остатки шаблонной стороны.
+3. ~~**7004 bxf2 ×1** (REVEGO-импорт, шаблонный путь), 4006 ×2 и 3000/8002 в
+   ШАБЛОННОМ пути (×5/×3)~~ — РАЗОБРАНО (§L11): 7004 внедрён (контейнер);
+   3000/8002 шаблонного пути — чертёжные маркеры без геометрии в записи
+   (оставлены в журнале сознательно); 4006 «паз_двп» ×2 — редкий, остался
+   как держатель. Итог цикла подтверждён свежим сканом report9 (§L17).
 4. ~~**rootBranch #0/#1 без имён, «model» на позиции 5**~~ — РАЗОБРАНО (§L5.1,
    остаток добит в §L6.3: NON_MODEL_ROOTS + edges/model/plane/fixed/…).
 5. ~~**defField DatumMode 2/3, ParamType 1..7**~~ — РАЗОБРАНО (§L6.2): на
    корпусе 664/664 файлов отверстия нативного пути побитово совпали с
    эталонным движком — поля def на чтение не влияют; журналирование сведено
-   к ловушке (461 022 → 949 событий; остались DatumMode 4/5/6, ParamType
-   8/9/12 — вне изученных наборов, на чтение не влияют).
+   к ловушке (461 022 → 949 событий). ~~Остались DatumMode 4/5/6, ParamType
+   8/9/12~~ — РАЗОБРАНО ПОЛНОСТЬЮ (§L18 ниже): RTTI-перечисления
+   TFastenerDatumMode 0..7 и TParamFastType 0..14.
 6. ~~**10000-unparsed ×220 (12 файлов, TriData ver=4/22)**~~ — РАЗОБРАНО
    (§L7 ниже): первый u32 блоба — не версия, а ЧИСЛО СУБ-МЕШЕЙ; полный
    разбор внедрён в parseTriData.
@@ -732,3 +736,83 @@ defField DatumMode 4/5/6 и ParamType 8/9/12 (вне изученных набо
 не влияют — §L6.2, до REA), 10000-empty ×6 (пустые профили-заготовки, §L9),
 objType 3000 ×5 / 8002 ×3 (чертёжные маркеры шаблонного пути, §L11).
 Новых неизвестных нет.
+
+## L17: свежий скан корпуса (report9) — цикл «увидели → изучили → внедрили» ЗАВЕРШЁН
+
+**Прогон:** `node tools/b3d-unknown-scan.mjs --out report9.json` по корпусу
+30.11 (664 файла, открыто 663, ошибок 0, пропущен 1 > 80 МБ) текущим ридером
+(после §L7–L16).
+
+**Результат — совпадение с финалом report8, новых неизвестных НЕТ:**
+
+| вид | держатель | кол-во | статус |
+|---|---|---|---|
+| defField | DatumMode=4 | 495 / 90 файл. | §L6.2, на чтение не влияет (сверка 664/664); до REA |
+| defField | ParamType=8/9/12 | 214/103/132 | §L6.2, на чтение не влияет; до REA |
+| defField | DatumMode=5/6 | 1 / 4 | §L6.2, до REA |
+| nativeType | 10000-empty | 6 / 2 файл. | §L9, пустые профили-заготовки |
+| objType | 3000 / 8002 (шаблон) | 5 / 3 | §L11, чертёжные маркеры без геометрии |
+
+Внедрённые классы (limits, asmkit, профили, importmesh/paramasm, CSG,
+TriData-пакеты, чертёжные нативные) в журнале не появляются — читаются.
+
+**Остаток очереди (единственный):** семантика DatumMode 4/5/6 и
+ParamType 8/9/12 — только через REA/Ghidra (C:\tmp\b3drea). Практической
+пользы для чтения/записи нет (корпусная сверка полная; писатель использует
+DatumMode=1). Поиск ведётся по RTTI-строкам «DatumMode»/«ParamType»
+(published-свойства Delphi) — research/libkernel3d/.
+
+## L18: DatumMode 4/5/6 и ParamType 8/9/12 — РАЗОБРАНО (RTTI LibKernel3D)
+
+**Метод (Ghidra без декомпиляции кода):** ASCII-строки «DatumMode»/«ParamType»
+в DLL — это Delphi-RTTI: перечисления и таблицы полей классов лежат в .text
+как len-префиксованные shortstring-и. По контексту вокруг имени вытащены
+полные списки членов; тип поля FParamType определён по таблице полей класса
+TFastener (формат поля: [len][имя] 02 00 00 [8-байт ptr типа][4-байт offset]).
+
+**Класс def FurnList = TFastener (unit Fasteners):** поля FCodeNumber(Integer),
+FDatumMode(TFastenerDatumMode, байт @0x2b8), FHoles(THoleList), FSizeMin/Max
+(TVector3d), FFastID(Integer), FParamType(TParamFastType, байт), FSalonType
+(TSalonFastType), FParamOffset(Double), FLAngleRange/FLAngle/FRotAngle(Double),
+FFirstRotTriList/RotHole/RotEdge(Integer), FAdvParamData/FSymmetrized/
+FSymmetrizable(Boolean). Методы: SaveToXml 0x1313380, LoadFromXml 0x130fd10,
+SaveToXBS 0x13129c0, LoadFromXBS 0x130fa20, CalcHolesPlacement 0x130e680,
+MakeFromHoles 0x1311330, MakeFromModel 0x1311fa0, DrillHoles 0x130f200/0x130f090.
+Декомпиляция SaveToXBS: `research/libkernel3d/decomp-fastener-xbs.c` — писатель
+XBS-тегов Name/Article/FastID/DatumMode/ParamType/SalonType/ParamOffset/Color/
+LAngle(LAngleMin/LAngleMax)/Min/Max/Holes/Hole/TriData/Edges/RotTriIndex/
+RotHoleIndex/RotEdgeIndex (в конце — SaveTriData, §L4.1).
+
+**TFastenerDatumMode (DatumMode, 0..7):**
+fdmNone(0), fdmFace(1), fdmFaceFace(2), fdmFaceButt(3), fdmFaceEdge(4),
+fdmParallelFaces(5), fdmBox(6), fdmJoint(7) — вариант СК datum присадки
+(от грани / грань-грань / грань-торец / грань-ребро / параллельные грани /
+габарит / соединение).
+
+**TParamFastType (ParamType, 0..14):**
+pftNone(0), pftScrew(1 — конфирмат/винт), pftMiniFix(2 — эксцентриковая
+стяжка), pftPin(3 — шкант), pftHinge(4 — петля), pftHole(5), pftBlindHole(6),
+pftLCorner(7), pftShelfPin(8 — полкодержатель), pftDblMiniFix(9 — шток
+двойной), pftKnobHandle(10 — ручка-кнопка), pftCabHandle(11 — ручка-скоба),
+pftHinge180(12 — петля 180°), pftJoint(13), pftBox(14).
+
+**Бонус — THoleDrillMode:** hdmAutomatic(0), hdmThrough(1), hdmBlind(2) —
+подтверждает `mode: DrillMode===1 ? 1 : 2` читателя.
+
+**Контрольный опыт по живым файлам (tools/tmp-probe-paramtype.mjs, read-only):**
+корреляция ParamType → (DatumMode, ParamOffset) идеально согласована:
+pftScrew/pftPin → fdmFaceButt, offset = толщина панели (16/18/4/38);
+pftMiniFix/pftHinge/pftShelfPin/pftLCorner → fdmFaceFace, offset = толщина;
+pftHinge180 (Firmax/Sensys угловые) → fdmFaceEdge, offset ≈ 0;
+pftDblMiniFix (шток двойной) → fdmFaceEdge, offset = 16;
+pftBlindHole → fdmFace; fdmParallelFaces — KLOK-механизм (8 отверстий);
+fdmBox — корзины/поддоны (holes=0, габаритный datum).
+
+**Внедрение:** гейты журнала defField в `src/b3d/native-doc.js → buildHolder`
+сужены до действительных диапазонов (DatumMode 0..7, ParamType 0..14) —
+«известные» значения 4..7/8..14 больше не создают событий журнала и
+предупреждений диагностики; логируются только значения вне перечислений.
+
+**Очередь после L18:** ПУСТА. Все сущности журнала — известные держатели;
+на чтение и запись не влияют. Цикл «увидели → изучили → внедрили» для корпуса
+завершён; новые записи появляются только при встрече незнакомых кодов.

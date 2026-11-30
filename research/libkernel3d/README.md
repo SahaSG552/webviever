@@ -40,3 +40,26 @@ set JAVA=C:\Users\User\.config\opencode\tools\jdk-21.0.12.1+1\bin
 
 Выводы по формату — `docs/agents/unknown-log.md` §L4.1. Открытие одного
 функционального адреса: указывать VA как есть (Ghidra уже с базой 0x400000).
+
+## Дополнение (2026-11-30): TFastener / def FurnList
+
+Класс def FurnList = `TFastener` (unit Fasteners). Поля — по RTTI-таблице:
+FDatumMode байт @0x2b8 (TFastenerDatumMode), FParamType байт (@0x2fc,
+TParamFastType), FSalonType байт (TSalonFastType sftNone/Custom/Handle/Leg),
+FParamOffset Double и т.д. Методы (published-таблица): SaveToXml 0x1313380,
+LoadFromXml 0x130fd10, SaveToXBS 0x13129c0, LoadFromXBS 0x130fa20,
+CalcHolesPlacement 0x130e680, MakeFromHoles 0x1311330, MakeFromModel 0x1311fa0,
+DrillHoles 0x130f200/0x130f090. Декомпиляция SaveToXBS/LoadFromXBS/
+CalcHolesPlacement — `decomp-fastener-xbs.c`.
+
+Перечисления (RTTI, len-префиксованные shortstring-и в .text):
+- TFastenerDatumMode @0x126fd78: fdmNone/fdmFace/fdmFaceFace/fdmFaceButt/
+  fdmFaceEdge/fdmParallelFaces/fdmBox/fdmJoint (0..7);
+- TParamFastType @0x12fe448: pftNone/pftScrew/pftMiniFix/pftPin/pftHinge/
+  pftHole/pftBlindHole/pftLCorner/pftShelfPin/pftDblMiniFix/pftKnobHandle/
+  pftCabHandle/pftHinge180/pftJoint/pftBox (0..14);
+- THoleDrillMode @0x12fe6d0: hdmAutomatic/hdmThrough/hdmBlind.
+
+Выводы — docs/agents/unknown-log.md §L18. Приём: искать ASCII
+«T<ИмяПеречисления>» в DLL, члены идут следом как shortstring-и; тип поля
+класса — по таблице полей ([len][имя] 02 00 00 [ptr типа][offset]).

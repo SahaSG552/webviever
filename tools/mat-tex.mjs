@@ -235,7 +235,7 @@ export function readFdb(dbFile, opts = {}) {
   const sql =
     'SET LIST OFF;\n' +
     'SET NAMES utf8;\n' +
-    `SELECT trim(trailing from m.NAME_MAT) || '${SEP}' || trim(trailing from coalesce(t.NAME_TEXTURE,'')) || '${SEP}' || ''\n` +
+    `SELECT trim(trailing from m.NAME_MAT) || '${SEP}' || trim(trailing from coalesce(t.NAME_TEXTURE,'')) || '${SEP}' || '' || '${SEP}' || coalesce(t.PARAM_12,'') || '${SEP}' || coalesce(t.PARAM_13,'')\n` +
     '  FROM MATERIAL m LEFT JOIN PARAM_TEXTURE t ON m.ID_M = t.ID_M\n' +
     ' ORDER BY 1;\n' +
     'EXIT;\n';
@@ -259,7 +259,10 @@ export function readFdb(dbFile, opts = {}) {
     if (p.length < 3) continue;
     const name = p[0];
     if (!name) continue;
-    out.push({ name, tex: p[1] || '', color: p[2] === '' ? null : Number(p[2]) });
+    // PARAM_12/PARAM_13 — размер полотна текстуры, мм (0/пусто = не задано)
+    const texW = Number(p[3]) > 0 ? Number(p[3]) : null;
+    const texH = Number(p[4]) > 0 ? Number(p[4]) : null;
+    out.push({ name, tex: p[1] || '', color: p[2] === '' ? null : Number(p[2]), texW, texH });
   }
   return out;
 }
@@ -312,6 +315,8 @@ export function buildMap(records, index, opts = {}) {
       color: color || null,
       hasTexture: !!hit,
       source: src,
+      texW: rec.texW || null,
+      texH: rec.texH || null,
     };
     const prev = entries[key];
     // приоритет: запись с текстурой; из двух с текстурой — первая (порядок источников)

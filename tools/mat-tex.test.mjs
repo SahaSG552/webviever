@@ -123,7 +123,7 @@ test('resolveMaterial: ни текстуры, ни цвета — пусто', (
 
 test('resolveMaterial: материала нет в карте — пусто', () => {
   const r = resolveMaterial({ byName, root: MAP.root }, 'Такого материала нет');
-  assert.deepEqual(r, { url: null, color: null, name: 'Такого материала нет' });
+  assert.deepEqual(r, { url: null, color: null, name: 'Такого материала нет', texW: null, texH: null });
   const empty = resolveMaterial({ byName: new Map(), root: '' }, 'Любой');
   assert.equal(empty.url, null);
   assert.equal(empty.color, null);

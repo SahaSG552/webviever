@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { chainElems, chainArea, isCcw } from './contour.js';
 import { sampleChain, sweep } from './b3d/sweep.js';
 import { loadMaterialMap, resolveMaterial } from './mattex.js';
+import { applyPreset } from './ops/render-presets.js';
 import { textureUrlSoft } from './store/tex-cache.js';
 import { MODE_STYLE } from './viewmodes.js';
 import { buildEdgeLayer } from './edge-view.js';
@@ -588,10 +589,26 @@ export async function applyMaterialTextures(group) {
       tex.wrapT = THREE.RepeatWrapping;
       texCache.set(r.url, tex);
     }
-    // масштаб текстуры: полотно ~1 м (физического размера в БД нет)
+    // М3: масштаб полотна — из БД (PARAM_12/13, умолчание 1000 мм);
+    // клон на панель — repeat/rotation у каждой панели свои.
     const gs = node.gsize || { x: 1000, y: 1000 };
-    tex.repeat.set(Math.max(0.05, (gs.x || 1000) / 1000), Math.max(0.05, (gs.y || 1000) / 1000));
-    o.material = new THREE.MeshStandardMaterial({ map: tex, color: 0xffffff, roughness: 0.85, metalness: 0 });
+    const tileW = r.texW || 1000, tileH = r.texH || 1000;
+    const tex2 = tex.clone();
+    tex2.needsUpdate = true;
+    tex2.repeat.set(
+      Math.max(0.05, (gs.x || 1000) / tileW),
+      Math.max(0.05, (gs.y || 1000) / tileH));
+    // Ориентация (§front-tex): в Базисе вертикальная текстура = 2,
+    // горизонтальная = 1; u текстуры идёт вдоль X панели ⇒ вертикальную
+    // разворачиваем на 90°.
+    if (Number(node.panel.tex) === 2) {
+      tex2.center.set(0.5, 0.5);
+      tex2.rotation = Math.PI / 2;
+      const t = tex2.repeat.x; tex2.repeat.x = tex2.repeat.y; tex2.repeat.y = t;
+    }
+    const material = new THREE.MeshStandardMaterial({ map: tex2, color: 0xffffff });
+    applyPreset(material, node.panel.mat);   // M4: стекло/зеркало/металл/дерево
+    o.material = material;
     o.userData.texMat = true;
     n++;
   });

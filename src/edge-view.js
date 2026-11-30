@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { edgeRibbons, unEdgeRibbons } from './ops/edge-geometry.js';
 import { edgeMaterialByName } from './materials.js';
 import { loadMaterialMap, resolveMaterial } from './mattex.js';
+import { applyPreset } from './ops/render-presets.js';
 
 const DEFAULT_EDGE = '#b98a5a';
 const DEFAULT_MISSING = '#ff6b6b';   // --bv-danger (тёмная тема); ниже — токен
@@ -143,39 +144,43 @@ export async function applyEdgeTextures(group) {
   try { map = await loadMaterialMap(); } catch { return 0; }
   if (!map || !map.byName || !map.byName.size) return 0;
   const loader = new THREE.TextureLoader();
-  const urlOf = new Map();   // имя материала → url текстуры (резолв один раз)
+  const urlOf = new Map();   // имя материала → {url, texW, texH} (резолв один раз)
   const meshes = edgeLayerMeshes(group).filter(m => !m.userData.edge.missing);
   for (const mesh of meshes) {
     const e = mesh.userData.edge;
     if (!e.mat || urlOf.has(e.mat)) continue;
-    let url = null;
-    try { url = resolveMaterial(map, e.mat).url; } catch { url = null; }
-    urlOf.set(e.mat, url);
+    let r = { url: null, texW: null, texH: null };
+    try { r = resolveMaterial(map, e.mat); } catch { /* фолбэк — цвет */ }
+    urlOf.set(e.mat, r);
   }
   let n = 0;
   for (const mesh of meshes) {
-    const url = urlOf.get(mesh.userData.edge.mat);
-    if (!url) continue;
-    let tex = edgeTexCache.get(url);
+    const r = urlOf.get(mesh.userData.edge.mat);
+    if (!r || !r.url) continue;
+    let tex = edgeTexCache.get(r.url);
     if (!tex) {
-      tex = loader.load(url, undefined, undefined, () => {
-        edgeTexCache.delete(url);
+      tex = loader.load(r.url, undefined, undefined, () => {
+        edgeTexCache.delete(r.url);
       });
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
-      edgeTexCache.set(url, tex);
+      edgeTexCache.set(r.url, tex);
     }
-    mesh.material = new THREE.MeshStandardMaterial({
-      map: tex,
+    // UV полос — в метрах (1 повтор = 1000 мм); полотно из БД корректирует
+    const tex2 = tex.clone();
+    tex2.needsUpdate = true;
+    tex2.repeat.set(1000 / (r.texW || 1000), 1000 / (r.texH || 1000));
+    const material = new THREE.MeshStandardMaterial({
+      map: tex2,
       color: 0xffffff,
-      roughness: 0.72,
-      metalness: 0,
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -2,
     });
+    applyPreset(material, mesh.userData.edge.mat);   // M4
+    mesh.material = material;
     mesh.userData.edgeTex = true;
     n++;
   }

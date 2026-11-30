@@ -130,7 +130,7 @@ export function resolveMaterial(map, name) {
     }
   }
   if (!e) e = uniqueDecorMatch(map, name);
-  if (!e) return { url: null, color: null, name: raw };
+  if (!e) return { url: null, color: null, name: raw, texW: null, texH: null };
   const url = e.hasTexture && e.tex ? texUrl(e.tex, map && map.root) : null;
-  return { url, color: e.color || null, name: raw };
+  return { url, color: e.color || null, name: raw, texW: e.texW || null, texH: e.texH || null };
 }

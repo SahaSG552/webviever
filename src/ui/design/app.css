@@ -490,6 +490,32 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #tmenu .tmenu-item.is-disabled:hover, #vmenu .tmenu-item.is-disabled:hover { background: transparent; }
 #tmenu .tmenu-sep { height: 1px; background: var(--bv-line); margin: var(--bv-sp-2); }
 
+/* меню кромки (ПКМ по торцу) */
+#vmenu.bv-edge-menu { width: 270px; }
+#vmenu .tmenu-note { padding: 4px 10px; color: var(--bv-ink); font-size: var(--bv-fs); }
+#vmenu .tmenu-head { font-weight: 600; }
+#vmenu .tmenu-sub { color: var(--bv-ink-3); font-size: calc(var(--bv-fs) - 1px); margin-bottom: var(--bv-sp-1); }
+#vmenu .tmenu-scope { display: flex; gap: var(--bv-sp-1); padding: 0 10px var(--bv-sp-2); }
+#vmenu .tmenu-scope-btn {
+  flex: 1; padding: 4px 6px; border: 1px solid var(--bv-line-strong);
+  border-radius: var(--bv-r-sm); background: transparent; color: var(--bv-ink-3);
+  font-size: calc(var(--bv-fs) - 1px); cursor: pointer;
+}
+#vmenu .tmenu-scope-btn.is-active { background: var(--bv-accent-weak); color: var(--bv-ink); border-color: var(--bv-accent); }
+#vmenu .tmenu-params { padding: var(--bv-sp-1) 10px var(--bv-sp-2); border-top: 1px solid var(--bv-line); margin-top: var(--bv-sp-1); }
+#vmenu .tmenu-row { display: flex; align-items: center; gap: var(--bv-sp-2); padding: 3px 0; color: var(--bv-ink); }
+#vmenu .tmenu-label { flex: 0 0 64px; color: var(--bv-ink-2); }
+#vmenu .tmenu-input { width: 64px; padding: 2px 6px; border: 1px solid var(--bv-line-strong); border-radius: var(--bv-r-sm); background: var(--bv-bg); color: var(--bv-ink); }
+#vmenu .tmenu-input-sm { width: 52px; }
+#vmenu .tmenu-input:disabled { opacity: 0.45; }
+#vmenu .tmenu-unit { color: var(--bv-ink-4); }
+#vmenu .tmenu-apply {
+  width: 100%; margin-top: var(--bv-sp-2); padding: 5px 8px;
+  border: 1px solid var(--bv-line-strong); border-radius: var(--bv-r-sm);
+  background: var(--bv-bg-raised); color: var(--bv-ink); cursor: pointer;
+}
+#vmenu .tmenu-apply:hover { background: var(--bv-accent-weak); }
+
 /* ===================== стыкуемые панели ===================== */
 
 .dockcol {

@@ -87,13 +87,19 @@ export function edgeRibbon(panel, butt, opts = {}) {
   const z = edgeBandZ(opts.thickness != null ? opts.thickness : panel.thickness, butt.over);
   const positions = [];
   const indices = [];
+  const uvs = [];
+  let acc = 0;   // накопленная длина вдоль контура, мм
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
     positions.push(+p.x, +p.y, z.z0, +p.x, +p.y, z.z1);
     if (i > 0) {
       const a = (i - 1) * 2;
       indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      acc += Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y);
     }
+    // UV в метрах: 1 повтор текстуры на 1000 мм длины, поперёк — по зоне ленты
+    const u = acc / 1000;
+    uvs.push(u, z.z0 / 1000, u, z.z1 / 1000);
   }
   const cutIndex = Number(butt.cutIndex == null ? -1 : butt.cutIndex);
   return {
@@ -106,6 +112,7 @@ export function edgeRibbon(panel, butt, opts = {}) {
     width: Number(butt.width) || 0,
     color: butt.edgeColor || butt.matColor || null,
     positions,
+    uvs,
     indices,
   };
 }
@@ -117,6 +124,29 @@ export function edgeRibbons(panel, opts = {}) {
     const r = edgeRibbon(panel, b, opts);
     if (r) {
       r.butt = b;
+      out.push(r);
+    }
+  }
+  return out;
+}
+
+/**
+ * Торцы БЕЗ кромки → полосы-маркеры (красная индикация необлицованных
+ * торцов, как в БАЗИС «цвет необлицованных кромок»). Элемент контура
+ * считается облицованным, если на нём есть кромка хотя бы одной грани.
+ * @returns {Array<{elem:number,cutIndex:number,key:string,length:number,
+ *   positions:number[],indices:number[],z0:number,z1:number}>}
+ */
+export function unEdgeRibbons(panel, opts = {}) {
+  const elems = (panel && panel.contour && panel.contour.elems) || [];
+  if (!elems.length) return [];
+  const edged = new Set(((panel && panel.butts) || []).map(b => Number(b.elem)));
+  const out = [];
+  for (let i = 0; i < elems.length; i++) {
+    if (edged.has(i)) continue;
+    const r = edgeRibbon(panel, { elem: i, cutIndex: -1, over: 0 }, opts);
+    if (r) {
+      r.missing = true;
       out.push(r);
     }
   }

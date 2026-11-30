@@ -5,11 +5,14 @@
 // он живёт внутри группы узла и обновляется точечно вместе с панелью.
 
 import * as THREE from 'three';
-import { edgeRibbons } from './ops/edge-geometry.js';
+import { edgeRibbons, unEdgeRibbons } from './ops/edge-geometry.js';
 import { edgeMaterialByName } from './materials.js';
+import { loadMaterialMap, resolveMaterial } from './mattex.js';
 
 const DEFAULT_EDGE = '#b98a5a';
+const DEFAULT_MISSING = '#ff6b6b';   // --bv-danger (тёмная тема); ниже — токен
 const matCache = new Map();
+let missingColor = null;
 
 function cssToken(name, fallback) {
   try {
@@ -21,6 +24,12 @@ function cssToken(name, fallback) {
 
 export function edgeFallbackColor() {
   return cssToken('--bv-edge-band', DEFAULT_EDGE);
+}
+
+/** Цвет индикации торцов без кромки (токен --bv-danger). */
+export function edgeMissingColor() {
+  if (!missingColor) missingColor = cssToken('--bv-danger', DEFAULT_MISSING);
+  return missingColor;
 }
 
 function edgeMaterial(color) {
@@ -49,18 +58,22 @@ function edgeMaterial(color) {
  */
 export function buildEdgeLayer(panel, node) {
   const ribbons = edgeRibbons(panel);
-  if (!ribbons.length) return null;
+  const missing = unEdgeRibbons(panel);
+  if (!ribbons.length && !missing.length) return null;
   const g = new THREE.Group();
   g.name = 'edge-layer';
   g.userData.edgeLayer = true;
   const fallback = edgeFallbackColor();
-  for (const r of ribbons) {
+  const mkMesh = (r, color, missing) => {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(r.positions, 3));
     geo.setIndex(r.indices);
+    if (r.uvs && r.uvs.length === r.positions.length / 3 * 2) {
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(r.uvs, 2));
+    }
     geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, edgeMaterial(r.color || fallback));
-    mesh.name = 'edge-band';
+    const mesh = new THREE.Mesh(geo, edgeMaterial(color));
+    mesh.name = missing ? 'edge-missing' : 'edge-band';
     mesh.renderOrder = 3;
     mesh.userData.node = node || null;
     mesh.userData.edge = {
@@ -69,12 +82,17 @@ export function buildEdgeLayer(panel, node) {
       key: r.key,
       length: r.length,
       width: r.width,
+      missing: !!missing,
       mat: r.butt && r.butt.mat || '',
       matArt: r.butt && r.butt.matArt || '',
     };
+    if (!missing) mesh.userData.edgeMaterial = null;   // цвет проставит applyEdgeColors
     oEdgeList(g).push(mesh);
     g.add(mesh);
-  }
+    return mesh;
+  };
+  for (const r of missing) mkMesh(r, edgeMissingColor(), true);
+  for (const r of ribbons) mkMesh(r, r.color || fallback, false);
   return g;
 }
 
@@ -91,16 +109,74 @@ export function edgeLayerMeshes(group) {
   return out;
 }
 
-/** Красить полосы по актуальной БД материалов (имя+артикул). */
+/** Красить полосы по актуальной БД материалов (имя+артикул); маркеры без
+ *  кромки остаются цветом индикации. */
 export function applyEdgeColors(group, db) {
   if (!group || !db) return 0;
   let n = 0;
   for (const mesh of edgeLayerMeshes(group)) {
     const e = mesh.userData.edge;
+    if (e.missing) continue;
     const m = edgeMaterialByName(db, e.mat, e.matArt);
     const color = (m && m.color) || edgeFallbackColor();
     mesh.material = edgeMaterial(color);
     mesh.userData.edgeMaterial = m || null;
+    n++;
+  }
+  return n;
+}
+
+// Кэш текстур кромок: url → THREE.Texture (RepeatWrapping, repeat 1 — масштаб
+// несут UV полос: 1 повтор на 1000 мм). Клон — отдельно от панельных текстур,
+// чтобы repeat панелей не портил масштаб кромок.
+const edgeTexCache = new Map();
+
+/**
+ * Текстуры кромочных лент из карты материалов (materials-tex.json):
+ * у полос с UV подменяется цвет материалом с map. Фолбэк — цвет из БД
+ * (applyEdgeColors), missing-маркеры не трогаются. Асинхронно, fire-and-forget.
+ * @returns число полос, получивших текстуру
+ */
+export async function applyEdgeTextures(group) {
+  if (!group) return 0;
+  let map;
+  try { map = await loadMaterialMap(); } catch { return 0; }
+  if (!map || !map.byName || !map.byName.size) return 0;
+  const loader = new THREE.TextureLoader();
+  const urlOf = new Map();   // имя материала → url текстуры (резолв один раз)
+  const meshes = edgeLayerMeshes(group).filter(m => !m.userData.edge.missing);
+  for (const mesh of meshes) {
+    const e = mesh.userData.edge;
+    if (!e.mat || urlOf.has(e.mat)) continue;
+    let url = null;
+    try { url = resolveMaterial(map, e.mat).url; } catch { url = null; }
+    urlOf.set(e.mat, url);
+  }
+  let n = 0;
+  for (const mesh of meshes) {
+    const url = urlOf.get(mesh.userData.edge.mat);
+    if (!url) continue;
+    let tex = edgeTexCache.get(url);
+    if (!tex) {
+      tex = loader.load(url, undefined, undefined, () => {
+        edgeTexCache.delete(url);
+      });
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      edgeTexCache.set(url, tex);
+    }
+    mesh.material = new THREE.MeshStandardMaterial({
+      map: tex,
+      color: 0xffffff,
+      roughness: 0.72,
+      metalness: 0,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+    });
+    mesh.userData.edgeTex = true;
     n++;
   }
   return n;
@@ -114,6 +190,22 @@ export function setEdgeLayerVisible(group, on) {
     if (!o.userData || !(o.userData.edgeLayer || o.userData.edge)) return;
     o.visible = !!on;
     n++;
+  });
+  return n;
+}
+
+/**
+ * Видимость ТОЛЬКО индикации торцов без кромки (красные полосы-маркеры);
+ * назначенные кромки не трогает. Возвращает число маркеров.
+ */
+export function setMissingEdgesVisible(group, on) {
+  let n = 0;
+  if (!group) return n;
+  group.traverse(o => {
+    if (o.userData && o.userData.edge && o.userData.edge.missing) {
+      o.visible = !!on;
+      n++;
+    }
   });
   return n;
 }

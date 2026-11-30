@@ -57,7 +57,8 @@ import { openEdgeEditor } from './edgeeditor.js';
 import { openOpsEditor } from './opseditor.js';
 import { edgeGroups, assignButtsTo, replaceButts, clearButts, normalizePanelContour } from './sketch/edgeops.js';
 import { tcolorHexStr, loadMaterials } from './materials.js';
-import { applyEdgeColors, setEdgeLayerVisible, refreshEdgeLayer } from './edge-view.js';
+import { applyEdgeColors, applyEdgeTextures, setEdgeLayerVisible, setMissingEdgesVisible, refreshEdgeLayer } from './edge-view.js';
+import { openEdgeMenu } from './edge-menu.js';
 import { mountAgentPanel } from './agentpanel.js';
 import { createScriptRuntime } from './scripts/runtime.js';
 import { createPropertyPanel } from './scripts/ui/property-panel.js';
@@ -3117,7 +3118,31 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (elasticHandles.blockSelect) { lastCanvasClick = { x: e.clientX, y: e.clientY, blocked: 'blockSelect' }; return; }   // тянем ручку ресайза — не выбор
   const moved = Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY);
   if (e.button === 1 && moved <= 4) { showVMenu(e.clientX, e.clientY); return; } // СКМ-клик — выбор проекции (как в БАЗИС)
-  if (e.button === 2 && moved <= 4) { canvasMenu(e.clientX, e.clientY); return; } // ПКМ-клик — контекстное меню
+  if (e.button === 2 && moved <= 4) {
+    // ПКМ по торцу → меню кромки (выделение не меняется; при мультивыборе
+    // операции идут по всем выделенным деталям, §edges-plan K1/K2)
+    const eHit = edgeMeshAt(e.clientX, e.clientY);
+    if (eHit && eHit.object.userData.node && eHit.object.userData.node.panel) {
+      const hitNode = eHit.object.userData.node;
+      const sel = getSelected().map(findNode).filter(n => n && n.panel);
+      const list = sel.length ? sel : [hitNode];
+      if (!list.includes(hitNode)) list.unshift(hitNode);
+      openEdgeMenu({
+        x: e.clientX, y: e.clientY,
+        edge: eHit.object.userData.edge,
+        nodes: list,
+        api: {
+          pickEdgeMaterial: () => openMaterialPicker({ type: '3', title: 'Кромка' }),
+          histOp,
+          refreshNodeEdges,
+          setStats,
+        },
+      });
+      return;
+    }
+    canvasMenu(e.clientX, e.clientY);
+    return;
+  } // ПКМ-клик — контекстное меню
   if (e.button !== 0 || moved > 4) return; // drag = орбита, не выбор
   if (!st.modelGroup) return;
   const ndc = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
@@ -5413,7 +5438,10 @@ function loadModel(model, name, b3dBytes) {
   // цвет кромки — из каталога материалов; до загрузки БД остаётся нейтральный
   loadMaterials().then(db => {
     materialsDb = db;
-    if (st.currentModel === model && st.modelGroup) applyEdgeColors(st.modelGroup, db);
+    if (st.currentModel === model && st.modelGroup) {
+      applyEdgeColors(st.modelGroup, db);
+      applyEdgeTextures(st.modelGroup).catch(() => {});
+    }
   }).catch(() => {});
   attachFurnitureMeshes(model, st.modelGroup);
   renderTree(model.root, treeEl, treeApi);
@@ -5669,13 +5697,18 @@ function applyDraft() {
 // кромки (облицовка) — отдельный слой; включён по умолчанию, состояние помним
 let edgeOn = true;
 try { edgeOn = localStorage.getItem('bv.edges') !== '0'; } catch (e) {}
+// индикация торцов БЕЗ кромки красным (как «цвет необлицованных кромок» в Базисе)
+let edgeMissingOn = true;
+try { edgeMissingOn = localStorage.getItem('bv.edges-missing') !== '0'; } catch (e) {}
 let edgeCount = 0;
 let materialsDb = null;
 let edgeBrush = null;
 let edgeBrushHover = null;
 function applyEdges() {
   edgeCount = setEdgeLayerVisible(st.modelGroup, edgeOn);
+  setMissingEdgesVisible(st.modelGroup, edgeOn && edgeMissingOn);
   try { localStorage.setItem('bv.edges', edgeOn ? '1' : '0'); } catch (e) {}
+  try { localStorage.setItem('bv.edges-missing', edgeMissingOn ? '1' : '0'); } catch (e) {}
 }
 const edgeHoverMat = new THREE.MeshStandardMaterial({
   color: SEL_EDGE_COLOR, emissive: 0x123f55, roughness: 0.4, metalness: 0,
@@ -5767,7 +5800,11 @@ function refreshNodeEdges(node) {
   const o = objByUid.get(uk(node.uid));
   if (o) {
     const g = refreshEdgeLayer(o, node, edgeOn);
-    if (g && materialsDb) applyEdgeColors(g, materialsDb);
+    if (g && materialsDb) {
+      applyEdgeColors(g, materialsDb);
+      applyEdgeTextures(g).catch(() => {});
+    }
+    setMissingEdgesVisible(o, edgeOn && edgeMissingOn);
   }
   try { refreshRow(treeEl, node); } catch (e) { /* дерево могло не отрисоваться */ }
   if (infoNode === node) showInfo(node);
@@ -6294,6 +6331,8 @@ initMcpApi({
   setDraft: on => { draftOn = !!on; applyDraft(); return { ok: true, draftOn, count: draftCount }; },
   get edgeOn() { return edgeOn; },
   setEdges: on => { edgeOn = !!on; applyEdges(); return { ok: true, edgeOn, count: edgeCount }; },
+  get edgeMissingOn() { return edgeMissingOn; },
+  setEdgeMissing: on => { edgeMissingOn = !!on; applyEdges(); return { ok: true, edgeMissingOn }; },
   setDraftBaseVisible,
   getModelGroup: () => st.modelGroup,
   collectBrepItems,
@@ -6367,6 +6406,8 @@ function buildViewerApi() {
     setDraft: on => { draftOn = !!on; applyDraft(); },
     get edgeOn() { return edgeOn; },
     setEdges: on => { edgeOn = !!on; applyEdges(); },
+    get edgeMissingOn() { return edgeMissingOn; },
+    setEdgeMissing: on => { edgeMissingOn = !!on; applyEdges(); },
     // диагностика кисти/тестов: что за кромка под экранной точкой
     edgeAt: (x, y) => {
       const h = edgeMeshAt(x, y);

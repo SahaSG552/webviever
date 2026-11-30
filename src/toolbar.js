@@ -739,6 +739,13 @@ export function mountViewsToolbar() {
         cur: () => (window.__viewer && window.__viewer.edgeOn) ? 'edgeOn' : 'edge',
         onClick: () => window.__viewer.setEdges(!(window.__viewer && window.__viewer.edgeOn)),
       },
+      {
+        id: 'edgemissingtb',
+        title: 'Торцы без кромки (красная индикация необлицованных торцов)',
+        icon: 'edgeOff',
+        cur: () => (window.__viewer && window.__viewer.edgeMissingOn) ? 'edgeMissingOn' : 'edgeOff',
+        onClick: () => window.__viewer.setEdgeMissing(!(window.__viewer && window.__viewer.edgeMissingOn)),
+      },
       { sep: 1 },
       { icon: 'section', title: 'Сечение плоскостью', onClick: () => document.getElementById('secbtn').click() }
     ]

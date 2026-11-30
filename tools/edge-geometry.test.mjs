@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { edgeRibbon, edgeRibbons, edgeBandZ } from '../src/ops/edge-geometry.js';
+import { edgeRibbon, edgeRibbons, edgeBandZ, unEdgeRibbons } from '../src/ops/edge-geometry.js';
 
 const line = (x1, y1, x2, y2) => ({ t: 'line', p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
 const contour = {
@@ -29,6 +29,17 @@ test('E2: прямая кромка — полоса по толщине, 4 ве
   assert.deepEqual([...new Set(zs)].sort((a, b) => a - b), [0, 16]);
 });
 
+test('E6: UV полосы — u по длине в метрах, v по зоне ленты', () => {
+  const p = { contour, thickness: 16, butts: [{ elem: 0, cutIndex: -1, mat: 'E', thick: 1, width: 19 }] };
+  const r = edgeRibbon(p, p.butts[0]);
+  assert.equal(r.uvs.length, (r.positions.length / 3) * 2, 'uv на каждую вершину');
+  // прямая 100 мм: u {0 .. 0.1}, v — z0/1000 и z1/1000
+  const us = r.uvs.filter((_, i) => i % 2 === 0);
+  assert.deepEqual([...new Set(us)].sort((a, b) => a - b), [0, 0.1]);
+  const vs = [...new Set(r.uvs.filter((_, i) => i % 2 === 1))].sort((a, b) => a - b);
+  assert.deepEqual(vs, [0, 0.016]);
+});
+
 test('E2: дуга дробится на хорды ≤ 2 мм', () => {
   const p = { contour, thickness: 16, butts: [{ elem: 4, cutIndex: 0 }] };
   const r = edgeRibbon(p, p.butts[0]);
@@ -50,4 +61,27 @@ test('E2: отрицательная толщина и свес — полоса
   const r = edgeRibbon(p, p.butts[0]);
   assert.deepEqual([r.z0, r.z1], [-18, 2]);
   assert.deepEqual(edgeBandZ(-10, 0), { z0: -10, z1: 0 });
+});
+
+// ── K3: индикация торцов без кромки (красные маркеры) ────────────────────────
+
+test('K3: unEdgeRibbons — нелицованные элементы контура, кроме кромлённых', () => {
+  const p = { contour, thickness: 16, butts: [{ elem: 0, cutIndex: -1 }] };
+  const rs = unEdgeRibbons(p);
+  assert.deepEqual(rs.map(r => r.elem).sort((a, b) => a - b), [1, 2, 3, 4]);
+  assert.ok(rs.every(r => r.missing === true), 'маркер missing');
+  assert.ok(rs.every(r => r.cutIndex === -1), 'индикация не зависит от грани');
+});
+
+test('K3: без кромок вовсе — весь контур красный; с полным облицованием — пусто', () => {
+  const none = unEdgeRibbons({ contour, thickness: 16, butts: [] });
+  assert.equal(none.length, 5);
+  const all = unEdgeRibbons({
+    contour, thickness: 16,
+    butts: [0, 1, 2, 3, 4].map(elem => ({ elem, cutIndex: -1 })),
+  });
+  assert.equal(all.length, 0, 'все торцы кромлённые');
+  // битый elem отбрасывается тем же edgeRibbon
+  const weird = unEdgeRibbons({ contour: { elems: [line(0, 0, 10, 0)] }, thickness: 16, butts: [] });
+  assert.equal(weird.length, 1);
 });

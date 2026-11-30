@@ -53,6 +53,9 @@ import { cacheSource, loadSource, dropSource } from './store/source-cache.js';
 import { initShortcuts, showShortcutsHelp } from './shortcuts.js';
 import { buildCommands, openPalette, closePalette, paletteOpen } from './commands.js';
 import { openMatEditor, openMaterialPicker } from './mateditor.js';
+import { openThickConfirm } from './thick-preview.js';
+import { thicknessNeighbors, applyContourShift } from './ops/thick-neighbors.js';
+import { worldFrame } from './geom/world.js';
 import { openEdgeEditor } from './edgeeditor.js';
 import { openOpsEditor } from './opseditor.js';
 import { edgeGroups, assignButtsTo, replaceButts, clearButts, normalizePanelContour } from './sketch/edgeops.js';
@@ -1535,12 +1538,48 @@ function migratePanelThickness(p, oldT, newT, dry) {
 }
 
 // замена материала всем выделенным (одна запись истории + пересборка BREP)
-async function applyMaterial(nodes, pickedRow, db) {
+async function applyMaterial(nodes, pickedRow, db, opts = {}) {
   const F = db.F;
   const mat = {
     name: pickedRow[F.NAME] || '', art: pickedRow[F.ARTICLE] || '',
     thick: parseFloat(pickedRow[F.THICKNESS]) || 0, color: tcolorHexStr(pickedRow[F.COLOR])
   };
+  // M1 «во всём изделии»: расширить выбор панелями с тем же исходным материалом
+  if (opts.expand) {
+    const oldMats = new Set(nodes.map(n => n.panel && n.panel.mat).filter(Boolean));
+    const sel = new Set(nodes);
+    const extra = [];
+    const walk = (n) => {
+      if (!n) return;
+      if (n.panel && oldMats.has(n.panel.mat) && !sel.has(n)) extra.push(n);
+      for (const c of n.children || []) walk(c);
+    };
+    walk(st.currentModel && st.currentModel.root);
+    if (extra.length) nodes = nodes.concat(extra);
+  }
+  // M2: смежные детали при изменении толщины — предпросмотр + подтверждение
+  // (в БАЗИС-Мебельщике авторасчёта нет; здесь пользователь решает сам)
+  let neighborActions = [];
+  const root = st.currentModel && st.currentModel.root;
+  if (root && mat.thick > 0) {
+    const changes = nodes
+      .map(n => ({ node: n, dT: mat.thick - (+n.panel.thickness || 0) }))
+      .filter(c => Math.abs(c.dT) > 0.01);
+    if (changes.length) {
+      try {
+        const affected = thicknessNeighbors(root, worldFrame, changes);
+        if (affected.length) {
+          if (opts.silent) { neighborActions = []; }   // MCP-вызов: без диалога
+          else {
+            const headline = changes.slice(0, 3)
+              .map(c => (c.node.artPos || c.node.name || '') + ': ' + (+c.node.panel.thickness || 0) + ' → ' + mat.thick + ' мм')
+              .join(' · ') + (changes.length > 3 ? ' (+' + (changes.length - 3) + ')' : '');
+            neighborActions = await openThickConfirm(affected, headline) || [];
+          }
+        }
+      } catch (e) { /* геометрический предпросмотр не должен ломать замену */ console.warn('thick-neighbors:', e); }
+    }
+  }
   const items = nodes.map(n => {
     const o = objByUid.get(String(n.uid));
     const ms = [];
@@ -1570,12 +1609,27 @@ async function applyMaterial(nodes, pickedRow, db) {
     else if (pk.length !== 1) clearSelOp();
     else refreshPanelOpsHighlight();
   };
+  // снапшоты контуров соседей для undo (M2: укорачивание/удлинение)
+  const neighborItems = neighborActions.map(a => ({ a, contour: JSON.stringify(a.node.panel.contour || null) }));
+  const rebuildUid = async (uid) => {
+    const o = objByUid.get(String(uid));
+    const mesh = o && (o.isMesh ? o : null) || (o && o.traverse ? (() => { let f = null; o.traverse(d => { if (!f && d.isMesh && d.userData.node) f = d; }); return f; })() : null);
+    const n = findNode(uid);
+    if (mesh && n) {
+      try { await brepMesh(mesh, n); }
+      catch (e) { st.brepErrors.push({ uid, name: n.artPos || n.name || '', err: e.message }); }
+      refreshNodeEdges(n);
+    }
+  };
   histOp('Материал: ' + nodes.length + ' пн. → ' + (mat.name || mat.art), async () => {
     for (const it of items) {
       paint(it, true);
       if (mat.thick > 0) migratePanelThickness(it.n.panel, it.snap.thick, mat.thick, false);
     }
+    // M2: подтверждённые соседи — сдвиг кромки контура на Δ
+    for (const nb of neighborItems) applyContourShift(nb.a.node.panel, nb.a.edges, nb.a.shift);
     for (const it of items) await rebuild(it);
+    for (const nb of neighborItems) await rebuildUid(nb.a.node.uid);
     reshow();
   }, async () => {
     for (const it of items) {
@@ -1583,7 +1637,9 @@ async function applyMaterial(nodes, pickedRow, db) {
       it.n.panel.cuts = JSON.parse(it.cuts);
       it.n.panel.holes = JSON.parse(it.holes);
     }
+    for (const nb of neighborItems) nb.a.node.panel.contour = JSON.parse(nb.contour);
     for (const it of items) await rebuild(it);
+    for (const nb of neighborItems) await rebuildUid(nb.a.node.uid);
     reshow();
   });
 }
@@ -6159,7 +6215,31 @@ renderer.setAnimationLoop(() => {
 
 
 function matEditorApi() {
-  return { applyMaterial, migratePreview: (panel, oldT, newT) => migratePanelThickness(panel, oldT, newT, true) };
+  return {
+    applyMaterial,
+    migratePreview: (panel, oldT, newT) => migratePanelThickness(panel, oldT, newT, true),
+    // M1: все панели модели с данным материалом (для «во всём изделии»)
+    panelsByMat: (matName) => {
+      const out = [];
+      const root = st.currentModel && st.currentModel.root;
+      const walk = (n) => {
+        if (!n) return;
+        if (n.panel && n.panel.mat === matName) out.push(n);
+        for (const c of n.children || []) walk(c);
+      };
+      walk(root);
+      return out;
+    },
+    // M2: строки предпросмотра смежных при смене толщины
+    neighborsPreview: (node, oldT, newT) => {
+      const root = st.currentModel && st.currentModel.root;
+      if (!root || !node || !node.panel) return [];
+      try {
+        return thicknessNeighbors(root, worldFrame, [{ node, dT: newT - oldT }])
+          .map(a => (a.title || '') + ' — ' + a.label);
+      } catch { return []; }
+    },
+  };
 }
 
 // --- пакетное редактирование кромок (облицовки) ---
@@ -6356,6 +6436,9 @@ initMcpApi({
     return { ok: true, name: b.name, bytes: b.bytes.length, b64: bytesB64(b.bytes), reused: !!b.reused, check: b.check };
   },
   openB3d: async (buf, name) => { await openUploaded(buf, name || 'mcp-open.b3d'); return { ok: true }; },
+  // M1/M2: замена материала по MCP (uid/uids, mat — имя; all — во всём изделии)
+  applyMaterialFn: (nodes, row, db, opts) => applyMaterial(nodes, row, db, opts),
+  loadMaterialsDb: () => loadMaterials(),
 });
 // debug hook (ponytail: временно для валидации скетча; убрать после QA)
 window.__sel = uid => selectByUids([String(uid)]);

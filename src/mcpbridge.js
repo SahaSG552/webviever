@@ -79,6 +79,7 @@ export async function dispatch(op, args, api) {
     case 'brep_build': return api.brepBuild(args);
     case 'mount_scripts_dir_host': return api.mountScriptsDirHost(args);
     case 'ui_click': return api.uiClick(args);
+    case 'replace_material': return api.replaceMaterial(args);
     case 'page_reload': return api.pageReload(args);
     // Диагностика моста: выполнить JS в контексте страницы (?mcp=… вкладки).
     // Ошибки обработчиков обычно видны только в консоли вкладки — мостом их

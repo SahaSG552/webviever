@@ -23,6 +23,8 @@
 | `brep_build` | `panelDebug` из BREP-воркера по каждой панели: `volume`/`valid`/`cutFails`/`holeFails`; `uids` — список (пусто — все панели). Самопроверка агента-сборщика: объём ≈ (площадь контура − вырезы) × толщина |
 | `export_step/stl/glb` | `exportDoc` (правило: выделенное, иначе видимое) |
 | `import_step` | **НОВОЕ**: STEP→узлы. `step_import` движка уже в воркере (`step_reader.d.ts`): распарсить тела → создать `panel`-узлы (контур = проекция? упрощённо body/importmesh + gsize) → вставить в дерево + история |
+| `edit_panel` | правка полей панели (patch) — см. `src/mcpbridge.js` |
+| `replace_material` | **НОВОЕ** (M1): замена материала — `uid`/`uids` панелей, `mat` — имя из `public/db/materials.json` (опц. `art`), `all: true` — расширить на все панели с тем же исходным материалом («во всём изделии»). Смена толщины мигрирует обработки панели (`migratePanelThickness`); диалог пересчёта смежных — только в интерактиве |
 | `save_snapshot/load_snapshot` | `modeldb.js` (IndexedDB) |
 
 ## Безопасность моста (после аудита)

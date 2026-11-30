@@ -20,7 +20,8 @@ export function openMatEditor(nodes, api, options = {}) {
     '<div class="mattools"><input id="matq" placeholder="Поиск: имя или артикул…"/><select id="matth"><option value="">толщина…</option></select></div>' +
     '<div class="matmain"><div class="mattree"></div><div class="matlist"></div></div>' +
     '<div class="matwarn"></div>' +
-    '<div class="matfoot"><span class="matcur"></span><button class="matapply" disabled>Применить</button></div>' +
+    '<div class="matfoot"><label class="matall"><input type="checkbox" id="matall"/> во всём изделии <span id="matalln"></span></label>' +
+    '<span class="matcur"></span><button class="matapply" disabled>Применить</button></div>' +
     '</div>';
   document.body.appendChild(modal);
   modal.querySelector('.matx').addEventListener('click', closeMatEditor);
@@ -103,13 +104,34 @@ export function openMatEditor(nodes, api, options = {}) {
           }
         }
       }
+      // предпросмотр смежных деталей (наезжают при утолщении / отстают при утоньшении)
+      if (api.neighborsPreview) {
+        const seenN = new Set();
+        for (const n of diff.slice(0, 4)) {
+          for (const s of api.neighborsPreview(n, parseFloat(n.panel.thickness) || 0, nt)) {
+            if (!seenN.has(s)) { seenN.add(s); lines.push('↔ ' + s); }
+          }
+        }
+      }
     } else lines.push('Толщина совпадает — меняются только наименование/артикул/цвет.');
     lines.push('BREP пересоберётся у ' + nodes.length + ' пн. одной записью истории.');
     warn.innerHTML = lines.map(escapeHtml).join('<br>');
   };
   q.addEventListener('input', render);
   th.addEventListener('change', render);
-  apply.addEventListener('click', () => { if (picked && db) { api.applyMaterial(nodes, picked, db); closeMatEditor(); } });
+  // «во всём изделии»: сколько ещё деталей модели с тем же материалом
+  const allChk = modal.querySelector('#matall'), allN = modal.querySelector('#matalln');
+  if (api.panelsByMat) {
+    const oldMats = new Set(nodes.map(n => n.panel && n.panel.mat).filter(Boolean));
+    const selSet = new Set(nodes);
+    let extra = 0;
+    for (const m of oldMats) for (const p of api.panelsByMat(m)) if (!selSet.has(p)) extra++;
+    if (extra > 0) allN.textContent = '(ещё ' + extra + ' дет.)';
+    else allChk.closest('.matall').style.display = 'none';
+  } else allChk.closest('.matall').style.display = 'none';
+  apply.addEventListener('click', () => {
+    if (picked && db) { api.applyMaterial(nodes, picked, db, { expand: allChk.checked }); closeMatEditor(); }
+  });
   setTimeout(() => q.focus(), 50);
 }
 function escapeHtml(s) { return String(s).split('&').join('&amp;').split('<').join('&lt;'); }

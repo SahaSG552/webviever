@@ -38,6 +38,7 @@ export function createMcpApi(d = {}) {
     rebuildScene, buildAllBrep, panelDebug,
     scriptRun, scriptLogs, guiList, guiClick, guiSetValue, uiClickBid,
     mountScriptsDirHost, saveB3d, openB3d,
+    applyMaterialFn, loadMaterialsDb,
   } = d;
 
   const mcpTools = createMcpTools({
@@ -227,6 +228,42 @@ export function createMcpApi(d = {}) {
     uiClick: async args => {
       if (typeof uiClickBid !== 'function') throw new Error('ui_click недоступен');
       return uiClickBid(args);
+    },
+    // Замена материала панели/панелей (задача «Материалы», M1). args:
+    //   uid | uids — панели; mat — имя материала из public/db/materials.json
+    //   (опц. art — артикул); all — расширить на все панели с тем же
+    //   исходным материалом. Смена толщины мигрирует обработки панели;
+    //   диалог пересчёта смежных в headless-режиме не показывается.
+    replaceMaterial: async args => {
+      const a = args || {};
+      if (typeof applyMaterialFn !== 'function' || typeof loadMaterialsDb !== 'function') {
+        throw new Error('replace_material недоступен (нет зависимостей вьювера)');
+      }
+      const db = await loadMaterialsDb();
+      const F = db.F;
+      const wantName = String(a.mat || '').trim().toLowerCase();
+      if (!wantName) throw new Error('replace_material: нужен mat (имя материала)');
+      const row = (db.rows || []).find(r => {
+        const n = String(r[F.NAME] || '').trim().toLowerCase();
+        if (n !== wantName) return false;
+        if (a.art != null && String(r[F.ARTICLE] || '').trim() !== String(a.art).trim()) return false;
+        return true;
+      });
+      if (!row) throw new Error('материал не найден в БД: ' + a.mat + (a.art ? ' / ' + a.art : ''));
+      const targets = [];
+      const uids = a.uids || (a.uid != null ? [a.uid] : []);
+      for (const u of uids) {
+        const n = findNode(u);
+        if (n && n.panel) targets.push(n);
+      }
+      if (!targets.length) throw new Error('replace_material: панели не найдены (uid/uids)');
+      await applyMaterialFn(targets, row, db, { expand: !!a.all, silent: true });
+      return {
+        ok: true,
+        panels: targets.length,
+        mat: String(row[F.NAME] || ''),
+        thick: parseFloat(row[F.THICKNESS]) || 0,
+      };
     },
     // Перезагрузить вкладку вьювера: агент правит код src/, а вкладка держит
     // старые модули — без reload последующие вызовы идут по старой логике.

@@ -1055,7 +1055,7 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 
 /* ===================== материалы (модалка) ===================== */
 
-#matmodal {
+#matmodal, #thickprev {
   position: fixed;
   inset: 0;
   z-index: 500;
@@ -1064,7 +1064,7 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   align-items: center;
   justify-content: center;
 }
-#matmodal .matbox {
+#matmodal .matbox, #thickprev .matbox {
   width: min(640px, 92vw);
   max-height: 84vh;
   display: flex;
@@ -1074,8 +1074,8 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   border-radius: var(--bv-r-lg);
   box-shadow: var(--bv-shadow-3);
 }
-#matmodal .mathead { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; font: 500 var(--bv-fs-lg)/1.2 var(--bv-font-display); border-bottom: 1px solid var(--bv-line); }
-#matmodal .matx { background: none; border: none; color: var(--bv-ink-3); font-size: 18px; cursor: pointer; padding: 0 4px; }
+#matmodal .mathead, #thickprev .mathead { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; font: 500 var(--bv-fs-lg)/1.2 var(--bv-font-display); border-bottom: 1px solid var(--bv-line); }
+#matmodal .matx, #thickprev .matx { background: none; border: none; color: var(--bv-ink-3); font-size: 18px; cursor: pointer; padding: 0 4px; }
 #matmodal .matx:hover { color: var(--bv-ink); }
 #matmodal .mattools { display: flex; gap: var(--bv-sp-4); padding: var(--bv-sp-4) 14px; }
 #matmodal .mattools input { flex: 1; padding: 5px 9px; font-size: var(--bv-fs); }
@@ -1093,12 +1093,12 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #matmodal .matrow .matname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #matmodal .matrow .matart { color: var(--bv-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
 #matmodal .matrow .matth { color: var(--bv-ink); text-align: right; font-family: var(--bv-font-mono); font-size: var(--bv-fs-sm); }
-#matmodal .matempty { color: var(--bv-ink-4); padding: 16px; text-align: center; }
+#matmodal .matempty, #thickprev .matempty { color: var(--bv-ink-4); padding: 16px; text-align: center; }
 #matmodal .matwarn { padding: 6px 14px; font-size: var(--bv-fs-sm); color: var(--bv-warn); line-height: 1.5; max-height: 96px; overflow: auto; }
 #matmodal .matwarn:empty { display: none; }
-#matmodal .matfoot { display: flex; align-items: center; gap: var(--bv-sp-5); padding: 10px 14px; border-top: 1px solid var(--bv-line); }
-#matmodal .matcur { flex: 1; color: var(--bv-ink-3); font-size: var(--bv-fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#matmodal .matapply { background: var(--bv-accent); border: 1px solid var(--bv-accent); color: var(--bv-accent-ink); border-radius: var(--bv-r-sm); padding: 6px 18px; cursor: pointer; }
+#matmodal .matfoot, #thickprev .matfoot { display: flex; align-items: center; gap: var(--bv-sp-5); padding: 10px 14px; border-top: 1px solid var(--bv-line); }
+#matmodal .matcur, #thickprev .matcur { flex: 1; color: var(--bv-ink-3); font-size: var(--bv-fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#matmodal .matapply, #thickprev .matapply { background: var(--bv-accent); border: 1px solid var(--bv-accent); color: var(--bv-accent-ink); border-radius: var(--bv-r-sm); padding: 6px 18px; cursor: pointer; }
 #matmodal .matapply:disabled { opacity: .4; cursor: default; }
 
 /* ===================== каталоги: редакторы ===================== */
@@ -1425,3 +1425,15 @@ body.sk2d #top { display: none !important; }
 .diag-row.sev-error .diag-scope { color: var(--bv-danger); }
 .diag-row.sev-warning .diag-scope { color: var(--bv-warn); }
 .diag-row.sev-error .diag-msg { color: var(--bv-ink); }
+
+/* — пересчёт смежных при смене толщины (thick-preview) — */
+#thickprev .tp-head { padding: 10px 14px 4px; font-size: var(--bv-fs); color: var(--bv-ink); }
+#thickprev .tp-list { padding: var(--bv-sp-2) 14px; overflow: auto; min-height: 80px; max-height: 40vh; }
+#thickprev .tp-row { display: flex; align-items: center; gap: var(--bv-sp-4); padding: 4px 6px; border-radius: var(--bv-r-sm); font-size: var(--bv-fs); cursor: pointer; }
+#thickprev .tp-row:hover { background: var(--bv-bg-hover); }
+#thickprev .tp-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#thickprev .tp-act { color: var(--bv-ink-3); font-size: var(--bv-fs-sm); white-space: nowrap; }
+#thickprev .tp-skip { background: none; border: 1px solid var(--bv-line-strong); color: var(--bv-ink-2); border-radius: var(--bv-r-sm); padding: 6px 14px; cursor: pointer; }
+#thickprev .tp-skip:hover { color: var(--bv-ink); border-color: var(--bv-ink-4); }
+#matmodal .matall, #thickprev .matall { display: flex; align-items: center; gap: 6px; font-size: var(--bv-fs-sm); color: var(--bv-ink-2); cursor: pointer; white-space: nowrap; }
+#matmodal .matall:hover, #thickprev .matall:hover { color: var(--bv-ink); }

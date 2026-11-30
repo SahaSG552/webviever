@@ -29,8 +29,11 @@ import { buildFurnitureMesh, setFurnitureVisuals } from './furn/view.js';
 import { initMcpApi } from './app/mcp-api.js';
 import { openFurnitureModal } from './furn/ui.js';
 import { openMaterialCatalogEditor } from './catalog/materials-ui.js';
-import { mountDrills } from './furn/mount.js';
-import { redrillFastener } from './scripts/adopt-drill.js';
+import { mountDrills, mountName, normalizeMountInfo } from './furn/mount.js';
+import { redrillFastener, drillCreated } from './scripts/adopt-drill.js';
+import { nextUid } from './treeops.js';
+import { createFurnPlacer } from './furn/placer.js';
+import { bodyRadius } from './furn/placement.js';
 import { validateFurniture } from './furn/validate.js';
 import { isFastenerScheme, schemeInfo, layoutScheme, schemeOffsets } from './furn/scheme.js';
 import { furnitureOfNodes, moveFurniture, rotateFurniture, restorePanelFurniture, holePickTarget, unitQuat, quatDelta } from './furn/attach.js';
@@ -675,6 +678,22 @@ const edgePicker = createEdgePickController({
 scriptsRt.setEdgeProvider((request) => { edgePicker.begin(request); return null; });
 // Отмена из панели вызывает runtime напрямую; синхронизируем состояние пикера.
 scriptsRt.onPick((state) => { if (!state && edgePicker.active()) edgePicker.clear(); });
+
+// ── F1: интерактивная установка фурнитуры (фантом → грани панелей → монтаж) ──
+const furnPlacer = createFurnPlacer({
+  pick: (x, y) => pickPointAt(x, y),
+  // нормаль грани — в ЛСК меша; в мир через накопленный кватернион узла
+  worldNormal: (obj, n) => {
+    const v = new THREE.Vector3(n.x, n.y, n.z).applyQuaternion(obj.getWorldQuaternion(new THREE.Quaternion()));
+    return { x: v.x, y: v.y, z: v.z };
+  },
+  addToScene: (m) => scene.add(m),
+  saveControls: (restore) => { controls.enabled = !!restore; },
+  size: (info) => Math.max(8, bodyRadius(info) * 2),
+  setStats,
+  install: (picks, placement) => installPickedFurniture(picks, placement),
+});
+let furnInstall = null;   // выбор каталога, ждущий расстановки (info/params)
 // Панель «Скрипты» — ПЛАВАЮЩАЯ (как «Структура»/«Свойства»/«История», но
 // поверх холста): нужна рядом со сценой, в колонке ей не место. Система
 // панелей рисует рамку/заголовок/крестик и умеет стыковать её перетаскиванием.
@@ -1466,13 +1485,74 @@ document.getElementById('glbOut').addEventListener('click', () => exportMesh('gl
 // Каталог параметрической фурнитуры + схемы крепежа (как в Базисе):
 // модальное окно с деревом групп, поиском, параметрами позиции и таблицей
 // «длина → количество фурнитуры» из параметрической таблицы Fasteners.config.
+// После выбора — интерактивная установка (F1): фантом → грани панелей.
 document.getElementById('furnCat').addEventListener('click', async () => {
   const sel = await pickFurniture({});
   if (!sel) return;
-  const msg = [sel.fastenerName, sel.groupName, sel.schemeName].filter(Boolean).join(' · ');
-  setStats('выбрано: ' + msg + (sel.length ? ' · длина ' + sel.length + ' мм' : '')
-    + (sel.furnCount != null ? ' · фурнитуры ' + sel.furnCount : ''));
+  startFurniturePlacement(sel);
 });
+
+/** F1: запустить расстановку выбранной фурнитуры/схемы. */
+function startFurniturePlacement(sel) {
+  if (!st.currentModel || !st.currentModel.root) { setStats('Установка фурнитуры: сначала откройте модель'); return; }
+  const mi = normalizeMountInfo(sel.info);
+  if (!mi) { setStats('У фурнитуры нет паспорта info — установка невозможна'); return; }
+  const paired = !!(mi.drilling && (mi.drilling.panel2 || []).length);
+  furnInstall = { info: mi, params: sel.params || {}, schemeName: sel.schemeName || null, length: sel.length ?? null };
+  furnPlacer.begin(mi, sel.params || {}, paired);
+  setStats('Установка: ' + mountName(mi) + (paired ? ' — укажите грань панели 1, затем панель 2' : ' — укажите грань панели (Esc/ПКМ — отмена)'));
+}
+
+/** F1: монтаж узла крепежа + сверление панелей (та же геометрия, что у скриптов). */
+async function installPickedFurniture(picks, placement) {
+  const root = st.currentModel && st.currentModel.root;
+  if (!root || !placement || !furnInstall) return null;
+  const mi = furnInstall.info;
+  const params = { ...furnInstall.params, position: placement.pos };
+  const node = {
+    type: 'fastener',
+    name: mountName(mi),
+    uid: nextUid(root),
+    pos: placement.pos,
+    quat: { x: placement.quat[0], y: placement.quat[1], z: placement.quat[2], w: placement.quat[3] },
+    fast: {
+      mat: mountName(mi),
+      art: mi.article || mi.key || '',
+      info: mi,
+      params,
+      drill: mountDrills(mi, params),
+      owner: true,
+    },
+    children: [],
+    visible: true,
+  };
+  if (!node.fast.drill.length) node.fast.drill = [{ x: 0, y: 0, z: 0, r: 1.5, depth: 1, axis: 2, sign: 1, mode: 0 }];
+  const panels = picks.map(p => p && p.node).filter(n => n && n.type === 'panel');
+  const removeHoles = () => {
+    const id = String(node.uid);
+    const walk = (n) => {
+      if (n && n.panel && Array.isArray(n.panel.holes)) {
+        n.panel.holes = n.panel.holes.filter(h => h.fast == null || String(h.fast) !== id);
+      }
+      for (const c of (n && n.children) || []) walk(c);
+    };
+    walk(root);
+  };
+  histOp('Установить фурнитуру: ' + node.name, async () => {
+    root.children.push(node);
+    try { drillCreated([node, ...panels]); } catch (e) { /* сверление не роняет монтаж */ }
+    rebuildScene();
+    selectByUids([String(node.uid)]);
+    setStats('Установлено: ' + node.name + (panels.length ? ' (панелей просверлено: ' + panels.length + ')' : ''));
+  }, async () => {
+    root.children = root.children.filter(c => c !== node);
+    removeHoles();
+    rebuildScene();
+    showInfo(null);
+  });
+  furnInstall = null;
+  return { ok: true, uid: node.uid };
+}
 
 // правило экспорта: есть выделение → только оно; иначе всё видимое; скрытое — никогда
 function collectBrepItems() {
@@ -3132,6 +3212,7 @@ let lastCanvasClick = null;
 renderer.domElement.addEventListener('pointermove', e => {
   if (edgeBrush) hoverEdgeBrush(e);
   if (edgePicker.active()) edgePicker.hover({ x: e.clientX, y: e.clientY });
+  if (furnPlacer.active()) { furnPlacer.hover(e.clientX, e.clientY); return; }
   // Интерактивный Action: Pos3/Get3DObject + OnMove. Только когда операция
   // скрипта открыта; иначе маркер сразу снимаем.
   const aState = scriptsRt.actionState ? scriptsRt.actionState() : null;
@@ -3157,6 +3238,13 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (edgePicker.active()) {
     if (e.button === 0) edgePicker.click({ x: e.clientX, y: e.clientY });
     return; // во время GetEdge не менять выделение модели и не открывать меню
+  }
+  // F1: установка фурнитуры — ЛКМ фиксирует грань, ПКМ/Esc отменяет
+  if (furnPlacer.active()) {
+    const movedF = Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY);
+    if (e.button === 0 && movedF <= 4) furnPlacer.click(e.clientX, e.clientY);
+    else if (e.button === 2 && movedF <= 4) furnPlacer.cancel();
+    return;
   }
   if (sketchMode) return;
   // Интерактивный Action.OnClick: клик принадлежит скрипту, выделение не меняем.
@@ -6444,6 +6532,8 @@ initMcpApi({
 window.__sel = uid => selectByUids([String(uid)]);
 window.__markOp = (uid, kind, i) => { const n = findNode(uid); if (n) markOp(n, kind, i); };
 window.__openSketch = (uid, face) => { const n = findNode(uid); if (n) openSketchFor(n, face); return !!n; };
+// F1: установка фурнитуры из моста/автотестов (sel — выбор каталога fastenerId/info)
+window.__furnPlace = startFurniturePlacement;
 
 /**
  * Публичный API вьювера для тулбара/палитры/моста/автотестов. Live-объект:

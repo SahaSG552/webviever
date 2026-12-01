@@ -15,7 +15,7 @@ import { initSaveB3d, isB3dDoc, writeModelFile, bytesB64, modelPreviewPng, build
 import { SEL_EDGE_COLOR, kindOfNode, NODE_KIND, edgePlan } from './viewmodes.js';
 import {
   applySceneState, applySelectedState, resetSelectionMaterials, refreshMeshEdges,
-  dashedSegsFromEdges,
+  dashedSegsFromEdges, disposeEdgesCache, setFastEdges,
 } from './viewstate.js';
 import { collectSceneNodes, cameraOf, sceneSignature, normalizeNode, occludes } from './xray.js';
 import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, meshOf, syncSceneTree, stampSceneSignatures, refireCsgResults } from './scene-sync.js';
@@ -45,7 +45,7 @@ import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
 import { VIEWS, VIEW_TITLES, setView, setViewAnimated, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { marqueeRect, selectByMarquee, projectNodeBounds, setMathClasses, hoverAllowed } from './interact.js';
 import { setHoverObject, clearHoverObject } from './viewstate.js';
-import { markRenderDirty } from './render-scheduler.js';
+import { markRenderDirty, consumeRenderDirty } from './render-scheduler.js';
 setMathClasses(THREE.Box3, THREE.Vector3);
 import { createHistory } from './history.js';
 import { mountPanels, addPanel, addPanelAction, resetLayout, chromeInsets, setPanelVisible, panelInsets } from './panels.js';
@@ -145,6 +145,9 @@ function wireColorLive(n, hex) {
     if (m.userData.op || m.userData.origMat) continue; // подсвечен/оверлей — не трогаем
     if (m.userData.baseColor === undefined) m.userData.baseColor = m.material.color.getHex();
     m.userData.modeColored = true;
+    // материал из ОБЩЕГО кэша (§R4): свой цвет рёбер — только через клон,
+    // иначе цвет протечёт всем деталям того же материала
+    if (hex && !m.userData.ownMat) { m.material = m.material.clone(); m.userData.ownMat = true; }
     m.material.color.set(hex || m.userData.baseColor);
   }
 }
@@ -207,6 +210,7 @@ function applyViewMode() {
   applySceneState(st.modelGroup, { mode: viewMode, refreshEdges: true });
   xrayFacets.invalidate();
   syncSketchGhost();
+  markRenderDirty();
 }
 
 /** Вернуть панели «призрачные» свойства после смены режима/пересборки. */
@@ -261,6 +265,27 @@ document.getElementById('envbtn').addEventListener('click', () => {
   setStats(envOn ? 'реалистичный свет: вкл' : 'плоский свет (как в Базисе)');
 });
 applyRenderEnv();
+
+// ── БЫСТРЫЙ РЕНДЕР (§render3d-plan R4): pixelRatio 1, рёбра off, hover off ──
+// Для тяжёлых моделей: честная деградация качества ради интерактивности.
+// Полное слияние панелей в один меш ломает контракт objByUid/выделения —
+// не делаем (кандидат на GPU-id picking в R5).
+let fastOn = false;
+try { fastOn = localStorage.getItem('bv.fast') === '1'; } catch (e) {}
+function applyFast() {
+  renderer.setPixelRatio(fastOn ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+  setFastEdges(fastOn);
+  const b = document.getElementById('fastbtn');
+  if (b) b.classList.toggle('on', fastOn);
+  applyViewMode(); // переставляет рёбра по флагу и метит dirty
+}
+document.getElementById('fastbtn').addEventListener('click', () => {
+  fastOn = !fastOn;
+  try { localStorage.setItem('bv.fast', fastOn ? '1' : '0'); } catch (e) {}
+  applyFast();
+  setStats(fastOn ? 'быстрый рендер: вкл (pixelRatio 1, без рёбер и наведения)' : 'быстрый рендер: выкл');
+});
+applyFast();
 
 document.querySelectorAll('#vbar [data-view]').forEach(b => {
   b.title = VIEW_TITLES[b.dataset.view] || b.dataset.view;
@@ -1179,6 +1204,7 @@ function selectByUids(uids, opts) {
   // выделение сменилось — манипулятор обязан переехать (иначе gumball
   // появлялся только после правки/пересборки сцены)
   refreshElasticHandles();
+  markRenderDirty();
 }
 
 // покрытие выделения: сами узлы + все потомки + все предки (скрытие/показ не должны
@@ -1787,8 +1813,10 @@ async function exportDoc(format) {
 
 function clearModel(statusMsg) {
   if (st.modelGroup) { scene.remove(st.modelGroup); st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  disposeEdgesCache();
   clearHoverObject(); hoverUid = null;
   st.modelGroup = null;
+  markRenderDirty();
   highlight(null);
   objByUid.clear();
   brepByUid.clear();
@@ -2960,7 +2988,9 @@ async function handleElasticMove(node, delta) {
  */
 function rebuildScene() {
   if (!st.currentModel) return;
+  markRenderDirty();
   validateFurniture(st.currentModel.root);
+  disposeEdgesCache(); // геометрии старой сцены умирают — кэш рёбер вслед за ними
   // Новый документ (Создать/Закрыть) начинается с st.modelGroup = null — выше
   // был ранний выход, и сцена скрипта, построившего панели в пустом документе,
   // не собиралась вовсе: «панели построены», а канвас пуст.
@@ -2996,6 +3026,7 @@ function rebuildScene() {
  */
 function syncSceneModel(root) {
   if (!st.currentModel || !root) return false;
+  markRenderDirty();
   st.currentModel.root = root;
   validateFurniture(root);
   st.currentModel.stats = statsFromTree(root);
@@ -3034,6 +3065,7 @@ function syncSceneModel(root) {
 function applyPlansToScene(plans) {
   const list = (plans || []).filter(Boolean);
   if (!list.length) return;
+  markRenderDirty();
   const geom = new Set(), moved = new Set();
   for (const plan of list) {
     const c = planChangedNodes(plan);
@@ -3136,6 +3168,14 @@ function restoreElasticTree(snap) {
 
 const raycaster = new THREE.Raycaster();
 let downX = 0, downY = 0, downBtn = 0;
+
+// ── ON-DEMAND РЕНДЕР (§render3d-plan R4): источники dirty-флага ──
+// Камера (орбита/зум/панорама/flyTo), любое движение/нажатие над канвасом
+// (hover, рамка, манипулятор, режимы инструментов).
+controls.addEventListener('change', markRenderDirty);
+renderer.domElement.addEventListener('pointerdown', () => markRenderDirty());
+renderer.domElement.addEventListener('pointermove', () => markRenderDirty());
+renderer.domElement.addEventListener('wheel', () => markRenderDirty(), { passive: true });
 
 // ── РАМКА ВЫБОРА (§render3d-plan R2): ЛКМ-драг с пустого места ──
 // ЛКМ на объекте — орбита (как было); ЛКМ на пустоте — рамка (окно при
@@ -3252,10 +3292,12 @@ function setHoverObj(obj, uid, name) {
     hoverUid = uid || null;
     if (obj) setHoverObject(obj);
     renderer.domElement.style.cursor = obj ? 'pointer' : '';
+    markRenderDirty();
   }
   if (stHoverEl) stHoverEl.textContent = name ? '· ' + name : '';
 }
 function maybeHover(e) {
+  if (fastOn) return; // «Быстрый»: рейкаст наведения отключён (§render3d-plan R4)
   const now = performance.now();
   if (now - hoverT < 60) return;                      // троттлинг рейкаста
   hoverT = now;
@@ -5867,6 +5909,7 @@ addEventListener('resize', () => {
     st.orthoCam.updateProjectionMatrix();
   }
   renderer.setSize(innerWidth, innerHeight);
+  markRenderDirty();
 });
 
 document.addEventListener('keydown', e => {
@@ -5994,6 +6037,7 @@ let draftOn = false;
 try { draftOn = localStorage.getItem('bv.draft') === '1'; } catch (e) {}
 let draftCount = 0;
 function applyDraft() {
+  markRenderDirty();
   draftCount = setDraftVisible(st.modelGroup, draftOn);
   try { localStorage.setItem('bv.draft', draftOn ? '1' : '0'); } catch (e) {}
 }
@@ -6313,6 +6357,7 @@ function updateSection() {
   if (!secOn) {
     renderer.clippingPlanes = [];
     layoutSectionHelpers(0, secAxis, new THREE.Vector3(), new THREE.Vector3());
+    markRenderDirty();
     return;
   }
   const box = new THREE.Box3().setFromObject(st.modelGroup);
@@ -6326,6 +6371,7 @@ function updateSection() {
   clipPlane.normal.negate();
   renderer.clippingPlanes = [clipPlane];
   layoutSectionHelpers(base, secAxis, c, s);
+  markRenderDirty();
   document.getElementById('secval').textContent = Math.round(base);
 }
 
@@ -6436,6 +6482,10 @@ function renderFrame() {
   renderer.autoClear = true;
 }
 renderer.setAnimationLoop(() => {
+  // On-demand рендер (§render3d-plan R4): без изменений сцены/камеры кадр
+  // не рисуется — в простое GPU/батарея не расходуются. Все источники
+  // изменений (камера, мышь над канвасом, операции, режимы) метят dirty.
+  if (!consumeRenderDirty()) return;
   renderFrame();
   updateCube(vcubeEl, st.activeCam);
   fpsFrames++;

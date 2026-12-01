@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
   applySceneState, applySelectedState, selectionMaterial, resetSelectionMaterials,
-  refreshMeshEdges, HIGHLIGHT,
+  refreshMeshEdges, HIGHLIGHT, disposeEdgesCache, dropEdgesCacheFor, setFastEdges,
 } from '../src/viewstate.js';
 import { MODE_STYLE } from '../src/viewmodes.js';
 
@@ -142,4 +142,67 @@ test('applySelectedState: покрытие меняет только выдел�
   applySelectedState(g, { mode: 'xray', covered: new Set([a]) });
   assert.ok(a.userData.selCoverMat, 'выделенный покрытый — клон');
   assert.equal(b.material.transparent, false, 'невыделенный не тронут');
+});
+
+// ── R4: кэш EdgesGeometry ──
+test('R4: кэш рёбер — одна EdgesGeometry на исходную геометрию между refresh-ами', () => {
+  resetSelectionMaterials();
+  const geo = new THREE.BoxGeometry(10, 10, 10);
+  const a = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x444444 }));
+  a.userData.node = { uid: '20', type: 'panel' };
+  const b = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x444444 }));
+  b.userData.node = { uid: '21', type: 'panel' };
+  refreshMeshEdges(a, 'edges');
+  refreshMeshEdges(b, 'edges');
+  assert.notEqual(a.userData.edges, b.userData.edges, 'LineSegments свои');
+  assert.equal(a.userData.edges.geometry, b.userData.edges.geometry, 'геометрия общая из кэша');
+  const g1 = a.userData.edges.geometry;
+  refreshMeshEdges(a, 'shade'); refreshMeshEdges(a, 'edges');
+  assert.equal(a.userData.edges.geometry, g1, 'после цикла режимов геометрия переиспользована');
+  disposeEdgesCache();
+  assert.ok(true, 'disposeEdgesCache не падает');
+});
+
+test('R4: dropEdgesCacheFor выбрасывает записи умерших геометрий', () => {
+  resetSelectionMaterials();
+  const a = mesh(0x444444, { uid: '30', type: 'panel' });
+  refreshMeshEdges(a, 'edges');
+  const g1 = a.userData.edges.geometry;
+  const uuid = a.geometry.uuid;
+  dropEdgesCacheFor(a);
+  refreshMeshEdges(a, 'edges');
+  assert.notEqual(a.userData.edges.geometry, g1, 'после сброса геометрия пересоздана');
+  assert.equal(a.geometry.uuid, uuid);
+  disposeEdgesCache();
+});
+
+test('R4: setFastEdges(true) — рёбра не строятся, слоты сняты', () => {
+  resetSelectionMaterials();
+  setFastEdges(false);
+  const a = mesh(0x444444, { uid: '40', type: 'panel' });
+  refreshMeshEdges(a, 'edges');
+  assert.ok(a.userData.edges);
+  setFastEdges(true);
+  refreshMeshEdges(a, 'edges');
+  assert.equal(a.userData.edges, null, 'в быстром режиме рёбер нет');
+  setFastEdges(false);
+  refreshMeshEdges(a, 'edges');
+  assert.ok(a.userData.edges, 'флаг снят — рёбра вернулись');
+  disposeEdgesCache();
+});
+
+test('R4: wire + edgeColor красит клон, общий материал соседа не протекает', () => {
+  resetSelectionMaterials();
+  const shared = new THREE.MeshStandardMaterial({ color: 0xcc9900 });
+  const a = new THREE.Mesh(new THREE.BoxGeometry(5, 5, 5), shared);
+  a.userData.node = { uid: '50', type: 'panel', edgeColor: 0xff0000 };
+  const b = new THREE.Mesh(new THREE.BoxGeometry(5, 5, 5), shared);
+  b.userData.node = { uid: '51', type: 'panel' };
+  const g = new THREE.Group(); g.add(a, b);
+  applySceneState(g, { mode: 'wire' });
+  assert.notEqual(a.material, shared, 'узел с edgeColor получил клон (build.js nodeMat даёт то же)');
+  assert.equal(a.material.color.getHex(), 0xff0000, 'клон покрашен edgeColor узла');
+  assert.equal(b.material, shared, 'сосед остаётся на общем материале');
+  assert.equal(shared.color.getHex(), 0xcc9900, 'общий материал не закрашен');
+  disposeEdgesCache();
 });

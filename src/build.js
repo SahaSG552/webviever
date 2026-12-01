@@ -15,7 +15,7 @@ const texCache = new Map();
 
 function matFromColor(hexStr, def) {
   const key = hexStr || def;
-  if (matCache.has(key)) return matCache.get(key).clone();
+  if (matCache.has(key)) return matCache.get(key);
   let color = new THREE.Color(def);
   const v = parseInt(hexStr, 16);
   if (Number.isFinite(v)) {
@@ -25,7 +25,18 @@ function matFromColor(hexStr, def) {
   }
   const m = new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0 });
   matCache.set(key, m);
-  return m.clone();
+  return m;
+}
+
+/**
+ * Материал узла из ОБЩЕГО кэша (§render3d-plan R4: один MeshStandardMaterial
+ * на цвет, а не клон на узел). Клон — только когда у узла свой цвет рёбер:
+ * в «Каркасе» viewstate красит материал в edgeColor, и на общем материале
+ * этот цвет протёк бы всем деталям того же цвета.
+ */
+function nodeMat(n, hexStr, def) {
+  const m = matFromColor(hexStr, def);
+  return (n && n.edgeColor) ? m.clone() : m;
 }
 
 // контур → THREE.Shape: цепочки как в BREP (max=outer, остальные=дырки),
@@ -706,7 +717,7 @@ export function buildNode(n, parent) {
   }
 
   if (n.type === 'panel' && n.panel) {
-    const mesh = extrudeMesh(n.panel.contour, n.panel.thickness, matFromColor(n.panel.matColor, 0xb8a89a));
+    const mesh = extrudeMesh(n.panel.contour, n.panel.thickness, nodeMat(n, n.panel.matColor, 0xb8a89a));
     if (mesh) { mesh.userData.node = n; o.add(mesh); }
     // полосы кромок — отдельный слой (не BREP), строится из panel.butts
     const edges = buildEdgeLayer(n.panel, n);
@@ -717,11 +728,11 @@ export function buildNode(n, parent) {
       if (issue) o.add(issue);
     }
   } else if (n.type === 'extrusion' && n.body) {
-    const mesh = extrudeMesh(n.body.contour, n.body.thick, matFromColor(n.body.matColor, 0xb8a89a));
+    const mesh = extrudeMesh(n.body.contour, n.body.thick, nodeMat(n, n.body.matColor, 0xb8a89a));
     if (mesh) { mesh.userData.node = n; o.add(mesh); }
   } else if (n.type === 'rotbody' || n.type === 'trajbody' || n.type === 'groove') {
     // честный черновик по профилю/пути (не прозрачный бокс); BREP для тел — следующим этапом
-    const mesh = bodyMesh(n.body, n.type, matFromColor(n.body && n.body.matColor, 0xb8a89a));
+    const mesh = bodyMesh(n.body, n.type, nodeMat(n, n.body && n.body.matColor, 0xb8a89a));
     if (mesh) { mesh.userData.node = n; o.add(mesh); }
     else {
       const b = boxFromG(n, new THREE.MeshStandardMaterial({ color: 0xa0a6b0, roughness: 0.7 }));
@@ -774,7 +785,7 @@ export function buildNode(n, parent) {
     geo.scale(s.x || 0.1, s.y || 0.1, s.z || 0.1);
     if (n.type === 'pyramid') geo.rotateY(Math.PI / 4);
     geo.translate(g.x + (s.x || 0) / 2, g.y + (s.y || 0) / 2, g.z + (s.z || 0) / 2);
-    const mesh = new THREE.Mesh(geo, matFromColor(n.body && n.body.matColor, 0xa0a6b0));
+    const mesh = new THREE.Mesh(geo, nodeMat(n, n.body && n.body.matColor, 0xa0a6b0));
     mesh.userData.node = n;
     o.add(mesh);
   }
@@ -804,7 +815,7 @@ function fireCsgBrep(n, o) {
         const c = g.userData.node;
         if (c && (c.type === 'extrusion' || (c.type === 'csg' && c.csgType !== undefined))) g.visible = false;
       }
-      const mesh = new THREE.Mesh(partGeometry(r.verts, r.tris, 0.1), matFromColor(matColor, 0xb8a89a));
+      const mesh = new THREE.Mesh(partGeometry(r.verts, r.tris, 0.1), nodeMat(n, matColor, 0xb8a89a));
       mesh.userData.node = n;
       o.add(mesh);
     });

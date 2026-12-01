@@ -18,6 +18,8 @@
  * в node-тестах.
  */
 import { buildNode } from './build.js';
+import { markRenderDirty } from './render-scheduler.js';
+import { dropEdgesCacheFor } from './viewstate.js';
 
 /**
  * Обновить трансформ группы узла по модели (позиция + кватернион).
@@ -46,7 +48,7 @@ export function syncNodeTransform(obj, node) {
       changed = true;
     }
   }
-  return changed;
+  return changed ? (markRenderDirty(), true) : false;
 }
 
 /** uid'ы всех узлов поддерева объекта (в т.ч. сам объект). */
@@ -93,6 +95,7 @@ export function registerSubtree(obj, objByUid) {
  */
 export function rebuildNodeInPlace(node, objByUid) {
   if (!node || node.uid === undefined || node.uid === null) return null;
+  markRenderDirty();
   const key = String(node.uid);
   const old = objByUid.get(key);
   if (!old || !old.parent) return null;
@@ -102,6 +105,7 @@ export function rebuildNodeInPlace(node, objByUid) {
   for (const u of subtreeUids(old)) objByUid.delete(u);
   parent.remove(old);
   old.traverse(d => { if (d.geometry) d.geometry.dispose(); });
+  dropEdgesCacheFor(old); // исходные геометрии умерли — их рёбра из кэша вслед
   const fresh = buildNode(node, parent);
   if (!fresh) return null;                 // узел скрыт — объекта нет
   // buildNode добавил объект в конец списка детей — вернуть на прежнее место

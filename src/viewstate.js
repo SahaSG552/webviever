@@ -144,22 +144,61 @@ export function dashedSegsFromEdges(srcGeo, dash, gap) {
 }
 
 /**
+ * Кэш EdgesGeometry (§render3d-plan R4): EdgesGeometry дорога (перебор всех
+ * рёбер + угол 25°), а refreshMeshEdges вызывается на каждую смену режима и
+ * смену выделения. Ключ — uuid исходной геометрии; солидный и пунктирный
+ * слои переиспользуются. Живёт до disposeEdgesCache() (пересборка/закрытие
+ * модели — геометрия меша умерла вместе с uuid).
+ */
+const edgesGeoCache = new Map(); // geometry.uuid → { solid, dash }
+
+/** Тумблер «Быстрый» (§render3d-plan R4): рёбра не строятся вовсе. */
+let fastEdges = false;
+export function setFastEdges(v) { fastEdges = !!v; }
+
+/** Сбросить кэш рёбер (пересборка/закрытие модели). */
+export function disposeEdgesCache() {
+  for (const { solid, dash } of edgesGeoCache.values()) {
+    solid.dispose();
+    if (dash) dash.dispose();
+  }
+  edgesGeoCache.clear();
+}
+
+/** Выбросить из кэша рёбер записи исходных геометрий объекта (он.dispose-ится). */
+export function dropEdgesCacheFor(obj) {
+  obj.traverse(d => {
+    const uuid = d.geometry && d.geometry.uuid;
+    if (!uuid) return;
+    const rec = edgesGeoCache.get(uuid);
+    if (rec) { rec.solid.dispose(); if (rec.dash) rec.dash.dispose(); edgesGeoCache.delete(uuid); }
+  });
+}
+
+/**
  * Рёбра меша — по правилам режима (src/viewmodes.js → edgePlan).
  * Перестраивает LineSegments-слои mesh.userData.edges / edgesDash.
  */
 export function refreshMeshEdges(mesh, mode) {
   for (const k of ['edges', 'edgesDash']) {
     const e = mesh.userData[k];
-    if (e) { mesh.remove(e); e.geometry.dispose(); if (k === 'edgesDash') e.material.dispose(); mesh.userData[k] = null; }
+    if (e) { mesh.remove(e); if (k === 'edgesDash') e.material.dispose(); mesh.userData[k] = null; }
   }
+  // геометрию снятых слоёв НЕ dispose-им: она в кэше (см. выше)
   const n = mesh.userData.node;
   // рёбра — для ВСЕХ объёмных узлов (тела, фурнитура, блоки), не только панелей
   const withEdges = n && kindOfNode(n) === NODE_KIND.SOLID;
-  if (!withEdges) return;
+  if (!withEdges || fastEdges) return;
   const selected = !!mesh.userData.origMat;
   const plan = edgePlan(mode, selected, n.edgeColor);
   if (!plan.solid) return;
-  const eGeo = new THREE.EdgesGeometry(mesh.geometry, 25);
+  let cached = edgesGeoCache.get(mesh.geometry.uuid);
+  if (!cached) {
+    const solid = new THREE.EdgesGeometry(mesh.geometry, 25);
+    cached = { solid, dash: dashedSegsFromEdges(solid, 10, 7) };
+    edgesGeoCache.set(mesh.geometry.uuid, cached);
+  }
+  const eGeo = cached.solid;
   const mat = (mode === 'xray')
     ? xEdgeMat(plan.color)
     : (selected ? selEdgeMat() : (n.edgeColor ? perEdgeMat(n.edgeColor) : edgeMat));
@@ -167,7 +206,7 @@ export function refreshMeshEdges(mesh, mode) {
   mesh.add(eg);
   mesh.userData.edges = eg;
   if (plan.hidden) {
-    const dg = new THREE.LineSegments(dashedSegsFromEdges(eGeo, 10, 7), new THREE.LineBasicMaterial({
+    const dg = new THREE.LineSegments(cached.dash, new THREE.LineBasicMaterial({
       color: plan.hiddenColor, transparent: true, opacity: 0.9,
       depthTest: true, depthFunc: THREE.GreaterDepth, depthWrite: false,
     }));
@@ -259,7 +298,7 @@ function applyObjectState(o, ctx) {
 
   // не выделен
   disposeSelCover(o);
-  const mt = o.material;
+  let mt = o.material;
   if (!mt) return null;
   const kind = kindOfSceneObject(o);
   applyPropsGuarded(mt, modeMaterialProps(mode, kind));
@@ -277,8 +316,10 @@ function applyObjectState(o, ctx) {
       ud.modeColored = true;
       mt.color.set(TECH_FACE_COLOR);
     } else if (mode === 'wire') {
-      ud.modeColored = true;
       const n = ud.node;
+      // материал из ОБЩЕГО кэша (§R4): свой edgeColor — только через клон
+      if (n && n.edgeColor && !ud.ownMat) { o.material = mt = mt.clone(); ud.ownMat = true; }
+      ud.modeColored = true;
       mt.color.set(n && n.edgeColor ? n.edgeColor : (ud.baseColor !== undefined ? ud.baseColor : mt.color.getHex()));
     } else {
       if (ud.modeColored) {

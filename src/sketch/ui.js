@@ -59,8 +59,9 @@ import {
 } from './ui/geomarea.js';
 import { addPanel, removePanel, setPanelTempVisible, isPanelVisible, onLayout } from '../panels.js';
 import { createCmdBar } from './ui/cmdbar.js';
-import { COMMANDS, findCommand, variantsOf, rememberVariant, lastVariant } from './commands.js';
-import { TOOL_INFO, toolName, toolHelp, toolStep, toolSteps } from './tools.js';
+import { COMMANDS, findCommand, variantsOf, rememberVariant, lastVariant,
+  CONSTRAINTS, entryForHotkey, titleOf } from './commands.js';
+import { toolName, toolHelp, toolStep, toolSteps } from './tools.js';
 import { elementProps, applyProp } from './props.js';
 // Размеры и выражения — одним входом (фасад П4).
 import {
@@ -2708,7 +2709,7 @@ export function openSketchMode(node, deps) {
     drawSketchOverlays(ctx, {
       sk, project, state, theme: THEME,
       conflicts: lastSolve ? lastSolve.conflicts : [],
-      toolTitle: TOOL_TITLE[state.tool] || state.tool,
+      toolTitle: toolTitle(state.tool),
       snapLabel: state.snap ? (SNAP_LABEL[state.snap.kind] || '') : '',
       snapBase, polarLabel: polarAngleLabel, pointOf: M.pointOf,
       tangentCircle: FAM.circleTangentThree,
@@ -2718,7 +2719,7 @@ export function openSketchMode(node, deps) {
     const dof = r.dof != null ? r.dof : '—';
     /* карточка «Sketch Options»: варианты семейства, тип линии, полоса свободы */
     optCard.update({
-      toolTitle: TOOL_TITLE[state.tool] || state.tool,
+      toolTitle: toolTitle(state.tool),
       variants: (variantsForTool(state.tool) || []).map(v => ({ id: v.id, title: v.title })),
       variant: state.variant,
       lineType: state.lineType,
@@ -2729,22 +2730,14 @@ export function openSketchMode(node, deps) {
       '<b>DOF</b> ' + dof +
       (r.ok ? '' : ' <span class="rcad-warn">конфликт: ' + escapeHtml(conflictNames(r.conflicts)) + '</span>') +
       ' <b>·</b> ' + escapeHtml(SIDE_NAME[face] || face) +
-      ' <b>·</b> ' + escapeHtml(TOOL_TITLE[state.tool] || state.tool) +
+      ' <b>·</b> ' + escapeHtml(toolTitle(state.tool)) +
       (state.keys.has('F9') ? ' <b>·</b> <span class="rcad-warn">привязки отключены (F9)</span>' : '');
   }
 
-  const TOOL_TITLE = {
-    select: 'Выбор', line: 'Отрезок', polyline: 'Ломаная', rect: 'Прямоугольник',
-    circle: 'Окружность', arc: 'Дуга', ellipse: 'Эллипс', spline: 'Сплайн',
-    trim: 'Обрезать', extend: 'Продлить', split2: 'Разбить элемент 2 точками',
-    offset: 'Смещение контура', convert: 'Convert', dim: 'Размер',
-    fillet: 'Скругление', cutout: 'Вырез', union: 'Объединить', subtract: 'Вычесть', intersect: 'Пересечение',
-    xline: 'Прямая (вспомогательная)', auxParallel: 'Параллельная', auxNormal: 'Нормаль к элементу',
-    bisector: 'Биссектриса угла', rubber: 'Резиновая нить',
-    move: 'Перемещение', rotate: 'Поворот вокруг точки',
-    slot: 'Слот', polygon: 'Многоугольник',
-    mirror: 'Зеркало', copy: 'Копия', scale: 'Масштаб', pattern: 'Массив'
-  };
+  /* Названия инструментов — из единого реестра (commands.js: titleOf);
+     здесь только то, чего в реестре нет (устаревшие/служебные id). */
+  const TOOL_TITLE_EXTRA = { convert: 'Convert' };
+  const toolTitle = id => titleOf(id) || TOOL_TITLE_EXTRA[id] || id || '—';
 
   // инструменты, работающие по РЁБРАМ: им нужен посегментный выбор (Ctrl+Shift).
   // «Смещение» (offset) сюда НЕ входит: оно выбирает КОНТУР целиком
@@ -5938,41 +5931,13 @@ export function openSketchMode(node, deps) {
     return selectInBox(sk, box, mode, e => isSolid(e));
   }
 
-  const TOOL_KEYS = {
-    l: 'line', p: 'polyline', r: 'rect', c: 'circle', a: 'arc', e: 'ellipse', s: 'spline',
-    t: 'trim', x: 'extend', o: 'offset', d: 'dim', v: 'select',
-    n: 'fillet', m: 'union'
-  };
+  /* Хоткеи инструментов/ограничений/действий/панелей — из единого реестра
+     (commands.js: hotkeyIndex). Раньше здесь были три таблицы (TOOL_KEYS,
+     SHIFT_TOOLS, CONS_KEYS), расходившиеся с подписями палитры. */
 
   /* Символы, которыми вводят ЧИСЛО в поле параметра (цифры и десятичный
      разделитель — «,» в русской раскладке). */
   const NUM_KEY = /^[0-9.,]$/;
-
-  // Shift-комбинации: правка контура и вспомогательные построения.
-  // Раскладка учитывается (русская и латинская).
-  const SHIFT_TOOLS = {
-    c: 'cutout',       // вырез (новый контур / частичный вырез в торце)
-    u: 'subtract',    // вычесть контур
-    i: 'intersect',   // пересечение контуров
-    l: 'xline',       // бесконечная прямая (линия под углом)
-    p: 'auxParallel', // параллельная (вспомогательная)
-    n: 'auxNormal',   // нормаль (перпендикулярная)
-    b: 'bisector',    // биссектриса угла
-    g: 'rubber',      // резиновая нить
-    v: 'move',        // перемещение
-    t: 'rotate',      // поворот вокруг точки
-    z: 'mirror',       // зеркало (solidcraft Mod)
-    d: 'copy',         // копия (solidcraft Mod)
-    q: 'scale',        // масштаб (solidcraft Mod)
-    w: 'pattern',      // массив: прямоугольный/круговой (solidcraft Mod)
-    s: 'split2',      // разбить элемент двумя точками (БАЗИС §9.3.7)
-    y: 'slot',        // слот (solidcraft sketch_families)
-    j: 'polygon',     // многоугольник (solidcraft sketch_families)
-    k: 'edge',        // кромка (облицовка ребра)
-    a: 'assign',      // назначить сущность (операцию)
-    o: 'join',         // соединить элементы в контур (JOIN)
-    r: 'explode'       // разорвать контур на элементы (EXPLODE)
-  };
   const CYR = {
     a: 'ф', b: 'и', c: 'с', d: 'в', e: 'у', f: 'а', g: 'п', h: 'р', i: 'ш', j: 'о',
     k: 'л', l: 'д', m: 'ь', n: 'т', o: 'щ', p: 'з', q: 'й', r: 'к', s: 'ы', t: 'е',
@@ -5983,6 +5948,39 @@ export function openSketchMode(node, deps) {
     const k = String(ev.key || '').toLowerCase();
     return k === letter || k === CYR[letter];
   };
+  /** Латинская буква нажатой клавиши (учёт русской раскладки) или null. */
+  const letterOf = ev => {
+    for (const letter of Object.keys(CYR)) if (keyIs(ev, letter)) return letter;
+    return null;
+  };
+  /** Нормализованный хоткей события: 'x' / 'shift+x' ( commands.js: entryForHotkey ). */
+  const hotkeyOf = ev => {
+    const letter = letterOf(ev);
+    if (!letter) return null;
+    return ev.shiftKey ? 'shift+' + letter : letter;
+  };
+
+  /**
+   * Диспетчер по реестру: инструмент / ограничение / действие / панель.
+   * @returns {boolean} событие обработано
+   */
+  function runRegistryEntry(e) {
+    if (!e) return false;
+    if (e.kind === 'tool') { setTool(e.tool || e.id); return true; }
+    if (e.kind === 'constraint') { applyConstraint(e.id, e.arity); return true; }
+    if (e.kind === 'panel') { openSketchPanel(e.id); return true; }
+    if (e.kind === 'action') {
+      if (e.id === 'tangent') applyTangency();
+      else if (e.id === 'unconstrain') removeConstraintsOnSelection();
+      else if (e.id === 'dims') {
+        const n = placeAutoDims();
+        toast(n ? 'Размеров поставлено: ' + n : 'Размеры не поставлены', n ? 'ok' : 'info');
+        togglePanel('dims');
+      }
+      return true;
+    }
+    return false;
+  }
 
   function key(ev) {
     if (!editable) return;
@@ -6166,54 +6164,12 @@ export function openSketchMode(node, deps) {
       draw();
       return;
     }
-    if (ev.shiftKey) {
-      // Shift+R — панель «Контур и вырезы»
-      if (keyIs(ev, 'r')) {
-        ev.stopPropagation();
-        togglePanel('contour');
-        return;
-      }
-      // Shift+A — «Касание»
-      if (keyIs(ev, 'a')) {
-        ev.stopPropagation();
-        applyTangency();
-        return;
-      }
-      // Shift+X — «Снять ограничение» с выделенного (итерация 45)
-      if (keyIs(ev, 'x')) {
-        ev.stopPropagation();
-        removeConstraintsOnSelection();
-        return;
-      }
-      for (const letter of Object.keys(SHIFT_TOOLS)) {
-        if (!keyIs(ev, letter)) continue;
-        ev.stopPropagation();
-        setTool(SHIFT_TOOLS[letter]);
-        return;
-      }
+    /* Хоткеи — из единого реестра (commands.js): инструменты, ограничения,
+       действия, панели. Один индекс для Shift- и без-Shift веток. */
+    const hk = hotkeyOf(ev);
+    if (hk && runRegistryEntry(entryForHotkey(hk))) {
+      ev.stopPropagation();
       return;
-    }
-    if (!ev.shiftKey) {
-      // горячие клавиши ограничений (J, H, U, Q, W, Z, Y, F)
-      for (const letter of Object.keys(CONS_KEYS)) {
-        if (!keyIs(ev, letter)) continue;
-        ev.stopPropagation();
-        const ct = CONS_KEYS[letter];
-        applyConstraint(ct, CONS_ARITY[ct]);
-        return;
-      }
-      // G — панель «Размеры по БАЗИС» (авторазмеры)
-      if (keyIs(ev, 'g')) {
-        ev.stopPropagation();
-        togglePanel('dims');
-        return;
-      }
-      for (const letter of Object.keys(TOOL_KEYS)) {
-        if (!keyIs(ev, letter)) continue;
-        ev.stopPropagation();
-        setTool(TOOL_KEYS[letter]);
-        return;
-      }
     }
   }
 
@@ -6291,15 +6247,8 @@ export function openSketchMode(node, deps) {
 
   /* --- палитра инструментов --- */
 
-  const CONS_ARITY = {
-    horizontal: 1, vertical: 1, fixPoint: 1,
-    parallel: 2, perpendicular: 2, equalLength: 2, equalRadius: 2, coincident: 2
-  };
-  // горячие клавиши ограничений — как объявлено в палитре (раньше не работали)
-  const CONS_KEYS = {
-    j: 'coincident', h: 'horizontal', u: 'vertical', q: 'parallel',
-    w: 'perpendicular', z: 'equalLength', y: 'equalRadius', f: 'fixPoint'
-  };
+  /* Арности ограничений — из реестра (commands.js: CONSTRAINTS). */
+  const CONS_ARITY = Object.fromEntries(CONSTRAINTS.map(c => [c.id, c.arity]));
 
   /** Варианты семейства для инструмента (solidcraft sketch_families.rs). */
   function variantsForTool(id) {

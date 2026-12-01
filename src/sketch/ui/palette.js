@@ -118,111 +118,49 @@ export function createPalette(root, { groups, onSelect, variantsOf }) {
 }
 
 /**
- * Состав палитры редактора скетча.
- * Порядок групп — по БАЗИС-Мебельщику (Строить / Править / Размеры / Операции).
+ * Состав палитры редактора скетча — ГЕНЕРИРУЕТСЯ из единого реестра
+ * (src/sketch/commands.js: COMMANDS/CONSTRAINTS/ACTIONS/PANELS).
+ * Подписи клавиш и иконки — из реестра; ручных списков больше нет.
+ * Порядок групп — по БАЗИС-Мебельщику (Строить / Править / Размеры / Операции),
+ * состав групп — по компоновке Rhino (2d-refactor-plan.md §3.1).
  */
+import { COMMANDS, CONSTRAINTS, ACTIONS, PANELS } from '../commands.js';
+
 export function sketchPaletteGroups({ canEdit = true } = {}) {
+  const byGroup = (group) => COMMANDS
+    .filter(c => c.group === group)
+    .map(c => ({ id: c.id, icon: c.icon, title: c.title, key: c.displayKey || c.key }));
   const groups = [
     {
       id: 'select',
       label: '',
-      items: [
-        { id: 'select', icon: 'select', title: 'Выбор', key: 'Esc' }
-      ]
+      items: byGroup('select')
     },
-    {
-      id: 'geometry',
-      label: 'Геометрия',
-      items: [
-        { id: 'line', icon: 'line', title: 'Отрезок', key: 'L' },
-        { id: 'polyline', icon: 'polyline', title: 'Ломаная', key: 'P' },
-        { id: 'rect', icon: 'rect', title: 'Прямоугольник', key: 'R' },
-        { id: 'circle', icon: 'circle', title: 'Окружность', key: 'C' },
-        { id: 'arc', icon: 'arc', title: 'Дуга', key: 'A' },
-        { id: 'slot', icon: 'slot', title: 'Слот', key: 'Shift+Y' },
-        { id: 'polygon', icon: 'polygon', title: 'Многоугольник', key: 'Shift+J' },
-        { id: 'ellipse', icon: 'ellipse', title: 'Эллипс', key: 'E' },
-        { id: 'spline', icon: 'spline', title: 'Сплайн', key: 'S' }
-      ]
-    },
-    {
-      id: 'edit',
-      label: 'Правка',
-      items: [
-        { id: 'trim', icon: 'trim', title: 'Обрезать/продлить до границы', key: 'T' },
-        { id: 'extend', icon: 'extend', title: 'Продлить', key: 'X' },
-        { id: 'split2', icon: 'split', title: 'Разбить элемент 2 точками', key: 'Shift+S' },
-        { id: 'loop', icon: 'contour', title: 'Контур целиком (выбрать/перенести)' },
-        { id: 'join', icon: 'join', title: 'Соединить элементы в контур', key: 'Shift+O' },
-        { id: 'explode', icon: 'explode', title: 'Разорвать контур на элементы', key: 'Shift+R' },
-        { id: 'move', icon: 'move', title: 'Перемещение', key: 'Shift+V' },
-        { id: 'rotate', icon: 'rotate', title: 'Поворот вокруг точки', key: 'Shift+T' },
-        /* modify-операции solidcraft (sketch_modify_ui.rs, enum Mod) */
-        { id: 'mirror', icon: 'mirror', title: 'Зеркало', key: 'Shift+Z' },
-        { id: 'copy', icon: 'copy', title: 'Копия', key: 'Shift+D' },
-        { id: 'scale', icon: 'scale', title: 'Масштаб', key: 'Shift+Q' },
-        { id: 'pattern', icon: 'pattern', title: 'Массив (прямоугольный/круговой)', key: 'Shift+W' },
-        { id: 'offset', icon: 'offset', title: 'Смещение контура', key: 'O' },
-        { id: 'fillet', icon: 'fillet', title: 'Скругление (сопряжение)', key: 'N' },
-        { id: 'edge', icon: 'edges', title: 'Кромка (назначить на ребро)', key: 'Shift+K' },
-        { id: 'cutout', icon: 'cutout', title: 'Вырез (новый контур)', key: 'Shift+C' },
-        { id: 'assign', icon: 'assign', title: 'Назначить сущность (операция)', key: 'Shift+A' },
-        { id: 'union', icon: 'union', title: 'Объединить контуры', key: 'M' },
-        { id: 'subtract', icon: 'subtract', title: 'Вычесть контур', key: 'Shift+U' },
-        { id: 'intersect', icon: 'intersect', title: 'Пересечение контуров', key: 'Shift+I' }
-      ]
-    },
-    {
-      id: 'construct',
-      label: 'Построения',
-      items: [
-        { id: 'xline', icon: 'xline', title: 'Прямая (бесконечная)', key: 'Shift+L' },
-        { id: 'auxParallel', icon: 'parallelLine', title: 'Параллельная прямая', key: 'Shift+P' },
-        { id: 'auxNormal', icon: 'normalLine', title: 'Нормаль к элементу', key: 'Shift+N' },
-        { id: 'bisector', icon: 'bisector', title: 'Биссектриса угла', key: 'Shift+B' },
-        { id: 'rubber', icon: 'rubber', title: 'Резиновая нить (деформация)', key: 'Shift+G' }
-      ]
-    },
+    { id: 'geometry', label: 'Геометрия', items: byGroup('geometry') },
+    { id: 'edit', label: 'Правка', items: byGroup('edit') },
+    { id: 'transform', label: 'Трансформ', items: byGroup('transform') },
+    { id: 'construct', label: 'Построения', items: byGroup('construct') },
     {
       id: 'constraints',
       label: 'Ограничения',
       items: [
-        { id: 'coincident', icon: 'coincident', title: 'Совпадение', key: 'J' },
-        { id: 'horizontal', icon: 'horizontal', title: 'Горизонталь', key: 'H' },
-        { id: 'vertical', icon: 'vertical', title: 'Вертикаль', key: 'U' },
-        { id: 'parallel', icon: 'parallel', title: 'Параллель', key: 'Q' },
-        { id: 'perpendicular', icon: 'perpendicular', title: 'Перпендикуляр', key: 'W' },
-        { id: 'tangent', icon: 'tangent', title: 'Касание', key: 'Shift+A' },
-        { id: 'equalLength', icon: 'equal', title: 'Равная длина', key: 'Z' },
-        { id: 'equalRadius', icon: 'equalRadius', title: 'Равный радиус', key: 'Y' },
-        { id: 'fixPoint', icon: 'fixPoint', title: 'Фиксация', key: 'F' },
-        { id: 'unconstrain', icon: 'close', title: 'Снять ограничение (с выделенного)', key: 'Shift+X' }
+        ...CONSTRAINTS.slice(0, 5).map(c => ({ id: c.id, icon: c.icon, title: c.title, key: c.key })),
+        ...ACTIONS.filter(a => a.group === 'constraints').map(a => ({ id: a.id, icon: a.icon, title: a.title, key: a.key })),
+        ...CONSTRAINTS.slice(5).map(c => ({ id: c.id, icon: c.icon, title: c.title, key: c.key }))
       ]
     },
     {
       id: 'dimensions',
       label: 'Размеры',
       items: [
-        { id: 'dim', icon: 'dim', title: 'Размер', key: 'D' },
-        { id: 'dims', icon: 'dimHorizontal', title: 'Размеры по БАЗИС', key: 'G' }
+        ...byGroup('dimensions'),
+        ...ACTIONS.filter(a => a.id === 'dims').map(a => ({ id: a.id, icon: a.icon, title: a.title, key: a.key }))
       ]
     },
     {
       id: 'panels',
       label: 'Панели',
-      items: [
-        { id: 'edit', icon: 'edit', title: 'Редактирование детали', key: 'Shift+E' },
-        { id: 'mat', icon: 'material', title: 'Материал', key: 'Shift+M' },
-        { id: 'furn', icon: 'furniture', title: 'Фурнитура', key: 'Shift+F' },
-        { id: 'details', icon: 'sketch', title: 'Скетч', key: 'B' },
-        { id: 'entities', icon: 'entities', title: 'Сущности' },
-        { id: 'ops', icon: 'drilling', title: 'Операции', key: 'I' },
-        { id: 'gaps', icon: 'grooves', title: 'Пазы', key: 'Shift+G' },
-        { id: 'edges', icon: 'edges', title: 'Кромки', key: 'E' },
-        { id: 'contour', icon: 'contour', title: 'Контур и вырезы', key: 'Shift+R' },
-        { id: 'expressions', icon: 'expressions', title: 'Константы', key: 'K' },
-        { id: 'cons', icon: 'constraints', title: 'Ограничения' }
-      ]
+      items: PANELS.map(p => ({ id: p.id, icon: p.icon, title: p.title, key: p.key }))
     }
   ];
 

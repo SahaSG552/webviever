@@ -27,6 +27,7 @@
 | `docs/agents/ui-sdk.md` | интеграция `@ui-sdk/core/web`: что переносим (tree/dialog/collapsible), что оставляем своим (дерево модели, док-панели, VCL-скрипты), пилоты и дизайн-аудит |
 | `docs/agents/manipulator-research.md` | ресерч манипулятора и стыковки (SolidCraft приоритет): view-plane drag, разрешённые оси, snap к граням, readout, план внедрения |
 | `docs/agents/panels-layout.md` | панели: текущий движок, меню ПКМ из registry, выравнивание иконок/стрелок; dockview проверен и отклонён |
+| `docs/agents/2d-refactor-plan.md` | аудит и план рефакторинга 2д-редактора (фазы RF0–RF9, решения по кадру/параметрике/панелям, эталоны Rhino из RhinoMCP/research) |
 | `docs/agents/uid.md` | UID — число, ключи objByUid, привязка фурнитура→панель не хранится |
 | `docs/agents/materials.md` | мост материал → текстура (Firebird, bz_materials.json, public/materials-tex.json) |
 | `docs/agents/catalog-plan.md` | аудит и план каталогов материалов/фурнитуры: данные, `.f3d/.fr3d`, `MountFurniture`, поставщики, этапы M0–M6/F0–F8 |

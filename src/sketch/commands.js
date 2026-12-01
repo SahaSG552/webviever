@@ -1,17 +1,33 @@
 /**
- * Реестр команд 2D-редактора.
+ * ЕДИНЫЙ РЕЕСТР 2D-редактора: команды, ограничения, действия, панели.
+ *
+ * Единственный источник имён, иконок, горячих клавиш и групп для палитры,
+ * командной строки и клавиатуры (docs/agents/2d-refactor-plan.md §Ф0).
+ * Раньше хоткеи жили в трёх таблицах ui.js (TOOL_KEYS/SHIFT_TOOLS/CONS_KEYS)
+ * и расходились с подписями палитры — конфликтные клавиши разрешены здесь.
  *
  * Именование — как в CAD-системах (AutoCAD/БАЗИС): команда вводится именем
  * или сокращением («line», «l»), варианты построения — отдельными именами
  * («arc2pt», «arc3pt», «arcC»). БАЗИС-Мебельщик для построений тоже имеет
  * несколько способов («Окружность: задание радиуса/диаметра/по трём точкам»),
  * поэтому у каждой команды может быть список вариантов.
+ *
+ * Разрешение конфликтов хоткеев (политика «инструмент > ограничение > панель»):
+ *  • Shift+R — инструмент explode (панель «Контур» открывается из меню);
+ *  • Shift+A — ограничение «Касание» (команда assign — через палитру/строку «as»);
+ *  • Shift+G — инструмент rubber (панель «Пазы» — из меню);
+ *  • E — инструмент ellipse (панель «Кромки» — из меню);
+ *  • K/Shift+E/Shift+M/Shift+F — панели «Константы»/«Редактирование»/
+ *    «Материал»/«Фурнитура» (свободные клавиши, были без бинда).
  */
 export const COMMANDS = [
-  { id: 'line', title: 'Отрезок', tool: 'line', aliases: ['l', 'ln'], key: 'L' },
-  { id: 'polyline', title: 'Ломаная', tool: 'polyline', aliases: ['pl'], key: 'P' },
+  /* --- Выбор --- */
+  { id: 'select', title: 'Выбор', tool: 'select', aliases: [], key: 'V', displayKey: 'Esc', group: 'select', icon: 'select' },
+  /* --- Геометрия (эталон Rhino: Curve Drawing) --- */
+  { id: 'line', title: 'Отрезок', tool: 'line', aliases: ['l', 'ln'], key: 'L', group: 'geometry', icon: 'line' },
+  { id: 'polyline', title: 'Ломаная', tool: 'polyline', aliases: ['pl'], key: 'P', group: 'geometry', icon: 'polyline' },
   {
-    id: 'rect', title: 'Прямоугольник', tool: 'rect', aliases: ['rec'], key: 'R',
+    id: 'rect', title: 'Прямоугольник', tool: 'rect', aliases: ['rec'], key: 'R', group: 'geometry', icon: 'rect',
     variants: [
       { id: 'rect2pt', title: 'По двум точкам', aliases: ['rec2'] },
       { id: 'rect3pt', title: 'По трём точкам', aliases: ['rec3'] },
@@ -20,7 +36,7 @@ export const COMMANDS = [
     ]
   },
   {
-    id: 'circle', title: 'Окружность', tool: 'circle', aliases: ['c'], key: 'C',
+    id: 'circle', title: 'Окружность', tool: 'circle', aliases: ['c'], key: 'C', group: 'geometry', icon: 'circle',
     variants: [
       { id: 'circleCR', title: 'Центр и радиус', aliases: ['circcr'] },
       { id: 'circle2pt', title: 'По двум точкам (диаметр)', aliases: ['circ2'] },
@@ -30,7 +46,7 @@ export const COMMANDS = [
     ]
   },
   {
-    id: 'arc', title: 'Дуга', tool: 'arc', aliases: ['a'], key: 'A',
+    id: 'arc', title: 'Дуга', tool: 'arc', aliases: ['a'], key: 'A', group: 'geometry', icon: 'arc',
     variants: [
       { id: 'arc2pt', title: 'По двум точкам и радиусу', aliases: ['arc2'] },
       { id: 'arc3pt', title: 'По трём точкам', aliases: ['arc3'] },
@@ -39,7 +55,7 @@ export const COMMANDS = [
     ]
   },
   {
-    id: 'slot', title: 'Слот', tool: 'slot', aliases: ['sl'], key: 'Shift+Y',
+    id: 'slot', title: 'Слот', tool: 'slot', aliases: ['sl'], key: 'Shift+Y', group: 'geometry', icon: 'slot',
     variants: [
       { id: 'slotC2C', title: 'Центр–центр', aliases: ['slc2c'] },
       { id: 'slotOverall', title: 'Общий размер', aliases: ['slo'] },
@@ -49,50 +65,149 @@ export const COMMANDS = [
     ]
   },
   {
-    id: 'polygon', title: 'Многоугольник', tool: 'polygon', aliases: ['pg'], key: 'Shift+J',
+    id: 'polygon', title: 'Многоугольник', tool: 'polygon', aliases: ['pg'], key: 'Shift+J', group: 'geometry', icon: 'polygon',
     variants: [
       { id: 'polyInscribed', title: 'Вписанный', aliases: ['pgi'] },
       { id: 'polyCircumscribed', title: 'Описанный', aliases: ['pgc'] },
       { id: 'polyEdge', title: 'По стороне', aliases: ['pge'] }
     ]
   },
-  { id: 'ellipse', title: 'Эллипс', tool: 'ellipse', aliases: ['e'], key: 'E' },
+  { id: 'ellipse', title: 'Эллипс', tool: 'ellipse', aliases: ['e'], key: 'E', group: 'geometry', icon: 'ellipse' },
   {
-    id: 'spline', title: 'Сплайн', tool: 'spline', aliases: ['s'], key: 'S',
+    id: 'spline', title: 'Сплайн', tool: 'spline', aliases: ['s'], key: 'S', group: 'geometry', icon: 'spline',
     variants: [
       { id: 'splineFit', title: 'По точкам (подгонка)', aliases: ['splf'] },
       { id: 'splineCtrl', title: 'По контрольным точкам', aliases: ['splc'] }
     ]
   },
-  { id: 'trim', title: 'Обрезать', tool: 'trim', aliases: ['t'], key: 'T' },
-  { id: 'extend', title: 'Продлить', tool: 'extend', aliases: ['x'], key: 'X' },
-  { id: 'split2', title: 'Разбить элемент 2 точками', tool: 'split2', aliases: ['sp2'], key: 'Shift+S' },
+  /* --- Правка (эталон Rhino: Curve Tools) --- */
+  { id: 'trim', title: 'Обрезать', tool: 'trim', aliases: ['t'], key: 'T', group: 'edit', icon: 'trim' },
+  { id: 'extend', title: 'Продлить', tool: 'extend', aliases: ['x'], key: 'X', group: 'edit', icon: 'extend' },
+  { id: 'split2', title: 'Разбить элемент 2 точками', tool: 'split2', aliases: ['sp2'], key: 'Shift+S', group: 'edit', icon: 'split' },
   /* Выбор контура целиком (solidcraft: entity list) — контур переносится,
      копируется и отражается ГРУППОЙ, вместе со своими размерами. */
-  { id: 'loop', title: 'Выбрать контур', tool: 'loop', aliases: ['lc', 'contour'] },
-  { id: 'offset', title: 'Смещение контура', tool: 'offset', aliases: ['o'], key: 'O' },
-  { id: 'fillet', title: 'Скругление', tool: 'fillet', aliases: ['n'], key: 'N' },
-  { id: 'move', title: 'Перемещение', tool: 'move', aliases: ['mv'], key: 'Shift+V' },
-  { id: 'rotate', title: 'Поворот вокруг точки', tool: 'rotate', aliases: ['ro'], key: 'Shift+T' },
+  { id: 'loop', title: 'Контур целиком (выбрать/перенести)', tool: 'loop', aliases: ['lc', 'contour'], key: null, group: 'edit', icon: 'contour' },
+  { id: 'offset', title: 'Смещение контура', tool: 'offset', aliases: ['o'], key: 'O', group: 'edit', icon: 'offset' },
+  { id: 'fillet', title: 'Скругление (сопряжение)', tool: 'fillet', aliases: ['n'], key: 'N', group: 'edit', icon: 'fillet' },
+  { id: 'join', title: 'Соединить в контур', tool: 'join', aliases: ['jn'], key: 'Shift+O', group: 'edit', icon: 'join' },
+  { id: 'explode', title: 'Разорвать контур', tool: 'explode', aliases: ['ex'], key: 'Shift+R', group: 'edit', icon: 'explode' },
+  { id: 'union', title: 'Объединить контуры', tool: 'union', aliases: ['m'], key: 'M', group: 'edit', icon: 'union' },
+  { id: 'subtract', title: 'Вычесть контур', tool: 'subtract', aliases: [], key: 'Shift+U', group: 'edit', icon: 'subtract' },
+  { id: 'intersect', title: 'Пересечение контуров', tool: 'intersect', aliases: [], key: 'Shift+I', group: 'edit', icon: 'intersect' },
+  { id: 'cutout', title: 'Вырез', tool: 'cutout', aliases: ['cut'], key: 'Shift+C', group: 'edit', icon: 'cutout' },
+  /* назначение сущности: нарисованная геометрия → операция детали */
+  { id: 'assign', title: 'Назначить сущность', tool: 'assign', aliases: ['as'], key: null, group: 'edit', icon: 'assign' },
+  /* --- Трансформ (эталон Rhino: Transform) --- */
+  { id: 'move', title: 'Перемещение', tool: 'move', aliases: ['mv'], key: 'Shift+V', group: 'transform', icon: 'move' },
+  { id: 'rotate', title: 'Поворот вокруг точки', tool: 'rotate', aliases: ['ro'], key: 'Shift+T', group: 'transform', icon: 'rotate' },
   /* Modify-операции solidcraft (crates/ui-egui/src/sketch_modify_ui.rs, enum Mod). */
-  { id: 'mirror', title: 'Зеркало', tool: 'mirror', aliases: ['mir'], key: 'Shift+Z' },
-  { id: 'copy', title: 'Копия', tool: 'copy', aliases: ['cp'], key: 'Shift+D' },
-  { id: 'scale', title: 'Масштаб', tool: 'scale', aliases: ['sc'], key: 'Shift+Q' },
+  { id: 'mirror', title: 'Зеркало', tool: 'mirror', aliases: ['mir'], key: 'Shift+Z', group: 'transform', icon: 'mirror' },
+  { id: 'copy', title: 'Копия', tool: 'copy', aliases: ['cp'], key: 'Shift+D', group: 'transform', icon: 'copy' },
+  { id: 'scale', title: 'Масштаб', tool: 'scale', aliases: ['sc'], key: 'Shift+Q', group: 'transform', icon: 'scale' },
   {
-    id: 'pattern', title: 'Массив', tool: 'pattern', aliases: ['arr'], key: 'Shift+W',
+    id: 'pattern', title: 'Массив', tool: 'pattern', aliases: ['arr'], key: 'Shift+W', group: 'transform', icon: 'pattern',
     variants: [
       { id: 'patternRect', title: 'Прямоугольный', aliases: ['parr'] },
       { id: 'patternCirc', title: 'Круговой', aliases: ['parc'] }
     ]
   },
-  { id: 'cutout', title: 'Вырез', tool: 'cutout', aliases: ['cut'], key: 'Shift+C' },
-  /* назначение сущности: нарисованная геометрия → операция детали */
-  { id: 'assign', title: 'Назначить сущность', tool: 'assign', aliases: ['as'], key: 'Shift+A' },
-  /* JOIN/EXPLODE — работа с контуром как с объектом (AutoCAD) */
-  { id: 'join', title: 'Соединить в контур', tool: 'join', aliases: ['jn'], key: 'Shift+O' },
-  { id: 'explode', title: 'Разорвать контур', tool: 'explode', aliases: ['ex'], key: 'Shift+R' },
-  { id: 'union', title: 'Объединить контуры', tool: 'union', aliases: ['m'], key: 'M' }
+  /* --- Построения (вспомогательная геометрия) --- */
+  { id: 'xline', title: 'Прямая (бесконечная)', tool: 'xline', aliases: [], key: 'Shift+L', group: 'construct', icon: 'xline' },
+  { id: 'auxParallel', title: 'Параллельная прямая', tool: 'auxParallel', aliases: [], key: 'Shift+P', group: 'construct', icon: 'parallelLine' },
+  { id: 'auxNormal', title: 'Нормаль к элементу', tool: 'auxNormal', aliases: [], key: 'Shift+N', group: 'construct', icon: 'normalLine' },
+  { id: 'bisector', title: 'Биссектриса угла', tool: 'bisector', aliases: [], key: 'Shift+B', group: 'construct', icon: 'bisector' },
+  { id: 'rubber', title: 'Резиновая нить', tool: 'rubber', aliases: [], key: 'Shift+G', group: 'construct', icon: 'rubber' },
+  /* --- Кромка (мебельное) --- */
+  { id: 'edge', title: 'Кромка (назначить на ребро)', tool: 'edge', aliases: ['k'], key: 'Shift+K', group: 'edit', icon: 'edges' },
+  /* --- Размеры --- */
+  { id: 'dim', title: 'Размер', tool: 'dim', aliases: [], key: 'D', group: 'dimensions', icon: 'dim' }
 ];
+
+/**
+ * Ограничения решателя (ui.js: applyConstraint(id, arity)).
+ * Тангенс и «снять ограничение» — отдельные действия (ACTIONS).
+ */
+export const CONSTRAINTS = [
+  { id: 'coincident', title: 'Совпадение', icon: 'coincident', key: 'J', arity: 2 },
+  { id: 'horizontal', title: 'Горизонталь', icon: 'horizontal', key: 'H', arity: 1 },
+  { id: 'vertical', title: 'Вертикаль', icon: 'vertical', key: 'U', arity: 1 },
+  { id: 'parallel', title: 'Параллель', icon: 'parallel', key: 'Q', arity: 2 },
+  { id: 'perpendicular', title: 'Перпендикуляр', icon: 'perpendicular', key: 'W', arity: 2 },
+  { id: 'equalLength', title: 'Равная длина', icon: 'equal', key: 'Z', arity: 2 },
+  { id: 'equalRadius', title: 'Равный радиус', icon: 'equalRadius', key: 'Y', arity: 2 },
+  { id: 'fixPoint', title: 'Фиксация', icon: 'fixPoint', key: 'F', arity: 1 }
+];
+
+/**
+ * Действия (не инструменты, не панели): обработчик в ui.js.
+ */
+export const ACTIONS = [
+  { id: 'tangent', title: 'Касание', icon: 'tangent', key: 'Shift+A', group: 'constraints' },
+  { id: 'unconstrain', title: 'Снять ограничение (с выделенного)', icon: 'close', key: 'Shift+X', group: 'constraints' },
+  { id: 'dims', title: 'Размеры по БАЗИС', icon: 'dimHorizontal', key: 'G', group: 'dimensions' }
+];
+
+/**
+ * Док-панели 2D-режима (ui.js: SK_PANELS / openSketchPanel).
+ * Клавиша — только у панелей, чей бинд не конфликтует с инструментами.
+ */
+export const PANELS = [
+  { id: 'edit', title: 'Редактирование детали', icon: 'edit', key: 'Shift+E' },
+  { id: 'mat', title: 'Материал', icon: 'material', key: 'Shift+M' },
+  { id: 'furn', title: 'Фурнитура', icon: 'furniture', key: 'Shift+F' },
+  { id: 'details', title: 'Скетч', icon: 'sketch', key: 'B' },
+  { id: 'entities', title: 'Сущности', icon: 'entities', key: null },
+  { id: 'ops', title: 'Операции', icon: 'drilling', key: 'I' },
+  { id: 'gaps', title: 'Пазы', icon: 'grooves', key: null },
+  { id: 'edges', title: 'Кромки', icon: 'edges', key: null },
+  { id: 'contour', title: 'Контур и вырезы', icon: 'contour', key: null },
+  { id: 'expressions', title: 'Константы', icon: 'expressions', key: 'K' },
+  { id: 'cons', title: 'Ограничения', icon: 'constraints', key: null }
+];
+
+/** Все записи реестра одним списком (для индекса хоткеев). */
+export function allEntries() {
+  return [
+    ...COMMANDS.map(c => ({ kind: 'tool', ...c })),
+    ...CONSTRAINTS.map(c => ({ kind: 'constraint', ...c })),
+    ...ACTIONS.map(a => ({ kind: 'action', ...a })),
+    ...PANELS.map(p => ({ kind: 'panel', ...p }))
+  ];
+}
+
+const normKey = k => !k ? null : String(k).toLowerCase().replace(/\s+/g, '');
+
+let hotkeyIdx = null;
+/**
+ * Индекс «клавиша → запись» (клавиша нормализована: 'shift+a').
+ * Строится один раз; при сборке проверяется уникальность.
+ */
+export function hotkeyIndex() {
+  if (hotkeyIdx) return hotkeyIdx;
+  const idx = new Map();
+  for (const e of allEntries()) {
+    /* displayKey — только для ПОДПИСИ в палитре (например «Esc» у «Выбор»),
+       в индекс хоткеев идёт функциональная клавиша `key`. */
+    const k = normKey(e.key);
+    if (!k) continue;
+    if (idx.has(k)) throw new Error('sketch/commands: дублируется хоткей ' + k +
+      ' (' + idx.get(k).id + ' и ' + e.id + ')');
+    idx.set(k, e);
+  }
+  hotkeyIdx = idx;
+  return idx;
+}
+
+/** Запись реестра по нормализованной клавише (например 'shift+r'). */
+export function entryForHotkey(hk) {
+  return hotkeyIndex().get(normKey(hk)) || null;
+}
+
+/** Заголовок по id (инструмент, ограничение, действие или панель). */
+const titleIdx = new Map(allEntries().map(e => [e.id, e.title]));
+export function titleOf(id) {
+  return titleIdx.get(id) || null;
+}
 
 /** Все команды вместе с вариантами (для палитры). */
 export function allCommands() {

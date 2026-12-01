@@ -3,8 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert';
 import { VIEW_MODES, MODE_STYLE, styleOf, modeTitle, edgePlan, SEL_EDGE_COLOR } from '../src/viewmodes.js';
 
-test('все четыре режима описаны', () => {
-  assert.deepEqual(VIEW_MODES, ['shade', 'edges', 'wire', 'xray']);
+test('все пять режимов описаны', () => {
+  assert.deepEqual(VIEW_MODES, ['shade', 'edges', 'wire', 'xray', 'tech']);
   for (const m of VIEW_MODES) {
     const st = MODE_STYLE[m];
     assert.ok(st, 'режим ' + m + ' описан');
@@ -42,6 +42,19 @@ test('рёбра: в заливке нет, в «Гранях» сплошные
   assert.equal(MODE_STYLE.edges.edges, 'visible');
   assert.equal(MODE_STYLE.xray.edges, 'xray');
   assert.equal(MODE_STYLE.wire.edges, 'none');
+});
+
+test('tech (Ч/Б): монохромная заливка, рёбра как в рентгене, выделение видимое', () => {
+  const t = MODE_STYLE.tech;
+  assert.ok(t, 'режим tech описан');
+  assert.equal(t.mesh.transparent, false, 'заливка плотная');
+  assert.equal(t.mesh.wireframe, false);
+  assert.equal(t.edges, 'xray', 'рёбра со скрытыми — как в рентгене');
+  assert.equal(t.selEdges, 'visible', 'у выделенного — сплошные рёбра');
+  const p = edgePlan('tech', false, 0x112233);
+  assert.equal(p.solid, true);
+  assert.equal(p.hidden, true, 'двухпроходный рендер включён и в tech');
+  assert.notEqual(p.color, 0x112233, 'рёбра принудительно чёрные, не цвет детали');
 });
 
 test('edgePlan: выделенный объект — свой цвет рёбер и свой цвет скрытых', () => {

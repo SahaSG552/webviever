@@ -20,10 +20,14 @@
  */
 
 /** Канонический порядок режимов (как в панели «Режим отображения»). */
-export const VIEW_MODES = ['shade', 'edges', 'wire', 'xray'];
+export const VIEW_MODES = ['shade', 'edges', 'wire', 'xray', 'tech'];
 
-/** Стиль выделения: цвет ребра выделенного объекта (неизменный для всех режимов). */
+/** Цвет рёбер выделенного объекта (неизменный для всех режимов). */
 export const SEL_EDGE_COLOR = 0x8fd8ff;
+
+/** Технический режим: бумага/чёрные рёбра (§render3d-plan R3). */
+export const TECH_FACE_COLOR = 0xf1f1ee;
+export const TECH_EDGE_COLOR = 0x1a1a1a;
 
 export const MODE_STYLE = {
   shade: {
@@ -73,6 +77,21 @@ export const MODE_STYLE = {
     selEdges: 'xray',
     selEdgeColor: SEL_EDGE_COLOR,
     selHiddenColor: 0x2f6f9f,   // скрытые рёбра выделенного — синие
+  },
+  tech: {
+    // Технический (ч/б): белая заливка, чёрные сплошные рёбра, скрытые —
+    // серым пунктиром (как на чертеже); цвет детали и текстуры гасятся
+    // (см. viewstate.js → applyObjectState, TECH_FACE_COLOR).
+    title: 'Технический',
+    mesh: { wireframe: false, transparent: false, opacity: 1, depthWrite: true },
+    sel: {
+      color: 0x66ccff, emissive: 0x225577, roughness: 0.4, metalness: 0,
+      wireframe: false, transparent: false, opacity: 1, depthWrite: true,
+    },
+    edges: 'xray',
+    selEdges: 'visible',
+    selEdgeColor: SEL_EDGE_COLOR,
+    selHiddenColor: 0x2f6f9f,
   },
 };
 
@@ -203,10 +222,12 @@ export function edgePlan(mode, selected, nodeEdgeColor) {
   const st = styleOf(mode);
   const policy = selected ? st.selEdges : st.edges;
   const hidden = policy === 'xray';
+  // технический режим: рёбра ВСЕГДА чёрные, цвет детали/таблицы игнорируется
+  const tech = mode === 'tech' && !selected;
   return {
     solid: policy === 'visible' || hidden,
     hidden,
-    color: selected ? (st.selEdgeColor || null) : (nodeEdgeColor || null),
-    hiddenColor: selected ? (st.selHiddenColor || 0x9aa3ad) : 0x9aa3ad,
+    color: selected ? (st.selEdgeColor || null) : (tech ? TECH_EDGE_COLOR : (nodeEdgeColor || null)),
+    hiddenColor: selected ? (st.selHiddenColor || 0x9aa3ad) : (tech ? 0x8a8a8a : 0x9aa3ad),
   };
 }

@@ -2,6 +2,7 @@
 import '@ui-sdk/web/dialog';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { parseBazisXml } from './parse.js';
 import { cutProfileName } from './ops/profiles.js';
 import { isB3d, statsFromTree } from './b3d/readb3d.js';
@@ -11,7 +12,7 @@ import { saveB3dBytes, verifyB3dRoundTrip } from './b3d/save.js';
 import { buildScene, buildNode, highlight, shapeFromContour, setDraftVisible, setDraftBaseVisible, applyMaterialTextures } from './build.js';
 import { st, objByUid, brepByUid, renderer, scene, camera, controls } from './app/state.js';
 import { initSaveB3d, isB3dDoc, writeModelFile, bytesB64, modelPreviewPng, buildB3dSave, writeB3dFile } from './app/save-b3d.js';
-import { SEL_EDGE_COLOR, kindOfNode, NODE_KIND } from './viewmodes.js';
+import { SEL_EDGE_COLOR, kindOfNode, NODE_KIND, edgePlan } from './viewmodes.js';
 import {
   applySceneState, applySelectedState, resetSelectionMaterials, refreshMeshEdges,
   dashedSegsFromEdges,
@@ -127,6 +128,9 @@ let sketchMode = null;
 /* Материалы панели в 2D-режиме: призрачные копии, которые нужно
    восстанавливать после applyViewMode/BREP (иначе панель снова плотная). */
 let sketchGhostState = null;
+/* Аттач мешей фурнитуры, пришедшийся на активный 2D-режим: выполняется при
+   выходе из скетча (Ф2а) — иначе меши появились бы поверх проекции видимыми. */
+let deferredFurnitureAttach = null;
 let viewMode = 'shade';
 let orthoHalf = 2000;
 
@@ -140,7 +144,7 @@ function wireColorLive(n, hex) {
   for (const m of ms) {
     if (m.userData.op || m.userData.origMat) continue; // подсвечен/оверлей — не трогаем
     if (m.userData.baseColor === undefined) m.userData.baseColor = m.material.color.getHex();
-    m.userData.wireColored = true;
+    m.userData.modeColored = true;
     m.material.color.set(hex || m.userData.baseColor);
   }
 }
@@ -228,6 +232,35 @@ function syncSketchGhost() {
 
 // виды: плавно (flyTo ~220 мс, отключается prefers-reduced-motion)
 const setViewSmart = (name) => setViewAnimated(st.activeCam, controls, name);
+
+// ── РЕАЛИСТИЧНЫЙ СВЕТ (§render3d-plan R3): environment + ACES tone mapping ──
+// По умолчанию выключен (плоский свет, как в Базисе); состояние помним.
+let envOn = false;
+try { envOn = localStorage.getItem('bv.env') === '1'; } catch (e) {}
+let pmrem = null;
+function applyRenderEnv() {
+  renderer.toneMapping = envOn ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  if (envOn) {
+    if (!scene.environment) {
+      pmrem = pmrem || new THREE.PMREMGenerator(renderer);
+      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    }
+  } else {
+    scene.environment = null;
+  }
+  // смена окружения/тонмаппинга требует пересборки программ материалов
+  if (st.modelGroup) st.modelGroup.traverse(o => { if (o.material) o.material.needsUpdate = true; });
+  const b = document.getElementById('envbtn');
+  if (b) b.classList.toggle('on', envOn);
+}
+document.getElementById('envbtn').addEventListener('click', () => {
+  envOn = !envOn;
+  try { localStorage.setItem('bv.env', envOn ? '1' : '0'); } catch (e) {}
+  applyRenderEnv();
+  setStats(envOn ? 'реалистичный свет: вкл' : 'плоский свет (как в Базисе)');
+});
+applyRenderEnv();
 
 document.querySelectorAll('#vbar [data-view]').forEach(b => {
   b.title = VIEW_TITLES[b.dataset.view] || b.dataset.view;
@@ -3127,8 +3160,41 @@ function pickSolidAt(clientX, clientY) {
   }) || null;
 }
 
+// ── СЕЧЕНИЕ: drag ручки плоскости (§render3d-plan R3) ──
+// Ручка тянется вдоль оси сечения; плоскость драга фиксирована на старте,
+// сдвиг точки пересечения луча с ней → % слайдера secoff.
+let secDrag = null;
+function secRayAt(clientX, clientY) {
+  const r = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, st.activeCam);
+  return raycaster.ray.clone();
+}
 renderer.domElement.addEventListener('pointerdown', e => {
-  if (e.button !== 0 || sketchMode || marquee) return;
+  if (e.button !== 0 || sketchMode || !secOn || !secHandle || !secHandle.visible) return;
+  const ray = secRayAt(e.clientX, e.clientY);
+  const hit = raycaster.intersectObject(secHandle, true)[0];
+  if (!hit) return;
+  const axis = secAxis;
+  const n = new THREE.Vector3(axis === 'x' ? 1 : 0, axis === 'y' ? 1 : 0, axis === 'z' ? 1 : 0);
+  // Плоскость драга содержит ОСЬ сечения (не сама секущая плоскость — на ней
+  // координата оси не меняется): нормаль = axis × взгляд камеры.
+  const camDir = new THREE.Vector3();
+  st.activeCam.getWorldDirection(camDir);
+  let pn = new THREE.Vector3().crossVectors(n, camDir);
+  if (pn.lengthSq() < 1e-4) pn = new THREE.Vector3().crossVectors(n, new THREE.Vector3(0, 1, 0));
+  pn.normalize();
+  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(pn, secHandle.position);
+  const startPt = new THREE.Vector3();
+  if (!ray.intersectPlane(plane, startPt)) return;
+  const box = new THREE.Box3().setFromObject(st.modelGroup);
+  const half = box.isEmpty() ? 1 : box.getSize(new THREE.Vector3())[axis] / 2;
+  secDrag = { axis, plane, startPt, startVal: +document.getElementById('secoff').value, half };
+  controls.enableRotate = false;
+}, true);
+
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || sketchMode || marquee || secDrag) return;
   if (edgeBrush || edgePicker.active() || furnPlacer.active() || elasticHandles.blockSelect) return;
   if (scriptsRt.actionState && scriptsRt.actionState() && scriptsRt.actionState().open) return;
   if (pickSolidAt(e.clientX, e.clientY)) return;        // на объекте — обычная орбита
@@ -3209,6 +3275,16 @@ function maybeHover(e) {
   setHoverObj(group || hit.object, uid, (nd.artPos || '') + ' ' + (nd.name || ''));
 }
 renderer.domElement.addEventListener('pointermove', e => {
+  if (secDrag) {
+    const pt = new THREE.Vector3();
+    if (secRayAt(e.clientX, e.clientY).intersectPlane(secDrag.plane, pt)) {
+      const d = pt[secDrag.axis] - secDrag.startPt[secDrag.axis];
+      const v = Math.max(-100, Math.min(100, secDrag.startVal + (d / secDrag.half) * 100));
+      document.getElementById('secoff').value = Math.round(v);
+      updateSection();
+    }
+    return;
+  }
   if (marquee) {
     const x0 = Math.min(marquee.x0, e.clientX), y0 = Math.min(marquee.y0, e.clientY);
     const x1 = Math.max(marquee.x0, e.clientX), y1 = Math.max(marquee.y0, e.clientY);
@@ -3234,6 +3310,7 @@ renderer.domElement.addEventListener('pointermove', e => {
   }
 });
 renderer.domElement.addEventListener('pointerup', e => {
+  if (secDrag) { secDrag = null; controls.enableRotate = true; return; }
   if (edgeBrush) {
     const moved0 = Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY);
     if (e.button === 0 && moved0 <= 4) {
@@ -3498,16 +3575,23 @@ function openSketchFor(n, fname) {
   st.activeCam.lookAt(fc.target);
   controls.update();
 
-  /* 3. ИЗОЛЯЦИЯ ДЕТАЛИ: только панель. Остальные объекты (меши, рёбра,
-     вспомогательные линии) скрыты; сама панель — почти призрак, чтобы
-     чертёж читался на её месте, а не поверх плотной заливки. */
+  /* 3. ИЗОЛЯЦИЯ ДЕТАЛИ — БЕЛЫЙ СПИСОК (Ф2а плана 2д-рефакторинга): видимой
+     остаётся только поддерево целевой панели (призрак); всё прочее — меши
+     фурнитуры, рёбра, вспомогательные линии, объекты без userData.node —
+     скрыто. В hidden попадают только ранее видимые объекты — восстановление
+     не включает то, что было скрыто до входа. */
   const hidden = [];
   const ghostMats = [];
   const tuid = String(n.uid);
+  const belongsToTarget = o => {
+    for (let p = o; p; p = p.parent) {
+      const nd = p.userData && p.userData.node;
+      if (nd) return String(nd.uid) === tuid;
+    }
+    return false;
+  };
   st.modelGroup.traverse(o => {
-    const uid = o.userData.node && String(o.userData.node.uid);
-    if (!uid) return;
-    if (uid !== tuid) {
+    if (!belongsToTarget(o)) {
       if (o.visible && (o.isMesh || o.isLine || o.isPoints || o.isSprite)) {
         o.visible = false;
         hidden.push(o);
@@ -3630,6 +3714,7 @@ function openSketchFor(n, fname) {
     toast: msg => { const h = document.getElementById('stHint'); if (h) h.textContent = msg; },
     onDispose: () => {
       hidden.forEach(o => { o.visible = true; });
+      if (deferredFurnitureAttach) { const f = deferredFurnitureAttach; deferredFurnitureAttach = null; f(); }
       const drop = g => {
         if (!g) return;
         if (Array.isArray(g)) g.forEach(x => x && x.dispose && x.dispose());
@@ -5518,6 +5603,7 @@ async function attachFurnitureMeshes(model, group) {
     [cat, meshes] = await Promise.all([loadFurniture(), loadFurnitureMeshes()]);
   } catch { return 0; }
   if (st.currentModel !== model || !st.modelGroup) return 0;
+  if (sketchMode) { deferredFurnitureAttach = () => attachFurnitureMeshes(model, group); return 0; }
   setFurnitureVisuals(cat, meshes);
   let n = 0;
   group.traverse(o => {
@@ -5836,6 +5922,70 @@ document.getElementById('secbtn').addEventListener('click', () => {
 document.getElementById('secaxis').addEventListener('change', e => { secAxis = e.target.value; updateSection(); });
 document.getElementById('secoff').addEventListener('input', e => { updateSection(); });
 document.getElementById('secflip').addEventListener('click', () => { secFlip = !secFlip; updateSection(); });
+
+// ── СЕЧЕНИЕ: кэп разреза + ручка перетаскивания плоскости (§render3d-plan R3)
+// Кэп — квад чуть ЗА плоскостью (глобальный клиппинг на материал не отключить),
+// ручка — стрелка вдоль оси на центре плоскости; drag вдоль оси двигает off.
+let secCap = null, secHandle = null;
+function ensureSectionHelpers() {
+  if (secCap && secHandle) return;
+  secCap = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({
+      color: token('--bv-accent', '#4a90d9'), transparent: true, opacity: 0.22,
+      side: THREE.DoubleSide, depthWrite: false,
+    }),
+  );
+  secCap.renderOrder = 900;
+  secCap.userData.secHelper = true;
+  secHandle = new THREE.Group();
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.6, 1.6, 90, 10),
+    new THREE.MeshBasicMaterial({ color: token('--bv-accent', '#4a90d9'), depthWrite: false }),
+  );
+  shaft.rotation.x = Math.PI / 2; shaft.position.z = 45;
+  const tip = new THREE.Mesh(
+    new THREE.ConeGeometry(7, 18, 12),
+    new THREE.MeshBasicMaterial({ color: token('--bv-accent', '#4a90d9'), depthWrite: false }),
+  );
+  tip.rotation.x = Math.PI / 2; tip.position.z = 96;
+  secHandle.add(shaft, tip);
+  secHandle.traverse(o => { o.userData.secHelper = true; o.renderOrder = 901; });
+  scene.add(secCap, secHandle);
+}
+/** Раскладка кэпа/ручки по текущей плоскости (base/axis/center/size — из updateSection). */
+function layoutSectionHelpers(base, axis, center, size) {
+  if (!secOn) { if (secCap) secCap.visible = false; if (secHandle) secHandle.visible = false; return; }
+  ensureSectionHelpers();
+  secCap.visible = true; secHandle.visible = true;
+  const n = new THREE.Vector3(axis === 'x' ? 1 : 0, axis === 'y' ? 1 : 0, axis === 'z' ? 1 : 0);
+  if (secFlip) n.negate();
+  // кэп — чуть в ОСТАВЛЯЕМУЮ сторону: renderer.clippingPlanes — глобальные и
+  // режут в том числе сам кэп, в отсечённую сторону его ставить нельзя.
+  // Плоскость разреза при secFlip=false оставляет p<=base, при true — p>=base.
+  const eps = Math.max(size[axis] * 0.0015, 0.2);
+  const capOff = secFlip ? eps : -eps;
+  secCap.position.set(
+    axis === 'x' ? base + capOff : center.x,
+    axis === 'y' ? base + capOff : center.y,
+    axis === 'z' ? base + capOff : center.z,
+  );
+  // плоскость кэпа перпендикулярна оси сечения
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+  secCap.quaternion.copy(q);
+  // габарит квада — максимум из двух поперечных размеров
+  const cross = Math.max(...['x', 'y', 'z'].filter(a => a !== axis).map(a => size[a]));
+  secCap.scale.set(cross, cross, 1);
+  // ручка — на центре плоскости, стрелка по нормали (в видимую сторону)
+  secHandle.position.set(
+    axis === 'x' ? base : center.x,
+    axis === 'y' ? base : center.y,
+    axis === 'z' ? base : center.z,
+  );
+  secHandle.quaternion.copy(q);
+  const hs = Math.max(cross * 0.06, 40);
+  secHandle.scale.set(hs / 90, hs / 90, hs / 90);
+}
 
 // чертёжные элементы (габаритные рамки, размеры, отрезки, контуры-тексты):
 // в корпусе 4664 рамок — показываются только по запросу (тулбар «Виды»).
@@ -6162,6 +6312,7 @@ const draft3dTool = mountDraft3D({
 function updateSection() {
   if (!secOn) {
     renderer.clippingPlanes = [];
+    layoutSectionHelpers(0, secAxis, new THREE.Vector3(), new THREE.Vector3());
     return;
   }
   const box = new THREE.Box3().setFromObject(st.modelGroup);
@@ -6174,6 +6325,7 @@ function updateSection() {
   if (secFlip) { n.negate(); clipPlane.set(n, -base); } else clipPlane.set(n, base);
   clipPlane.normal.negate();
   renderer.clippingPlanes = [clipPlane];
+  layoutSectionHelpers(base, secAxis, c, s);
   document.getElementById('secval').textContent = Math.round(base);
 }
 
@@ -6246,10 +6398,13 @@ function renderFrame() {
   /* В 2D-режиме 3D-сцену рисуем: 2D-слой лежит ПОВЕРХ детали (режим поворота
      проекции), а деталь в сцене изолирована — один меш, а не тысячи. */
   const cam = st.activeCam;
-  if (viewMode !== 'xray') { renderer.render(scene, cam); return; }
+  // двухпроходный рендер нужен режимам СО СКРЫТЫМИ рёбрами (рентген,
+  // технический): препроход пишет z-буфер, пунктир скрытых живёт на GreaterDepth
+  const hiddenEdges = edgePlan(viewMode, false, null).hidden;
+  if (!hiddenEdges) { renderer.render(scene, cam); return; }
   // ПЕРЕСЧЁТ видимости граней (до препрохода: он читает z-буфер, а материалы
-  // уже должны быть с правильной прозрачностью).
-  try { xrayFacets.update(cam, performance.now()); } catch (e) { /* не ломаем рендер */ }
+  // уже должны быть с правильной прозрачностью) — только в рентгене.
+  if (viewMode === 'xray') { try { xrayFacets.update(cam, performance.now()); } catch (e) { /* не ломаем рендер */ } }
   const touched = [];
   const seenMat = new Set();
   st.modelGroup.traverse(o => {
@@ -6573,7 +6728,7 @@ function buildViewerApi() {
     setGumballSnap: d => setGumballSnap(d),
     setGumballPlanar: on => setGumballPlanar(on),
     setMode: m => {
-      if (!['shade', 'edges', 'wire', 'xray'].includes(m)) return;
+      if (!['shade', 'edges', 'wire', 'xray', 'tech'].includes(m)) return;
       viewMode = m;
       applyViewMode();
     },

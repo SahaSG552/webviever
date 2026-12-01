@@ -25,7 +25,7 @@
 import * as THREE from 'three';
 import {
   MODE_STYLE, edgePlan, SEL_EDGE_COLOR, modeMaterialProps,
-  kindOfSceneObject, kindOfNode, NODE_KIND,
+  kindOfSceneObject, kindOfNode, NODE_KIND, TECH_FACE_COLOR,
 } from './viewmodes.js';
 import { xrayMaterialState, applyXrayMaterial } from './xray.js';
 import { frameSelectionMaterial, resetFrameSelectionMaterial } from './furn/view.js';
@@ -263,18 +263,28 @@ function applyObjectState(o, ctx) {
   if (!mt) return null;
   const kind = kindOfSceneObject(o);
   applyPropsGuarded(mt, modeMaterialProps(mode, kind));
+  // технический режим: гасим текстуру (map) — ч/б вид без полотна БД
+  if (mode === 'tech') {
+    if (mt.map && !ud.techMap) { ud.techMap = mt.map; mt.map = null; mt.needsUpdate = true; }
+  } else if (ud.techMap) {
+    mt.map = ud.techMap; delete ud.techMap; mt.needsUpdate = true;
+  }
   if (mt.color) {
-    if (mode === 'wire') {
-      // базовый цвет снимаем ДО первой покраски каркасом
-      if (!ud.wireColored) ud.baseColor = mt.color.getHex();
-      ud.wireColored = true;
+    // базовый цвет детали снимаем ДО перекраски режимом; флаг ud.modeColored
+    // означает «цвет сейчас перекрашен режимом (wire/tech)»
+    if (!ud.modeColored) ud.baseColor = mt.color.getHex();
+    if (mode === 'tech') {
+      ud.modeColored = true;
+      mt.color.set(TECH_FACE_COLOR);
+    } else if (mode === 'wire') {
+      ud.modeColored = true;
       const n = ud.node;
       mt.color.set(n && n.edgeColor ? n.edgeColor : (ud.baseColor !== undefined ? ud.baseColor : mt.color.getHex()));
-    } else if (ud.wireColored) {
-      mt.color.set(ud.baseColor !== undefined ? ud.baseColor : mt.color.getHex());
-      ud.wireColored = false;
     } else {
-      ud.baseColor = mt.color.getHex();
+      if (ud.modeColored) {
+        mt.color.set(ud.baseColor !== undefined ? ud.baseColor : mt.color.getHex());
+        ud.modeColored = false;
+      }
     }
   }
   if (ctx.refreshEdges && o.isMesh) refreshMeshEdges(o, mode);

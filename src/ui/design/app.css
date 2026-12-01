@@ -913,6 +913,14 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   cursor: pointer;
 }
 #vcube .vface:hover { background: var(--bv-accent); border-color: var(--bv-accent); color: var(--bv-accent-ink); }
+/* углы куба — изометрия по октанту (§render3d-plan R2) */
+#vcube .vcorner {
+  position: absolute; left: 50%; top: 50%; width: 13px; height: 13px; margin: -7px;
+  border: 1px solid var(--bv-border, #444a55); border-radius: 3px;
+  background: color-mix(in srgb, var(--bv-accent) 12%, transparent);
+  cursor: pointer; backface-visibility: hidden;
+}
+#vcube .vcorner:hover { background: var(--bv-accent); border-color: var(--bv-accent); }
 #vcube .v-front { transform: translateZ(25px); }
 #vcube .v-back { transform: rotateY(180deg) translateZ(25px); }
 #vcube .v-right { transform: rotateY(90deg) translateZ(25px); }
@@ -1002,6 +1010,14 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   overflow: hidden;
 }
 #statusbar .st-model { color: var(--bv-ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; max-width: 30vw; }
+#statusbar .st-model + .st-model { color: var(--bv-accent); font-weight: 400; max-width: 24vw; }
+/* рамка выбора (§render3d-plan R2): окно — сплошная, пересечение — пунктир */
+.marquee {
+  position: fixed; z-index: 1000; pointer-events: none; display: none;
+  border: 1px solid var(--bv-accent, #4a90d9);
+  background: color-mix(in srgb, var(--bv-accent, #4a90d9) 10%, transparent);
+}
+.marquee.crossing { border-style: dashed; }
 #statusbar .st-stats { overflow: hidden; text-overflow: ellipsis; font-family: var(--bv-font-mono); font-size: var(--bv-fs-xs); }
 #statusbar .st-flex { flex: 1; }
 #statusbar .st-hint { color: var(--bv-ink-4); overflow: hidden; text-overflow: ellipsis; }

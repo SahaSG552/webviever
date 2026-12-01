@@ -311,3 +311,63 @@ export function applySelectedState(group, ctx) {
     if (o.userData && o.userData.origMat) applyObjectState(o, ctx);
   });
 }
+
+// ─────────────────────────── hover (prehighlight) ───────────────────────────
+//
+// Подсветка объекта под курсором: клон материала узла с лёгким emissive.
+// Клон — чтобы не мутировать материал узла (в R4 материалы станут общими);
+// живёт ровно один — на объекте под курсором.
+
+const HOVER_EMISSIVE = 0x17334a;
+let hoverTarget = null;
+
+/** Пройти мешы/линии узла (сам объект или его поддерево). */
+function eachVisual(obj, fn) {
+  if (!obj) return;
+  if (obj.isMesh || obj.isLine) fn(obj);
+  if (obj.traverse) obj.traverse(o => { if ((o.isMesh || o.isLine) && o !== obj) fn(o); });
+}
+
+function hoverMesh(m) {
+  if (m.userData.op || m.userData.issue || m.userData.origMat) return;
+  if (m.userData.hoverMat) return;
+  const base = m.material;
+  if (!base) return;
+  const mat = base.clone();
+  if (mat.emissive) mat.emissive.set(HOVER_EMISSIVE);
+  m.userData.hoverBase = base;
+  m.userData.hoverMat = mat;
+  m.material = mat;
+}
+
+/**
+ * Назначить hover-подсветку узлу (группа/меш). Выделенный не ховерится.
+ * @returns {boolean} true — объект сменился
+ */
+export function setHoverObject(obj) {
+  if (hoverTarget === obj) return false;
+  clearHoverObject();
+  if (!obj || obj.userData.origMat) return false;
+  hoverTarget = obj;
+  eachVisual(obj, hoverMesh);
+  return true;
+}
+
+/** Снять hover-подсветку. @returns {boolean} true — был снят */
+export function clearHoverObject() {
+  if (!hoverTarget) return false;
+  const t = hoverTarget;
+  hoverTarget = null;
+  eachVisual(t, m => {
+    if (m.userData.hoverMat) {
+      m.material = m.userData.hoverBase;
+      m.userData.hoverMat.dispose();
+      delete m.userData.hoverMat;
+      delete m.userData.hoverBase;
+    }
+  });
+  return true;
+}
+
+/** Объект под курсором (для сброса при пересборке сцены). */
+export function currentHover() { return hoverTarget; }

@@ -11,7 +11,7 @@ import { saveB3dBytes, verifyB3dRoundTrip } from './b3d/save.js';
 import { buildScene, buildNode, highlight, shapeFromContour, setDraftVisible, setDraftBaseVisible, applyMaterialTextures } from './build.js';
 import { st, objByUid, brepByUid, renderer, scene, camera, controls } from './app/state.js';
 import { initSaveB3d, isB3dDoc, writeModelFile, bytesB64, modelPreviewPng, buildB3dSave, writeB3dFile } from './app/save-b3d.js';
-import { SEL_EDGE_COLOR } from './viewmodes.js';
+import { SEL_EDGE_COLOR, kindOfNode, NODE_KIND } from './viewmodes.js';
 import {
   applySceneState, applySelectedState, resetSelectionMaterials, refreshMeshEdges,
   dashedSegsFromEdges,
@@ -41,7 +41,11 @@ import { validateFurniture } from './furn/validate.js';
 import { isFastenerScheme, schemeInfo, layoutScheme, schemeOffsets } from './furn/scheme.js';
 import { furnitureOfNodes, moveFurniture, rotateFurniture, restorePanelFurniture, holePickTarget, unitQuat, quatDelta } from './furn/attach.js';
 import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
-import { VIEWS, VIEW_TITLES, setView, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
+import { VIEWS, VIEW_TITLES, setView, setViewAnimated, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
+import { marqueeRect, selectByMarquee, projectNodeBounds, setMathClasses, hoverAllowed } from './interact.js';
+import { setHoverObject, clearHoverObject } from './viewstate.js';
+import { markRenderDirty } from './render-scheduler.js';
+setMathClasses(THREE.Box3, THREE.Vector3);
 import { createHistory } from './history.js';
 import { mountPanels, addPanel, addPanelAction, resetLayout, chromeInsets, setPanelVisible, panelInsets } from './panels.js';
 import { diagAdd, diagClear, diagList, diagCounts, diagCategorize } from './diag.js';
@@ -194,6 +198,7 @@ function dashedPolyline(pts, dash, gap) {
  */
 function applyViewMode() {
   if (!st.modelGroup) return;
+  clearHoverObject();
   resetSelectionMaterials();
   applySceneState(st.modelGroup, { mode: viewMode, refreshEdges: true });
   xrayFacets.invalidate();
@@ -221,9 +226,12 @@ function syncSketchGhost() {
   }
 }
 
+// виды: плавно (flyTo ~220 мс, отключается prefers-reduced-motion)
+const setViewSmart = (name) => setViewAnimated(st.activeCam, controls, name);
+
 document.querySelectorAll('#vbar [data-view]').forEach(b => {
   b.title = VIEW_TITLES[b.dataset.view] || b.dataset.view;
-  b.addEventListener('click', () => setView(st.activeCam, controls, b.dataset.view));
+  b.addEventListener('click', () => setViewSmart(b.dataset.view));
 });
 document.querySelectorAll('#vbar [data-mode]').forEach(b => {
   b.addEventListener('click', () => {
@@ -261,7 +269,7 @@ function showVMenu(x, y) {
     const d = document.createElement('div');
     d.className = 'tmenu-item';
     d.textContent = VIEW_TITLES[k];
-    d.addEventListener('click', ev => { ev.stopPropagation(); m.remove(); setView(st.activeCam, controls, k); });
+    d.addEventListener('click', ev => { ev.stopPropagation(); m.remove(); setViewSmart(k); });
     m.appendChild(d);
   });
   document.body.appendChild(m);
@@ -269,7 +277,7 @@ function showVMenu(x, y) {
   setTimeout(() => document.addEventListener('click', hide), 0);
 }
 
-buildCube(document.getElementById('vcube'), v => setView(st.activeCam, controls, v));
+buildCube(document.getElementById('vcube'), v => setViewSmart(v));
 
 // ---------- навигация: одна кнопка zoom-fit (выделенное, иначе всё), проекция не меняется ----------
 {
@@ -1110,6 +1118,7 @@ function selectByUids(uids, opts) {
   // ВЫДЕЛЕНИЕ ХРАНИТ ТО, ЧТО ВЫБРАЛИ. Фурнитура панели может подсвечиваться
   // вместе с ней (#tfurn), но фокус/свойства/манипулятор остаются на панели —
   // иначе панель нельзя тянуть за узловые точки (выбор становился групповым).
+  clearHoverObject(); // hover-клон не должен попасть в origMat при выделении
   const selected = [...new Set((uids || []).map(String))];
   const visual = withPanelFurniture(selected);
   const meshes = [];
@@ -1745,6 +1754,7 @@ async function exportDoc(format) {
 
 function clearModel(statusMsg) {
   if (st.modelGroup) { scene.remove(st.modelGroup); st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  clearHoverObject(); hoverUid = null;
   st.modelGroup = null;
   highlight(null);
   objByUid.clear();
@@ -2932,6 +2942,7 @@ function rebuildScene() {
   st.modelGroup = buildScene(st.currentModel, scene);
   st.modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
   stampSceneSignatures(st.modelGroup);
+  clearHoverObject(); hoverUid = null;       // hover ссылался на старую сцену
   applyDraft();
   clearDraftHover();         // маркеры наведения инструмента построений — к старой сцене
   rerenderTree();
@@ -3092,6 +3103,70 @@ function restoreElasticTree(snap) {
 
 const raycaster = new THREE.Raycaster();
 let downX = 0, downY = 0, downBtn = 0;
+
+// ── РАМКА ВЫБОРА (§render3d-plan R2): ЛКМ-драг с пустого места ──
+// ЛКМ на объекте — орбита (как было); ЛКМ на пустоте — рамка (окно при
+// драге слева-направо, пересечение — справа-налево). Перехват в capture-фазе
+// ДО OrbitControls: если рамка началась — вращение на этот жест отключается.
+let marquee = null;
+const marqueeEl = document.createElement('div');
+marqueeEl.className = 'marquee';
+marqueeEl.style.display = 'none';
+document.body.appendChild(marqueeEl);
+
+function pickSolidAt(clientX, clientY) {
+  if (!st.modelGroup) return null;
+  const r = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, st.activeCam);
+  return raycaster.intersectObject(st.modelGroup, true).find(h => {
+    const nd = h.object.userData && h.object.userData.node;
+    return nd && !h.object.userData.op && !h.object.userData.issue
+      && !h.object.userData.edge && !h.object.userData.edgeLayer
+      && kindOfNode(nd) === NODE_KIND.SOLID && isShown(h.object);
+  }) || null;
+}
+
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || sketchMode || marquee) return;
+  if (edgeBrush || edgePicker.active() || furnPlacer.active() || elasticHandles.blockSelect) return;
+  if (scriptsRt.actionState && scriptsRt.actionState() && scriptsRt.actionState().open) return;
+  if (pickSolidAt(e.clientX, e.clientY)) return;        // на объекте — обычная орбита
+  marquee = { x0: e.clientX, y0: e.clientY, additive: !!(e.ctrlKey || e.shiftKey) };
+  controls.enableRotate = false;
+}, true);
+
+function marqueeEntries() {
+  const out = [];
+  if (!st.modelGroup) return out;
+  const w = innerWidth, h = innerHeight;
+  for (const [uid, o] of objByUid) {
+    const nd = o.userData && o.userData.node;
+    if (!nd || !o.visible) continue;
+    if (kindOfNode(nd) !== NODE_KIND.SOLID) continue;  // чертёжные/спрайты мимо рамки
+    const b = projectNodeBounds(o, st.activeCam, w, h);
+    if (b) out.push({ uid: String(uid), b });
+  }
+  return out;
+}
+
+function marqueeFinish(e) {
+  const m = marquee;
+  marquee = null;
+  controls.enableRotate = true;
+  marqueeEl.style.display = 'none';
+  const moved = Math.abs(e.clientX - m.x0) + Math.abs(e.clientY - m.y0);
+  if (moved <= 4 || !st.modelGroup) {
+    // клик по пустоте — снять всё (как обычный клик в пустоту)
+    clearSelOp(); highlight(null); showInfo(null); treeHighlight(treeEl, null); refreshHiddenBox();
+    return;
+  }
+  const rect = marqueeRect(m.x0, m.y0, e.clientX, e.clientY);
+  const uids = selectByMarquee(marqueeEntries(), rect, m.additive, getSelected());
+  selectByUids(uids);
+  setStats(rect.window ? `рамка (окно): выбрано ${uids.length}` : `рамка (пересечение): выбрано ${uids.length}`);
+}
+
 renderer.domElement.addEventListener('pointerdown', e => { if (sketchMode) return; downX = e.clientX; downY = e.clientY; downBtn = e.button; });
 renderer.domElement.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
@@ -3102,10 +3177,51 @@ document.addEventListener('contextmenu', e => {
   e.preventDefault();
 });
 let lastCanvasClick = null;
+// ── PREHIGHLIGHT (§render3d-plan R2): подсветка объекта под курсором ──
+let hoverUid = null, hoverT = 0;
+const stHoverEl = document.getElementById('stHover');
+function setHoverObj(obj, uid, name) {
+  if (uid !== hoverUid) {
+    clearHoverObject();
+    hoverUid = uid || null;
+    if (obj) setHoverObject(obj);
+    renderer.domElement.style.cursor = obj ? 'pointer' : '';
+  }
+  if (stHoverEl) stHoverEl.textContent = name ? '· ' + name : '';
+}
+function maybeHover(e) {
+  const now = performance.now();
+  if (now - hoverT < 60) return;                      // троттлинг рейкаста
+  hoverT = now;
+  const ok = hoverAllowed({
+    sketchMode, edgeBrush, edgePickerActive: edgePicker.active(),
+    furnPlacerActive: furnPlacer.active(), buttons: e.buttons,
+    marquee: !!marquee, elasticBlockSelect: elasticHandles.blockSelect,
+    actionOpen: !!(scriptsRt.actionState && scriptsRt.actionState() && scriptsRt.actionState().open),
+  });
+  if (!ok || !st.modelGroup) { if (hoverUid !== null) setHoverObj(null, null, ''); return; }
+  const hit = pickSolidAt(e.clientX, e.clientY);
+  if (!hit) { if (hoverUid !== null) setHoverObj(null, null, ''); return; }
+  const nd = hit.object.userData.node;
+  const uid = String(nd.uid);
+  if (uid === hoverUid) return;
+  const group = objByUid.get(uk(uid));
+  setHoverObj(group || hit.object, uid, (nd.artPos || '') + ' ' + (nd.name || ''));
+}
 renderer.domElement.addEventListener('pointermove', e => {
+  if (marquee) {
+    const x0 = Math.min(marquee.x0, e.clientX), y0 = Math.min(marquee.y0, e.clientY);
+    const x1 = Math.max(marquee.x0, e.clientX), y1 = Math.max(marquee.y0, e.clientY);
+    marqueeEl.style.display = '';
+    marqueeEl.style.left = x0 + 'px'; marqueeEl.style.top = y0 + 'px';
+    marqueeEl.style.width = (x1 - x0) + 'px'; marqueeEl.style.height = (y1 - y0) + 'px';
+    marqueeEl.classList.toggle('crossing', e.clientX < marquee.x0 || e.clientY < marquee.y0);
+    return;
+  }
   if (edgeBrush) hoverEdgeBrush(e);
-  if (edgePicker.active()) edgePicker.hover({ x: e.clientX, y: e.clientY });
-  if (furnPlacer.active()) { furnPlacer.hover(e.clientX, e.clientY); return; }
+  else if (edgePicker.active()) edgePicker.hover({ x: e.clientX, y: e.clientY });
+  else if (furnPlacer.active()) { furnPlacer.hover(e.clientX, e.clientY); return; }
+  else maybeHover(e);
   // Интерактивный Action: Pos3/Get3DObject + OnMove. Только когда операция
   // скрипта открыта; иначе маркер сразу снимаем.
   const aState = scriptsRt.actionState ? scriptsRt.actionState() : null;
@@ -3152,6 +3268,7 @@ renderer.domElement.addEventListener('pointerup', e => {
       }
     }
   }
+  if (marquee) { marqueeFinish(e); return; } // рамка выбора: точка/драг от пустого места
   if (elasticHandles.blockSelect) { lastCanvasClick = { x: e.clientX, y: e.clientY, blocked: 'blockSelect' }; return; }   // тянем ручку ресайза — не выбор
   const moved = Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY);
   if (e.button === 1 && moved <= 4) { showVMenu(e.clientX, e.clientY); return; } // СКМ-клик — выбор проекции (как в БАЗИС)

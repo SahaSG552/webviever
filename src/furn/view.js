@@ -79,6 +79,12 @@ export function frameSelectionMaterial() {
   return m;
 }
 
+/** Сбросить материал выделения каркаса (при смене режима: §render3d-plan R1). */
+export function resetFrameSelectionMaterial() {
+  const m = matCache.get('frame-sel');
+  if (m) { m.dispose(); matCache.delete('frame-sel'); }
+}
+
 /** Тонкие рёбра поверх граней — чтобы форма читалась без меш-сетки. */
 function edgeMaterial() {
   if (matCache.has('frame-edge')) return matCache.get('frame-edge');

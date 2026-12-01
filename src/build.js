@@ -11,7 +11,7 @@ import { buildFurnitureMesh, buildFastenerFrame, buildHoleIssueOverlay, furnitur
 
 const matCache = new Map();
 const texCache = new Map();
-export const HIGHLIGHT = new THREE.MeshStandardMaterial({ color: 0x66ccff, emissive: 0x225577, roughness: 0.4 });
+// HIGHLIGHT (базовый материал выделения) — в src/viewstate.js, реэкспорт ниже
 
 function matFromColor(hexStr, def) {
   const key = hexStr || def;
@@ -288,7 +288,12 @@ const DRAFT_COLORS = {
  */
 export const DRAFT_BASE_TYPES = new Set(['limits', 'line3d', 'auxline', 'hole']);
 /** Цвет выделения чертёжного узла (как у объёмных — SEL_EDGE_COLOR). */
-export const DRAFT_SEL_COLOR = 0x8fd8ff;
+export { DRAFT_SEL_COLOR, draftSelMaterial, selectionMaterial, HIGHLIGHT, resetSelectionMaterials, disposeSelCover } from './viewstate.js';
+import {
+  selectionMaterial as _selectionMaterial,
+  draftSelMaterial as _draftSelMaterial,
+  disposeSelCover as _disposeSelCover,
+} from './viewstate.js';
 const draftMats = new Map();
 function draftMat(kind) {
   if (!draftMats.has(kind)) {
@@ -297,24 +302,6 @@ function draftMat(kind) {
     }));
   }
   return draftMats.get(kind);
-}
-
-/**
- * Материал выделения для чертёжного узла — ОТДЕЛЬНЫЙ на каждый узел.
- *
- * Общий материал (один на тип) не годится: подсветка одного узла красила бы
- * все узлы того же типа («стиль протекает»). Здесь — клон собственного
- * материала узла с цветом выделения.
- */
-export function draftSelMaterial(obj) {
-  if (obj.userData.selMat) return obj.userData.selMat;
-  const base = obj.userData.draftMat || obj.material;
-  const m = base.clone();
-  if (m.color) m.color.set(DRAFT_SEL_COLOR);
-  m.opacity = 1;
-  m.transparent = false;
-  obj.userData.selMat = m;
-  return m;
 }
 
 /** Рёбра параллелепипеда 0..w × 0..h × 0..d; вырожденные рёбра отбрасываются. */
@@ -859,34 +846,10 @@ export function collectCsgOps(o, root) {
  * (после рентгена оставалось полупрозрачным). Теперь у каждого режима свой
  * стиль выделения (src/viewmodes.js).
  */
-const selMats = new Map();
-export function selectionMaterial(mode) {
-  const name = (mode && MODE_STYLE[mode]) ? mode : 'shade';
-  if (name === 'shade') return HIGHLIGHT;   // базовый материал = заливка
-  let m = selMats.get(name);
-  if (!m) {
-    const st = MODE_STYLE[name].sel;
-    m = new THREE.MeshStandardMaterial({
-      color: st.color,
-      emissive: st.emissive || 0x000000,
-      roughness: st.roughness === undefined ? 0.4 : st.roughness,
-      metalness: st.metalness || 0,
-    });
-    // свойства режима (каркас/прозрачность/глубина) — сразу, иначе выделение
-    // выглядит не так, как задумано режимом
-    const p = st;
-    m.wireframe = !!p.wireframe;
-    m.transparent = !!p.transparent;
-    m.opacity = p.opacity === undefined ? 1 : p.opacity;
-    m.depthWrite = p.depthWrite === undefined ? true : !!p.depthWrite;
-    selMats.set(name, m);
-  }
-  return m;
-}
-
 /**
- * Применить к материалу свойства режима отображения (заливка / каркас /
- * прозрачность). selected — материал выделения (у него свой набор).
+ * Материалы выделения — в src/viewstate.js (единый применятель, §render3d-plan R1);
+ * здесь фасады: export ... from './viewstate.js' выше. applyModeProps остаётся
+ * локальным — им восстанавливается стиль исходного материала при снятии выделения.
  */
 export function applyModeProps(mat, mode, selected) {
   if (!mat) return;
@@ -903,7 +866,7 @@ export function highlight(obj, mode) {
   // принимает меш или массив мешей; снятие — null/[]
   const arr = obj ? (Array.isArray(obj) ? obj : [obj]) : [];
   const modeName = mode || (window.__viewer && window.__viewer.viewMode) || 'shade';
-  const sel = selectionMaterial(modeName);
+  const sel = _selectionMaterial(modeName);
   // origMat «заморожен» в момент выделения — при снятии синхронизируем с
   // текущим режимом, иначе объект остаётся в старом режиме (рентген/каркас)
   if (window.__picked && window.__picked.length) {
@@ -918,6 +881,8 @@ export function highlight(obj, mode) {
       }
       const orig = p.userData.origMat;
       if (orig) { p.material = orig; if (!orig.userData || !orig.userData.furnitureFrame) applyModeProps(orig, modeName, false); }
+      // клон покрытия рентгена больше не нужен — освобождаем
+      _disposeSelCover(p);
       delete p.userData.origMat;
     }
   }
@@ -927,7 +892,7 @@ export function highlight(obj, mode) {
     if (o.userData.draft) {
       // свой материал выделения на каждый чертёжный узел
       if (!o.userData.origMat) o.userData.origMat = o.material;
-      o.material = draftSelMaterial(o);
+      o.material = _draftSelMaterial(o);
       continue;
     }
     if (o.material !== sel) {

@@ -1,0 +1,313 @@
+/**
+ * viewstate.js — ЕДИНЫЙ ПРИМЕНИТЕЛЬ ВИЗУАЛЬНОГО СОСТОЯНИЯ (§render3d-plan R1).
+ *
+ * Единственное место, где решается «как выглядит объект сцены». Раньше в
+ * материалы писали несколько «хозяев» (applyViewMode, рентген-проход,
+ * highlight, wireColorLive, ghost 2D-режима), причём некоторые мутировали
+ * ОБЩИЕ материалы (выделения, каркаса фурнитуры) — из-за этого выделение
+ * «залипало» после рентгена, каркасы оставались полупрозрачными, клоны
+ * материалов не освобождались.
+ *
+ * Правила модуля:
+ *   1. Общий материал (селект по режиму, каркас выделения, кэши рёбер) НИКОГДА
+ *      не мутируется состоянием отдельного объекта. Покрытие рентгена живёт в
+ *      ПЕР-МЕШЕВОМ клоне (userData.selCoverMat) и освобождается при выходе из
+ *      xray / снятии выделения / смене режима.
+ *   2. Смена режима сбрасывает общие материалы (resetSelectionMaterials) и
+ *      переприменяет стиль ко всей сцене одним проходом (applySceneState).
+ *   3. Свойства материала пишутся только при реальном изменении (writeIfDiff)
+ *      — лишние needsUpdate не дёргают шейдерный кэш.
+ *
+ * Модуль импортирует three и чистые viewmodes/xray; node-тесты гоняют его на
+ * duck-typed материалах (tools/viewstate.test.mjs).
+ */
+
+import * as THREE from 'three';
+import {
+  MODE_STYLE, edgePlan, SEL_EDGE_COLOR, modeMaterialProps,
+  kindOfSceneObject, kindOfNode, NODE_KIND,
+} from './viewmodes.js';
+import { xrayMaterialState, applyXrayMaterial } from './xray.js';
+import { frameSelectionMaterial, resetFrameSelectionMaterial } from './furn/view.js';
+
+// ─────────────────────── материалы выделения (по режиму) ───────────────────────
+
+/** Базовый материал выделения = заливка режима «Заливка». */
+export const HIGHLIGHT = new THREE.MeshStandardMaterial({ color: 0x66ccff, emissive: 0x225577, roughness: 0.4 });
+
+const selMats = new Map();
+
+/** Материал выделения режима (кэш по имени; 'shade' → HIGHLIGHT). */
+export function selectionMaterial(mode) {
+  const name = (mode && MODE_STYLE[mode]) ? mode : 'shade';
+  if (name === 'shade') return HIGHLIGHT;
+  let m = selMats.get(name);
+  if (!m) {
+    const st = MODE_STYLE[name].sel;
+    m = new THREE.MeshStandardMaterial({
+      color: st.color,
+      emissive: st.emissive || 0x000000,
+      roughness: st.roughness === undefined ? 0.4 : st.roughness,
+      metalness: st.metalness || 0,
+    });
+    m.wireframe = !!st.wireframe;
+    m.transparent = !!st.transparent;
+    m.opacity = st.opacity === undefined ? 1 : st.opacity;
+    m.depthWrite = st.depthWrite === undefined ? true : !!st.depthWrite;
+    selMats.set(name, m);
+  }
+  return m;
+}
+
+/**
+ * Сбросить общие материалы выделения под текущие MODE_STYLE.
+ * Вызывается при СМЕНЕ РЕЖИМА: материалы режима могли быть мутированы
+ * состоянием покрытия (историческая причина «залипания» после рентгена).
+ */
+export function resetSelectionMaterials() {
+  for (const m of selMats.values()) m.dispose();
+  selMats.clear();
+  resetFrameSelectionMaterial();
+}
+
+// ─────────────────────── чертёжные узлы: материал выделения ───────────────────────
+
+export const DRAFT_SEL_COLOR = 0x8fd8ff;
+
+/** Свой материал выделения чертёжного узла (кэш в userData.selMat). */
+export function draftSelMaterial(obj) {
+  if (obj.userData.selMat) return obj.userData.selMat;
+  const base = obj.userData.draftMat || obj.material;
+  const m = base.clone();
+  if (m.color) m.color.set(DRAFT_SEL_COLOR);
+  m.opacity = 1;
+  m.transparent = false;
+  obj.userData.selMat = m;
+  return m;
+}
+
+// ─────────────────────── рёбра: материалы и построение ───────────────────────
+
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: 0.55 });
+
+const perEdgeMats = new Map();
+function perEdgeMat(hex) {
+  let mt = perEdgeMats.get(hex);
+  if (!mt) {
+    mt = new THREE.LineBasicMaterial({ color: new THREE.Color(hex), transparent: true, opacity: 0.9 });
+    perEdgeMats.set(hex, mt);
+  }
+  return mt;
+}
+
+// рёбра для рентгена: читают z-буфер, но не пишут — иначе пунктир GreaterDepth
+// совпадает с z сплошных рёбер и никогда не проходит
+const xEdgeMats = new Map();
+function xEdgeMat(hex) {
+  let mt = xEdgeMats.get(hex || 'def');
+  if (!mt) {
+    mt = new THREE.LineBasicMaterial({ color: hex ? new THREE.Color(hex) : new THREE.Color(0x0a0a0a), transparent: true, opacity: 0.9, depthTest: true, depthWrite: false });
+    xEdgeMats.set(hex || 'def', mt);
+  }
+  return mt;
+}
+
+let selEdgeMatCache = null;
+function selEdgeMat() {
+  if (!selEdgeMatCache) {
+    selEdgeMatCache = new THREE.LineBasicMaterial({
+      color: SEL_EDGE_COLOR, transparent: true, opacity: 0.95,
+      depthTest: true, depthWrite: false,
+    });
+  }
+  return selEdgeMatCache;
+}
+
+/** Пунктир без LineDashedMaterial: подотрезки dash/gap, красим LineBasic. */
+export function dashedSegsFromEdges(srcGeo, dash, gap) {
+  const pos = srcGeo.attributes.position;
+  const out = [];
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i += 2) {
+    a.fromBufferAttribute(pos, i);
+    b.fromBufferAttribute(pos, i + 1);
+    const len = a.distanceTo(b);
+    if (!(len > 1e-6)) continue;
+    let t = 0;
+    while (t < len) {
+      const t2 = Math.min(t + dash, len);
+      out.push(a.clone().lerp(b, t / len), a.clone().lerp(b, t2 / len));
+      t = t2 + gap;
+    }
+  }
+  return new THREE.BufferGeometry().setFromPoints(out);
+}
+
+/**
+ * Рёбра меша — по правилам режима (src/viewmodes.js → edgePlan).
+ * Перестраивает LineSegments-слои mesh.userData.edges / edgesDash.
+ */
+export function refreshMeshEdges(mesh, mode) {
+  for (const k of ['edges', 'edgesDash']) {
+    const e = mesh.userData[k];
+    if (e) { mesh.remove(e); e.geometry.dispose(); if (k === 'edgesDash') e.material.dispose(); mesh.userData[k] = null; }
+  }
+  const n = mesh.userData.node;
+  // рёбра — для ВСЕХ объёмных узлов (тела, фурнитура, блоки), не только панелей
+  const withEdges = n && kindOfNode(n) === NODE_KIND.SOLID;
+  if (!withEdges) return;
+  const selected = !!mesh.userData.origMat;
+  const plan = edgePlan(mode, selected, n.edgeColor);
+  if (!plan.solid) return;
+  const eGeo = new THREE.EdgesGeometry(mesh.geometry, 25);
+  const mat = (mode === 'xray')
+    ? xEdgeMat(plan.color)
+    : (selected ? selEdgeMat() : (n.edgeColor ? perEdgeMat(n.edgeColor) : edgeMat));
+  const eg = new THREE.LineSegments(eGeo, mat);
+  mesh.add(eg);
+  mesh.userData.edges = eg;
+  if (plan.hidden) {
+    const dg = new THREE.LineSegments(dashedSegsFromEdges(eGeo, 10, 7), new THREE.LineBasicMaterial({
+      color: plan.hiddenColor, transparent: true, opacity: 0.9,
+      depthTest: true, depthFunc: THREE.GreaterDepth, depthWrite: false,
+    }));
+    mesh.add(dg);
+    mesh.userData.edgesDash = dg;
+  }
+}
+
+// ─────────────────────── применение состояния ───────────────────────
+
+/** Записать свойство материала только при реальном изменении. */
+function setIf(mat, key, value) {
+  if (mat[key] !== value) mat[key] = value;
+}
+
+/**
+ * Свойства режима на материал — с дифф-гвардом: needsUpdate ставится только
+ * когда что-то реально изменилось (частые проходы рентгена не дёргают
+ * шейдерный кэш всех материалов сцены).
+ */
+function applyPropsGuarded(mat, props) {
+  if (!mat || !props) return mat;
+  let changed = false;
+  const w = (key, value) => { if (mat[key] !== value) { mat[key] = value; changed = true; } };
+  w('wireframe', !!props.wireframe);
+  w('transparent', !!props.transparent);
+  w('opacity', props.opacity === undefined ? 1 : props.opacity);
+  w('depthWrite', !!props.depthWrite);
+  w('depthTest', props.depthTest !== false);
+  if ('colorWrite' in mat && props.colorWrite !== undefined) w('colorWrite', !!props.colorWrite);
+  if (changed) mat.needsUpdate = true;
+  return mat;
+}
+
+/**
+ * Освободить пер-мешевый клон покрытия рентгена (если был).
+ */
+export function disposeSelCover(o) {
+  const m = o.userData && o.userData.selCoverMat;
+  if (m) {
+    m.dispose();
+    o.userData.selCoverMat = null;
+  }
+}
+
+/** Каркас фурнитуры в выделении остаётся каркасом (свой материал). */
+function applyFrameSelection(o, ctx) {
+  o.material = frameSelectionMaterial();
+  return o.material;
+}
+
+/**
+ * Применить визуальное состояние к одному объекту сцены.
+ * Возвращает материал, назначенный объекту (или null — не трогали).
+ */
+function applyObjectState(o, ctx) {
+  const ud = o.userData;
+  if (ud.op || ud.issue) return null;               // оверлеи живут своими материалами
+  if (ud.furnitureFrame) {
+    // каркасы фурнитуры: у выделения — свой материал; прочие не трогаем
+    if (ud.origMat) return applyFrameSelection(o, ctx);
+    return null;
+  }
+  const mode = ctx.mode;
+  const selected = !!ud.origMat;
+
+  if (selected && ud.draft) {
+    o.material = draftSelMaterial(o);
+    return o.material;
+  }
+
+  const covered = ctx.covered ? ctx.covered.has(o) : false;
+
+  if (selected) {
+    const base = selectionMaterial(mode);
+    if (covered) {
+      // покрытие рентгена — только в ПЕР-МЕШЕВОМ клоне: общий материал
+      // выделения не должен «помнить» скрытое состояние
+      let m = ud.selCoverMat;
+      if (!m) { m = base.clone(); ud.selCoverMat = m; }
+      applyXrayMaterial(m, xrayMaterialState('xray', { hidden: true, selected: true }));
+      o.material = m;
+      return m;
+    }
+    disposeSelCover(o);
+    o.material = base;
+    return base;
+  }
+
+  // не выделен
+  disposeSelCover(o);
+  const mt = o.material;
+  if (!mt) return null;
+  const kind = kindOfSceneObject(o);
+  applyPropsGuarded(mt, modeMaterialProps(mode, kind));
+  if (mt.color) {
+    if (mode === 'wire') {
+      // базовый цвет снимаем ДО первой покраски каркасом
+      if (!ud.wireColored) ud.baseColor = mt.color.getHex();
+      ud.wireColored = true;
+      const n = ud.node;
+      mt.color.set(n && n.edgeColor ? n.edgeColor : (ud.baseColor !== undefined ? ud.baseColor : mt.color.getHex()));
+    } else if (ud.wireColored) {
+      mt.color.set(ud.baseColor !== undefined ? ud.baseColor : mt.color.getHex());
+      ud.wireColored = false;
+    } else {
+      ud.baseColor = mt.color.getHex();
+    }
+  }
+  if (ctx.refreshEdges && o.isMesh) refreshMeshEdges(o, mode);
+  return mt;
+}
+
+/**
+ * Применить визуальное состояние ко всей сцене ОДНИМ проходом.
+ *
+ * @param {Object3D} group корень модели (st.modelGroup)
+ * @param {object} ctx
+ *   mode          — режим отображения ('shade'|'edges'|'wire'|'xray')
+ *   covered       — Set мешей, перекрытых в рентгене (для выделения);
+ *                   без поля — покрытия нет (выход из xray освобождает клоны)
+ *   refreshEdges  — перестроить слои рёбер (только при смене режима)
+ * @returns {number} сколько объектов обработано
+ */
+export function applySceneState(group, ctx) {
+  if (!group) return 0;
+  let n = 0;
+  group.traverse(o => {
+    if (applyObjectState(o, ctx) !== null) n++;
+  });
+  return n;
+}
+
+/**
+ * Переприменить состояние к выделенным мешам (после рентген-пересчёта).
+ * Дешевле полного прохода: покрытие меняет только выделение.
+ */
+export function applySelectedState(group, ctx) {
+  if (!group) return;
+  group.traverse(o => {
+    if (o.userData && o.userData.origMat) applyObjectState(o, ctx);
+  });
+}

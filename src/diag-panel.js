@@ -41,9 +41,13 @@ export function createDiagPanel() {
 
   function render() {
     const counts = diagCounts();
-    summary.textContent = counts.total
-      ? `ошибок ${counts.errors} · предупр. ${counts.warnings}`
-      : 'ошибок нет';
+    const ri = (typeof window !== 'undefined' && window.__renderInfo) || null;
+    summary.textContent = (ri
+      ? `${ri.fps} fps · кадры ${ri.calls} · трис ${ri.tris} · прогр. ${ri.programs} · геом. ${ri.geometries} · `
+      : '')
+      + (counts.total
+        ? `ошибок ${counts.errors} · предупр. ${counts.warnings}`
+        : 'ошибок нет');
     copyBtn.style.display = counts.total ? '' : 'none';
 
     // фильтр-чипсы по категориям (только те, где есть записи)
@@ -92,6 +96,16 @@ export function createDiagPanel() {
 
   diagSubscribe(render);
   render();
+  // счётчики рендера меняются постоянно — обновляем шапку независимо от журнала
+  setInterval(() => {
+    const ri = (typeof window !== 'undefined' && window.__renderInfo) || null;
+    if (!ri) return;
+    const counts = diagCounts();
+    summary.textContent = `${ri.fps} fps · кадры ${ri.calls} · трис ${ri.tris} · прогр. ${ri.programs} · геом. ${ri.geometries} · `
+      + (counts.total
+        ? `ошибок ${counts.errors} · предупр. ${counts.warnings}`
+        : 'ошибок нет');
+  }, 2000);
   return { el: root, refresh: render };
 }
 

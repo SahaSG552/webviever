@@ -8,12 +8,15 @@ import { isB3d, statsFromTree } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
 import { markSchemes } from './furn/scheme.js';
 import { saveB3dBytes, verifyB3dRoundTrip } from './b3d/save.js';
-import { buildScene, buildNode, highlight, selectionMaterial, applyModeProps, shapeFromContour, setDraftVisible, setDraftBaseVisible, draftSelMaterial, applyMaterialTextures } from './build.js';
+import { buildScene, buildNode, highlight, shapeFromContour, setDraftVisible, setDraftBaseVisible, applyMaterialTextures } from './build.js';
 import { st, objByUid, brepByUid, renderer, scene, camera, controls } from './app/state.js';
 import { initSaveB3d, isB3dDoc, writeModelFile, bytesB64, modelPreviewPng, buildB3dSave, writeB3dFile } from './app/save-b3d.js';
-import { frameSelectionMaterial } from './furn/view.js';
-import { styleOf, edgePlan, SEL_EDGE_COLOR, modeMaterialProps, applyModePropsTo, kindOfSceneObject, kindOfNode, NODE_KIND } from './viewmodes.js';
-import { collectSceneNodes, cameraOf, sceneSignature, normalizeNode, occludes, xrayMaterialState, applyXrayMaterial } from './xray.js';
+import { SEL_EDGE_COLOR } from './viewmodes.js';
+import {
+  applySceneState, applySelectedState, resetSelectionMaterials, refreshMeshEdges,
+  dashedSegsFromEdges,
+} from './viewstate.js';
+import { collectSceneNodes, cameraOf, sceneSignature, normalizeNode, occludes } from './xray.js';
 import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, meshOf, syncSceneTree, stampSceneSignatures, refireCsgResults } from './scene-sync.js';
 import { parseContainer, inflatePayload } from './b3d/container.js';
 import { parseRecords } from './b3d/records.js';
@@ -122,9 +125,7 @@ let sketchMode = null;
 let sketchGhostState = null;
 let viewMode = 'shade';
 let orthoHalf = 2000;
-const edgeMat = new THREE.LineBasicMaterial({ color: 0x0a0a0a, transparent: true, opacity: 0.55 });
 
-// живой цвет линий в каркасном режиме (без переключения рендера)
 // живой цвет линий в каркасном режиме (без переключения рендера)
 function wireColorLive(n, hex) {
   if (viewMode !== 'wire' || !n || !n.uid) return;
@@ -135,6 +136,7 @@ function wireColorLive(n, hex) {
   for (const m of ms) {
     if (m.userData.op || m.userData.origMat) continue; // подсвечен/оверлей — не трогаем
     if (m.userData.baseColor === undefined) m.userData.baseColor = m.material.color.getHex();
+    m.userData.wireColored = true;
     m.material.color.set(hex || m.userData.baseColor);
   }
 }
@@ -149,40 +151,7 @@ function refreshEdgesFor(n) {
   if (!o) return;
   const ms = [];
   if (o.isMesh) ms.push(o); else o.traverse(d => { if (d.isMesh) ms.push(d); });
-  for (const m of ms) refreshEdges(m);
-}
-const perEdgeMats = new Map();
-function perEdgeMat(hex) {
-  let mt = perEdgeMats.get(hex);
-  if (!mt) {
-    mt = new THREE.LineBasicMaterial({ color: new THREE.Color(hex), transparent: true, opacity: 0.9 });
-    perEdgeMats.set(hex, mt);
-  }
-  return mt;
-}
-
-// рёбра для рентгена: читают z-буфер, но не пишут — иначе пунктир GreaterDepth
-// совпадает с z сплошных рёбер и никогда не проходит
-const xEdgeMats = new Map();
-function xEdgeMat(hex) {
-  let mt = xEdgeMats.get(hex || 'def');
-  if (!mt) {
-    mt = new THREE.LineBasicMaterial({ color: hex ? new THREE.Color(hex) : new THREE.Color(0x0a0a0a), transparent: true, opacity: 0.9, depthTest: true, depthWrite: false });
-    xEdgeMats.set(hex || 'def', mt);
-  }
-  return mt;
-}
-
-// рёбра ВЫДЕЛЕННОГО объекта — свой цвет (ярче цвета детали)
-let selEdgeMatCache = null;
-function selEdgeMat() {
-  if (!selEdgeMatCache) {
-    selEdgeMatCache = new THREE.LineBasicMaterial({
-      color: SEL_EDGE_COLOR, transparent: true, opacity: 0.95,
-      depthTest: true, depthWrite: false,
-    });
-  }
-  return selEdgeMatCache;
+  for (const m of ms) refreshMeshEdges(m, viewMode);
 }
 
 function ensureOrtho() {
@@ -193,27 +162,6 @@ function ensureOrtho() {
     st.orthoCam.up.copy(st.activeCam.up);
   }
   return st.orthoCam;
-}
-
-// пунктир без LineDashedMaterial (в этом стенде он не даёт фрагментов):
-// режем рёбра на dash/gap подотрезки, красим LineBasic
-function dashedSegsFromEdges(srcGeo, dash, gap) {
-  const pos = srcGeo.attributes.position;
-  const out = [];
-  const a = new THREE.Vector3(), b = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i += 2) {
-    a.fromBufferAttribute(pos, i);
-    b.fromBufferAttribute(pos, i + 1);
-    const len = a.distanceTo(b);
-    if (!(len > 1e-6)) continue;
-    let t = 0;
-    while (t < len) {
-      const t2 = Math.min(t + dash, len);
-      out.push(a.clone().lerp(b, t / len), a.clone().lerp(b, t2 / len));
-      t = t2 + gap;
-    }
-  }
-  return new THREE.BufferGeometry().setFromPoints(out);
 }
 
 function dashedPolyline(pts, dash, gap) {
@@ -232,90 +180,22 @@ function dashedPolyline(pts, dash, gap) {
   return out;
 }
 
-/**
- * Рёбра меша — по правилам ТЕКУЩЕГО режима отображения (src/viewmodes.js).
- *
- * Политика:
- *   • 'none'    — рёбер нет (заливка, каркас);
- *   • 'visible' — сплошные рёбра (цвет ребра детали; у выделенного — свой);
- *   • 'xray'    — сплошные ВИДИМЫЕ рёбра (z-тест по препроходу) + пунктир
- *     СКРЫТЫХ рёбер (GreaterDepth). Пунктир и сплошные рёбра НЕ пишут глубину
- *     в основном проходе — иначе они ломают проверку GreaterDepth друг у друга.
- */
-function refreshEdges(mesh) {
-  for (const k of ['edges', 'edgesDash']) {
-    const e = mesh.userData[k];
-    if (e) { mesh.remove(e); e.geometry.dispose(); if (k === 'edgesDash') e.material.dispose(); mesh.userData[k] = null; }
-  }
-  const n = mesh.userData.node;
-  // Рёбра строятся для ВСЕХ объёмных узлов (тела, фурнитура, блоки) — иначе
-  // в режиме «С гранями» панели и прочее выглядели по-разному.
-  const withEdges = n && kindOfNode(n) === NODE_KIND.SOLID;
-  if (!withEdges) return;
-  const selected = !!mesh.userData.origMat;
-  const plan = edgePlan(viewMode, selected, n.edgeColor);
-  if (!plan.solid) return;
-  const eGeo = new THREE.EdgesGeometry(mesh.geometry, 25);
-  const mat = (viewMode === 'xray')
-    ? xEdgeMat(plan.color)
-    : (selected ? selEdgeMat() : (n.edgeColor ? perEdgeMat(n.edgeColor) : edgeMat));
-  const eg = new THREE.LineSegments(eGeo, mat);
-  mesh.add(eg);
-  mesh.userData.edges = eg;
-  if (plan.hidden) {
-    const dg = new THREE.LineSegments(dashedSegsFromEdges(eGeo, 10, 7), new THREE.LineBasicMaterial({
-      color: plan.hiddenColor, transparent: true, opacity: 0.9,
-      depthTest: true, depthFunc: THREE.GreaterDepth, depthWrite: false,
-    }));
-    mesh.add(dg);
-    mesh.userData.edgesDash = dg;
-  }
-}
+// Рёбра меша строит src/viewstate.js → refreshMeshEdges (единый применятель,
+// §render3d-plan R1); политики режимов — src/viewmodes.js → edgePlan.
 
 /**
  * Применить режим отображения.
  *
- * У каждого режима СВОЙ стиль выделения (src/viewmodes.js): выделенный объект
- * получает материал режима (цвет/прозрачность/каркасность), а не тот, что
- * остался от прошлого режима. Поэтому переключение «рентген → каркас» больше
+ * Вся логика «как выглядит объект» — в src/viewstate.js (единый применятель,
+ * §render3d-plan R1): общие материалы выделения сбрасываются под MODE_STYLE,
+ * состояние применяется одним проходом, покрытие рентгена живёт в пер-мешевых
+ * клонах. У каждого режима СВОЙ стиль выделения, поэтому «рентген → каркас»
  * не оставляет выделение в стиле рентгена.
  */
 function applyViewMode() {
   if (!st.modelGroup) return;
-  st.modelGroup.traverse(o => {
-    if (o.userData.op || o.userData.issue) return; // overlay/ошибки живут со своими материалами
-    // Фурнитура в выделении — заливка граней; в остальных режимах материал
-    // ведёт себя как обычный объёмный объект.
-    if (o.userData.furnitureFrame) {
-      if (o.userData.origMat) o.material = frameSelectionMaterial();
-      return;
-    }
-    const mt = o.material;
-    if (!mt) return;
-    // ЕДИНОЕ ПРАВИЛО (src/viewmodes.js → modeMaterialProps): режим задаёт
-    // заливку/каркас/прозрачность/глубину ОДИНАКОВО для всех типов узлов —
-    // и для объёмных, и для чертёжных линий, и для подписей. Раньше линии
-    // (limits/line3d/size3d) вообще пропускались (`!o.isMesh`), поэтому
-    // в рентгене они оставались со своей заливкой.
-    const kind = kindOfSceneObject(o);
-    if (o.userData.origMat) {
-      // выделенный объект: материал выделения ТЕКУЩЕГО режима
-      // (у чертёжного узла — свой: общий материал режима для линий не годится)
-      o.material = o.userData.draft ? draftSelMaterial(o) : selectionMaterial(viewMode);
-    } else {
-      applyModePropsTo(mt, modeMaterialProps(viewMode, kind));
-      if (mt.color) {
-        if (viewMode === 'wire') {
-          const n = o.userData.node;
-          if (o.userData.baseColor === undefined) o.userData.baseColor = mt.color.getHex();
-          mt.color.set(n && n.edgeColor ? n.edgeColor : o.userData.baseColor);
-        } else if (o.userData.baseColor !== undefined) {
-          mt.color.set(o.userData.baseColor); // лица — из материала/БД, не из цвета рёбер
-        }
-      }
-    }
-    if (o.isMesh) refreshEdges(o);
-  });
+  resetSelectionMaterials();
+  applySceneState(st.modelGroup, { mode: viewMode, refreshEdges: true });
   xrayFacets.invalidate();
   syncSketchGhost();
 }
@@ -1381,7 +1261,7 @@ async function brepMesh(mesh, node) {
     logError('BREP отверстие', hf.err, (node.artPos || '') + ' ' + (node.name || '') + ' Ø' + (hf.d || '?') + ' @' + hf.x + ',' + hf.y);
   }
   if (node.uid) brepByUid.set(uk(node.uid), true);
-  refreshEdges(mesh);
+  refreshMeshEdges(mesh, viewMode);
 }
 
 async function buildAllBrep(auto) {
@@ -3041,7 +2921,14 @@ function rebuildScene() {
   // Новый документ (Создать/Закрыть) начинается с st.modelGroup = null — выше
   // был ранний выход, и сцена скрипта, построившего панели в пустом документе,
   // не собиралась вовсе: «панели построены», а канвас пуст.
-  if (st.modelGroup) { scene.remove(st.modelGroup); st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  if (st.modelGroup) {
+    scene.remove(st.modelGroup);
+    st.modelGroup.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      // пер-мешевый клон покрытия рентгена уходит вместе со старой сценой
+      if (o.userData && o.userData.selCoverMat) o.userData.selCoverMat.dispose();
+    });
+  }
   st.modelGroup = buildScene(st.currentModel, scene);
   st.modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
   stampSceneSignatures(st.modelGroup);
@@ -3049,6 +2936,12 @@ function rebuildScene() {
   clearDraftHover();         // маркеры наведения инструмента построений — к старой сцене
   rerenderTree();
   buildAllBrep(true);
+  // НОВАЯ СЦЕНА — СТАРЫЙ РЕЖИМ И ВЫДЕЛЕНИЕ (§render3d-plan R1, инвариант 3):
+  // без этого меши после скрипта/отката построены с «заводскими» материалами,
+  // а window.__picked ссылается на мёртвые объекты.
+  applyViewMode();
+  const sels = getSelected();
+  if (sels.length) selectByUids(sels, { silent: true });
   refreshElasticHandles();   // манипулятор должен соответствовать новой сцене
 }
 
@@ -6212,7 +6105,7 @@ const xrayFacets = {
     // МЕШИ выделения берём из ТЕКУЩЕЙ сцены: у узла карта objByUid может
     // указывать на ГРУППУ (без материала), а window.__picked после
     // перестроения сцены содержит уже удалённые объекты.
-    const entries = [];
+    const covered = new Set();
     st.modelGroup.traverse(o => {
       if (!o.isMesh || !o.material) return;
       const nd = o.userData && o.userData.node;
@@ -6221,34 +6114,14 @@ const xrayFacets = {
       if (!selIds.has(id)) return;
       const a = list.find(x => x.id === id);
       if (!a) return;
-      let covered = false;
       for (const b of blockers) {
-        if (occludes(b, a, camInfo)) { covered = true; break; }
+        if (occludes(b, a, camInfo)) { covered.add(o); break; }
       }
-      entries.push({ mesh: o, covered });
     });
-    // материал выделения ОБЩИЙ (один на режим) ⇒ если состояния мешей разные,
-    // клонируем материал для этого меша (иначе «скрытый» узел красил бы всех).
-    const byMat = new Map();
-    for (const e of entries) {
-      const k = e.mesh.material;
-      if (!byMat.has(k)) byMat.set(k, []);
-      byMat.get(k).push(e);
-    }
-    for (const [mat, group] of byMat) {
-      const same = group.every(e => e.covered === group[0].covered);
-      if (same) {
-        applyXrayMaterial(mat, xrayMaterialState('xray', { hidden: group[0].covered, selected: true }));
-      } else {
-        for (const e of group) {
-          if (!e.mesh.userData.xrayMat) {
-            e.mesh.material = e.mesh.material.clone();
-            e.mesh.userData.xrayMat = true;
-          }
-          applyXrayMaterial(e.mesh.material, xrayMaterialState('xray', { hidden: e.covered, selected: true }));
-        }
-      }
-    }
+    // покрытие применяется через ЕДИНЫЙ применятель (src/viewstate.js):
+    // состояние скрытых мешей живёт в ПЕР-МЕШЕВЫХ клонах, общие материалы
+    // выделения никогда не мутируются (причина «залипания» после рентгена)
+    applySelectedState(st.modelGroup, { mode: viewMode, covered });
   },
 };
 
@@ -6298,6 +6171,17 @@ renderer.setAnimationLoop(() => {
     const fps = Math.round(fpsFrames * 1000 / (performance.now() - fpsT0));
     fpsFrames = 0; fpsT0 = performance.now();
     document.getElementById('stFps').textContent = fps + ' FPS';
+    // счётчики рендера для diag-панели (§render3d-plan R0): снимаются сразу
+    // после кадра — renderer.info сбрасывается в начале следующего рендера
+    const ri = renderer.info;
+    window.__renderInfo = {
+      fps,
+      calls: ri.render.calls,
+      tris: ri.render.triangles,
+      programs: ri.programs ? ri.programs.length : 0,
+      geometries: ri.memory.geometries,
+      textures: ri.memory.textures,
+    };
   }
 });
 
@@ -6547,6 +6431,8 @@ function buildViewerApi() {
     get modelGroup() { return st.modelGroup; },
     get scene() { return scene; },
     get selected() { return getSelected().map(String); },
+    // выделение по uid (e2e/MCP-проба): тот же путь, что клик по сцене
+    selectUids: uids => selectByUids((uids || []).map(String)),
     get lastClick() { return lastCanvasClick; },
     // движок скриптов Базиса: rt.addScriptFile(name, text) → rt.run(name)
     scripts: { runtime: scriptsRt, panel: scriptsPanel, favorites: scriptsFavorites, settings: scriptsSettings },

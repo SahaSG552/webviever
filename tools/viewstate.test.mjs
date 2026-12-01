@@ -1,0 +1,145 @@
+// tools/viewstate.test.mjs — инварианты единого применятеля визуального состояния
+// (§render3d-plan R1): режим × выделение × покрытие рентгена × фрейм × draft × wire.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {
+  applySceneState, applySelectedState, selectionMaterial, resetSelectionMaterials,
+  refreshMeshEdges, HIGHLIGHT,
+} from '../src/viewstate.js';
+import { MODE_STYLE } from '../src/viewmodes.js';
+
+function mesh(colorHex, node = { uid: '1', type: 'panel' }) {
+  const m = new THREE.Mesh(
+    new THREE.BoxGeometry(10, 10, 10),
+    new THREE.MeshStandardMaterial({ color: colorHex }),
+  );
+  m.userData.node = node;
+  return m;
+}
+
+function select(o) {
+  o.userData.origMat = o.material;
+  return o;
+}
+
+test('инвариант 1: покрытие рентгена не мутирует общий материал выделения', () => {
+  resetSelectionMaterials();
+  const g = new THREE.Group();
+  const a = select(mesh(0xcc0000));
+  g.add(a);
+  applySceneState(g, { mode: 'xray', covered: new Set([a]) });
+  const shared = selectionMaterial('xray');
+  assert.equal(shared, MODE_STYLE.xray ? shared : shared);
+  // общий материал остался в стиле СВОЕГО режима (не скрытом состоянии)
+  assert.equal(shared.opacity, MODE_STYLE.xray.sel.opacity);
+  assert.equal(shared.depthWrite, MODE_STYLE.xray.sel.depthWrite);
+  // а меш получил пер-мешевый клон со скрытым состоянием
+  assert.ok(a.userData.selCoverMat, 'клон покрытия создан');
+  assert.ok(a.userData.selCoverMat !== shared);
+  assert.ok(a.userData.selCoverMat.opacity <= 0.12 + 1e-9);
+  assert.equal(a.material, a.userData.selCoverMat);
+});
+
+test('инвариант 2: выход из рентгена освобождает клоны и возвращает стиль режима', () => {
+  resetSelectionMaterials();
+  const g = new THREE.Group();
+  const a = select(mesh(0xcc0000));
+  g.add(a);
+  applySceneState(g, { mode: 'xray', covered: new Set([a]) });
+  applySceneState(g, { mode: 'shade' });
+  assert.equal(a.userData.selCoverMat, null, 'клон покрытия освобождён');
+  assert.equal(a.material, selectionMaterial('shade'));
+  assert.equal(a.material, HIGHLIGHT);
+  assert.equal(a.material.transparent, false);
+});
+
+test('инвариант 4: смена режима переприменяет стиль к текущему выделению', () => {
+  resetSelectionMaterials();
+  const g = new THREE.Group();
+  const a = select(mesh(0x00cc00));
+  g.add(a);
+  for (const mode of ['xray', 'wire', 'edges', 'shade']) {
+    applySceneState(g, { mode, refreshEdges: true });
+    const expect = MODE_STYLE[mode].sel;
+    assert.equal(a.material.transparent, !!expect.transparent, mode + ': transparent');
+    assert.equal(a.material.wireframe, !!expect.wireframe, mode + ': wireframe');
+    assert.equal(a.material.opacity, expect.opacity, mode + ': opacity');
+  }
+});
+
+test('не выделенный меш получает свойства режима и восстанавливает базовый цвет после каркаса', () => {
+  resetSelectionMaterials();
+  const g = new THREE.Group();
+  const a = mesh(0xff0000, { uid: '2', type: 'panel', edgeColor: 0x00ff00 });
+  g.add(a);
+  applySceneState(g, { mode: 'wire', refreshEdges: true });
+  assert.equal(a.material.color.getHex(), 0x00ff00, 'в каркасе цвет ребра детали');
+  assert.equal(a.material.wireframe, true);
+  applySceneState(g, { mode: 'shade' });
+  assert.equal(a.material.color.getHex(), 0xff0000, 'после каркаса — базовый цвет');
+  assert.equal(a.material.wireframe, false);
+});
+
+test('каркас фурнитуры в выделении: свой материал, покрытие его не мутирует', async () => {
+  const { frameSelectionMaterial } = await import('../src/furn/view.js');
+  resetSelectionMaterials();
+  const g = new THREE.Group();
+  const a = select(mesh(0x0000cc, { uid: '3', type: 'fastener' }));
+  a.userData.furnitureFrame = true;
+  g.add(a);
+  const shared = frameSelectionMaterial();
+  applySceneState(g, { mode: 'xray', covered: new Set([a]) });
+  assert.equal(a.material, shared, 'фрейм в выделении — общий материал фрейма');
+  assert.equal(shared.transparent, false, 'общий материал фрейма НЕ переведён в скрытое состояние');
+});
+
+test('чертёжный узел: выделение — свой клон, прочее — свойства режима', () => {
+  resetSelectionMaterials();
+  const g = new THREE.Group();
+  const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x9aa3b0 }));
+  line.userData.node = { uid: '4', type: 'line3d' };
+  line.userData.draft = true;
+  line.userData.draftMat = line.material;
+  g.add(line);
+  applySceneState(g, { mode: 'xray' });
+  assert.equal(line.material.transparent, true, 'чертёжная линия тоже живёт по режиму');
+  select(line);
+  applySceneState(g, { mode: 'xray' });
+  assert.equal(line.material.color.getHex(), 0x8fd8ff, 'выделенный чертёжный узел — цвет выделения');
+});
+
+test('дифф-гвард: повторный проход не дёргает needsUpdate', () => {
+  resetSelectionMaterials();
+  const g = new THREE.Group();
+  const a = mesh(0x123456);
+  g.add(a);
+  applySceneState(g, { mode: 'shade' });
+  const v1 = a.material.version;
+  applySceneState(g, { mode: 'shade' });
+  assert.equal(a.material.version, v1, 'свойства не менялись — needsUpdate не ставился');
+});
+
+test('refreshMeshEdges: рёбра по режиму, у выделенного — свои', () => {
+  resetSelectionMaterials();
+  const a = mesh(0x444444, { uid: '9', type: 'panel' });
+  refreshMeshEdges(a, 'edges');
+  assert.ok(a.userData.edges, 'в «Гранях» рёбра есть');
+  refreshMeshEdges(a, 'shade');
+  assert.equal(a.userData.edges, null, 'в «Заливке» рёбер нет');
+  select(a);
+  refreshMeshEdges(a, 'edges');
+  assert.ok(a.userData.edges);
+  assert.equal(a.userData.edges.material.color.getHex(), 0x8fd8ff, 'цвет выделенного ребра');
+});
+
+test('applySelectedState: покрытие меняет только выделенные меши', () => {
+  resetSelectionMaterials();
+  const g = new THREE.Group();
+  const a = select(mesh(0x111111));
+  const b = mesh(0x222222, { uid: '5' });
+  g.add(a, b);
+  applySelectedState(g, { mode: 'xray', covered: new Set([a]) });
+  assert.ok(a.userData.selCoverMat, 'выделенный покрытый — клон');
+  assert.equal(b.material.transparent, false, 'невыделенный не тронут');
+});

@@ -44,7 +44,6 @@ import {
 import {
   createSectionEditor, sectionBoundsOf, sectionFromEditor, offsetContourX
 } from './section-editor.js';
-import { ENTITY_COLORS } from './colors.js';
 // Геометрические операции — одним входом (фасад П4).
 import {
   loopsOf, applyBoolean, applyFillet, applyFilletBetween, applyOffset, applyCutout,
@@ -62,6 +61,8 @@ import { createCmdBar } from './ui/cmdbar.js';
 import { COMMANDS, findCommand, variantsOf, rememberVariant, lastVariant,
   CONSTRAINTS, entryForHotkey, titleOf } from './commands.js';
 import { toolName, toolHelp, toolStep, toolSteps } from './tools.js';
+import { createTopbar } from './ui/topbar.js';
+import { createTheme } from './ui/theme.js';
 import { elementProps, applyProp } from './props.js';
 // Размеры и выражения — одним входом (фасад П4).
 import {
@@ -483,47 +484,8 @@ export function openSketchMode(node, deps) {
   }
   let lastSolve = null;
 
-  /* --- цвета холста из токенов дизайн-системы --- */
-  const THEME = {
-    ink: '#e8eef6', sub: '#73849a', select: '#ffb020',
-    preview: '#7fd1ff', fixed: '#ff7b7b', free: '#9fe08a',
-    canvas: '#10141a', panel: '#20242b',
-    edge: '#5ec9a8',  // облицованная кромка
-    aux: '#8f7ad8',   // вспомогательные построения
-    dim: '#9aa3b0',   // размеры — вторичные чернила, не отдельный цвет
-    node: '#9aa3b0',  // узловые точки
-    grid: 'rgba(140, 160, 190, 0.14)',
-    /* цвета по видам сущностей (общая таблица — src/sketch/colors.js) */
-    ...ENTITY_COLORS
-  };
-  function readTheme() {
-    let cs;
-    try { cs = getComputedStyle(document.documentElement); } catch (e) { return; }
-    const g = n => (cs.getPropertyValue(n) || '').trim();
-    const ink = g('--rcad-ink'), sub = g('--rcad-ink-3'), ink2 = g('--rcad-ink-2');
-    if (ink) THEME.ink = ink;
-    if (sub) THEME.sub = sub;
-    if (ink2) THEME.inkDim = ink2;
-    const cv = g('--rcad-canvas'), pn = g('--rcad-panel');
-    if (cv) THEME.canvas = cv;
-    if (pn) THEME.panel = pn;
-    const accent = g('--bv-accent'), danger = g('--bv-danger'), ok = g('--bv-ok');
-    if (accent) { THEME.select = accent; THEME.preview = accent; }
-    if (danger) THEME.fixed = danger;
-    if (ok) { THEME.free = ok; THEME.edge = ok; }
-    const by = (name, key) => { const v = g(name); if (v) THEME[key] = v; };
-    by('--rcad-dim', 'dim');
-    by('--rcad-node', 'node');
-    by('--rcad-grid', 'grid');
-    by('--rcad-op-groove', 'groove');
-    by('--rcad-op-pocket', 'pocket');
-    by('--rcad-op-mill', 'mill');
-    by('--rcad-op-drill', 'drill');
-    by('--rcad-op-drill-dim', 'drillDim');
-    by('--rcad-op-end', 'end');
-    by('--rcad-op-edge', 'edge');
-    by('--rcad-op-aux', 'aux');
-  }
+  /* --- цвета холста из токенов дизайн-системы (вынесено в ui/theme.js, Ф1) --- */
+  const { theme: THEME, readTheme } = createTheme();
 
   // Правило: видимая на текущей стороне операция — редактируема, невидимая (пунктир) — нет.
   const isSolid = e => solidOn(e, face);
@@ -6604,97 +6566,13 @@ export function openSketchMode(node, deps) {
     S.preview = { marks, deleted, arcs: [] };
   }
 
-  /* --- верхняя панель --- */
-
-  const topBtn = (label, fn, cls, iconName) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    if (cls) b.className = cls;
-    if (iconName) {
-      b.innerHTML = icon(iconName, { size: 14 });
-      b.title = label;
-      b.setAttribute('aria-label', label);
-    } else {
-      b.textContent = label;
-    }
-    b.onclick = fn;
-    topbar.appendChild(b);
-    return b;
-  };
-
-  let sideBtn = null;
-  if (editable) {
-    sideBtn = topBtn('Сторона: ' + (SIDE_NAME[face] || face), () => setFace(face === 'top' ? 'bottom' : 'top'));
-    const sep = el('span', '');
-    sep.className = 'rcad-sep';
-    topbar.appendChild(sep);
-  }
-  // --- навигация вида ---
-  topBtn('Показать всё', fitAll, 'rcad-nav', 'fit');
-  topBtn('Приблизить', () => { view3d.zoomAt(rw / 2, rh / 2, 1 / 1.25, rw, rh); draw(); }, 'rcad-nav', 'zoomIn');
-  topBtn('Отдалить', () => { view3d.zoomAt(rw / 2, rh / 2, 1.25, rw, rh); draw(); }, 'rcad-nav', 'zoomOut');
-  if (editable) {
-    const sep2 = el('span', '');
-    sep2.className = 'rcad-sep';
-    topbar.appendChild(sep2);
-    const autoBtn = topBtn('Авторазмер', () => {
-      state.autoDim = !state.autoDim;
-      autoBtn.classList.toggle('rcad-on', state.autoDim);
-      toast(state.autoDim ? 'Авторазмер: включён' : 'Авторазмер: выключен');
-    }, 'rcad-nav');
-    autoBtn.title = 'После построения отрезка/прямоугольника ставить размер автоматически';
-    const sep3 = el('span', '');
-    sep3.className = 'rcad-sep';
-    topbar.appendChild(sep3);
-    // --- привязки и сетка (БАЗИС) ---
-    const orthoBtn = topBtn('Орто', () => {
-      setSnapMode('ortho', !state.snaps.ortho);
-      toast('Орто: ' + (state.snaps.ortho ? 'включён' : 'выключен'));
-    }, 'rcad-nav');
-    orthoBtn.title = 'Привязка к горизонтали/вертикали от базовой точки';
-    snapUi.orthoBtn = orthoBtn;
-
-    // Полярное отслеживание (AutoCAD F10) — луч-подсказка с угловой подписью.
-    // Как орто, взаимоисключающе с ним (AutoCAD: F8/F10).
-    const polarBtn = topBtn('Полярная', () => {
-      setSnapMode('polar', !state.snaps.polar);
-      toast('Полярная: ' + (state.snaps.polar ? 'включена' : 'выключена'));
-    }, 'rcad-nav');
-    polarBtn.title = 'Полярное отслеживание: угол кратен 15°, луч-подсказка с углом';
-    snapUi.polarBtn = polarBtn;
-    syncSnapUi();
-
-    const gridBtn = topBtn('Сетка', () => {
-      state.showGrid = !state.showGrid;
-      state.snaps.grid = state.showGrid;
-      gridBtn.classList.toggle('rcad-on', state.showGrid);
-      draw();
-    }, 'rcad-nav');
-    gridBtn.title = 'Показать сетку и привязку к её узлам (шаг 10 мм)';
-
-    const snapBtn = topBtn('Привязки', ev => toggleSnapMenu(snapBtn), 'rcad-nav');
-    snapBtn.title = 'Состав активных привязок';
-
-    const sep4 = el('span', '');
-    sep4.className = 'rcad-sep';
-    topbar.appendChild(sep4);
-    // --- история ---
-    topBtn('Отменить (Ctrl+Z)', undo, 'rcad-nav', 'undo');
-    topBtn('Повторить (Ctrl+Y)', redo, 'rcad-nav', 'redo');
-    const selBtn = topBtn('Снять выделение', () => {
-      state.sel.clear(); state.selGranular = false; refreshSelectionInfo(); draw();
-    }, 'rcad-nav');
-    selBtn.title = 'Снять выделение (Esc)';
-  }
-  topBtn('Применить', apply, 'rcad-primary');
-  if (editable) {
-    const saveBtn = topBtn('Сохранить', saveModel, 'rcad-primary');
-    saveBtn.title = 'Применить правки к детали и вернуться в 3D (файл — Ctrl+S в 3D)';
-  }
-  const themeBtn = topBtn('Тема', null, 'rcad-nav');
-  themeBtn.setAttribute('data-bv-theme-toggle', '');
-  syncThemeButton();
-  topBtn('Отмена', cancel);
+  /* --- верхняя панель (вынесена в ui/topbar.js, Ф1) --- */
+  const { topBtn, sideBtn } = createTopbar(topbar, {
+    editable, face, SIDE_NAME, setFace, fitAll, view3d, rw, rh, draw, state,
+    toast, setSnapMode, snapUi, syncSnapUi, toggleSnapMenu,
+    undo, redo, refreshSelectionInfo, apply, saveModel, syncThemeButton,
+    cancel, el
+  });
   palette.setActive(state.tool);
 
   /* --- меню привязок --- */

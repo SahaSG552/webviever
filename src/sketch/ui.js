@@ -524,7 +524,6 @@ export function openSketchMode(node, deps) {
   const holeEdits = {};   // итоговые значения правок отверстий (глубина/сторона) — переносим последним
   const SIDE_NAME = { top: 'Лицевая (Z+)', bottom: 'Обратная (Z−)' };
   let opsBox = null;
-  let openPanelId = null;
 
   /* --- боковые панели: операции / кромки / детали / константы --- */
 
@@ -1296,9 +1295,9 @@ export function openSketchMode(node, deps) {
 
   function onLayoutReset() {
     for (const id of MAIN_PANELS) setPanelTempVisible(id, false);
-    const cur = openPanelId;
+    const wasVisible = [...panelBoxes.keys()].filter(id => isPanelVisible('sk-' + id));
     closePanels();
-    if (cur) togglePanel(cur);
+    wasVisible.forEach(togglePanel);
   }
 
   function unmountDockPanels() {
@@ -1311,17 +1310,14 @@ export function openSketchMode(node, deps) {
     // сохранённая раскладка не менялась, снимаем только ВРЕМЕННОЕ скрытие
     for (const id of MAIN_PANELS) setPanelTempVisible(id, true);
     opsBox = null;
-    openPanelId = null;
   }
 
   function closePanels() {
     for (const [id] of panelBoxes) setPanelTempVisible('sk-' + id, false);
-    openPanelId = null;
   }
 
-  /** Открыть панель 2D-режима; панель-хаб при этом закрывается (панель — одна). */
+  /** Открыть панель 2D-режима (Ф3b: панели не исключают друг друга). */
   function openSketchPanel(id) {
-    if (id !== 'edit' && isPanelVisible('sk-edit')) setPanelTempVisible('sk-edit', false);
     if (!isPanelVisible('sk-' + id)) togglePanel(id);
     else draw();
   }
@@ -1330,7 +1326,6 @@ export function openSketchMode(node, deps) {
     const key = 'sk-' + id;
     const vis = !isPanelVisible(key);
     setPanelTempVisible(key, vis);
-    openPanelId = vis ? id : null;
     if (vis) {
       const box = panelBoxes.get(id);
       if (box) { box.innerHTML = ''; buildPanel(id, box); }

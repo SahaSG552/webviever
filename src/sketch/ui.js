@@ -63,6 +63,7 @@ import { COMMANDS, findCommand, variantsOf, rememberVariant, lastVariant,
 import { toolName, toolHelp, toolStep, toolSteps } from './tools.js';
 import { createTopbar } from './ui/topbar.js';
 import { createTheme } from './ui/theme.js';
+import { createHistory } from './ui/history.js';
 import { elementProps, applyProp } from './props.js';
 // Размеры и выражения — одним входом (фасад П4).
 import {
@@ -438,50 +439,21 @@ export function openSketchMode(node, deps) {
   // мир активной сущности — новые построения попадают в него (model.js → ownerOf)
   sk.owner = state.activeEntity;
 
-  // --- история: отмена/повтор (снимки скетча) ---
-  const HIST_MAX = 60;
-  let undoStack = [], redoStack = [], lastJson = JSON.stringify(sk);
+  // --- история: отмена/повтор (снимки скетча) — движок в ui/history.js ---
+  const hist = createHistory({
+    serialize: () => { try { return JSON.stringify(sk); } catch (e) { return null; } },
+    restore: json => {
+      sk = JSON.parse(json);
+      sk.owner = state.activeEntity;   // мир активной сущности переживает отмену
+      // ограничения и размеры восстанавливаются вместе со скетчем — снимок самосогласован
+      solveNow();
+      draw();
+      refreshPanel();
+    },
+    toast
+  });
   let skRev = 0;          // счётчик правок скетча — кэш «живых» кромок
   let liveCache = null;
-
-  function syncHistory() {
-    let now;
-    try { now = JSON.stringify(sk); } catch (e) { return; }
-    if (now === lastJson) return;
-    skRev++;
-    undoStack.push(lastJson);
-    if (undoStack.length > HIST_MAX) undoStack.shift();
-    redoStack.length = 0;
-    lastJson = now;
-  }
-
-  function restoreSketch(json) {
-    sk = JSON.parse(json);
-    sk.owner = state.activeEntity;   // мир активной сущности переживает отмену
-    // ограничения и размеры восстанавливаются вместе со скетчем — снимок самосогласован
-    solveNow();
-    draw();
-    refreshPanel();
-  }
-
-  function undo() {
-    syncHistory();
-    if (!undoStack.length) { toast('Отменять нечего'); return; }
-    redoStack.push(JSON.stringify(sk));
-    const prev = undoStack.pop();
-    lastJson = prev;
-    restoreSketch(prev);
-    toast('Отмена');
-  }
-
-  function redo() {
-    if (!redoStack.length) { toast('Повторять нечего'); return; }
-    undoStack.push(JSON.stringify(sk));
-    const next = redoStack.pop();
-    lastJson = next;
-    restoreSketch(next);
-    toast('Повтор');
-  }
   let lastSolve = null;
 
   /* --- цвета холста из токенов дизайн-системы (вынесено в ui/theme.js, Ф1) --- */
@@ -1189,10 +1161,10 @@ export function openSketchMode(node, deps) {
         if (r && r.folded && r.folded.length && was) {
           c.value = was.v; d.value = was.dv; d.text = was.text;
           solveNow([], { silent: true, keepDimTargets: true });
-          syncHistory(); draw(); refreshPanel();
+          hist.sync(); draw(); refreshPanel();
           return { ok: false, error: 'угол переворачивается' };
         }
-        syncHistory(); draw(); refreshPanel();
+        hist.sync(); draw(); refreshPanel();
         return res;
       },
       startDimChain: mode => {
@@ -1221,28 +1193,28 @@ export function openSketchMode(node, deps) {
         const res = withDimRebind(() => applyOffset(sk, idx, dist, false)).res;
         if (!res.ok) return res;
         clearNonDriving();
-        solveNow(); syncHistory(); draw(); refreshPanel();
+        solveNow(); hist.sync(); draw(); refreshPanel();
         return res;
       },
       contourDelete: idx => {
         const res = deleteLoop(sk, idx);
         if (!res.ok) return res;
         clearNonDriving();
-        solveNow(); syncHistory(); draw(); refreshPanel();
+        solveNow(); hist.sync(); draw(); refreshPanel();
         return res;
       },
       contourMakeOuter: idx => {
         const res = setOuterLoop(sk, idx);
         if (!res.ok) return res;
         clearNonDriving();
-        solveNow(); syncHistory(); draw(); refreshPanel();
+        solveNow(); hist.sync(); draw(); refreshPanel();
         return res;
       },
       // удаление вспомогательных построений (БАЗИС §9.2.4)
       contourDeleteAux: () => {
         const n = deleteAux(sk);
         if (!n) { toast('Вспомогательной геометрии нет'); return 0; }
-        syncHistory(); solveNow(); draw(); refreshPanel();
+        hist.sync(); solveNow(); draw(); refreshPanel();
         toast('Удалено вспомогательных построений: ' + n);
         return n;
       },
@@ -2892,7 +2864,7 @@ export function openSketchMode(node, deps) {
     }
     activeEditor = null;
     const raw = localOf(ev);
-    try { downInner(ev); } finally { syncHistory(); }
+    try { downInner(ev); } finally { hist.sync(); }
     /* Привязка пересчитывается после клика: базовая точка отслеживания могла
        смениться (только что построенный отрезок), а луч-подсказка полярного
        отслеживания должен переanchориться от новой точки (AutoCAD: вектор
@@ -2947,7 +2919,7 @@ export function openSketchMode(node, deps) {
         if (ne2 && ne.ids.has(ne2.id)) {
           const r = splitEntityAt(sk, ne2, p);   // клик по ребру — вставить вершину
           if (r) {
-            clearNonDriving(); solveNow(); syncHistory(); draw(); refreshPanel();
+            clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel();
             toast('Вставлена вершина', 'ok');
           } else {
             toast('Вершину здесь вставить нельзя', 'info');
@@ -3149,7 +3121,7 @@ export function openSketchMode(node, deps) {
       if (lp == null) { fail('Это не контур — разрывать нечего'); draw(); return; }
       const r = explodeLoop(sk, lp);
       if (!r.ok) { fail(r.error); draw(); return; }
-      clearNonDriving(); solveNow(); syncHistory(); draw(); refreshPanel();
+      clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel();
       toast('Контур разорван на отдельные элементы: ' + r.edges, 'ok');
       return;
     }
@@ -3175,7 +3147,7 @@ export function openSketchMode(node, deps) {
       if (!out) { fail('Обрезка невозможна: объект не пересекает границу'); draw(); return; }
       sk = out;
       clearNonDriving();
-      solveNow(); syncHistory(); draw(); refreshPanel();
+      solveNow(); hist.sync(); draw(); refreshPanel();
       toast('Обрезано по границе', 'ok');
       return;
     }
@@ -3228,7 +3200,7 @@ export function openSketchMode(node, deps) {
         if (!arc) { fail('Укажите дугу окружности'); draw(); return; }
         const nid = circleToArc(sk, e, arc);
         resetSplit2();
-        clearNonDriving(); solveNow(); syncHistory(); draw(); refreshPanel();
+        clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel();
         toast(nid ? 'Окружность заменена дугой' : 'Не удалось заменить окружность дугой', nid ? 'ok' : 'err');
         return;
       }
@@ -4461,7 +4433,7 @@ export function openSketchMode(node, deps) {
     if (key === 'r') syncRadiusDim(id, Math.abs(value));
     clearNonDriving();
     solveNow();
-    syncHistory();
+    hist.sync();
     draw();
     refreshPanel();
     toast('Свойства элемента обновлены', 'ok');
@@ -4556,7 +4528,7 @@ export function openSketchMode(node, deps) {
     const mvIds = (MV && MV.pts ? MV.pts : []).map(q => q.id);
     const welded = mvIds.length ? M.weldPoints(sk, undefined, new Set(mvIds)).merged : 0;
     solveNow();
-    syncHistory();
+    hist.sync();
     state.moveState = newMoveState();
     cmd.param(null);
     cmd.set(state.moveState.ids.length ? 1 : 0,
@@ -4899,7 +4871,7 @@ export function openSketchMode(node, deps) {
     }
     clearNonDriving();
     solveNow();
-    syncHistory();
+    hist.sync();
     state.sel = new Set(made);
     state.selGranular = false;
     state.mod = newModState();
@@ -4919,7 +4891,7 @@ export function openSketchMode(node, deps) {
     state.dimChainMode = 'single';
     cmd.set(0, 'Укажите первую точку');
     if (!res.ok) { fail('Цепочка: ' + res.error); draw(); return; }
-    solveNow(); syncHistory(); draw(); refreshPanel();
+    solveNow(); hist.sync(); draw(); refreshPanel();
     toast('Поставлено размеров: ' + res.dims.length, 'ok');
   }
 
@@ -4945,7 +4917,7 @@ export function openSketchMode(node, deps) {
     const { res, rb } = withDimRebind(() => applyCutout(sk, prims));
     if (!res.ok) { fail('Вырез: ' + res.error); draw(); return; }
     clearNonDriving();
-    solveNow(); syncHistory(); draw(); refreshPanel();
+    solveNow(); hist.sync(); draw(); refreshPanel();
     toast(res.mode === 'notch'
       ? 'Частичный вырез в торце — выемка вычтена из контура'
       : 'Вырез добавлен — внутренний контур (вырез в теле)', 'ok');
@@ -4970,7 +4942,7 @@ export function openSketchMode(node, deps) {
       draw(); return;
     }
     cmd.set(0, 'Укажите первую точку');
-    solveNow(); syncHistory(); draw(); refreshPanel();
+    solveNow(); hist.sync(); draw(); refreshPanel();
     toast('Размер поставлен: ' + res.dim.text, 'ok');
   }
 
@@ -5177,7 +5149,7 @@ export function openSketchMode(node, deps) {
     if (ids.length < 2) { fail('Выберите минимум два элемента'); return; }
     const r = joinEntities(sk, ids);
     if (!r.ok) { fail(r.error); draw(); return; }
-    clearNonDriving(); solveNow(); syncHistory(); draw(); refreshPanel();
+    clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel();
     state.join = { ids: [] };
     state.sel.clear();
     state.selGranular = false;
@@ -5272,7 +5244,7 @@ export function openSketchMode(node, deps) {
       : applyFilletBetween(sk, ids[0], ids[1], r, o)));
     if (!res.ok) { fail('Скругление: ' + res.error); draw(); return; }
     clearNonDriving();
-    solveNow(); syncHistory(); draw(); refreshPanel();
+    solveNow(); hist.sync(); draw(); refreshPanel();
     const side = o.side === 'out' ? ', наружу' : '';
     const mode = o.oneArc ? ', одна дуга' : '';
     toast('Скругление построено: R' + r.toFixed(2) + side + mode, 'ok');
@@ -5850,7 +5822,7 @@ export function openSketchMode(node, deps) {
             d.ctrl && !d.shift ? 'remove' : d.shift && !d.ctrl ? 'add' : 'replace');
         }
       }
-      syncHistory();
+      hist.sync();
       draw();
       return;
     }
@@ -5884,7 +5856,7 @@ export function openSketchMode(node, deps) {
     } else if (moved && rs && !rs.ok) {
       toast('Ограничения конфликтуют — узел перемещён частично: ' + conflictNames(rs.conflicts), 'info');
     }
-    syncHistory();
+    hist.sync();
     draw();
   }
 
@@ -5976,8 +5948,8 @@ export function openSketchMode(node, deps) {
     // история: Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z)
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
       const hk = String(ev.key || '').toLowerCase();
-      if (hk === 'z') { ev.stopPropagation(); ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
-      if (hk === 'y') { ev.stopPropagation(); ev.preventDefault(); redo(); return; }
+      if (hk === 'z') { ev.stopPropagation(); ev.preventDefault(); if (ev.shiftKey) hist.redo(); else hist.undo(); return; }
+      if (hk === 'y') { ev.stopPropagation(); ev.preventDefault(); hist.redo(); return; }
       // Ctrl+A — «выделить всё» (БАЗИС §5.9)
       if (hk === 'a' && !ev.shiftKey) { ev.stopPropagation(); ev.preventDefault(); selectAll(); return; }
       // Ctrl+S в 2D-режиме: ПРАВКИ ПРИМЕНЯЮТСЯ к детали, редактор закрывается.
@@ -6041,7 +6013,7 @@ export function openSketchMode(node, deps) {
       if (!e || !arc) { fail('Укажите дугу окружности'); return; }
       const nid = circleToArc(sk, e, arc);
       resetSplit2();
-      clearNonDriving(); solveNow(); syncHistory(); draw(); refreshPanel();
+      clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel();
       toast(nid ? 'Окружность заменена дугой' : 'Не удалось заменить окружность дугой', nid ? 'ok' : 'err');
       return;
     }
@@ -6531,7 +6503,7 @@ export function openSketchMode(node, deps) {
     const { res: r, rb } = withDimRebind(() => splitBetween(sk, e, S.pts[0], pt));
     if (!r.ok) { fail(r.error || 'Разбить не удалось'); draw(); return; }
     resetSplit2();
-    clearNonDriving(); solveNow(); syncHistory(); draw(); refreshPanel();
+    clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel();
     toast(r.removed ? 'Элемент удалён целиком' : 'Часть удалена — элемент разбит на два', 'ok');
     if (rb.rebound) toast('Размеры перепривязаны: ' + rb.rebound, 'ok');
   }
@@ -6570,7 +6542,7 @@ export function openSketchMode(node, deps) {
   const { topBtn, sideBtn } = createTopbar(topbar, {
     editable, face, SIDE_NAME, setFace, fitAll, view3d, rw, rh, draw, state,
     toast, setSnapMode, snapUi, syncSnapUi, toggleSnapMenu,
-    undo, redo, refreshSelectionInfo, apply, saveModel, syncThemeButton,
+    undo: hist.undo, redo: hist.redo, refreshSelectionInfo, apply, saveModel, syncThemeButton,
     cancel, el
   });
   palette.setActive(state.tool);
@@ -6728,7 +6700,7 @@ export function openSketchMode(node, deps) {
     }
     clearNonDriving();
     solveNow();
-    syncHistory();
+    hist.sync();
     draw();
     refreshPanel();
     toast(done ? ('Удалено узлов: ' + done + (err ? ' — ' + err : '')) : (err || 'Узлы не удалены'), done ? 'ok' : 'err');
@@ -6884,7 +6856,7 @@ export function openSketchMode(node, deps) {
     if (!res.ok) { toast('Смещение: ' + res.error, 'err'); draw(); return; }
     clearNonDriving();
     solveNow();
-    syncHistory();
+    hist.sync();
     draw();
     refreshPanel();
     const dir = O.mode === 'x' ? 'по X ' : O.mode === 'y' ? 'по Y ' : '';

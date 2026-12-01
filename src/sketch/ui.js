@@ -176,16 +176,33 @@ export function openSketchMode(node, deps) {
     if (deps.toast) deps.toast('2D-режим: нет камеры 3D');
     return null;
   }
-  const sk0 = node.panel.sketch && node.panel.sketch.points
-    ? node.panel.sketch
-    : (node.panel.contour ? contourToSketchModel(node.panel.contour) : M.createSketch());
-  let sk = JSON.parse(JSON.stringify(sk0));
+  const panel = node.panel;
+  const bb = contourBBox(panel.contour) || { cx: 0, cy: 0, x0: 0, y0: 0, x1: 200, y1: 100 };
+  /* КОНТУР — МАСТЕР-ГЕОМЕТРИЯ (Ф2b): panel.sketch — чертёж КОНТУРА, а не
+     самостоятельная геометрия. Деталь могли править в 3D (ресайз, эластичная
+     вставка) после прошлой сессии 2D — тогда сохранённый скетч устарел.
+     Сверяем габарит контура скетча с габаритом контура детали (одинаковая
+     метрика — contourBBox); расхождение больше допуска — скетч пересобирается
+     из контура, иначе чертёж рисуется мимо детали. */
+  const panelSketch = (() => {
+    const s = panel.sketch;
+    const flat = (s && s.points && s.entities && s.entities.length) ? sketchToContourFlat(s) : null;
+    const sb = flat ? contourBBox(flat) : null;
+    const tol = 0.5;
+    const stale = !sb
+      || Math.abs(sb.x0 - bb.x0) > tol || Math.abs(sb.y0 - bb.y0) > tol
+      || Math.abs(sb.x1 - bb.x1) > tol || Math.abs(sb.y1 - bb.y1) > tol;
+    if (stale && panel.contour) {
+      if (s && deps.toast) deps.toast('Скетч устарел относительно контура детали — пересобран из контура');
+      return contourToSketchModel(panel.contour);
+    }
+    return (s && s.points) ? s : (panel.contour ? contourToSketchModel(panel.contour) : M.createSketch());
+  })();
+  let sk = JSON.parse(JSON.stringify(panelSketch));
   if (!sk.constraints) sk.constraints = [];
   if (!sk.dims) sk.dims = [];
   if (!sk.consts) sk.consts = [];
 
-  const panel = node.panel;
-  const bb = contourBBox(panel.contour) || { cx: 0, cy: 0, x0: 0, y0: 0, x1: 200, y1: 100 };
   const thick = Math.abs(panel.thickness) || 16;
 
   // кадр переключаем (лицевая ↔ обратная): данные скетча общие, меняется только камера
@@ -210,9 +227,22 @@ export function openSketchMode(node, deps) {
       x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x);
       y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
     }
-    return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
+    return { x0, y0, x1, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
   };
   let ext = calcExt();
+
+  /* ЖИВОЙ ГАБАРИТ (Ф2b): правки контура (растяжка грани, обрезка, скругление)
+     сразу видны в системных константах и габарите — пересчёт по НАРУЖНОМУ
+     циклу текущего скетча, а не по снимку контура на момент входа.
+     Для пластиков top/bottom координаты скетча = локальные X/Y панели,
+     поэтому габарит сопоставим с ext напрямую. */
+  function liveExt() {
+    if (!editable) return ext;
+    const flat = sketchToContourFlat(sk);
+    const lb = flat ? contourBBox(flat) : null;
+    if (!lb || !(lb.w > 0) || !(lb.h > 0)) return ext;
+    return { x0: lb.x0, y0: lb.y0, x1: lb.x1, y1: lb.y1, cx: lb.cx, cy: lb.cy, w: lb.w, h: lb.h };
+  }
 
   if (!editable) {
     sk = M.createSketch();
@@ -5302,9 +5332,12 @@ export function openSketchMode(node, deps) {
 
   /* --- параметризация: системные величины панели и авторазмеры --- */
 
-  /** Параметры панели — «база размеров» (БАЗИС): ширина, высота, толщина. */
+  /** Параметры панели — «база размеров» (БАЗИС): ширина, высота, толщина.
+   *  Ширина/Высота — ЖИВЫЕ (Ф2b): по текущему контуру скетча, а не по снимку
+   *  на момент входа в 2D-режим. */
   function systemConsts() {
-    return { 'Ширина': +ext.w.toFixed(2), 'Высота': +ext.h.toFixed(2), 'Толщина': +thick.toFixed(2) };
+    const e = liveExt();
+    return { 'Ширина': +e.w.toFixed(2), 'Высота': +e.h.toFixed(2), 'Толщина': +thick.toFixed(2) };
   }
 
   /** Константа (системная или пользовательская) с таким же значением — для привязки размера. */
@@ -7634,6 +7667,9 @@ export function openSketchMode(node, deps) {
     // геометрией скетча.
     applyEditsToPanel(out, ownCutEdits, ownHoleEdits, thick, face, m => sideWarns.push(m));
     deps.editNode(node, 'Скетч', n => { n.panel = out; });
+    // габарит вслед за применённым контуром (Ф2b): камера/зеркалление «спины»
+    // работают по актуальной геометрии, а не по снимку на входе
+    ext = liveExt();
     return true;
   }
 

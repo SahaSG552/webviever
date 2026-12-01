@@ -76,7 +76,7 @@ import {
 } from './ui/dimsarea.js';
 // Привязки и выделение — одним входом (фасад П4).
 import {
-  snapCandidates, pickSnap, orthoPoint, polarPoint, nearestOnEntity,
+  snapCandidates, orthoPoint, polarPoint, nearestOnEntity,
   DEFAULT_SNAPS, SNAP_MODES, SNAP_LABEL, POLAR_STEP, ORTHO_ZONE_DEG, snapHotkeyKinds,
   selectInBox, applyBoxSelection, inRect, entityHitsBox,
   unitOf, unitElements, selectUnit, selectElements, toggleElement,
@@ -85,6 +85,7 @@ import {
   findAlign,
   snapModel,
 } from './ui/snaparea.js';
+import { pickOsnap, dragSuppress } from './osnap.js';
 import '../ui/theme.css';
 
 // Цвет кромки в 2D — из каталога материалов (после загрузки); до неё — THEME.edge.
@@ -458,6 +459,8 @@ export function openSketchMode(node, deps) {
     extendGhost: null,      // фантом продления (solidcraft preview)
     split2: null,          // «Разбить элемент 2 точками» (БАЗИС §9.3.7)
     snapExclude: null,     // точки, исключённые из привязки (перетаскиваемый узел)
+    osnapHeld: null,       // удержанная объектная привязка (гистерезис, Rhino §2.3)
+    dragT0: null,          // performance.now() начала жеста перетаскивания (порог 0,25 с)
     autoAxis: false,         // авто-вывод H/V для осевых отрезков (solidcraft "infer")
     mod: null,               // modify-операция solidcraft (зеркало/копия/масштаб/массив)
     lineType: 'normal',      // тип создаваемой линии: normal | aux | center | infinite
@@ -1899,8 +1902,23 @@ export function openSketchMode(node, deps) {
     const use = (excl && excl.size)
       ? cands.filter(c => !(c.id != null && excl.has(c.id)))
       : cands;
-    const best = pickSnap(use, p, project, SNAP_PX, hot || state.snaps);
-    if (best) return { x: best.x, y: best.y, id: best.id, kind: best.kind };
+    /* Osnap v2 (Rhino §2, docs/agents/2d-refactor-plan.md Ф4): pick-box,
+       гистерезис против удержанной привязки (маркер не «дёргается» между
+       двумя почти равноудалёнными точками), whitelist-набор (hot-клавиши
+       БАЗИС ограничивают виды), компаратор «режимы важнее расстояния».
+       Порог 0,25 с: в начале перетаскивания объектные привязки подавлены —
+       быстрый сдвиг не «прилипает» к проходимым точкам. */
+    const dragging = !!state.drag;
+    if (!dragging) state.dragT0 = null;
+    else if (state.dragT0 == null) state.dragT0 = performance.now();
+    const dragHold = dragging && dragSuppress(state.dragT0, performance.now());
+    if (dragHold) {
+      state.osnapHeld = null;
+    } else {
+      const ev2 = pickOsnap(use, p, project, { pickbox: SNAP_PX, on: hot || state.snaps, prev: state.osnapHeld });
+      state.osnapHeld = ev2 || null;
+      if (ev2) return { x: ev2.x, y: ev2.y, id: ev2.id, kind: ev2.kind };
+    }
 
     /* ОРТО — ПОСЛЕ объектных привязок: в AutoCAD объектная привязка
        перебивает орто (osnap overrides ortho). Раньше орто проверялся первым,
@@ -2900,6 +2918,7 @@ export function openSketchMode(node, deps) {
   }
 
   function downInner(ev) {
+    state.osnapHeld = null;   // новый жест — гистерезис привязки начинается заново
     // панорамирование: средняя или правая кнопка мыши (как в CAD)
     if (ev.button === 1 || ev.button === 2) {
       ev.preventDefault();

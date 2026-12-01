@@ -82,7 +82,7 @@ const pickTool = async id => {
 const topClass = async title => page.evaluate(t => {
   // подсказка на время наведения снимает title (чтобы не было нативного
   // тултипа) и хранит текст в data-bv-tip — читаем оба канала
-  const b = [...document.querySelectorAll('.rcad-topbar button')]
+  const b = [...document.querySelectorAll('.tb-band .sk2d-tb')]
     .find(x => (x.getAttribute('title') || x.dataset.bvTip || '').startsWith(t));
   return b ? b.className : null;
 }, title);
@@ -111,18 +111,18 @@ try {
   const FY = geo.y0 + 300;
 
   /* ---------- 1. топбар: Орто / Сетка ---------- */
-  const ortho0 = await topClass('Привязка к горизонтали');
-  await page.click('.rcad-topbar button[title^="Привязка к горизонтали"]');
+  const ortho0 = await topClass('Орто — привязка');
+  await page.click('.tb-band .sk2d-tb[title^="Орто — привязка"], .tb-band .sk2d-tb[data-bv-tip^="Орто — привязка"]');
   await page.waitForTimeout(60);
-  const ortho1 = await topClass('Привязка к горизонтали');
+  const ortho1 = await topClass('Орто — привязка');
   check('топбар: «Орто» переключается', ortho0 !== ortho1, `${ortho0} → ${ortho1}`);
 
-  const grid0 = await topClass('Показать сетку');
-  await page.click('.rcad-topbar button[title^="Показать сетку"]');
+  const grid0 = await topClass('Сетка: показать сетку');
+  await page.click('.tb-band .sk2d-tb[title^="Сетка: показать сетку"], .tb-band .sk2d-tb[data-bv-tip^="Сетка: показать сетку"]');
   await page.waitForTimeout(80);
-  const grid1 = await topClass('Показать сетку');
+  const grid1 = await topClass('Сетка: показать сетку');
   check('топбар: «Сетка» переключается', grid0 !== grid1, `${grid0} → ${grid1}`);
-  await page.click('.rcad-topbar button[title^="Показать сетку"], .rcad-topbar button[data-bv-tip^="Показать сетку"]');   // вернуть как было
+  await page.click('.tb-band .sk2d-tb[title^="Сетка: показать сетку"], .tb-band .sk2d-tb[data-bv-tip^="Сетка: показать сетку"], .tb-band .sk2d-tb[data-bv-tip^="Сетка: показать сетку"]');   // вернуть как было
   await page.waitForTimeout(60);
 
   /* ---------- 2. бесконечная прямая ---------- */
@@ -248,7 +248,7 @@ try {
     `${cnt0} → ${cnt1} → ${cnt2} → ${cnt3}`);
 
   /* ---------- 11. меню привязок + привязка к сетке ---------- */
-  await page.click('.rcad-topbar button[title^="Состав активных привязок"]');
+  await page.click('.tb-band .sk2d-tb[title^="Состав активных привязок"], .tb-band .sk2d-tb[data-bv-tip^="Состав активных привязок"]');
   await page.waitForTimeout(120);
   const menu = await page.evaluate(() => {
     const m = document.querySelector('.rcad-snapmenu');
@@ -333,7 +333,7 @@ try {
   await clickM(FX0, FY + 700);
   await clickM(FX1, FY + 700);
   const auxBuilt = (await state()).ents.filter(e => e.aux).length;
-  await page.click('.rcad-topbar button.rcad-primary');      // «Применить»
+  await page.click('.tb-band .sk2d-tb[title^="Применить"], .tb-band .sk2d-tb[data-bv-tip^="Применить"]');      // «Применить»
   await page.waitForTimeout(400);
   const applied = await page.evaluate(() => {
     const m = window.__viewer.model;

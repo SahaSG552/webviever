@@ -207,8 +207,62 @@ export function isToolbarHidden(key) {
   return !!(t && t.hidden);
 }
 
+/**
+ * Размонтировать тулбар внешнего модуля (2D-редактор при выходе из скетча):
+ * убрать из реестра и полосы, удалить элемент. Стейт в localStorage
+ * сохраняется — при следующем монтировании раскладка восстановится.
+ */
+export function unmountToolbar(key) {
+  const i = registry.findIndex(x => x.key === key);
+  if (i < 0) return;
+  const t = registry[i];
+  if (t.api && t.api.el) t.api.el.remove();
+  registry.splice(i, 1);
+  detachFromBand(key);
+  renderBands();
+}
+
+/* Временное скрытие «чужих» тулбаров (режим 2D-скетча): их полосы не
+   рендерятся и не занимают строки, прежняя видимость восстанавливается. */
+const modeSavedVis = new Map();
+export function setForeignToolbarsHidden(hidden) {
+  for (const t of registry) {
+    const foreign = !(t.api && t.api.el && t.api.el.classList.contains('sk2d-tb'));
+    if (!foreign) continue;
+    if (hidden) {
+      if (!modeSavedVis.has(t.key)) modeSavedVis.set(t.key, t.hidden);
+      t.hidden = true;
+    } else if (modeSavedVis.has(t.key)) {
+      t.hidden = modeSavedVis.get(t.key);
+      modeSavedVis.delete(t.key);
+    }
+  }
+  renderBands();
+}
+
+/**
+ * Собрать тулбары в ОДНУ полосу (2д-режим: один ряд сверху вместо стопки
+ * строк). Ключи, уже живущие в одной полосе, не трогаются — раскладка
+ * пользователя (растащил тулбары по разным полосам) сохраняется.
+ */
+export function mergeBand(keys) {
+  if (!bands || !keys || keys.length < 2) return;
+  const target = bandOf(keys[0]);
+  if (!target) return;
+  if (keys.every(k => target.members.includes(k))) return;
+  for (const k of keys.slice(1)) {
+    const b = bandOf(k);
+    if (!b || b === target) continue;
+    detachFromBand(k);
+    if (!target.members.includes(k)) target.members.push(k);
+  }
+  target.side = 'top';
+  target.vert = false;
+  renderBands();
+}
+
 // ---------- общий каркас одной панели инструментов ----------
-function makeToolbar(cfg) {
+export function makeToolbar(cfg) {
   const st = loadLS(cfg.ls, { collapsed: false });
   const el = document.createElement('div');
   el.className = 'toolbar';
@@ -289,11 +343,15 @@ function makeToolbar(cfg) {
       };
       btn.addEventListener('click', menu);
     } else {
-      // обычная кнопка; b.cur() — иконка состояния (переключатель), b.id — для тестов/автоматизации
-      const paint = () => { btn.innerHTML = ICONS[b.cur ? b.cur() : b.icon]; };
+      // обычная кнопка; b.cur() — иконка состояния (переключатель), b.id — для тестов/автоматизации;
+      // b.label — текстовая кнопка (строка или функция) — «Сторона: А» и т.п.
+      const paint = () => {
+        if (b.label) { btn.textContent = typeof b.label === 'function' ? b.label() : b.label; btn.classList.add('tbtn-label'); }
+        else btn.innerHTML = ICONS[b.cur ? b.cur() : b.icon];
+      };
       paint();
       if (b.id) btn.id = b.id;
-      btn.addEventListener('click', e => { e.stopPropagation(); b.onClick(e); if (b.cur) paint(); });
+      btn.addEventListener('click', e => { e.stopPropagation(); b.onClick(e); if (b.cur || b.label) paint(); });
     }
     body.appendChild(btn);
   });

@@ -61,7 +61,7 @@ import { createCmdBar } from './ui/cmdbar.js';
 import { COMMANDS, findCommand, variantsOf, rememberVariant, lastVariant,
   CONSTRAINTS, entryForHotkey, titleOf } from './commands.js';
 import { toolName, toolHelp, toolStep, toolSteps } from './tools.js';
-import { createTopbar } from './ui/topbar.js';
+import { mountSketchToolbars } from './ui/toolbands.js';
 import { createTheme } from './ui/theme.js';
 import { createHistory } from './ui/history.js';
 import { elementProps, applyProp } from './props.js';
@@ -377,11 +377,9 @@ export function openSketchMode(node, deps) {
   cv.id = 'skcanvas';
   const paletteEl = el('div', '');
   paletteEl.className = 'rcad-palette';
-  const topbar = el('div', '');
-  topbar.className = 'rcad-topbar';
   const status = el('div', '');
   status.className = 'rcad-status';
-  root.append(cv, paletteEl, topbar, status);
+  root.append(cv, paletteEl, status);
   document.body.append(root);
   // 2D-режим: прячем интерфейс 3D (панели дерева/свойств, панели инструментов) — как в ClassCAD
   document.body.classList.add('sk2d');
@@ -1844,8 +1842,8 @@ export function openSketchMode(node, deps) {
 
   /** Синхронизация кнопок топбара и галочек меню привязок с состоянием. */
   function syncSnapUi() {
-    if (snapUi.orthoBtn) snapUi.orthoBtn.classList.toggle('rcad-on', !!state.snaps.ortho);
-    if (snapUi.polarBtn) snapUi.polarBtn.classList.toggle('rcad-on', !!state.snaps.polar);
+    if (snapUi.orthoBtn) snapUi.orthoBtn.classList.toggle('on', !!state.snaps.ortho);
+    if (snapUi.polarBtn) snapUi.polarBtn.classList.toggle('on', !!state.snaps.polar);
     for (const [id, cb] of snapUi.boxes) cb.checked = !!state.snaps[id];
   }
 
@@ -6571,12 +6569,12 @@ export function openSketchMode(node, deps) {
     S.preview = { marks, deleted, arcs: [] };
   }
 
-  /* --- верхняя панель (вынесена в ui/topbar.js, Ф1) --- */
-  const { topBtn, sideBtn } = createTopbar(topbar, {
-    editable, face, SIDE_NAME, setFace, fitAll, view3d, rw, rh, draw, state,
+  /* --- тулбары 2д в бэндах toolbar.js (Ф3а): докинг/стейт как у 3д-полос --- */
+  const { sideBtn, cleanup: cleanupToolbars } = mountSketchToolbars({
+    editable, getFace: () => face, SIDE_NAME, setFace, fitAll, view3d, rw, rh, draw, state,
     toast, setSnapMode, snapUi, syncSnapUi, toggleSnapMenu,
     undo: hist.undo, redo: hist.redo, refreshSelectionInfo, apply, saveModel, syncThemeButton,
-    cancel, el
+    cancel
   });
   palette.setActive(state.tool);
 
@@ -7565,7 +7563,7 @@ export function openSketchMode(node, deps) {
     refreshOpsPanel();
     resize();
     draw();
-    if (sideBtn) sideBtn.textContent = 'Сторона: ' + (SIDE_NAME[face] || face);
+    if (sideBtn) sideBtn.setText('Сторона: ' + (SIDE_NAME[face] || face));
   }
 
   /**
@@ -7715,6 +7713,7 @@ export function openSketchMode(node, deps) {
     deps.renderer.domElement.removeEventListener('wheel', wheel);
     document.removeEventListener('keydown', key, true);
     document.body.classList.remove('sk2d');
+    cleanupToolbars();
     unmountDockPanels();
     cmdBar.destroy();
     root.remove();

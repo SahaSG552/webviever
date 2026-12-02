@@ -138,14 +138,14 @@ for (const [x0, x1] of [[0, 60], [100, 160], [400, 460]]) {
   await page.waitForTimeout(150);
   await pickTool('rect');
   await page.waitForTimeout(150);
-  await clickM(FX + x0, FY + 210);
+  await clickM(FX + x0, FY + 120);
   await page.waitForTimeout(300);
-  await clickM(FX + x1, FY + 240);
+  await clickM(FX + x1, FY + 150);
   await page.waitForTimeout(300);
 }
 await pickTool('select');
 {
-  const p1 = await proj(FX - 50, FY + 190), p2 = await proj(FX + 500, FY + 260);
+  const p1 = await proj(FX - 50, FY + 100), p2 = await proj(FX + 500, FY + 170);
   await page.mouse.move(p1.x, p1.y); await page.mouse.down();
   await page.mouse.move(p2.x, p2.y, { steps: 12 }); await page.mouse.up();
   await page.waitForTimeout(300);
@@ -155,7 +155,7 @@ await selParam('axis', 'x');
 await page.waitForTimeout(300);
 {
   const ls = await linesInfo();
-  const inZone = ls.filter(l => l.a.y > 2440 && l.a.y < 2530 && l.b.y > 2440 && l.b.y < 2530);
+  const inZone = ls.filter(l => l.a.y > 2350 && l.a.y < 2440 && l.b.y > 2350 && l.b.y < 2440);
   const xs = [...new Set(inZone.flatMap(l => [l.a.x, l.b.x])
     .map(x => Math.round(x + 750)))].sort((a, b) => a - b);
   // ширины 60, общий размах 460 → промежутки (460-180)/2 = 140

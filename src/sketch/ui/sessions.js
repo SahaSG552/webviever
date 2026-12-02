@@ -149,6 +149,9 @@ function buildDef(tool, variant, ctx) {
 
   if (tool === 'circle') {
     const V = variant || 'circleCR';
+    /* касательные варианты — object-шаги, остаются на легаси-пути
+       (downInner: выбор сторон, курсор выбирает решение) */
+    if (V === 'circle2tan' || V === 'circle3tan') return null;
     if (V === 'circle2pt') {
       return {
         steps: [

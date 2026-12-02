@@ -3710,91 +3710,6 @@ export function openSketchMode(node, deps) {
       draw(); return;
     }
 
-    if (state.tool === 'circle') {
-      const CV = state.variant || 'circleCR';
-      if (CV === 'circle2pt') {
-        // окружность по двум точкам (диаметр) — AutoCAD CIRCLE 2P
-        state.tmp.push(p);
-        cmd.set(state.tmp.length, state.tmp.length === 1 ? 'Укажите вторую точку (диаметр)' : '');
-        if (state.tmp.length === 2) commitCircle2(state.tmp[0], state.tmp[1]);
-        draw(); return;
-      }
-      if (CV === 'circle3pt') {
-        // окружность по трём точкам — AutoCAD CIRCLE 3P
-        state.tmp.push(p);
-        cmd.set(state.tmp.length, state.tmp.length === 1 ? 'Укажите вторую точку окружности'
-          : state.tmp.length === 2 ? 'Укажите третью точку окружности' : '');
-        if (state.tmp.length === 3) commitCircle3(state.tmp[0], state.tmp[1], state.tmp[2]);
-        draw(); return;
-      }
-      if (!state.tmp.length) {
-        state.tmp = [p];
-        cmd.set(1, 'Задайте радиус (R) или диаметр (D): ведите мышь или введите значение и Enter');
-        cmd.param({ label: 'R', unit: 'мм', value: '', onEnter: v => {
-          const r = parseRadius(v);
-          if (r == null) { fail('Нужно число (радиус) или D<диаметр>'); return; }
-          commitCircle(state.tmp[0], r);
-        } });
-        draw(); return;
-      }
-      const r = Math.hypot(p.x - state.tmp[0].x, p.y - state.tmp[0].y);
-      if (r < 0.05) { draw(); return; }
-      cmd.paramValue(r.toFixed(2));
-      commitCircle(state.tmp[0], r);
-      return;
-    }
-    if (state.tool === 'rect') {
-      if (state.variant === 'rect3pt') {
-        state.tmp.push(p);
-        cmd.set(state.tmp.length, state.tmp.length === 1 ? 'Укажите второй угол'
-          : state.tmp.length === 2 ? 'Укажите точку на противоположной стороне' : '');
-        if (state.tmp.length === 3) commitRect3(state.tmp[0], state.tmp[1], state.tmp[2]);
-        draw(); return;
-      }
-      if (state.variant === 'rectRounded') {
-        if (state.tmp.length < 2) {
-          state.tmp.push(p);
-          cmd.set(state.tmp.length, state.tmp.length === 1 ? 'Укажите противоположный угол' : 'Задайте радиус (R) и Enter');
-          if (state.tmp.length === 2) {
-            const a = state.tmp[0], b = state.tmp[1];
-            const rr = 0.2 * Math.min(Math.abs(b.x - a.x), Math.abs(b.y - a.y));
-            cmd.param({ label: 'R', unit: 'мм', value: rr.toFixed(2), onEnter: v => {
-              const r = parseRadius(v);
-              if (r == null || r <= 0) { fail('Нужно число — радиус скругления'); return; }
-              commitRectRounded(a, b, r);
-            } });
-          }
-          draw(); return;
-        }
-      }
-      if (state.variant === 'rectC') {
-        // прямоугольник от центра — AutoCAD RECTANG ‹C›
-        if (!state.tmp.length) {
-          state.tmp.push(p);
-          cmd.set(1, 'Укажите угол прямоугольника');
-          draw(); return;
-        }
-        commitRectC(state.tmp[0], p);
-        return;
-      }
-      if (!state.tmp.length) {
-        state.tmp = [p];
-        cmd.set(1, 'Задайте размеры (Ш × В): ведите мышь или введите «Ш*В» и Enter');
-        cmd.param({ label: 'Ш×В', unit: 'мм', value: '', onEnter: v => {
-          const wh = parseWH(v);
-          if (!wh) { fail('Нужно два числа: Ш*В (например 300*200)'); return; }
-          const a = state.tmp[0];
-          commitRect(a, { x: a.x + wh.w, y: a.y + wh.h });
-        } });
-        draw(); return;
-      }
-      const a = state.tmp[0];
-      const w = Math.abs(p.x - a.x), h = Math.abs(p.y - a.y);
-      if (w < 0.5 || h < 0.5) { draw(); return; }
-      cmd.paramValue(`${w.toFixed(1)}×${h.toFixed(1)}`);
-      commitRect(a, p);
-      return;
-    }
     if (state.tool === 'ellipse') {
       if (!state.tmp.length) {
         state.tmp = [p];
@@ -3951,31 +3866,9 @@ export function openSketchMode(node, deps) {
         draw(); return;
       }
     }
-    if (state.tool === 'line') {
-      if (!state.tmp.length) {
-        state.tmp = [p];
-        cmd.set(1, 'Укажите конец отрезка или введите длину (L) и Enter');
-        cmd.param({ label: 'L', unit: 'мм', value: '', onEnter: v => {
-          const L = toNumber(v);
-          if (L == null || !(L > 0)) { fail('Нужна длина отрезка (L)'); return; }
-          const a = state.tmp[0];
-          commitLine(a, { x: a.x + L, y: a.y });
-        } });
-        draw(); return;
-      }
-      const a = state.tmp[0];
-      cmd.paramValue(usDist(a, p).toFixed(2));
-      commitLine(a, p);
-      return;
-    }
-    if (state.tool === 'polyline' || state.tool === 'spline') {
-      state.tmp.push(p);
-      cmd.set(state.tmp.length, state.tool === 'polyline'
-        ? 'Укажите следующую вершину (Enter — завершить)'
-        : 'Укажите следующую точку сплайна (Enter — завершить)');
-      draw();
-      return;
-    }
+    /* line/polyline/spline/circle/rect — шаги обрабатывает сессия команды
+       (ui/sessions.js, Ф5а): каскад ниже них не доходит, ветки сняты (Ф5д).
+       Касательные окружности (circle2tan/3tan) — сессии нет, ветки выше. */
   }
 
   /** Центр дуги по началу, концу и радиусу (центр — слева от направления a→b). */
@@ -6664,7 +6557,7 @@ export function openSketchMode(node, deps) {
     editable, getFace: () => face, SIDE_NAME, setFace, fitAll, view3d, rw, rh, draw, state,
     toast, setSnapMode, snapUi, syncSnapUi, toggleSnapMenu,
     undo: hist.undo, redo: hist.redo, refreshSelectionInfo, apply, saveModel, syncThemeButton,
-    cancel
+    cancel, setTool
   });
   palette.setActive(state.tool);
 

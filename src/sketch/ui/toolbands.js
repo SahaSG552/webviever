@@ -1,4 +1,8 @@
 import { makeToolbar, ensureBand, unmountToolbar, setForeignToolbarsHidden, mergeBand } from '../../toolbar.js';
+import { COMMANDS } from '../commands.js';
+
+/** Команды бэнда из реестра (группы §3.1, как тулбары Rhino). */
+const groupCmds = group => COMMANDS.filter(c => c.group === group);
 
 /**
  * Тулбары 2D-режима в бэндах toolbar.js (Ф3а плана 2д-рефакторинга —
@@ -18,8 +22,17 @@ export function mountSketchToolbars(ctx) {
     editable, getFace, SIDE_NAME, setFace, fitAll, view3d, rw, rh, draw, state,
     toast, setSnapMode, snapUi, syncSnapUi, toggleSnapMenu,
     undo, redo, refreshSelectionInfo, apply, saveModel, syncThemeButton,
-    cancel
+    cancel, setTool
   } = ctx;
+
+  // ссылка для кнопок командных бэндов (setTool синхронизирует палитру сам)
+  let setToolRef = () => {};
+  if (setTool) setToolRef = setTool;
+  const toolBtn = c => ({
+    icon: c.icon,
+    title: c.title + (c.key ? ` (${c.key})` : ''),
+    onClick: () => setToolRef(c.tool)
+  });
 
   const mark = tb => {
     tb.el.classList.add('sk2d-tb');
@@ -76,6 +89,59 @@ export function mountSketchToolbars(ctx) {
   }
 
   if (editable) {
+    /* --- Рисование (Rhino Curve Drawing): геометрия из реестра --- */
+    const drawtb = mark(makeToolbar({
+      ls: 'bv.sk2d.drawtb', side: 'top', title: '2D: Рисование', icon: 'line',
+      buttons: groupCmds('geometry').map(toolBtn)
+    }));
+    ensureBand('bv.sk2d.drawtb', 'top');
+
+    /* --- Правка кривых (Rhino Curve Tools): trim/extend/offset/fillet/… --- */
+    const curvetb = mark(makeToolbar({
+      ls: 'bv.sk2d.curvetb', side: 'top', title: '2D: Правка кривых', icon: 'trim',
+      buttons: groupCmds('edit').filter(c => c.id !== 'assign' && c.id !== 'edge').map(toolBtn)
+    }));
+    ensureBand('bv.sk2d.curvetb', 'top');
+
+    /* --- Трансформ (Rhino Transform): move/rotate/mirror/scale/array/… --- */
+    const transtb = mark(makeToolbar({
+      ls: 'bv.sk2d.transtb', side: 'top', title: '2D: Трансформ', icon: 'move',
+      buttons: groupCmds('transform').map(toolBtn)
+    }));
+    ensureBand('bv.sk2d.transtb', 'top');
+
+    /* --- Размеры (Rhino Dimension): типы размера + авторазмер --- */
+    const DIM_LS = 'bv.sk2d.dimtb';
+    const DIM_VARIANTS = [
+      { id: 'dimlinear', v: 'linear', t: 'Линейный размер (по оси X/Y)' },
+      { id: 'dimaligned', v: 'aligned', t: 'Параллельный размер (по двум точкам)' },
+      { id: 'dimradius', v: 'radius', t: 'Радиус окружности/дуги' },
+      { id: 'dimdiameter', v: 'diameter', t: 'Диаметр окружности' },
+      { id: 'dimangle', v: 'angle', t: 'Угловой размер между элементами' }
+    ];
+    const dimtb = mark(makeToolbar({
+      ls: DIM_LS, side: 'top', title: '2D: Размеры', icon: 'dimension',
+      buttons: [
+        ...DIM_VARIANTS.map(dv => ({
+          icon: 'dim',
+          title: dv.t,
+          onClick: () => setToolRef('dim', dv.id)
+        })),
+        { sep: 1 },
+        {
+          icon: 'dimension',
+          title: 'Авторазмер — после построения отрезка/прямоугольника ставить размер автоматически',
+          onClick: () => {
+            state.autoDim = !state.autoDim;
+            const b = btnOf(dimtb, DIM_LS, 'Авторазмер');
+            if (b) b.classList.toggle('on', state.autoDim);
+            toast(state.autoDim ? 'Авторазмер: включён' : 'Авторазмер: выключен');
+          }
+        }
+      ]
+    }));
+    ensureBand(DIM_LS, 'top');
+
     /* --- Привязки: орто, полярная, сетка, состав привязок --- */
     const SNAP_LS = 'bv.sk2d.snaptb';
     const snaptb = mark(makeToolbar({
@@ -119,32 +185,17 @@ export function mountSketchToolbars(ctx) {
       ]
     }));
     ensureBand('bv.sk2d.edittb', 'top');
-
-    /* --- Размеры: авторазмер --- */
-    const DIM_LS = 'bv.sk2d.dimtb';
-    const dimtb = mark(makeToolbar({
-      ls: DIM_LS, side: 'top', title: '2D: Размеры', icon: 'dimension',
-      buttons: [
-        {
-          icon: 'dimension',
-          title: 'Авторазмер — после построения отрезка/прямоугольника ставить размер автоматически',
-          onClick: () => {
-            state.autoDim = !state.autoDim;
-            const b = btnOf(dimtb, DIM_LS, 'Авторазмер');
-            if (b) b.classList.toggle('on', state.autoDim);
-            toast(state.autoDim ? 'Авторазмер: включён' : 'Авторазмер: выключен');
-          }
-        }
-      ]
-    }));
-    ensureBand(DIM_LS, 'top');
   }
 
   syncSnapUi();
 
-  const KEYS = ['bv.sk2d.viewtb', 'bv.sk2d.doctb', 'bv.sk2d.snaptb', 'bv.sk2d.edittb', 'bv.sk2d.dimtb'];
-  // один ряд сверху (Ф3а); растащенные пользователем полосы не трогаем
-  mergeBand(KEYS);
+  // два ряда сверху (Ф5д): командные бэнды отдельным рядом, служебные — своим;
+  // растащенные пользователем полосы не трогаем
+  const ROW_UTIL = ['bv.sk2d.viewtb', 'bv.sk2d.doctb', 'bv.sk2d.snaptb', 'bv.sk2d.edittb'];
+  const ROW_CMD = ['bv.sk2d.drawtb', 'bv.sk2d.curvetb', 'bv.sk2d.transtb', 'bv.sk2d.dimtb'];
+  mergeBand(ROW_UTIL);
+  mergeBand(ROW_CMD);
+  const KEYS = [...ROW_UTIL, ...ROW_CMD];
   // тулбары 3D в режиме скетча скрыты из реестра — их полосы не занимают строки
   setForeignToolbarsHidden(true);
   return {

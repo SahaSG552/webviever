@@ -493,6 +493,38 @@ export class ElasticHandles {
       ] });
     }
 
+    // 4b. Рёберные ручки (§render3d-plan R6): 12 рёбер габарита (в плоскостном
+    //     режиме — 4). Ребро параллельно оси t, тянет ДВЕ оси ресайза a,b —
+    //     реализовано как corner-ручка с axes=[a,b]: свободный драг и commit
+    //     ресайза (newVals по it.axes + sides) работают без изменений; движение
+    //     вдоль t в commit не участвует. Толщину панели планарный режим не даёт
+    //     (t = запрещённая ось — ребро вдоль неё не ресайзит).
+    if (resizeAxes.length >= 2) {
+      const pairs = [];
+      for (let i = 0; i < resizeAxes.length; i++)
+        for (let j = i + 1; j < resizeAxes.length; j++) pairs.push([resizeAxes[i], resizeAxes[j]]);
+      const barMat = mat(0x8ecbff);
+      for (const [a, b] of pairs) {
+        const t = [0, 1, 2].find(x => x !== a && x !== b);
+        const lenT = Math.max((max[t] - min[t]) * 0.55, 8 * k);
+        for (const sa of [0, 1]) for (const sb of [0, 1]) {
+          const p = [c[0], c[1], c[2]];
+          p[a] = sa ? max[a] : min[a];
+          p[b] = sb ? max[b] : min[b];
+          const dims = [4 * k, 4 * k, 4 * k];
+          dims[t] = lenT;
+          const m = new THREE.Mesh(new THREE.BoxGeometry(dims[0], dims[1], dims[2]), barMat);
+          m.position.set(p[0], p[1], p[2]);
+          m.renderOrder = 999;
+          this.group.add(m);
+          this.cornerMeshes.push({ mesh: m, corner: p });
+          this.items.push({ kind: 'corner', edge: true, mesh: m, corner: p, axes: [a, b], sides: [
+            p[0] === max[0] ? 1 : 0, p[1] === max[1] ? 1 : 0, p[2] === max[2] ? 1 : 0,
+          ] });
+        }
+      }
+    }
+
     // 5. Секущие плоскости блока — МАНИПУЛЯТОРЫ ЗОН РАСТЯЖЕНИЯ.
     //    Плоскость = место «разрыва», в котором идёт растяжение; перетаскивание
     //    меняет её ПОЛОЖЕНИЕ (параметр), а не геометрию модели.
@@ -1182,6 +1214,14 @@ export class ElasticHandles {
       if (!snapInfo && d.item.kind === 'axis' && this.opts.snapMove) {
         const r = this.opts.snapMove(this.node, d.item.axis, dist, p.av ? p.av.toArray() : d.item.worldDir);
         if (r && Number.isFinite(r.dist)) { dist = r.dist; snapInfo = r.snap ? 'стык ' + r.snap : null; }
+      }
+      // ШАГ ПЕРЕНОСА (§render3d-plan R6): Shift = 32 мм, Alt = 8 мм,
+      // Shift+Alt = 1 мм. Модификатор перекрывает магниты — удержание
+      // клавиши есть явное требование шага, а не точной привязки.
+      if ((d.item.kind === 'axis' || d.item.kind === 'face') && (e.shiftKey || e.altKey)) {
+        const step = e.shiftKey && e.altKey ? 1 : e.shiftKey ? 32 : 8;
+        dist = Math.round(dist / step) * step;
+        snapInfo = 'шаг ' + step + ' мм';
       }
       const newVal = p.base + dist;
       if (d.item.kind === 'plane') {

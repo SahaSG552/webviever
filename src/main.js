@@ -25,6 +25,7 @@ import { toViewerModel } from './b3d/adapter.js';
 import { planElasticResize } from './b3d/elastic.js';
 import { planPanelResizeModel } from './b3d/elastic-model.js';
 import { ElasticHandles } from './elastic-handles.js';
+import { ContourHandles } from './contour-handles.js';
 import { mountDraft3DToolbar as mountDraft3D } from './draft3d/index.js';
 import { quatRot, quatConj, quatMul } from './b3d/xform.js';
 import { loadFurniture, fastenerByKey, searchFasteners, fastenerTitle } from './furn/catalog.js';
@@ -2184,8 +2185,24 @@ const elasticHandles = new ElasticHandles(scene, {
   // Ленивое замыкание: gumballState объявлен ниже по модулю (TDZ).
   getSnapPoints: () => (gumballState.snapPts ? collectSnapPoints(st.modelGroup, THREE) : null),
 });
+// R6: контурные ручки панели — attach ДО elasticHandles (порядок capture-
+// слушателей): picked вершина перехватывает pointerdown раньше угловых ручек.
+// var (не let): contourHandlesSync вызывается и до этой строки (hoist).
+var contourHandles = null;
+contourHandles = new ContourHandles(scene, {
+  getCamera: () => st.activeCam,
+  getObject: (uid) => objByUid.get(uk(uid)),
+  getSnapPoints: () => (gumballState.snapPts ? collectSnapPoints(st.modelGroup, THREE) : null),
+  setSnapFeedback: (m, g) => elasticHandles.setSnapFeedback(m, g),
+  clearSnapFeedback: () => elasticHandles.clearSnapFeedback(),
+  setCursor: (c) => { renderer.domElement.style.cursor = c || ''; },
+  setStatus: (s) => setStats(s),
+  onEdit: (node, label, mutate) => { editNode(node, label, mutate); },
+});
+contourHandles.attach(renderer.domElement);
 elasticHandles.attach(renderer.domElement);
 window.__elasticHandles = elasticHandles;   // доступ из e2e/отладки
+window.__contourHandles = contourHandles;
 
 // ── НАСТРОЙКИ МАНИПУЛЯТОРА (gumball) ─────────────────────────────────────
 // По умолчанию манипулятор ВЫКЛЮЧЕН (кнопка в панели «Редактирование»).
@@ -2418,15 +2435,15 @@ function updateElasticHandles(n) {
  * Несколько выделенных узлов / узел вне модели ⇒ манипулятор скрывается.
  */
 function refreshElasticHandles() {
-  if (sketchMode) { opGumball = null; elasticHandles.hide(); return; }
+  if (sketchMode) { opGumball = null; elasticHandles.hide(); if (contourHandles) contourHandles.hide(); return; }
   // Выделение берём из ДЕРЕВА (uid'ы): в window.__picked для блока лежат меши
   // всех его панелей, и по нему «выделено» столько узлов, что манипулятор
   // после отката прятался.
   const sel = (getSelected() || []).map(x => String(x));
-  if (!sel.length) { opGumball = null; elasticHandles.hide(); return; }
+  if (!sel.length) { opGumball = null; elasticHandles.hide(); if (contourHandles) contourHandles.hide(); return; }
   if (sel.length === 1) {
     const n = findNode(sel[0]);
-    if (!n || n.uid === undefined || n.uid === null) { elasticHandles.hide(); return; }
+    if (!n || n.uid === undefined || n.uid === null) { elasticHandles.hide(); if (contourHandles) contourHandles.hide(); return; }
     // ВЫБРАНЫ ОБРАБОТКИ-ОТВЕРСТИЯ (одна или несколько одной панели) —
     // манипулятор на bbox выделенных сверлений (см. updateElasticHandlesForHolesOp).
     if (gumballState.on && n.panel && selOps.length && selOps.every(s => s.kind === 'hole')) {
@@ -2434,16 +2451,34 @@ function refreshElasticHandles() {
       if (linked) {
         opGumball = null;
         elasticHandles.hide();
+        if (contourHandles) contourHandles.hide();
         setStats('отверстие принадлежит фурнитуре — перемещайте крепёж, а не отверстие');
         return;
       }
       updateElasticHandlesForHolesOp(n, selOps);
+      if (contourHandles) contourHandles.hide();
       return;
     }
     updateElasticHandles(n);
+    contourHandlesSync(n);
     return;
   }
   updateElasticHandlesMulti(sel);
+  if (contourHandles) contourHandles.hide();
+}
+
+/**
+ * R6: контурные ручки панели — поверх узлового манипулятора. Одна панель,
+ * gumball включён, не режим правки отверстий. Прямоугольные контуры и цепочки
+ * с дугами ContourHandles.show пропускает (их ведут угловые ручки).
+ */
+function contourHandlesSync(n) {
+  if (!contourHandles) return;
+  try {
+    if (sketchMode || !gumballState.on || !n || !n.panel) { contourHandles.hide(); return; }
+    if (selOps.length && selOps.every(s => s.kind === 'hole')) { contourHandles.hide(); return; }
+    contourHandles.show(n);
+  } catch (e) { try { contourHandles.hide(); } catch (e2) {} }
 }
 
 /** Состояние манипулятора выбранной операции (отверстия) — см. updateElasticHandlesForHole. */

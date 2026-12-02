@@ -10,13 +10,13 @@ Rhino 8, декомпиляция в `E:/Работа/Programming/RhinoMCP/resea
 | Ф0 единый реестр | **готово** | `commands.js` = единственный источник (COMMANDS/CONSTRAINTS/ACTIONS/PANELS, hotkeyIndex); в ui.js удалены TOOL_KEYS/SHIFT_TOOLS/CONS_KEYS/TOOL_TITLE; конфликты хоткеев разрешены (политика в шапке commands.js); палитра генерируется из реестра; тест `tools/sketch.registry.test.mjs` |
 | Ф1 декомпозиция | в работе | вынесены ui/topbar.js (верхняя панель), ui/theme.js (цвета холста из токенов) и ui/history.js (undo-стек, `createHistory`); ui.js 8031→~7790; далее: ввод-машина per-tool, панель сечения → panelbuild |
 | Ф2 кадр/проекция | в работе | Ф2а готово: изоляция белым списком в `openSketchFor` (belongsToTarget, объекты без узла скрываются) + отложенный `attachFurnitureMeshes` (deferredFurnitureAttach → onDispose); код вошёл в коммит `0f4b68c` параллельной сессии render3d; далее Ф2b: живой ext, синхронизация panel.sketch↔contour |
-| Ф3 тулбары/панели по конвенции | не начата | |
-| Ф4 оснап v2 | не начата | |
-| Ф5 командная машина | не начата | |
-| Ф6 кромки | не начата | |
-| Ф7 параметрика | не начата | |
-| Ф8 undo-стек общий | не начата | |
-| Ф9 проверка/доки | не начата | |
+| Ф3 тулбары/панели по конвенции | **готово** | `ad9b42c` Ф3а — бэнды `toolbar.js` (докинг/стейт/localStorage); `cabd437` Ф3b — панели мультивидимы |
+| Ф4 оснап v2 | **готово** | `2aa784e` — pick-box, гистерезис, компаратор по контракту Rhino |
+| Ф5 командная машина | **готово** | `2c87d56` Ф5а сессии GetPoint; `69eb5e3` Ф5б chamfer/connect/offset; `7ccd4cc` Ф5в align/distribute/setpt; `8137837` Ф5г DimensionStyle; `8470698` Ф5д командные бэнды по §3.1, легаси-ветки line/rect/circle сняты |
+| Ф6 кромки | **готово** | `a9fe883` — allow/clip/over (инструмент + панель), hover-подсветка ребра, строка↔ребро, частичная кромка (деление ребра + ремап, тесты `sketch.edgeadv`) |
+| Ф7 параметрика | **готово** | `e8b560d` — Ширина/Высота правят контур (`scaleEntitiesXY`, шаг undo), ошибки выражений кликабельны; driving-размеры/rebind — из Ф5 |
+| Ф8 undo-стек общий | **готово** | `99ea2dd` — единый снимок sk+butts+cutEdits/holeEdits+matEdits, совместим со старыми |
+| Ф9 проверка/доки | **готово** | юниты 1850 pass; corpus 100%/100%, corpus-tree 24/24, cuts-diff/fast-holes 0 расхождений; e2e-линии: ui 25/1, transform 10/0, curveops 10/0, consts 14/2 (старые FAIL до рефакторинга); graphify обновлён |
 
 Проверочная база: e2e на Playwright (`sketch.ui/tools/consts.e2e.mjs`, dev-сервер
 `npx vite --port 5181` + `SKETCH_URL=http://localhost:5181/?sample=…&sketch=…&face=top`).

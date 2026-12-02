@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as M from './model.js';
 import { solve } from './solver.js';
+import { dimStyleOf, setDimStyle } from './dims.js';
 import { trimEntity, trimByBoundary, extendEntity, intersectEntities, removedPartByBoundary, extendPreview } from './interactions.js';
 import { fitArcs } from '../geom/curves.js';
 import { sketchToContour, sketchToContourFlat, contourToSketchModel, sketchWithoutOps } from './bazis.js';
@@ -1007,6 +1008,9 @@ export function openSketchMode(node, deps) {
          строку выделенной единицы (не только активной сущности). */
       selUnits: () => [...unitsCache().get()],
       isSolid, visibleOn, draw,
+      // стиль размеров (Ф5г): чтение и запись патчем + перерисовка
+      getDimStyle: () => dimStyleOf(sk),
+      setDimStyle: patch => { setDimStyle(sk, patch); hist.sync(); draw(); },
       sideName: f => SIDE_NAME[f] || f,
       setSelection: ids => { state.sel = new Set(ids); state.selGranular = false; },
       setActiveDim: id => { state.activeDim = id; },
@@ -6456,6 +6460,11 @@ export function openSketchMode(node, deps) {
       cmd.setVariants(list.map(v => ({ id: v.id, title: v.title })), cur, id => setTool(t, id));
     } else {
       cmd.setVariants(null);
+    }
+    // размер: вариант команды = тип размера (dimlinear/dimaligned/dimradius/dimdiameter/dimangle)
+    if (t === 'dim') {
+      const byVariant = { dimlinear: 'linear', dimaligned: 'aligned', dimradius: 'radius', dimdiameter: 'diameter', dimangle: 'angle' };
+      state.dimType = byVariant[state.variant] || state.dimType || 'linear';
     }
     state.tmp = [];
     state.preview = null;

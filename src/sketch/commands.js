@@ -126,8 +126,17 @@ export const COMMANDS = [
   { id: 'rubber', title: 'Резиновая нить', tool: 'rubber', aliases: [], key: 'Shift+G', group: 'construct', icon: 'rubber' },
   /* --- Кромка (мебельное) --- */
   { id: 'edge', title: 'Кромка (назначить на ребро)', tool: 'edge', aliases: ['k'], key: 'Shift+K', group: 'edit', icon: 'edges' },
-  /* --- Размеры --- */
-  { id: 'dim', title: 'Размер', tool: 'dim', aliases: [], key: 'D', group: 'dimensions', icon: 'dim' }
+  /* --- Размеры (эталон Rhino: Dimension) --- */
+  {
+    id: 'dim', title: 'Размер', tool: 'dim', aliases: [], key: 'D', group: 'dimensions', icon: 'dim',
+    variants: [
+      { id: 'dimlinear', title: 'Линейный', aliases: ['dimlin'] },
+      { id: 'dimaligned', title: 'Параллельный', aliases: ['dimal'] },
+      { id: 'dimradius', title: 'Радиус', aliases: ['dimrad'] },
+      { id: 'dimdiameter', title: 'Диаметр', aliases: ['dimdia'] },
+      { id: 'dimangle', title: 'Угловой', aliases: ['dimang'] }
+    ]
+  }
 ];
 
 /**

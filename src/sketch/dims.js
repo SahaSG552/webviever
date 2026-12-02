@@ -863,3 +863,67 @@ export function rebindDims(sk, snap) {
   }
   return out;
 }
+
+/* ------------------------------------------------------------------ */
+/* стиль размеров (DimensionStyle, контракт Rhino — подмножество:      */
+/* TextHeight, ArrowType, ExtensionLineOffset/Extension,               */
+/* LengthResolution, ZeroSuppress, Prefix/Suffix) — Ф5г плана          */
+/* ------------------------------------------------------------------ */
+
+/** Стиль по умолчанию (значения текущего рендера — засечка Plotter, 10 px). */
+export const DEFAULT_DIM_STYLE = {
+  textHeight: 10,        // высота текста, px экрана
+  arrow: 'slash',        // 'slash' | 'arrow' | 'dot' — засечка/стрелка/точка
+  extOffset: 0,          // отступ выносной от измеряемой точки, мм
+  extExtend: 0,          // вынос за размерную линию, мм
+  resolution: 2,         // знаков после запятой (LengthResolution)
+  zeroSuppress: false,   // убирать хвостовые нули (ZeroSuppress)
+  prefix: '',            // префикс текста размера
+  suffix: ''             // суффикс текста размера
+};
+
+const ARROWS = new Set(['slash', 'arrow', 'dot']);
+
+/** Нормализованный стиль скетча: поля поверх умолчаний, без мусора. */
+export function dimStyleOf(sk) {
+  const s = (sk && sk.dimStyle) || {};
+  const out = { ...DEFAULT_DIM_STYLE };
+  if (isFinite(s.textHeight) && s.textHeight >= 6 && s.textHeight <= 40) out.textHeight = s.textHeight;
+  if (ARROWS.has(s.arrow)) out.arrow = s.arrow;
+  if (isFinite(s.extOffset) && s.extOffset >= 0) out.extOffset = s.extOffset;
+  if (isFinite(s.extExtend) && s.extExtend >= 0) out.extExtend = s.extExtend;
+  if (Number.isInteger(s.resolution) && s.resolution >= 0 && s.resolution <= 4) out.resolution = s.resolution;
+  out.zeroSuppress = !!s.zeroSuppress;
+  out.prefix = typeof s.prefix === 'string' ? s.prefix : '';
+  out.suffix = typeof s.suffix === 'string' ? s.suffix : '';
+  return out;
+}
+
+/** Записать стиль в скетч (патч поверх текущего), вернёт нормализованный. */
+export function setDimStyle(sk, patch = {}) {
+  sk.dimStyle = { ...(sk.dimStyle || {}), ...patch };
+  sk.dimStyle = dimStyleOf(sk);
+  return sk.dimStyle;
+}
+
+/**
+ * Текст размера по значению и стилю (Rhino dimText + DimensionStyle).
+ * Символ вида — Ø/R/°; затем значение с точностью resolution;
+ * ZeroSuppress убирает хвостовые нули; префикс/суффикс — вокруг всего.
+ * @returns {string}
+ */
+export function formatDimValue(value, style, kind) {
+  const st = style ? dimStyleOf({ dimStyle: style }) : DEFAULT_DIM_STYLE;
+  const v = Number(value) || 0;
+  let num = v.toFixed(st.resolution);
+  if (st.zeroSuppress) {
+    num = st.resolution > 0 ? num.replace(/\.?0+$/, '') : num;
+    num = num === '-0' ? '0' : num;
+  }
+  let body;
+  if (kind === 'diameter') body = 'Ø' + num;
+  else if (kind === 'radius') body = 'R' + num;
+  else if (kind === 'angle') body = num + '°';
+  else body = num;
+  return (st.prefix || '') + body + (st.suffix || '');
+}

@@ -918,6 +918,80 @@ export function buildAutoDims(box, ctx) {
   modes.appendChild(mk('base', 'От базы', 'размеры от общей базовой точки'));
   box.appendChild(modes);
 
+  // --- стиль размеров (Ф5г): высота текста, стрелки, точность, префикс/суффикс ---
+  if (ctx.getDimStyle && ctx.setDimStyle) {
+    const st = ctx.getDimStyle();
+    box.appendChild(subHeading('Стиль размеров'));
+    const grid = document.createElement('div');
+    grid.className = 'rcad-dimstyle';
+    grid.style.display = 'grid';
+    grid.style.gridTemplateColumns = 'auto 1fr';
+    grid.style.gap = '4px 8px';
+    grid.style.alignItems = 'center';
+    const lab = text => {
+      const l = document.createElement('span');
+      l.textContent = text;
+      return l;
+    };
+    // правка поля стиля: патч + перерисовка БЕЗ refreshPanel (иначе фокус теряется)
+    const numField = (label, key, title) => {
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'rcad-cell-in';
+      inp.value = String(st[key]);
+      inp.title = title;
+      const commit = () => {
+        const v = Number(String(inp.value).replace(',', '.'));
+        if (isFinite(v) && v !== st[key]) ctx.setDimStyle({ [key]: v });
+      };
+      inp.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Enter') commit(); });
+      inp.addEventListener('change', commit);
+      grid.appendChild(lab(label));
+      grid.appendChild(inp);
+    };
+    numField('Высота текста', 'textHeight', 'высота цифр размера, мм');
+    numField('Отступ выносных', 'extOffset', 'зазор от измеряемой точки до выносной линии, мм');
+    numField('Удлинение выносных', 'extExtend', 'вынос выносной линии за размерную, мм');
+    // тип стрелки: косая засечка / стрелка / точка
+    grid.appendChild(lab('Стрелки'));
+    const sel = document.createElement('select');
+    sel.className = 'rcad-cell-in';
+    for (const [v, t] of [['slash', 'Косая'], ['arrow', 'Стрелка'], ['dot', 'Точка']]) {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = t;
+      sel.appendChild(o);
+    }
+    sel.value = st.arrow || 'slash';
+    sel.title = 'вид засечки на концах размерной линии';
+    sel.addEventListener('change', () => ctx.setDimStyle({ arrow: sel.value }));
+    grid.appendChild(sel);
+    // точность вывода
+    numField('Знаков после точки', 'resolution', '0–4: число десятичных знаков в значении');
+    grid.appendChild(lab('Без нулей'));
+    const zs = document.createElement('input');
+    zs.type = 'checkbox';
+    zs.checked = !!st.zeroSuppress;
+    zs.title = 'отбрасывать завершающие нули (12.50 → 12.5)';
+    zs.addEventListener('change', () => ctx.setDimStyle({ zeroSuppress: zs.checked }));
+    grid.appendChild(zs);
+    // префикс/суффикс — текстовые поля
+    const txtField = (label, key, title) => {
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'rcad-cell-in';
+      inp.value = st[key] || '';
+      inp.title = title;
+      const commit = () => ctx.setDimStyle({ [key]: inp.value });
+      inp.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Enter') commit(); });
+      inp.addEventListener('change', commit);
+      grid.appendChild(lab(label));
+      grid.appendChild(inp);
+    };
+    txtField('Префикс', 'prefix', 'текст перед значением размера');
+    txtField('Суффикс', 'suffix', 'текст после значения размера');
+    box.appendChild(grid);
+  }
+
   // --- список параметричных размеров с редактируемым значением ---
   const pdims = ctx.paramDims ? ctx.paramDims() : [];
   box.appendChild(subHeading('Размеры (' + pdims.length + ')'));

@@ -1,4 +1,5 @@
 import { drawConstraintGlyphs } from './glyphs.js';
+import { dimStyleOf, formatDimValue } from '../dims.js';
 
 /**
  * Всё, что рисуется поверх геометрии: размеры, глифы ограничений, индикатор привязки.
@@ -39,6 +40,31 @@ function slashTick(ctx, x, y, ux, uy, half = 3.3) {
   ctx.stroke();
 }
 
+/** Стрелка (ArrowType 'arrow'): залитый треугольник по направлению ux,uy. */
+function arrowHead(ctx, x, y, ux, uy, len = 8) {
+  const nx = -uy, ny = ux, w = len * 0.28;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x - ux * len + nx * w, y - uy * len + ny * w);
+  ctx.lineTo(x - ux * len - nx * w, y - uy * len - ny * w);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/** Точка (ArrowType 'dot'). */
+function dotHead(ctx, x, y) {
+  ctx.beginPath();
+  ctx.arc(x, y, 1.7, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Конец размерной линии по ArrowType стиля. */
+function dimTick(ctx, kind, x, y, ux, uy) {
+  if (kind === 'arrow') arrowHead(ctx, x, y, ux, uy);
+  else if (kind === 'dot') dotHead(ctx, x, y);
+  else slashTick(ctx, x, y, ux, uy);
+}
+
 /** Надпись размера прямо на линии: без подложки, только вторичные чернила. */
 function label(ctx, text, x, y, { color, font = monoFont(10) }) {
   ctx.save();
@@ -54,9 +80,15 @@ function label(ctx, text, x, y, { color, font = monoFont(10) }) {
  * Подпись размера на холсте. У размера с выражением показываем ФОРМУЛУ
  * (БАЗИС: «размер по параметру»), иначе — пересчитанное значение.
  */
-function dimLabelOf(d) {
+function dimLabelOf(d, style) {
   if (!d) return '';
   if (d.expr) return String(d.expr);
+  if (style) {
+    // DimensionStyle: точность/нули/префикс-суффикс применяются к значению;
+    // d.text — автоподпись того же значения, стиль её перекрывает
+    return formatDimValue(d.measured != null ? d.measured : (d.value || 0), style,
+      d.type === 'aligned' ? 'linear' : d.type);
+  }
   if (d.text != null) return String(d.text);
   if (d.measured != null) return String(+d.measured.toFixed(2));
   return String(+((d.value || 0).toFixed(2)));
@@ -70,6 +102,7 @@ function dimLabelOf(d) {
  */
 export function drawDimensions(ctx, sk, project, opts = {}) {
   const { color = OVERLAY_COLORS.dim, selected = new Set(), active = null } = opts;
+  const style = dimStyleOf(sk);
   ctx.save();
   ctx.lineWidth = 1;
   for (const d of sk.dims || []) {
@@ -81,7 +114,7 @@ export function drawDimensions(ctx, sk, project, opts = {}) {
     const s = project(at);
     if (!isFinite(s.x) || !isFinite(s.y)) continue;
     const isSel = selected.has(d.id);
-    const text = dimLabelOf(d);
+    const text = dimLabelOf(d, style);
     // тонкая засечка на линии размера — без диагонали, иначе читается как «запрещено»
     ctx.setLineDash([]);
     ctx.strokeStyle = isSel ? OVERLAY_COLORS.accent : color;
@@ -91,7 +124,8 @@ export function drawDimensions(ctx, sk, project, opts = {}) {
     ctx.lineTo(s.x + 2.4, s.y + 2.4);
     ctx.stroke();
     ctx.globalAlpha = 1;
-    label(ctx, text, s.x + 5, s.y - 2, { color: isSel ? OVERLAY_COLORS.accent : color });
+    label(ctx, text, s.x + 5, s.y - 2,
+      { color: isSel ? OVERLAY_COLORS.accent : color, font: monoFont(style.textHeight) });
     if (active === d.id) {
       ctx.strokeStyle = OVERLAY_COLORS.accent;
       ctx.setLineDash([2, 2]);
@@ -145,13 +179,13 @@ export function drawAutoDims(ctx, dims, project, opts = {}) {
     ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y);
     ctx.stroke();
 
-    // засечки Plotter — косые, без залитых стрелок
+    // концы размерной линии — по ArrowType стиля
     const dx = pb.x - pa.x, dy = pb.y - pa.y;
     const len = Math.hypot(dx, dy) || 1;
     const ux = dx / len, uy = dy / len;
     ctx.lineWidth = 1;
-    slashTick(ctx, pa.x, pa.y, ux, uy);
-    slashTick(ctx, pb.x, pb.y, ux, uy);
+    dimTick(ctx, style.arrow, pa.x, pa.y, ux, uy);
+    dimTick(ctx, style.arrow, pb.x, pb.y, -ux, -uy);
 
     // текст значения
     const text = d.text != null ? String(d.text) : '';
@@ -191,7 +225,9 @@ export function drawAutoDims(ctx, dims, project, opts = {}) {
  * размеров не накладываются: занятые прямоугольники учитываются.
  */
 export function drawParamDims(ctx, sk, project, opts = {}) {
-  const { color = OVERLAY_COLORS.dim, selected = new Set(), active = null, font = monoFont(10) } = opts;
+  const { color = OVERLAY_COLORS.dim, selected = new Set(), active = null } = opts;
+  const style = dimStyleOf(sk);
+  const font = monoFont(style.textHeight);
   const P = id => (sk.points || []).find(p => p.id === id);
   const E = id => (sk.entities || []).find(e => e.id === id);
   const taken = [];
@@ -216,11 +252,19 @@ export function drawParamDims(ctx, sk, project, opts = {}) {
       const at = d.at || { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       let pa, pb, ea, eb;
       if (d.axis === 'x') {
-        ea = project(a); eb = project(b);
-        pa = project({ x: a.x, y: at.y }); pb = project({ x: b.x, y: at.y });
+        // ExtensionLineOffset — отступ выносной от точки; Extension — вынос
+        // за размерную линию (DimensionStyle, в мм модели)
+        const sa = Math.sign(at.y - a.y) || 1, sb = Math.sign(at.y - b.y) || 1;
+        ea = project({ x: a.x, y: a.y + sa * style.extOffset });
+        eb = project({ x: b.x, y: b.y + sb * style.extOffset });
+        pa = project({ x: a.x, y: at.y + sa * style.extExtend });
+        pb = project({ x: b.x, y: at.y + sb * style.extExtend });
       } else if (d.axis === 'y') {
-        ea = project(a); eb = project(b);
-        pa = project({ x: at.x, y: a.y }); pb = project({ x: at.x, y: b.y });
+        const sa = Math.sign(at.x - a.x) || 1, sb = Math.sign(at.x - b.x) || 1;
+        ea = project({ x: a.x + sa * style.extOffset, y: a.y });
+        eb = project({ x: b.x + sb * style.extOffset, y: b.y });
+        pa = project({ x: at.x + sa * style.extExtend, y: a.y });
+        pb = project({ x: at.x + sb * style.extExtend, y: b.y });
       } else {
         // параллельный: размерная линия вдоль отрезка, проходит через `at`
         const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
@@ -238,7 +282,7 @@ export function drawParamDims(ctx, sk, project, opts = {}) {
       ctx.stroke();
       ctx.globalAlpha = isSel ? 1 : 0.62;
 
-      const text = dimLabelOf(d);
+      const text = dimLabelOf(d, style);
       const tw = ctx.measureText(text).width;
       const horiz = d.axis !== 'y';
       const gap = horiz ? Math.abs(pb.x - pa.x) : Math.abs(pb.y - pa.y);
@@ -257,12 +301,12 @@ export function drawParamDims(ctx, sk, project, opts = {}) {
         ctx.moveTo(mx + sx * half, my + sy * half); ctx.lineTo(pb.x, pb.y);
         ctx.stroke();
       }
-      // засечки Plotter — косые, без залитых стрелок
+      // концы размерной линии — по ArrowType стиля
       const dx = pb.x - pa.x, dy = pb.y - pa.y, l = Math.hypot(dx, dy) || 1;
       const ux = dx / l, uy = dy / l;
       ctx.lineWidth = 1;
-      slashTick(ctx, pa.x, pa.y, ux, uy);
-      slashTick(ctx, pb.x, pb.y, ux, uy);
+      dimTick(ctx, style.arrow, pa.x, pa.y, ux, uy);
+      dimTick(ctx, style.arrow, pb.x, pb.y, -ux, -uy);
 
       // надпись — по центру, при нехватке места выносится над линией
       const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2;
@@ -314,9 +358,9 @@ export function drawParamDims(ctx, sk, project, opts = {}) {
       const dirx = ap.x - cc.x, diry = ap.y - cc.y;
       const dl = Math.hypot(dirx, diry) || 1;
       ctx.globalAlpha = isSel ? 1 : 0.62;
-      slashTick(ctx, ap.x, ap.y, dirx / dl, diry / dl, 2.8);
+      dimTick(ctx, style.arrow, ap.x, ap.y, dirx / dl, diry / dl);
       ctx.globalAlpha = isSel ? 1 : 0.85;
-      const text = dimLabelOf(d);
+      const text = dimLabelOf(d, style);
       const tw = ctx.measureText(text).width;
       const rect = { x: ap.x + 4, y: ap.y - 12, w: tw + 6, h: 15 };
       taken.push(rect);
@@ -332,7 +376,7 @@ export function drawParamDims(ctx, sk, project, opts = {}) {
       if (!a || !b) continue;
       const at = d.at || { x: 0, y: 0 };
       const ap = project(at);
-      const text = dimLabelOf(d);
+      const text = dimLabelOf(d, style);
       const tw = ctx.measureText(text).width;
       const rect = { x: ap.x - tw / 2 - 3, y: ap.y - 14, w: tw + 6, h: 15 };
       taken.push(rect);

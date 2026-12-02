@@ -664,6 +664,44 @@ export function openSketchMode(node, deps) {
     applyExpr();
   }
 
+  /**
+   * Ширина/Высота детали из панели «Константы» (Ф7): масштабирует контур
+   * скетча по оси до заданного габарита от левого-нижнего угла bbox.
+   * Подтверждение — отдельный шаг undo (hist.sync); габарит ext пересчитывается
+   * живьём по контуру (Ф2b), кромки/пазы едут по своим правилам ремапа.
+   */
+  function setPanelSize(axis, value) {
+    const v = Number(String(value).replace(',', '.'));
+    if (!isFinite(v) || !(v > 1) || !(v <= 4000)) { fail('Нужен размер в мм (1…4000)'); return false; }
+    const cur = axis === 'w' ? ext.w : ext.h;
+    if (!isFinite(cur) || !(cur > 0)) { fail('Габарит детали не определён'); return false; }
+    const k = v / cur;
+    if (Math.abs(k - 1) < 1e-9) return true;
+    const all = sk.entities.map(e => e.id);
+    const bb = MOD.selectionBBox(sk, all);
+    if (!bb) { fail('Контур детали пуст'); return false; }
+    const r = MOD.scaleEntitiesXY(sk, all, { x: bb.x0, y: bb.y0 },
+      axis === 'w' ? k : 1, axis === 'h' ? k : 1);
+    if (!r.ok) { fail(r.error || 'Масштабирование не выполнено'); return false; }
+    clearNonDriving();
+    solveNow([], { keepDimTargets: true });
+    hist.sync();
+    draw();
+    refreshPanel();
+    toast((axis === 'w' ? 'Ширина' : 'Высота') + ': ' + cur.toFixed(0) + ' → ' + v.toFixed(0) + ' мм', 'ok');
+    return true;
+  }
+
+  /** Клик по ошибке выражения → источник: подсветить размер на чертеже. */
+  function exprFocus(name) {
+    const d = (sk.dims || []).find(x => x && x.name === name);
+    if (!d) return false;
+    state.activeDim = d.id;
+    state.sel = new Set();
+    draw();
+    return true;
+  }
+
   /** Пересчитать выражения, пересобрать геометрию и обновить панели. */
   function applyExpr() {
     const ex = resolveExpressions(sk, systemConsts());
@@ -1178,6 +1216,7 @@ export function openSketchMode(node, deps) {
       openPanel: id => openSketchPanel(id),
       // константы и выражения
       consts, setConst, addConst, removeConst,
+      setPanelSize, exprFocus,
       // геометрические ограничения (константы): список и снятие
       constraintsList: () => constraintsList(),
       removeConstraint: id => removeConstraintById(id),

@@ -822,17 +822,25 @@ export function buildExpressions(box, ctx) {
 
   const params = document.createElement('div');
   params.className = 'rcad-params';
-  for (const [name, value] of [['Ширина', ext.w], ['Высота', ext.h], ['Толщина', thick]]) {
+  for (const [name, value, axis] of [['Ширина', ext.w, 'w'], ['Высота', ext.h, 'h'], ['Толщина', thick, null]]) {
     const r = document.createElement('div');
     r.className = 'rcad-cut-row';
     const lbl = document.createElement('span');
     lbl.textContent = name;
     r.appendChild(lbl);
-    const val = document.createElement('span');
-    val.className = 'rcad-cut-val';
-    val.textContent = fmt(value) + ' мм';
-    val.title = 'Параметр панели — доступен в выражениях по имени';
-    r.appendChild(val);
+    if (axis && ctx.setPanelSize) {
+      // Ф7: габарит детали правится — контур масштабируется по оси (шаг undo)
+      const inp = numberInput(value, v => ctx.setPanelSize(axis, v),
+        { step: '1', title: name + ' детали — введите значение и Enter', className: 'rcad-cell-in' });
+      r.appendChild(inp);
+      r.appendChild(unit('мм'));
+    } else {
+      const val = document.createElement('span');
+      val.className = 'rcad-cut-val';
+      val.textContent = fmt(value) + ' мм';
+      val.title = 'Параметр панели — доступен в выражениях по имени';
+      r.appendChild(val);
+    }
     params.appendChild(r);
   }
   box.appendChild(params);
@@ -908,6 +916,13 @@ export function buildExpressions(box, ctx) {
     for (const m of errs) {
       const line = document.createElement('div');
       line.textContent = m;
+      // клик по ошибке → источник (Ф7): подсветить размер на чертеже
+      const mm = /«([^»]+)»/.exec(String(m));
+      if (mm && ctx.exprFocus) {
+        line.style.cursor = 'pointer';
+        line.title = 'клик — показать размер «' + mm[1] + '» на чертеже';
+        line.onclick = () => ctx.exprFocus(mm[1]);
+      }
       e.appendChild(line);
     }
     box.appendChild(e);

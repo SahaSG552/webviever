@@ -222,6 +222,19 @@ export function scaleEntities(sk, ids, base, factor) {
   const k = Number(factor);
   if (!isFinite(k) || !(k > 0)) return { ok: false, error: 'коэффициент должен быть больше нуля' };
   if (Math.abs(k - 1) < 1e-12) return { ok: true, points: [] };
+  return scaleEntitiesXY(sk, ids, base, k, k);
+}
+
+/**
+ * Анизотропное масштабирование (Ф7: Ширина/Высота детали — свой коэффициент
+ * на ось). Точки — по осям от базовой точки; радиус дуг/окружностей — средним
+ * коэффициентом (окружность в эллипс не переводим); эллипс — по своим осям.
+ */
+export function scaleEntitiesXY(sk, ids, base, kx, ky) {
+  const sx = Number(kx), sy = Number(ky);
+  if (!isFinite(sx) || !isFinite(sy) || !(sx > 0) || !(sy > 0))
+    return { ok: false, error: 'коэффициенты должны быть больше нуля' };
+  if (Math.abs(sx - 1) < 1e-12 && Math.abs(sy - 1) < 1e-12) return { ok: true, points: [] };
   const done = new Set();
   for (const id of ids || []) {
     const e = M.entityOf(sk, id);
@@ -231,11 +244,11 @@ export function scaleEntities(sk, ids, base, factor) {
       done.add(pid);
       const p = M.pointOf(sk, pid);
       if (!p) continue;
-      p.x = base.x + (p.x - base.x) * k;
-      p.y = base.y + (p.y - base.y) * k;
+      p.x = base.x + (p.x - base.x) * sx;
+      p.y = base.y + (p.y - base.y) * sy;
     }
-    if (e.type === 'arc' || e.type === 'circle') e.r = (e.r || 0) * k;
-    else if (e.type === 'ellipse') { e.rx = (e.rx || 0) * k; e.ry = (e.ry || 0) * k; }
+    if (e.type === 'arc' || e.type === 'circle') e.r = (e.r || 0) * ((sx + sy) / 2);
+    else if (e.type === 'ellipse') { e.rx = (e.rx || 0) * sx; e.ry = (e.ry || 0) * sy; }
   }
   return { ok: true, points: [...done] };
 }

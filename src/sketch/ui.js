@@ -86,6 +86,7 @@ import {
   snapModel,
 } from './ui/snaparea.js';
 import { pickOsnap, dragSuppress } from './osnap.js';
+import { startSketchSession } from './ui/sessions.js';
 import '../ui/theme.css';
 
 // Цвет кромки в 2D — из каталога материалов (после загрузки); до неё — THEME.edge.
@@ -460,6 +461,7 @@ export function openSketchMode(node, deps) {
     split2: null,          // «Разбить элемент 2 точками» (БАЗИС §9.3.7)
     snapExclude: null,     // точки, исключённые из привязки (перетаскиваемый узел)
     osnapHeld: null,       // удержанная объектная привязка (гистерезис, Rhino §2.3)
+    session: null,         // сессия команды GetPoint (src/sketch/session.js, Ф5а)
     dragT0: null,          // performance.now() начала жеста перетаскивания (порог 0,25 с)
     autoAxis: false,         // авто-вывод H/V для осевых отрезков (solidcraft "infer")
     mod: null,               // modify-операция solidcraft (зеркало/копия/масштаб/массив)
@@ -2795,6 +2797,16 @@ export function openSketchMode(node, deps) {
       + (hint ? ' — ' + hint : ''), 'ok');
   }
 
+  /* Замыкание для сессий команд (ui/sessions.js): коммиты и парсеры построений. */
+  function sketchSessionCtx() {
+    return {
+      state, cmd, fail,
+      commitLine, commitRect, commitRectC, commitRect3, commitRectRounded,
+      commitCircle, commitCircle2, commitCircle3, finishChain,
+      parseRadius, parseWH, FAM, circumcircle3
+    };
+  }
+
   /** Откат перетаскивания: точки — на исходные места (в историю не пишется). */
   function restoreDrag() {
     const d = state.drag;
@@ -2826,6 +2838,9 @@ export function openSketchMode(node, deps) {
 
   /** Отменить текущий шаг команды (вернуться на шаг назад / сбросить ввод). */
   function cancelStep() {
+    /* Сессия команды: Esc — шаг назад (Rhino «Undo» в сессии); на первом
+       шаге back() = false — сработает легаси-очистка/отмена команды. */
+    if (state.session && state.session.back()) { draw(); return; }
     state.previewPolys = null;   // фантом операции — отменяем вместе с шагом
     if (state.tmp.length) { state.tmp = []; state.preview = null; }
     if (state.pick != null) state.pick = null;
@@ -2848,6 +2863,7 @@ export function openSketchMode(node, deps) {
 
   /** Закончить команду (построение завершено) — вернуться к выбору. */
   function finishCommand() {
+    if (state.session && state.session.enter()) { draw(); return; }
     if (state.tmp.length) { state.tmp = []; state.preview = null; }
     state.pick = null;
     state.rubber = null;
@@ -2858,6 +2874,7 @@ export function openSketchMode(node, deps) {
 
   /** Отменить команду целиком. */
   function cancelCommand() {
+    if (state.session) { state.session.cancel(); state.session = null; }
     state.previewPolys = null;   // фантом операции
     state.offset = null;
     state.tmp = [];
@@ -2937,6 +2954,13 @@ export function openSketchMode(node, deps) {
     // id привязанной точки сохраняем: клик по существующему концу — это ОБЩАЯ
     // точка (как в CAD), иначе углы построенных линий не скругляются
     const p = s.id != null ? { x: s.x, y: s.y, id: s.id } : { x: s.x, y: s.y };
+    /* Сессия команды (Ф5а): активная сессия принимает точки (числовые шаги —
+       кликом через fromPoint); легаси-каскад инструмента не вызывается. */
+    if (state.session && !state.session.done && state.session.accepts('point')) {
+      state.session.point(p);
+      draw();
+      return;
+    }
     if (state.tool === 'assign') {
       assignPick(raw);
       return;
@@ -5514,6 +5538,13 @@ export function openSketchMode(node, deps) {
       const sp = screenOf(raw);
       cmdBar.setCursor(sp.x, sp.y);
     }
+    /* Сессия команды (Ф5а): динамический предпросмотр шага (OnDynamicDraw). */
+    if (state.session && !state.session.done) {
+      state.cursor = raw;
+      state.session.cursor(s);
+      draw();
+      return;
+    }
     // узловая точка под курсором — подсветка (узел приоритетнее тела элемента)
     state.hoverGrip = (state.tool === 'select' && !state.drag)
       ? pickGrip(sk, state.sel, screenPos(ev), project, GRIP_PX)
@@ -6014,6 +6045,7 @@ export function openSketchMode(node, deps) {
       // Esc: сначала отменяем текущий шаг команды, потом — инструмент,
       // потом — выделение, и только затем закрываем редактор.
       if (state.tmp.length || state.pick != null || state.rubber || state.drag
+        || (state.session && state.session.idx > 0)
         || (state.moveState && state.moveState.phase === 1)
         || (state.mod && state.mod.phase > 0)) {
         cancelStep();
@@ -6060,6 +6092,12 @@ export function openSketchMode(node, deps) {
       resetSplit2();
       clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel();
       toast(nid ? 'Окружность заменена дугой' : 'Не удалось заменить окружность дугой', nid ? 'ok' : 'err');
+      return;
+    }
+    /* Enter — завершить многошаговый ввод сессии (ломаная/сплайн). */
+    if (ev.key === 'Enter' && state.session && state.session.enter()) {
+      ev.stopPropagation();
+      draw();
       return;
     }
     if (ev.key === 'Enter' && (state.tool === 'polyline' || state.tool === 'spline') && state.tmp.length > 1) {
@@ -6152,8 +6190,8 @@ export function openSketchMode(node, deps) {
     }
   }
 
-  function finishChain() {
-    const pts = state.tmp;
+  function finishChain(ptsIn) {
+    const pts = ptsIn || state.tmp;
     state.tmp = [];
     state.preview = null;
     if (pts.length < 2) return;
@@ -6416,6 +6454,9 @@ export function openSketchMode(node, deps) {
     // выделение НЕ сбрасываем — переключение инструмента не должно терять его
     palette.setActive(t);
     cmd.begin(t, 0);
+    /* Сессия команды (Ф5а): migrated-инструменты получают очередь промптов
+       GetPoint; для остальных startSketchSession вернёт null (легаси-путь). */
+    state.session = startSketchSession(t, state.variant, sketchSessionCtx());
     if (MOD_TOOLS.has(t)) {
       // modify-операция (solidcraft Mod): предустановленная выборка — с неё начинаем
       state.mod = newModState();

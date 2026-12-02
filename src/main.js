@@ -44,6 +44,7 @@ import { furnitureOfNodes, moveFurniture, rotateFurniture, restorePanelFurniture
 import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
 import { VIEWS, VIEW_TITLES, setView, setViewAnimated, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { marqueeRect, selectByMarquee, projectNodeBounds, setMathClasses, hoverAllowed } from './interact.js';
+import { collectSnapPoints } from './snap.js';
 import { setHoverObject, clearHoverObject } from './viewstate.js';
 import { markRenderDirty, consumeRenderDirty } from './render-scheduler.js';
 setMathClasses(THREE.Box3, THREE.Vector3);
@@ -2178,6 +2179,10 @@ const elasticHandles = new ElasticHandles(scene, {
   onRotate: (node, rot) => handleElasticRotate(node, rot),
   onPlaneMove: (node, pl) => handleElasticPlaneMove(node, pl),
   snapMove: (node, axis, dist, dir) => snapMoveDelta(node, axis, dist, dir),
+  // точки для магнита/smart track (§render3d-plan R5); собираются на каждый
+  // драг (эластичный хэндл сбрасывает кэш) — тысячи точек считаются за мс.
+  // Ленивое замыкание: gumballState объявлен ниже по модулю (TDZ).
+  getSnapPoints: () => (gumballState.snapPts ? collectSnapPoints(st.modelGroup, THREE) : null),
 });
 elasticHandles.attach(renderer.domElement);
 window.__elasticHandles = elasticHandles;   // доступ из e2e/отладки
@@ -2187,13 +2192,14 @@ window.__elasticHandles = elasticHandles;   // доступ из e2e/отлад�
 // anchor — опорная точка (якорь) манипулятора: {kind:'center'|'corner'|'face'}.
 // snap — шаг привязки поворота, ° (0 — без привязки).
 const GUM_LS = 'bv.gumball';
-const gumballState = { on: false, anchor: { kind: 'center' }, snap: 0, planar: true };
+const gumballState = { on: false, anchor: { kind: 'center' }, snap: 0, planar: true, snapPts: true };
 try {
   const v = JSON.parse(localStorage.getItem(GUM_LS) || '{}');
   if (typeof v.on === 'boolean') gumballState.on = v.on;
   if (v.anchor && v.anchor.kind) gumballState.anchor = v.anchor;
   if (v.snap) gumballState.snap = Number(v.snap) || 0;
   if (typeof v.planar === 'boolean') gumballState.planar = v.planar;
+  if (typeof v.snapPts === 'boolean') gumballState.snapPts = v.snapPts;
 } catch (e) {}
 function saveGumballState() {
   try { localStorage.setItem(GUM_LS, JSON.stringify(gumballState)); } catch (e) {}
@@ -2223,6 +2229,14 @@ function setGumballPlanar(on) {
   setStats(gumballState.planar ? 'ресайз: в плоскости панели' : 'ресайз: все оси');
 }
 
+/** Привязки манипулятора (§render3d-plan R5): точки + smart track вкл/выкл. */
+function setGumballSnapPts(on) {
+  gumballState.snapPts = !!on;
+  saveGumballState();
+  elasticHandles.clearSnapFeedback();
+  setStats(gumballState.snapPts ? 'привязки: вкл (точки, smart track)' : 'привязки: выкл');
+}
+
 // меню кнопки gumball (выпадающий список вариантов привязки и шага)
 const CORNER_NAMES = [
   '−X −Y −Z', '+X −Y −Z', '−X +Y −Z', '+X +Y −Z',
@@ -2247,6 +2261,11 @@ function gumballMenuItems() {
     out.push({ icon: on ? 'moveOn' : 'move', title: 'Привязка: центр грани ' + FACE_NAMES[i], onClick: () => setGumballAnchor({ kind: 'face', axis: ax, side }) });
   }
   out.push({ sep: 1 });
+  out.push({
+    icon: gumballState.snapPts ? 'moveOn' : 'move',
+    title: gumballState.snapPts ? 'Привязки: вкл (точки, smart track)' : 'Привязки: выкл',
+    onClick: () => setGumballSnapPts(!gumballState.snapPts),
+  });
   out.push({
     icon: gumballState.planar ? 'moveOn' : 'move',
     title: gumballState.planar ? 'Ресайз: только в плоскости' : 'Ресайз: все три оси',

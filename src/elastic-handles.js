@@ -44,6 +44,14 @@
 import { icon } from './ui/design/icons.js';
 import * as THREE from 'three';
 import { quatRot } from './b3d/xform.js';
+import {
+  nearestSnap, trackCursor, orthoLockScreen, snapAxisPoint,
+} from './snap.js';
+
+// Порог магнита к снап-точкам/направляющим, px (§render3d-plan R5)
+const SNAP_TOL_PX = 12;
+// радиус сбора «активных» точек smart track (направляющие строятся от них), px
+const TRACK_COLLECT_PX = 40;
 
 const AXES = [
   { i: 0, dir: new THREE.Vector3(1, 0, 0), color: 0xff5f56, name: 'X' },
@@ -159,6 +167,12 @@ export class ElasticHandles {
     this.cornerMeshes = [];
     this.faceHandles = [];
     this.baseBox = null;    // исходный габарит (для предпросмотра)
+    // ── привязки/smart track (§R5) ──
+    this.snapPts = null;      // точки сцены на время драга (из opts.getSnapPoints)
+    this.trackActive = [];    // «активные» точки — от них строятся направляющие
+    this.snapMarker = null;   // маркер снап-точки
+    this.snapGuideLines = null; // направляющие smart track
+    this.snapFeedbackNode = null;
     this._onDown = this.onPointerDown.bind(this);
     this._onMove = this.onPointerMove.bind(this);
     this._onUp = this.onPointerUp.bind(this);
@@ -882,6 +896,126 @@ export class ElasticHandles {
     return p;
   }
 
+  // ── привязки и smart track (§render3d-plan R5) ─────────────────────────
+
+  /** Точки сцены для магнита (кэш на драг; свой узел исключается). */
+  snapPoints() {
+    if (!this.snapPts && this.opts.getSnapPoints) {
+      const all = this.opts.getSnapPoints() || [];
+      const uid = this.node && this.node.uid !== undefined ? String(this.node.uid) : null;
+      this.snapPts = uid ? all.filter(s => s.uid !== uid) : all;
+    }
+    return this.snapPts || [];
+  }
+
+  /** Вьюпорт для экранных расчётов снапа. */
+  snapViewport() {
+    const r = this.dom.getBoundingClientRect();
+    return { w: r.width, h: r.height };
+  }
+
+  /**
+   * Применить smart track/магнит к свободной точке курсора (corner-драг).
+   * Возвращает { point: Vector3|null, label: string|null }.
+   */
+  applySnapCursor(curWorld, plane, e) {
+    if (!this.opts.getSnapPoints) return { point: null, label: null };
+    const cam = this.opts.getCamera ? this.opts.getCamera() : null;
+    if (!cam) return { point: null, label: null };
+    const { w, h } = this.snapViewport();
+    const pts = this.snapPoints();
+    if (!pts.length) return { point: null, label: null };
+    const cur = [curWorld.x, curWorld.y, curWorld.z];
+    // 1) магнит к точке
+    const near = nearestSnap(cur, pts, cam, w, h, SNAP_TOL_PX, THREE);
+    if (near) {
+      this._collectTrackPoint(near.pt);
+      this.setSnapFeedback(near.pt.p, []);
+      return { point: new THREE.Vector3(...near.pt.p), label: 'точка' };
+    }
+    // 2) smart track: направляющие от активных точек
+    const tr = trackCursor(cur, pts, cam, w, h, SNAP_TOL_PX, plane, THREE, this.trackActive);
+    this.setSnapFeedback(null, tr.guides);
+    if (tr.point) return { point: new THREE.Vector3(...tr.point), label: 'по треку' };
+    return { point: null, label: null };
+  }
+
+  /** Точка рядом с курсором становится «активной» для направляющих. */
+  _collectTrackPoint(pt) {
+    if (this.trackActive.some(s => s === pt)) return;
+    this.trackActive.push(pt);
+    if (this.trackActive.length > 8) this.trackActive.shift();
+  }
+
+  /** Магнит вдоль оси переноса: возвращает { dist, label } | null. */
+  applySnapAxis(p, dist) {
+    if (!this.opts.getSnapPoints) return null;
+    const pts = this.snapPoints();
+    if (!pts.length) return null;
+    const cam = this.opts.getCamera ? this.opts.getCamera() : null;
+    if (!cam) return null;
+    const { w, h } = this.snapViewport();
+    const uid = this.node && this.node.uid !== undefined ? String(this.node.uid) : null;
+    const r = snapAxisPoint(
+      [p.start.x, p.start.y, p.start.z],
+      [p.dir.x, p.dir.y, p.dir.z],
+      dist, pts, cam, w, h, SNAP_TOL_PX, THREE, uid);
+    if (!r) return null;
+    const pt = [p.start.x + p.dir.x * r.t, p.start.y + p.dir.y * r.t, p.start.z + p.dir.z * r.t];
+    this.setSnapFeedback(pt, []);
+    const fmt = v => Math.round(v * 10) / 10;
+    return { dist: r.t, label: 'точка ' + pt.map(fmt).join(', ') };
+  }
+
+  /** Маркер снап-точки + направляющие smart track (один меш/LineSegments). */
+  setSnapFeedback(marker, guides) {
+    const cam = this.opts.getCamera ? this.opts.getCamera() : null;
+    // маркер
+    if (marker && cam) {
+      if (!this.snapMarker) {
+        this.snapMarker = new THREE.Mesh(
+          new THREE.SphereGeometry(1, 12, 8),
+          new THREE.MeshBasicMaterial({ color: 0x62d996, depthTest: false, transparent: true, opacity: 0.95 }));
+        this.snapMarker.renderOrder = 1000;
+        this.scene.add(this.snapMarker);
+      }
+      this.snapMarker.visible = true;
+      // размер — под масштаб ручек
+      const s = 6 * this.handleScale;
+      const dist = cam.position.distanceTo(new THREE.Vector3(...marker));
+      const k = dist * 0.012;
+      this.snapMarker.scale.setScalar(Math.max(s, k));
+      this.snapMarker.position.set(marker[0], marker[1], marker[2]);
+    } else if (this.snapMarker) this.snapMarker.visible = false;
+    // направляющие
+    if (guides && guides.length && cam) {
+      const pos = [];
+      for (const g of guides) pos.push(...g.a, ...g.b);
+      if (!this.snapGuideLines) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6 * 8), 3));
+        this.snapGuideLines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+          color: 0x62d996, transparent: true, opacity: 0.7, depthTest: false }));
+        this.snapGuideLines.renderOrder = 1000;
+        this.scene.add(this.snapGuideLines);
+      }
+      const attr = this.snapGuideLines.geometry.getAttribute('position');
+      const arr = attr.array;
+      arr.fill(0);
+      for (let i = 0; i < pos.length && i < arr.length; i++) arr[i] = pos[i];
+      this.snapGuideLines.geometry.setDrawRange(0, pos.length / 3);
+      attr.needsUpdate = true;
+      this.snapGuideLines.visible = true;
+    } else if (this.snapGuideLines) this.snapGuideLines.visible = false;
+  }
+
+  clearSnapFeedback() {
+    this.snapPts = null;
+    this.trackActive = [];
+    if (this.snapMarker) this.snapMarker.visible = false;
+    if (this.snapGuideLines) this.snapGuideLines.visible = false;
+  }
+
   // ─────────────────────────── перетаскивание ───────────────────────────
 
   onPointerDown(e) {
@@ -956,6 +1090,9 @@ export class ElasticHandles {
       ? this.toWorld(it.center).toArray()
       : (this.anchor ? this.anchor.slice() : this.toWorld(it.mesh.position.toArray()).toArray());
     this.drag = { item: it, parts, moved: false, ghostPivot: pivot };
+    // привязки: точки сцены собираются заново на каждый драг (§R5)
+    this.snapPts = null;
+    this.trackActive = [];
   }
 
   onPointerMove(e) {
@@ -1005,25 +1142,46 @@ export class ElasticHandles {
         continue;
       }
       if (p.axis === -1) {
-        // свободный угол: новая позиция целиком (в ЛСК объекта)
-        const v = this.localFrame ? this.group.worldToLocal(cur.clone()) : cur.clone();
+        // свободный угол: новая позиция целиком (в ЛСК объекта).
+        // Shift — орто-ограничение доминирующей осью экрана; smart track —
+        // магнит к точкам и направляющим выравнивания (§R5).
+        let curW = cur;
+        const camS = this.opts.getCamera ? this.opts.getCamera() : null;
+        if (e.shiftKey && camS) {
+          const vp = this.snapViewport();
+          const locked = orthoLockScreen(
+            [p.start.x, p.start.y, p.start.z], [cur.x, cur.y, cur.z],
+            p.plane, camS, vp.w, vp.h, THREE);
+          curW = new THREE.Vector3(locked[0], locked[1], locked[2]);
+        }
+        const sn = this.applySnapCursor(curW, p.plane, e);
+        if (sn.point) curW = sn.point;
+        const v = this.localFrame ? this.group.worldToLocal(curW.clone()) : curW.clone();
         if (v.distanceTo(d.item.mesh.position) < 0.01) continue;
         any = true;
         d.item.mesh.position.copy(v);
         d.item.newVals = d.item.newVals || {};
         for (let ax = 0; ax < 3; ax++) d.item.newVals[ax] = v.getComponent(ax);
-        this.showValue(this.dragLabel(d), this.toWorld(v.toArray()).toArray());
+        this.showValue(this.dragLabel(d) + (sn.label ? '  ·  ' + sn.label : ''), this.toWorld(v.toArray()).toArray());
         continue;
       }
       let dist = cur.clone().sub(p.start).dot(p.dir);
       if (Math.abs(dist) < 0.01) continue;
       any = true;
-      // СТЫКОВКА: вдоль оси перемещения магнит к граням других панелей/блоков.
-      // Дуги/кольца не трогаем — только перенос; ресайз грани тоже.
+      // СТЫКОВКА: вдоль оси перемещения магнит к точкам сцены (§R5), затем
+      // магнит к граням других панелей/блоков. Дуги/кольца не трогаем —
+      // только перенос; ресайз грани тоже.
       let snapInfo = null;
-      if (d.item.kind === 'axis' && this.opts.snapMove) {
+      if (d.item.kind === 'axis' && this.opts.getSnapPoints) {
+        const ps = this.applySnapAxis(p, dist);
+        if (ps) {
+          dist = ps.dist;
+          snapInfo = ps.label;
+        }
+      }
+      if (!snapInfo && d.item.kind === 'axis' && this.opts.snapMove) {
         const r = this.opts.snapMove(this.node, d.item.axis, dist, p.av ? p.av.toArray() : d.item.worldDir);
-        if (r && Number.isFinite(r.dist)) { dist = r.dist; snapInfo = r.snap || null; }
+        if (r && Number.isFinite(r.dist)) { dist = r.dist; snapInfo = r.snap ? 'стык ' + r.snap : null; }
       }
       const newVal = p.base + dist;
       if (d.item.kind === 'plane') {
@@ -1048,7 +1206,7 @@ export class ElasticHandles {
           this._ghostTranslate(p.dir.clone().multiplyScalar(dist));
         }
       }
-      const lab = this.dragLabel(d) + (snapInfo ? '  ·  стык ' + snapInfo : '');
+      const lab = this.dragLabel(d) + (snapInfo ? '  ·  ' + snapInfo : '');
       this.showValue(lab, this.toWorld(d.item.mesh.position.toArray()).toArray());
     }
     if (!any) return;
@@ -1143,6 +1301,7 @@ export class ElasticHandles {
     const d = this.drag;
     this.drag = null;
     this._ghostEnd();
+    this.clearSnapFeedback();
     this.dom.style.cursor = '';
     this.hideValue();
     setTimeout(() => { this.blockSelect = false; }, 0);

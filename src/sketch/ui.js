@@ -476,12 +476,49 @@ export function openSketchMode(node, deps) {
   // мир активной сущности — новые построения попадают в него (model.js → ownerOf)
   sk.owner = state.activeEntity;
 
-  // --- история: отмена/повтор (снимки скетча) — движок в ui/history.js ---
+  /* --- правки операций сеанса: до createHistory (единый снимок Ф8 их читает) --- */
+  const cutEdits = {};
+  const holeEdits = {};   // итоговые значения правок отверстий (глубина/сторона) — переносим последним
+
+  // --- история: отмена/повтор — движок в ui/history.js ---
+  /* ЕДИНЫЙ СНИМОК СЕАНСА (Ф8): скетч + кромки + правки операций + материал.
+     Кромки живут на панели модели (livePanel), а не в sk, правки cutEdits/
+     holeEdits/matEdits — словари сеанса: без них undo после «кромка →
+     операция → формула» возвращал бы только геометрию. */
   const hist = createHistory({
-    serialize: () => { try { return JSON.stringify(sk); } catch (e) { return null; } },
+    serialize: () => {
+      try {
+        return JSON.stringify({
+          sk,
+          butts: state.butts || [],
+          buttEid: state.buttEid || [],
+          cutEdits, holeEdits,
+          matEdits: state.matEdits || {}
+        });
+      } catch (e) { return null; }
+    },
     restore: json => {
-      sk = JSON.parse(json);
+      const snap = JSON.parse(json);
+      // совместимость со старыми снимками (только скетч)
+      const hasSk = snap && typeof snap === 'object' && snap.sk;
+      sk = hasSk ? snap.sk : snap;
       sk.owner = state.activeEntity;   // мир активной сущности переживает отмену
+      if (hasSk) {
+        // кромки: обратно в живую панель и в зеркала сеанса
+        const lp = livePanel();
+        if (lp) {
+          lp.butts = (snap.butts || []).map(x => ({ ...x }));
+          liveCache = null;              // кэш живых кромок больше не валиден
+        }
+        state.butts = (snap.butts || []).map(x => ({ ...x }));
+        state.buttEid = (snap.buttEid || []).slice();
+        // правки операций сеанса
+        for (const k of Object.keys(cutEdits)) delete cutEdits[k];
+        Object.assign(cutEdits, snap.cutEdits || {});
+        for (const k of Object.keys(holeEdits)) delete holeEdits[k];
+        Object.assign(holeEdits, snap.holeEdits || {});
+        state.matEdits = snap.matEdits || {};
+      }
       // ограничения и размеры восстанавливаются вместе со скетчем — снимок самосогласован
       solveNow();
       draw();
@@ -529,8 +566,7 @@ export function openSketchMode(node, deps) {
     return THEME.free;
   }
 
-  const cutEdits = {};
-  const holeEdits = {};   // итоговые значения правок отверстий (глубина/сторона) — переносим последним
+  // (cutEdits/holeEdits объявлены выше — до createHistory, Ф8: снимок их читает)
   const SIDE_NAME = { top: 'Лицевая (Z+)', bottom: 'Обратная (Z−)' };
   let opsBox = null;
 

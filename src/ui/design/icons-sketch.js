@@ -159,6 +159,22 @@ export const SKETCH_ICON_DRAWINGS = {
     <rect x="3" y="16" width="4.5" height="4.5"/><rect x="9.75" y="16" width="4.5" height="4.5"/><rect x="16.5" y="16" width="4.5" height="4.5"/></g>` +
     `<rect x="9.75" y="9.75" width="4.5" height="4.5"/>`,
 
+  /* выравнивание/распределение/координата (Rhino Align/Distribute/SetPt) */
+  align:
+    `<g data-role="sub"><rect x="8" y="4" width="12" height="5.5"/><rect x="12" y="14.5" width="8" height="5.5"/></g>` +
+    `<path d="M4.5 3.5v17" data-role="solid"/><path d="M4.5 3.5v17"/>` +
+    `<path d="M8 6.75h-3.5M12 17.25H4.5"/>`,
+
+  distribute:
+    `<g data-role="sub"><rect x="3.5" y="9" width="4" height="6"/><rect x="16.5" y="9" width="4" height="6"/></g>` +
+    `<rect x="10" y="9" width="4" height="6" data-role="solid"/><rect x="10" y="9" width="4" height="6"/>` +
+    `<path d="M7.5 12h2.5M14 12h2.5" data-role="solid"/><path d="M7.5 12h2.5M14 12h2.5"/>`,
+
+  setpt:
+    `<g data-role="sub"><rect x="6" y="5" width="12" height="14"/></g>` +
+    `<path d="M3.5 12h17" data-role="solid"/><path d="M3.5 12h17"/>` +
+    `<path d="M6 9.5v5M18 9.5v5"/>`,
+
   /* ───────── ограничения ───────── */
 
   coincident:

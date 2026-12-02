@@ -2808,7 +2808,8 @@ export function openSketchMode(node, deps) {
       commitLine, commitRect, commitRectC, commitRect3, commitRectRounded,
       commitCircle, commitCircle2, commitCircle3, finishChain,
       parseRadius, parseWH, FAM, circumcircle3,
-      applyChamferBetween, applyConnect, applyOffset, loopsOf
+      applyChamferBetween, applyConnect, applyOffset, loopsOf,
+      selIds: () => [...state.sel]
     };
   }
 

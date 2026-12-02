@@ -114,6 +114,10 @@ export const COMMANDS = [
       { id: 'patternCirc', title: 'Круговой', aliases: ['parc'] }
     ]
   },
+  /* выравнивание/распределение/координата — Rhino Align/Distribute/SetPt (Ф5в) */
+  { id: 'align', title: 'Выравнивание', tool: 'align', aliases: ['al'], key: null, group: 'transform', icon: 'align' },
+  { id: 'distribute', title: 'Распределение', tool: 'distribute', aliases: ['dst'], key: null, group: 'transform', icon: 'distribute' },
+  { id: 'setpt', title: 'Задать координату', tool: 'setpt', aliases: ['sp'], key: null, group: 'transform', icon: 'setpt' },
   /* --- Построения (вспомогательная геометрия) --- */
   { id: 'xline', title: 'Прямая (бесконечная)', tool: 'xline', aliases: [], key: 'Shift+L', group: 'construct', icon: 'xline' },
   { id: 'auxParallel', title: 'Параллельная прямая', tool: 'auxParallel', aliases: [], key: 'Shift+P', group: 'construct', icon: 'parallelLine' },

@@ -391,3 +391,174 @@ export function patternCircular(sk, ids, opts = {}) {
   }
   return { ok: true, ids: all, count: slots.length };
 }
+
+/* ------------------------------------------------------------------ */
+/* выравнивание/распределение/задание координаты (Rhino: Align,        */
+/* Distribute, SetPt — панель Transform, Ф5в плана 2д-рефакторинга)    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Перенести точки сущностей НА МЕСТЕ по преобразованию (общий случай
+ * mirrorInPlace: те же точки и связи, без смены направления дуг).
+ * @returns {{ok: true, points: number[]}} id перенесённых точек
+ */
+export function transformInPlace(sk, ids, xf) {
+  const done = new Set();
+  for (const id of ids || []) {
+    const e = M.entityOf(sk, id);
+    if (!e) continue;
+    for (const pid of M.entityPoints(e)) {
+      if (done.has(pid)) continue;
+      done.add(pid);
+      const p = M.pointOf(sk, pid);
+      if (!p) continue;
+      const q = xf(p);
+      p.x = q.x; p.y = q.y;
+    }
+  }
+  return { ok: true, points: [...done] };
+}
+
+/**
+ * Габарит набора сущностей (по точкам; окружность — с радиусом).
+ * @returns {{x0:number,y0:number,x1:number,y1:number}|null}
+ */
+export function selectionBBox(sk, ids) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const id of ids || []) {
+    const e = M.entityOf(sk, id);
+    if (!e) continue;
+    const pts = M.entityPoints(e).map(pid => M.pointOf(sk, pid)).filter(Boolean);
+    if (e.type === 'circle') {
+      const c = M.pointOf(sk, e.c);
+      if (c && e.r > 0) {
+        pts.push({ x: c.x - e.r, y: c.y - e.r }, { x: c.x + e.r, y: c.y + e.r });
+      }
+    }
+    for (const p of pts) {
+      if (p.x < x0) x0 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.x > x1) x1 = p.x;
+      if (p.y > y1) y1 = p.y;
+    }
+  }
+  return x0 === Infinity ? null : { x0, y0, x1, y1 };
+}
+
+/**
+ * Кластеры выделения: сущности, связанные общими точками, объединяются —
+ * они двигаются только вместе (иначе контур «разъезжается» по вершинам).
+ * @returns {number[][]} массив групп id сущностей
+ */
+function clustersOf(sk, ids) {
+  const parent = new Map();
+  const find = a => {
+    let r = a;
+    while (parent.get(r) !== r) r = parent.get(r);
+    while (parent.get(a) !== r) { const next = parent.get(a); parent.set(a, r); a = next; }
+    return r;
+  };
+  const union = (a, b) => { parent.set(find(a), find(b)); };
+  const byId = new Map();
+  for (const id of ids) {
+    const e = M.entityOf(sk, id);
+    if (!e) continue;
+    byId.set(id, e);
+    parent.set(id, id);
+  }
+  const owner = new Map();               // pid → id сущности (для объединения)
+  for (const [id, e] of byId) {
+    for (const pid of M.entityPoints(e)) {
+      if (owner.has(pid)) union(id, owner.get(pid));
+      else owner.set(pid, id);
+    }
+  }
+  const clusters = new Map();            // root → ids
+  for (const id of byId.keys()) {
+    const r = find(id);
+    if (!clusters.has(r)) clusters.set(r, []);
+    clusters.get(r).push(id);
+  }
+  return [...clusters.values()];
+}
+
+/**
+ * Выравнивание выделения (Rhino Align): каждый объект (кластер связанных
+ * точек) переносится ЦЕЛИКОМ так, чтобы его край/центр по оси совпал
+ * с краем/центром общего габарита выделения. Размеры объектов сохраняются.
+ * axis 'x'|'y', mode 'min'|'center'|'max'.
+ * @returns {{ok: boolean, error?: string, points?: number[]}}
+ */
+export function alignEntities(sk, ids, axis, mode) {
+  if (!ids || ids.length === 0) return { ok: false, error: 'нет выбранных объектов' };
+  const bb = selectionBBox(sk, ids);
+  if (!bb) return { ok: false, error: 'нет геометрии' };
+  const target = mode === 'min'
+    ? (axis === 'x' ? bb.x0 : bb.y0)
+    : mode === 'max'
+      ? (axis === 'x' ? bb.x1 : bb.y1)
+      : (axis === 'x' ? (bb.x0 + bb.x1) / 2 : (bb.y0 + bb.y1) / 2);
+  const lo = axis === 'x' ? 'x0' : 'y0';
+  const hi = axis === 'x' ? 'x1' : 'y1';
+  const moved = new Set();
+  for (const g of clustersOf(sk, ids)) {
+    const gb = selectionBBox(sk, g);
+    const cur = mode === 'min' ? gb[lo] : mode === 'max' ? gb[hi] : (gb[lo] + gb[hi]) / 2;
+    const d = target - cur;
+    if (Math.abs(d) < 1e-9) continue;
+    const r = transformInPlace(sk, g, axis === 'x'
+      ? p => ({ x: p.x + d, y: p.y })
+      : p => ({ x: p.x, y: p.y + d }));
+    for (const pid of r.points) moved.add(pid);
+  }
+  return { ok: true, points: [...moved] };
+}
+
+/**
+ * Распределение выделения (Rhino Distribute): промежутки между габаритами
+ * объектов (кластеров связанных точками) по оси делаются равными внутри
+ * общего габарита. Нужны ≥ 3 кластера.
+ * @returns {{ok: boolean, error?: string, points?: number[]}}
+ */
+export function distributeEntities(sk, ids, axis) {
+  if (!ids || ids.length === 0) return { ok: false, error: 'нет выбранных объектов' };
+  /* кластеры: сущности, связанные общими точками, двигаются вместе —
+     иначе контур «разъезжается» по общим вершинам */
+  const groups = clustersOf(sk, ids);
+  if (groups.length < 3) return { ok: false, error: 'нужно не менее 3 отдельных объектов' };
+
+  const boxes = groups.map(g => ({ g, bb: selectionBBox(sk, g) }));
+  const lo = axis === 'x' ? 'x0' : 'y0';
+  const hi = axis === 'x' ? 'x1' : 'y1';
+  boxes.sort((a, b) => a.bb[lo] - b.bb[lo]);
+  const total0 = boxes[0].bb[lo], total1 = boxes[boxes.length - 1].bb[hi];
+  const sumW = boxes.reduce((s, b) => s + (b.bb[hi] - b.bb[lo]), 0);
+  const gap = (total1 - total0 - sumW) / (boxes.length - 1);
+  if (!(gap >= 0) && gap !== 0) return { ok: false, error: 'объекты перекрываются — некуда распределять' };
+  let cursor = total0;
+  const moved = new Set();
+  for (const b of boxes) {
+    const d = cursor - b.bb[lo];
+    if (Math.abs(d) > 1e-9) {
+      const r = transformInPlace(sk, b.g, axis === 'x'
+        ? p => ({ x: p.x + d, y: p.y })
+        : p => ({ x: p.x, y: p.y + d }));
+      for (const pid of r.points) moved.add(pid);
+    }
+    cursor += (b.bb[hi] - b.bb[lo]) + gap;
+  }
+  return { ok: true, points: [...moved] };
+}
+
+/**
+ * Задать координату (Rhino SetPt, 2D): все точки выделения на оси
+ * приравниваются к value (уплощение по оси).
+ * @returns {{ok: boolean, error?: string, points?: number[]}}
+ */
+export function setPointAxis(sk, ids, axis, value) {
+  if (!ids || ids.length === 0) return { ok: false, error: 'нет выбранных объектов' };
+  if (!isFinite(value)) return { ok: false, error: 'нужна координата' };
+  return transformInPlace(sk, ids, p => (axis === 'x'
+    ? { x: value, y: p.y }
+    : { x: p.x, y: value }));
+}

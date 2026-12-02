@@ -10,6 +10,7 @@
  * circle (CR/2pt/3pt). Остальные команды переходят на сессии в Ф5б–Ф5г.
  */
 import { createSession, GET } from '../session.js';
+import { alignEntities, distributeEntities, setPointAxis } from '../modify.js';
 
 /**
  * Запустить сессию для инструмента (с вариантом) или null — инструмент
@@ -45,6 +46,18 @@ export function startSketchSession(tool, variant, ctx) {
         value: num.default != null ? String(num.default) : '',
         onEnter: v => {
           if (!s.text(v)) fail(num.hint || 'Нужно число');
+        }
+      });
+    }
+    /* ENUM-шаг — выпадающий список (Rhino GetOption как отдельный шаг) */
+    if (st && st.get === GET.ENUM) {
+      const titles = st.titles || {};
+      fields.push({
+        key: st.key, label: st.label || st.key,
+        options: (st.values || []).map(v => ({ v, t: titles[v] || String(v) })),
+        value: s.results[st.key] != null ? s.results[st.key] : (st.values || [])[0],
+        onChange: v => {
+          if (!s.choose(v)) fail(st.hint || 'Выберите значение');
         }
       });
     }
@@ -340,6 +353,69 @@ function buildDef(tool, variant, ctx) {
           done = i;
         }
         if (done) { ctx.afterEdit(); ctx.toast('Эквидистанта: слоёв ' + done, 'ok'); }
+      }
+    };
+  }
+
+  /* --- Трансформы выделения: Rhino SetPt / Align / Distribute (Ф5в).
+     Работают по ТЕКУЩЕМУ выделению (как в Rhino: pre-select); шаги —
+     выбор оси/края, у setpt — ещё координата. --- */
+  const selIds = () => (typeof ctx.selIds === 'function' ? ctx.selIds() : []);
+  const AXIS_STEP = {
+    get: GET.ENUM, key: 'axis', label: 'Ось', values: ['x', 'y'],
+    titles: { x: 'X', y: 'Y' }, prompt: 'Ось', hint: 'Выберите ось'
+  };
+
+  if (tool === 'setpt') {
+    return {
+      steps: [
+        { ...AXIS_STEP },
+        { get: GET.NUMBER, key: 'v', label: 'Значение',
+          prompt: 'Координата (мм) и Enter', hint: 'Нужно число — координата' }
+      ],
+      onDone: s => {
+        const ids = selIds();
+        if (!ids.length) { fail('Задать координату: сначала выделите объекты'); return; }
+        const { res } = ctx.withDimRebind(() =>
+          setPointAxis(skSessionSk(ctx), ids, s.results.axis, s.results.v));
+        if (!res.ok) { fail('Задать координату: ' + res.error); return; }
+        ctx.afterEdit();
+        ctx.toast('Координата задана: точек ' + res.points.length, 'ok');
+      }
+    };
+  }
+
+  if (tool === 'align') {
+    return {
+      steps: [
+        { ...AXIS_STEP },
+        { get: GET.ENUM, key: 'mode', label: 'Край', values: ['min', 'center', 'max'],
+          titles: { min: 'Лев/Низ', center: 'Центр', max: 'Прав/Верх' },
+          prompt: 'Край выравнивания', hint: 'Выберите край' }
+      ],
+      onDone: s => {
+        const ids = selIds();
+        if (!ids.length) { fail('Выравнивание: сначала выделите объекты'); return; }
+        const { res } = ctx.withDimRebind(() =>
+          alignEntities(skSessionSk(ctx), ids, s.results.axis, s.results.mode));
+        if (!res.ok) { fail('Выравнивание: ' + res.error); return; }
+        ctx.afterEdit();
+        ctx.toast('Выровнено: точек ' + res.points.length, 'ok');
+      }
+    };
+  }
+
+  if (tool === 'distribute') {
+    return {
+      steps: [{ ...AXIS_STEP }],
+      onDone: s => {
+        const ids = selIds();
+        if (!ids.length) { fail('Распределение: сначала выделите объекты'); return; }
+        const { res } = ctx.withDimRebind(() =>
+          distributeEntities(skSessionSk(ctx), ids, s.results.axis));
+        if (!res.ok) { fail('Распределение: ' + res.error); return; }
+        ctx.afterEdit();
+        ctx.toast('Распределено по оси ' + s.results.axis.toUpperCase(), 'ok');
       }
     };
   }

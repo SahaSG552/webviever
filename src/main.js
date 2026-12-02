@@ -46,6 +46,7 @@ import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
 import { VIEWS, VIEW_TITLES, setView, setViewAnimated, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { marqueeRect, selectByMarquee, projectNodeBounds, setMathClasses, hoverAllowed } from './interact.js';
 import { collectSnapPoints } from './snap.js';
+import { GpuPicker } from './pickgpu.js';
 import { setHoverObject, clearHoverObject } from './viewstate.js';
 import { markRenderDirty, consumeRenderDirty } from './render-scheduler.js';
 setMathClasses(THREE.Box3, THREE.Vector3);
@@ -6258,12 +6259,40 @@ function pickPointAt(clientX, clientY) {
   const ndc = new THREE.Vector2(
     ((clientX - r.left) / r.width) * 2 - 1,
     -((clientY - r.top) / r.height) * 2 + 1);
+  // R7: быстрый id-проход — узел находится за O(N) отрисовок вместо
+  // O(треугольников) рейкаста; точка/грань добираются УЗКИМ рейкастом по
+  // мешам найденного узла. Ошибка/фон GPU-прохода → фолбэк на полный рейкаст.
+  if (gpuPicker) {
+    const uid = gpuPicker.pickAt(clientX, clientY, st.activeCam, renderer.domElement);
+    if (uid != null) {
+      const obj = objByUid.get(uk(uid));
+      if (obj) {
+        const meshes = [];
+        if (obj.isMesh) meshes.push(obj);
+        else obj.traverse(d => { if (d.isMesh && d.userData.node && isShown(d)) meshes.push(d); });
+        raycaster.setFromCamera(ndc, st.activeCam);
+        const hit = raycaster.intersectObjects(meshes, false)[0];
+        if (hit) return { point: hit.point, node: hit.object.userData.node, face: hit.face };
+      }
+      // uid найден, но меши недоступны/не попали — тянемся дальше (фолбэк)
+    }
+  }
   raycaster.setFromCamera(ndc, st.activeCam);
   const hit = raycaster.intersectObject(st.modelGroup, true)
     .find(h => h.object.userData.node && isShown(h.object));
   if (!hit) return null;
   return { point: hit.point, node: hit.object.userData.node, face: hit.face };
 }
+
+// ── GPU-id picking (§render3d-plan R7): uid под курсором из id-прохода ──
+const gpuPicker = new GpuPicker(renderer, {
+  getRoot: () => st.modelGroup,
+  filter: (o) => o.userData.node && isShown(o),
+});
+gpuPicker.setTHREE(THREE);
+window.__gpuPickUid = (x, y) => (st.modelGroup
+  ? gpuPicker.pickAt(x, y, st.activeCam, renderer.domElement) : null);
+window.__gpuPicker = gpuPicker;   // отладка/e2e
 
 // ── ПОДСВЕТКА НАВЕДЕНИЯ (инструмент построений в 3D) ───────────────────────────
 // Отдельная от выделения (highlight): подсветка выделения снимает прежнюю,

@@ -257,6 +257,20 @@ export function createSession(def, hooks = {}) {
     return true;
   };
 
+  /**
+   * Подать объект (элемент скетча) — шаг OBJECT (Rhino GetObject).
+   * Шаг с filter отклоняет неподходящие объекты.
+   * @returns {boolean} шаг принят
+   */
+  s.object = function (obj) {
+    const st = step();
+    if (!st || s.done || st.get !== GET.OBJECT) return false;
+    if (st.filter && !st.filter(obj)) return false;
+    s.results[st.key] = obj;
+    advance();
+    return true;
+  };
+
   /** Выбор enum-значения (опция или отдельный шаг). */
   s.choose = function (value) {
     const st = step();

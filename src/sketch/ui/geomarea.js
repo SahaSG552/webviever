@@ -7,6 +7,7 @@
 export {
   loopsOf, applyBoolean, applyFillet, applyFilletBetween, applyOffset, applyCutout,
   rectPrims, deleteLoop, setOuterLoop, primsOf, filletPair, joinEntities, explodeLoop,
+  applyChamferBetween, applyConnect,
 } from '../shapeops.js';
 export {
   filletCorner, filletBetweenLines, filletBetweenPrims, offsetLoop,

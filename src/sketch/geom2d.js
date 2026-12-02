@@ -631,6 +631,51 @@ export function filletBetweenLines(pa, pb, radius) {
   };
 }
 
+/* ============================ фаска ============================ */
+
+/**
+ * Фаска двух отрезков (Rhino CHAMFER; БАЗИС §9.2.13 «Фаска»): от угла —
+ * точки пересечения носителей — откладываются dist1/dist2 вдоль каждого
+ * отрезка; между ними — прямой сегмент фаски.
+ *
+ * @param {object} pa первый отрезок {type:'line', a, b}
+ * @param {object} pb второй отрезок
+ * @param {number} dist1 отступ по первому отрезку от угла
+ * @param {number} [dist2] отступ по второму (по умолчанию = dist1)
+ * @returns {object|null} { t1, t2, corner, extA, extB, trimA, trimB }
+ */
+export function chamferBetweenLines(pa, pb, dist1, dist2) {
+  if (!pa || !pb || pa.type !== 'line' || pb.type !== 'line') return null;
+  if (!(dist1 > 0)) return null;
+  if (dist2 == null) dist2 = dist1;
+  if (!(dist2 > 0)) return null;
+  const X = lineLineIntersect(pa.a, { x: pa.b.x - pa.a.x, y: pa.b.y - pa.a.y },
+    pb.a, { x: pb.b.x - pb.a.x, y: pb.b.y - pb.a.y });
+  if (!X) return null;                        // параллельны — фаски нет
+  /* Направление «от угла» для каждого отрезка: смежные рёбра контура
+     разнонаправлены (голова-к-хвосту), поэтому ось считается от ДАЛЬНЕГО
+     конца к точке угла — отступ всегда уходит в тело отрезка. */
+  const away = (p) => {
+    const da = Math.hypot(p.a.x - X.x, p.a.y - X.y);
+    const db = Math.hypot(p.b.x - X.x, p.b.y - X.y);
+    return db > da
+      ? { d: norm(p.b.x - X.x, p.b.y - X.y), len: Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y) }
+      : { d: norm(p.a.x - X.x, p.a.y - X.y), len: Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y) };
+  };
+  const A = away(pa), B = away(pb);
+  const t1 = { x: X.x + A.d.x * dist1, y: X.y + A.d.y * dist1 };
+  const t2 = { x: X.x + B.d.x * dist2, y: X.y + B.d.y * dist2 };
+  return {
+    t1, t2, corner: X,
+    extA: dist1 > A.len + 1e-6,     // первый отрезок нужно продлить
+    extB: dist2 > B.len + 1e-6,     // второй отрезок нужно продлить
+    trimA: dist1 < A.len - 1e-6,    // первый отрезок нужно укоротить (угол срезается)
+    trimB: dist2 < B.len - 1e-6
+  };
+}
+
+
+
 /* ============================ смещение ============================ */
 
 /**

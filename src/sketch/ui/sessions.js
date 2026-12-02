@@ -20,6 +20,9 @@ import { createSession, GET } from '../session.js';
  * @param {object} ctx замыкание ui.js: state, cmd, commit*, parse*, fail
  * @returns {object|null} сессия (уже запущена, первый промпт показан)
  */
+/** Живой скетч (ui.js пересоздаёт sk при применении правок — берём из ctx). */
+function skSessionSk(ctx) { return ctx.sk; }
+
 export function startSketchSession(tool, variant, ctx) {
   const { state, cmd, fail } = ctx;
   const def = buildDef(tool, variant, ctx);
@@ -32,13 +35,16 @@ export function startSketchSession(tool, variant, ctx) {
     const st = s.def.steps[s.idx];
     cmd.set(s.idx, s.prompt());
     const fields = [];
-    if (st && st.number) {
+    /* числовая альтернатива точечного шага — st.number; сам NUMBER-шаг —
+       своя спецификация (label/parse/min прямо на шаге) */
+    const num = st && st.get === GET.NUMBER ? st : (st && st.number);
+    if (num) {
       fields.push({
-        key: st.number.key, label: st.number.label,
-        unit: st.number.unit || 'мм',
-        value: st.number.default != null ? String(st.number.default) : '',
+        key: num.key, label: num.label || num.key.toUpperCase(),
+        unit: num.unit || 'мм',
+        value: num.default != null ? String(num.default) : '',
         onEnter: v => {
-          if (!s.text(v)) fail(st.number.hint || 'Нужно число');
+          if (!s.text(v)) fail(num.hint || 'Нужно число');
         }
       });
     }
@@ -86,7 +92,8 @@ function buildDef(tool, variant, ctx) {
   const {
     commitLine, commitRect, commitRectC, commitRect3, commitRectRounded,
     commitCircle, commitCircle2, commitCircle3, finishChain,
-    parseRadius, parseWH, fail
+    parseRadius, parseWH, fail,
+    applyChamferBetween, applyConnect, applyOffset, loopsOf
   } = ctx;
 
   if (tool === 'line') {
@@ -165,7 +172,7 @@ function buildDef(tool, variant, ctx) {
       steps: [
         { get: GET.POINT, key: 'c', prompt: 'Укажите центр окружности' },
         {
-          get: GET.NUMBER, key: 'r', min: 0.05,
+          get: GET.NUMBER, key: 'r', label: 'R', min: 0.05,
           prompt: 'Задайте радиус (R) или диаметр (D): ведите мышь или введите значение',
           parse: parseRadius,
           fromPoint: (s, p) => Math.hypot(p.x - s.results.c.x, p.y - s.results.c.y),
@@ -222,7 +229,7 @@ function buildDef(tool, variant, ctx) {
           { get: GET.POINT, key: 'a', prompt: 'Укажите первый угол' },
           { get: GET.POINT, key: 'b', prompt: 'Укажите противоположный угол' },
           {
-            get: GET.NUMBER, key: 'r', min: 0.05,
+            get: GET.NUMBER, key: 'r', label: 'R', min: 0.05,
             prompt: 'Задайте радиус скругления (R) и Enter',
             parse: parseRadius,
             hint: 'Нужно число — радиус скругления'
@@ -262,6 +269,77 @@ function buildDef(tool, variant, ctx) {
           { x: a.x, y: a.y }, { x: b.x, y: a.y }, { x: b.x, y: b.y },
           { x: a.x, y: b.y }, { x: a.x, y: a.y }
         ];
+      }
+    };
+  }
+
+  if (tool === 'chamfer') {
+    return {
+      steps: [
+        { get: GET.OBJECT, key: 'a', prompt: 'Укажите первый элемент фаски' },
+        { get: GET.OBJECT, key: 'b', prompt: 'Укажите второй элемент фаски' },
+        {
+          get: GET.NUMBER, key: 'd', label: 'D', min: 0.05,
+          prompt: 'Задайте отступ фаски (D) и Enter',
+          hint: 'Нужно число — отступ фаски'
+        }
+      ],
+      onDone: s => {
+        const { res } = ctx.withDimRebind(() =>
+          applyChamferBetween(skSessionSk(ctx), s.results.a.id, s.results.b.id, s.results.d));
+        if (!res.ok) { fail('Фаска: ' + res.error); return; }
+        ctx.afterEdit();
+        ctx.toast('Фаска построена: D' + s.results.d.toFixed(2), 'ok');
+      }
+    };
+  }
+
+  if (tool === 'connect') {
+    return {
+      steps: [
+        { get: GET.OBJECT, key: 'a', prompt: 'Укажите первый элемент' },
+        { get: GET.OBJECT, key: 'b', prompt: 'Укажите второй элемент' }
+      ],
+      onDone: s => {
+        const { res } = ctx.withDimRebind(() =>
+          applyConnect(skSessionSk(ctx), s.results.a.id, s.results.b.id));
+        if (!res.ok) { fail('Соединение: ' + res.error); return; }
+        ctx.afterEdit();
+        ctx.toast('Элементы соединены в угол', 'ok');
+      }
+    };
+  }
+
+  if (tool === 'offsetMultiple') {
+    return {
+      steps: [
+        { get: GET.OBJECT, key: 'e', prompt: 'Укажите контур (клик по его ребру)',
+          filter: e => e.meta && e.meta.loop != null },
+        { get: GET.NUMBER, key: 'n', label: 'N', min: 1,
+          prompt: 'Сколько слоёв эквидистанты (N) и Enter',
+          parse: raw => { const v = parseInt(raw, 10); return v >= 1 ? v : null; },
+          hint: 'Нужно целое число слоёв (N)' },
+        { get: GET.NUMBER, key: 'd', label: 'Dl', min: 0.05,
+          prompt: 'Шаг между слоями (Dl) и Enter',
+          hint: 'Нужно число — шаг эквидистанты' }
+      ],
+      options: [
+        { name: 'Углы', type: 'enum', values: ['round', 'sharp', 'chamfer'], value: 'round' }
+      ],
+      onDone: s => {
+        const sk = skSessionSk(ctx);
+        const idx = loopsOf(sk).findIndex(l => l.entities.some(x => x.id === s.results.e.id));
+        if (idx < 0) { fail('Эквидистанта: контур не найден'); return; }
+        const n = Math.max(1, Math.round(s.results.n));
+        let done = 0;
+        for (let i = 1; i <= n; i++) {
+          const { res } = ctx.withDimRebind(() =>
+            applyOffset(sk, idx, s.results.d * i, true,
+              { mode: 'free', corners: s.opts['Углы'] || 'round' }));
+          if (!res.ok) { fail('Слой ' + i + ': ' + res.error); break; }
+          done = i;
+        }
+        if (done) { ctx.afterEdit(); ctx.toast('Эквидистанта: слоёв ' + done, 'ok'); }
       }
     };
   }

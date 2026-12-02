@@ -47,6 +47,7 @@ import {
 // Геометрические операции — одним входом (фасад П4).
 import {
   loopsOf, applyBoolean, applyFillet, applyFilletBetween, applyOffset, applyCutout,
+  applyChamferBetween, applyConnect,
   rectPrims, deleteLoop, setOuterLoop, primsOf, filletPair, joinEntities, explodeLoop,
   filletCorner, filletBetweenLines, filletBetweenPrims, offsetLoop,
   translatePrims, pointInPrims, primPolyline, primEnds,
@@ -2800,10 +2801,14 @@ export function openSketchMode(node, deps) {
   /* Замыкание для сессий команд (ui/sessions.js): коммиты и парсеры построений. */
   function sketchSessionCtx() {
     return {
-      state, cmd, fail,
+      get sk() { return sk; },     // живой скетч (заменяется при применении правок)
+      state, cmd, fail, toast,
+      withDimRebind,
+      afterEdit() { clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel(); },
       commitLine, commitRect, commitRectC, commitRect3, commitRectRounded,
       commitCircle, commitCircle2, commitCircle3, finishChain,
-      parseRadius, parseWH, FAM, circumcircle3
+      parseRadius, parseWH, FAM, circumcircle3,
+      applyChamferBetween, applyConnect, applyOffset, loopsOf
     };
   }
 
@@ -2954,6 +2959,13 @@ export function openSketchMode(node, deps) {
     // id привязанной точки сохраняем: клик по существующему концу — это ОБЩАЯ
     // точка (как в CAD), иначе углы построенных линий не скругляются
     const p = s.id != null ? { x: s.x, y: s.y, id: s.id } : { x: s.x, y: s.y };
+    /* Сессия команды (Ф5б): шаги-объекты (GetObject) — клик по элементу. */
+    if (state.session && !state.session.done && state.session.accepts('object')) {
+      const oe = pickEntity(raw);
+      if (oe) state.session.object(oe);
+      draw();
+      return;
+    }
     /* Сессия команды (Ф5а): активная сессия принимает точки (числовые шаги —
        кликом через fromPoint); легаси-каскад инструмента не вызывается. */
     if (state.session && !state.session.done && state.session.accepts('point')) {
@@ -3209,6 +3221,19 @@ export function openSketchMode(node, deps) {
         draw(); return;
       }
       if (e.id === T.boundary) { fail('Это граница — укажите обрезаемый объект'); draw(); return; }
+      /* Shift — продлить до границы вместо обрезки (Rhino TRIM: Shift
+         инвертирует операцию; конец — ближайший к точке клика). */
+      if (ev.shiftKey) {
+        const end = nearestEnd(e, p);
+        const ext = extendEntity(sk, e.id, end, T.boundary)
+          || extendEntity(sk, e.id, end ? 0 : 1, T.boundary);
+        if (!ext) { fail('Продление невозможно: нет пересечения с границей'); draw(); return; }
+        sk = ext;
+        clearNonDriving();
+        solveNow(); hist.sync(); draw(); refreshPanel();
+        toast('Продлено до границы (Shift)', 'ok');
+        return;
+      }
       const out = trimByBoundary(sk, e.id, T.boundaryIds && T.boundaryIds.length ? T.boundaryIds : T.boundary, p, { keep: T.keep });
       if (!out) { fail('Обрезка невозможна: объект не пересекает границу'); draw(); return; }
       sk = out;

@@ -240,6 +240,23 @@ test('text: произвольный парсер шага (rect «Ш*В») и p
   assert.equal(s3.results.d, 25);
 });
 
+test('object-шаг: клик по элементу, filter отклоняет неподходящие', () => {
+  const s = createSession({
+    steps: [
+      { get: GET.OBJECT, key: 'a', prompt: 'Первый', filter: o => o.type === 'line' },
+      { get: GET.OBJECT, key: 'b', prompt: 'Второй' }
+    ]
+  });
+  assert.ok(s.accepts('object'));
+  assert.equal(s.accepts('point'), false);
+  assert.equal(s.object({ id: 5, type: 'circle' }), false);   // filter отклонил
+  assert.equal(s.object({ id: 7, type: 'line' }), true);
+  assert.equal(s.object({ id: 9, type: 'circle' }), true);
+  assert.equal(s.done, true);
+  assert.deepEqual(s.results.a, { id: 7, type: 'line' });
+  assert.deepEqual(s.results.b, { id: 9, type: 'circle' });
+});
+
 test('onDone получает сессию с результатами и опциями', () => {
   let got = null;
   const s = createSession({

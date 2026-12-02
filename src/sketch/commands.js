@@ -88,7 +88,10 @@ export const COMMANDS = [
      копируется и отражается ГРУППОЙ, вместе со своими размерами. */
   { id: 'loop', title: 'Контур целиком (выбрать/перенести)', tool: 'loop', aliases: ['lc', 'contour'], key: null, group: 'edit', icon: 'contour' },
   { id: 'offset', title: 'Смещение контура', tool: 'offset', aliases: ['o'], key: 'O', group: 'edit', icon: 'offset' },
+  { id: 'offsetMultiple', title: 'Эквидистанта в N слоёв', tool: 'offsetMultiple', aliases: ['om'], key: null, group: 'edit', icon: 'offset' },
   { id: 'fillet', title: 'Скругление (сопряжение)', tool: 'fillet', aliases: ['n'], key: 'N', group: 'edit', icon: 'fillet' },
+  { id: 'chamfer', title: 'Фаска', tool: 'chamfer', aliases: ['chm'], key: 'Shift+H', group: 'edit', icon: 'chamfer' },
+  { id: 'connect', title: 'Соединить элементы (угол)', tool: 'connect', aliases: ['cn'], key: null, group: 'edit', icon: 'join' },
   { id: 'join', title: 'Соединить в контур', tool: 'join', aliases: ['jn'], key: 'Shift+O', group: 'edit', icon: 'join' },
   { id: 'explode', title: 'Разорвать контур', tool: 'explode', aliases: ['ex'], key: 'Shift+R', group: 'edit', icon: 'explode' },
   { id: 'union', title: 'Объединить контуры', tool: 'union', aliases: ['m'], key: 'M', group: 'edit', icon: 'union' },

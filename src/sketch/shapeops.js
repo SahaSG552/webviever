@@ -8,7 +8,7 @@
 import * as M from './model.js';
 import {
   booleanPrims, filletCorner, filletBetweenLines, filletBetweenPrims, offsetLoop, primsToPoints, primEnds, arcPointAt,
-  reversePrims, primsArea, translatePrims
+  reversePrims, primsArea, translatePrims, chamferBetweenLines
 } from './geom2d.js';
 
 /**
@@ -518,6 +518,81 @@ export function applyFilletBetween(sk, idA, idB, radius, opts = {}) {
   const drop = oneArc ? [(whichA ? idA : idB)] : [idA, idB];
   dropEntities(sk, drop);
   return { ok: true, ids, arc: fil };
+}
+
+/**
+ * Фаска двух элементов (Rhino CHAMFER): между отрезками ставится прямой
+ * сегмент на dist1/dist2 от угла. Только отрезки (как в Rhino для дуг
+ * фаска не определена — там скругление).
+ * @param {number} dist отступ по первому элементу
+ * @param {object} opts { dist2 } — отступ по второму (по умолчанию = dist)
+ */
+export function applyChamferBetween(sk, idA, idB, dist, opts = {}) {
+  const eA = M.entityOf(sk, idA), eB = M.entityOf(sk, idB);
+  if (!eA || !eB) return { ok: false, error: 'элементы не найдены' };
+  if (idA === idB) return { ok: false, error: 'нужны два разных элемента' };
+  const la = eA.meta && eA.meta.loop, lb = eB.meta && eB.meta.loop;
+  if ((la == null) !== (lb == null)) return { ok: false, error: 'элементы из разных контуров' };
+  if (la != null && la !== lb) return { ok: false, error: 'элементы из разных контуров' };
+  const pa = primsOf(sk, [eA])[0], pb = primsOf(sk, [eB])[0];
+  if (!pa || !pb) return { ok: false, error: 'элементы не поддерживаются' };
+  if (pa.type !== 'line' || pb.type !== 'line') {
+    return { ok: false, error: 'фаска — только между отрезками (для дуг — скругление)' };
+  }
+  const ch = chamferBetweenLines(pa, pb, dist, opts.dist2);
+  if (!ch) return { ok: false, error: 'фаска невозможна: отрезки параллельны' };
+
+  const meta = la != null ? { loop: la, section: eA.meta.section } : undefined;
+  const ids = [];
+  const keepA = farEnd(pa, ch.t2);
+  const keepB = farEnd(pb, ch.t1);
+  const first = rebuildToTangent(sk, pa, ch.t1, keepA, meta);
+  if (first) ids.push(first);
+  const second = rebuildToTangent(sk, pb, ch.t2, keepB, meta);
+  if (second) ids.push(second);
+  // сегмент фаски — прямая между точками отступа
+  const fid = M.addLine(sk, M.addPoint(sk, ch.t1.x, ch.t1.y), M.addPoint(sk, ch.t2.x, ch.t2.y), meta);
+  if (fid) ids.push(fid);
+  dropEntities(sk, [idA, idB]);
+  return { ok: true, ids };
+}
+
+/**
+ * Соединить два элемента (Rhino CONNECT): оба продлеваются/подрезаются до
+ * точки пересечения их носителей — угол без дуги и без фаски. Пока только
+ * отрезки (пересечение дуг — через полный решатель, Ф5в).
+ */
+export function applyConnect(sk, idA, idB) {
+  const eA = M.entityOf(sk, idA), eB = M.entityOf(sk, idB);
+  if (!eA || !eB) return { ok: false, error: 'элементы не найдены' };
+  if (idA === idB) return { ok: false, error: 'нужны два разных элемента' };
+  const la = eA.meta && eA.meta.loop, lb = eB.meta && eB.meta.loop;
+  if ((la == null) !== (lb == null)) return { ok: false, error: 'элементы из разных контуров' };
+  if (la != null && la !== lb) return { ok: false, error: 'элементы из разных контуров' };
+  const pa = primsOf(sk, [eA])[0], pb = primsOf(sk, [eB])[0];
+  if (!pa || !pb) return { ok: false, error: 'элементы не поддерживаются' };
+  if (pa.type !== 'line' || pb.type !== 'line') {
+    return { ok: false, error: 'соединение — пока только между отрезками' };
+  }
+  /* точка угла: пересечение носителей (нормированные направления) */
+  const d1 = { x: pa.b.x - pa.a.x, y: pa.b.y - pa.a.y };
+  const d2 = { x: pb.b.x - pb.a.x, y: pb.b.y - pb.a.y };
+  const L1 = Math.hypot(d1.x, d1.y), L2 = Math.hypot(d2.x, d2.y);
+  if (L1 < 1e-9 || L2 < 1e-9) return { ok: false, error: 'вырожденный отрезок' };
+  const n1 = { x: d1.x / L1, y: d1.y / L1 }, n2 = { x: d2.x / L2, y: d2.y / L2 };
+  const det = n1.x * (-n2.y) - (-n2.x) * n1.y;
+  if (Math.abs(det) < 1e-9) return { ok: false, error: 'отрезки параллельны — соединять нечего' };
+  const rx = pb.a.x - pa.a.x, ry = pb.a.y - pa.a.y;
+  const s = (rx * (-n2.y) - (-n2.x) * ry) / det;
+  const X = { x: pa.a.x + n1.x * s, y: pa.a.y + n1.y * s };
+  const meta = la != null ? { loop: la, section: eA.meta.section } : undefined;
+  const ids = [];
+  const first = rebuildToTangent(sk, pa, X, farEnd(pa, pb.a), meta);
+  if (first) ids.push(first);
+  const second = rebuildToTangent(sk, pb, X, farEnd(pb, pa.a), meta);
+  if (second) ids.push(second);
+  dropEntities(sk, [idA, idB]);
+  return { ok: true, ids };
 }
 
 /** Конец примитива, удалённый от точки (какой конец элемента остаётся). */

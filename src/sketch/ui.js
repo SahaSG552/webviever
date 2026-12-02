@@ -432,6 +432,8 @@ export function openSketchMode(node, deps) {
     selGranular: false,       // режим выделения: Ctrl+Shift — посегментно
     drag: null, preview: null, snap: null, value: null,
     showConstr: false, activeDim: null, showEdges: true,
+    hoverEdge: null, selEdge: null,   // ребро под курсором / выбранное из таблицы кромок
+    edgeAllow: 1, edgeClip: true, edgeOver: 0, // припуск/подрезка/свес новой кромки
     // рабочие кромки детали (правятся в 2D-режиме, применяются в «Применить»)
     butts: (panel.butts || []).map(b => ({ ...b })),
     // источник (id сущности скетча) каждого ребра с кромкой — параллельно butts
@@ -1054,15 +1056,25 @@ export function openSketchMode(node, deps) {
       showEdges: () => state.showEdges,
       setShowEdges: on => { state.showEdges = !!on; draw(); },
       // параметры новой кромки (те же, что у инструмента «Кромка»)
-      edgeParams: () => ({ mat: state.edgeMat, matArt: state.edgeMatArt, sign: state.edgeSign, thick: state.edgeThick, width: state.edgeWidth }),
+      edgeParams: () => ({ mat: state.edgeMat, matArt: state.edgeMatArt, sign: state.edgeSign, thick: state.edgeThick, width: state.edgeWidth, allow: state.edgeAllow, clip: state.edgeClip, over: state.edgeOver }),
       setEdgeParams: p => {
         if (p.mat != null) state.edgeMat = p.mat;
         if (p.matArt != null) state.edgeMatArt = p.matArt;
         if (p.sign != null) state.edgeSign = p.sign;
         if (p.thick != null) state.edgeThick = p.thick;
         if (p.width != null) state.edgeWidth = p.width;
+        if (p.allow != null) state.edgeAllow = p.allow;
+        if (p.clip != null) state.edgeClip = !!p.clip;
+        if (p.over != null) state.edgeOver = p.over;
         draw();
         refreshPanel();
+      },
+      // выбор строки таблицы кромок ↔ подсветка ребра на чертеже (Ф6)
+      selEdge: () => state.selEdge,
+      selectEdge: i => {
+        const b = (livePanel().butts || [])[i];
+        state.selEdge = b ? Number(b.elem) : null;
+        draw();
       },
       // материал строки из каталога (имя + артикул + толщина/ширина)
       setEdgeMaterial: (i, item) => {
@@ -2320,7 +2332,21 @@ export function openSketchMode(node, deps) {
     for (const g of geom) {
       const pts = elemPoints(g).map(project);
       if (pts.length < 2) continue;
+      const isSel = g.elem != null && g.elem === state.selEdge;
+      const isHover = g.elem != null && g.elem === state.hoverEdge;
       const em = edgeColorDb ? edgeMaterialByName(edgeColorDb, g.mat, g.matArt) : null;
+      if (isSel || isHover) {
+        // выбранная строка таблицы / ребро под курсором — поверх, акцентом
+        ctx.save();
+        ctx.lineWidth = isSel ? 5 : 4.2;
+        ctx.strokeStyle = isSel ? THEME.select : THEME.preview;
+        ctx.globalAlpha = 0.95;
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.stroke();
+        ctx.restore();
+      }
       ctx.strokeStyle = (em && em.color) || THEME.edge;
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
@@ -3331,7 +3357,10 @@ export function openSketchMode(node, deps) {
         const mat = state.edgeMat || 'Кромка 1×19';
         const nb = assignButt(lp, elems, idx, {
           mat, sign: mat, matArt: mat,
-          thick: state.edgeThick || 1, width: state.edgeWidth || 19
+          thick: state.edgeThick || 1, width: state.edgeWidth || 19,
+          allow: state.edgeAllow != null ? state.edgeAllow : 1,
+          clip: state.edgeClip !== false,
+          over: state.edgeOver != null ? state.edgeOver : 0
         }, cutIndex);
         commitButts(lp, prevButts, prevSrc);
         toast('Кромка назначена: ' + (nb ? nb.len + ' мм' : ''), 'ok');
@@ -5468,6 +5497,12 @@ export function openSketchMode(node, deps) {
       draw();
       return;
     }
+    /* Кромка (Ф6): ребро под курсором подсвечивается до клика. */
+    if (state.tool === 'edge') {
+      const he = pickEdgeAt(livePanel().contour.elems, raw, 14);
+      const h = he >= 0 ? he : null;
+      if (h !== state.hoverEdge) { state.hoverEdge = h; draw(); }
+    }
     // узловая точка под курсором — подсветка (узел приоритетнее тела элемента)
     state.hoverGrip = (state.tool === 'select' && !state.drag)
       ? pickGrip(sk, state.sel, screenPos(ev), project, GRIP_PX)
@@ -6373,6 +6408,7 @@ export function openSketchMode(node, deps) {
     state.previewShape = null;  // предпросмотр фигуры
     state.arcRadius = 0;
     state.hoverTrim = null;     // подсветка элемента в режиме обрезки
+    state.hoverEdge = null;     // подсветка ребра в режиме «Кромка» (Ф6)
     state.trimGhost = null;      // красная подсветка удаляемой части
     state.extendGhost = null;    // фантом продления
     state.split2 = { ent: null, pts: [], phase: 0, arcs: null, preview: null };
@@ -6427,7 +6463,10 @@ export function openSketchMode(node, deps) {
       cmd.setParams([
         { key: 'mat', label: 'Материал', value: state.edgeMat, onEnter: v => { state.edgeMat = v; } },
         { key: 'thick', label: 'Т', unit: 'мм', value: String(state.edgeThick), onEnter: v => { const n = toNumber(v); if (n) state.edgeThick = n; } },
-        { key: 'width', label: 'Ш', unit: 'мм', value: String(state.edgeWidth), onEnter: v => { const n = toNumber(v); if (n) state.edgeWidth = n; } }
+        { key: 'width', label: 'Ш', unit: 'мм', value: String(state.edgeWidth), onEnter: v => { const n = toNumber(v); if (n) state.edgeWidth = n; } },
+        { key: 'allow', label: 'Припуск', unit: 'мм', value: String(state.edgeAllow), onEnter: v => { const n = toNumber(v); if (n != null) state.edgeAllow = n; } },
+        { key: 'over', label: 'Свес', unit: 'мм', value: String(state.edgeOver), onEnter: v => { const n = toNumber(v); if (n != null) state.edgeOver = n; } },
+        { key: 'clip', label: 'Подрезка (да/нет)', value: state.edgeClip ? 'да' : 'нет', onEnter: v => { state.edgeClip = /^(да|y|yes|1|true)$/i.test(String(v).trim()); } }
       ]);
       cmd.set(0, 'Укажите ребро контура: назначить кромку (повторный клик — снять)');
     }

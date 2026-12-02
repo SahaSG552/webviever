@@ -406,6 +406,27 @@ export function buildEdgesTable(box, ctx) {
   dimRow.appendChild(unit('мм'));
   box.appendChild(dimRow);
 
+  // припуск / свес / подрезка новой кромки (БАЗИС: allow/over/clip, Ф6)
+  const advRow = document.createElement('div');
+  advRow.className = 'rcad-panel-row';
+  advRow.appendChild(label('Прип / Свес'));
+  advRow.appendChild(numberInput(prm.allow != null ? prm.allow : 1, v => ctx.setEdgeParams({ allow: v }),
+    { step: '0.5', title: 'припуск на обработку (allow), мм', className: 'rcad-cell-in' }));
+  advRow.appendChild(unit('/'));
+  advRow.appendChild(numberInput(prm.over != null ? prm.over : 0, v => ctx.setEdgeParams({ over: v }),
+    { step: '0.5', title: 'свес за плоскости пласти (over), мм', className: 'rcad-cell-in' }));
+  const clipCb = document.createElement('input');
+  clipCb.type = 'checkbox';
+  clipCb.checked = prm.clip !== false;
+  clipCb.title = 'подрезка панели под кромку (clip)';
+  const clipLab = document.createElement('label');
+  clipLab.className = 'rcad-check';
+  clipLab.appendChild(clipCb);
+  clipLab.appendChild(document.createTextNode('подрезка'));
+  clipCb.onchange = () => ctx.setEdgeParams({ clip: clipCb.checked });
+  advRow.appendChild(clipLab);
+  box.appendChild(advRow);
+
   /* --- грани детали: назначение и снятие кромок целиком по грани --- */
   if (faces.length) {
     const gr = document.createElement('div');
@@ -436,7 +457,7 @@ export function buildEdgesTable(box, ctx) {
     table.className = 'rcad-table rcad-edges';
     const thead = document.createElement('thead');
     const hr = document.createElement('tr');
-    for (const t of ['№', 'Материал', 'Т', 'Ш', 'Длина', '']) {
+    for (const t of ['№', 'Материал', 'Т', 'Ш', 'Прип', 'Свес', 'Подр', 'Длина', '']) {
       const th = document.createElement('th');
       th.textContent = t;
       hr.appendChild(th);
@@ -449,7 +470,11 @@ export function buildEdgesTable(box, ctx) {
       const c1 = document.createElement('td');
       c1.className = 'rcad-td-num';
       c1.textContent = String(r.i + 1);
-      c1.title = 'ребро ' + r.elem + (r.cutIndex >= 0 ? ' · грань ' + r.cutIndex : ' · наружный периметр');
+      c1.title = 'ребро ' + r.elem + (r.cutIndex >= 0 ? ' · грань ' + r.cutIndex : ' · наружный периметр')
+        + ' — клик подсветит ребро на чертеже';
+      // строка ↔ ребро (Ф6): клик по № — подсветка ребра на чертеже
+      c1.style.cursor = 'pointer';
+      c1.onclick = () => { if (ctx.selectEdge) ctx.selectEdge(r.i); };
       tr.appendChild(c1);
       const c2 = document.createElement('td');
       c2.className = 'rcad-td-mat';
@@ -477,6 +502,25 @@ export function buildEdgesTable(box, ctx) {
       c4.appendChild(numberInput(r.width, v => ctx.setEdgeProp(r.i, 'width', v),
         { step: '1', title: 'ширина кромки, мм', className: 'rcad-cell-in' }));
       tr.appendChild(c4);
+      // припуск / свес / подрезка (БАЗИС allow/over/clip, Ф6)
+      const c4a = document.createElement('td');
+      c4a.className = 'rcad-td-num';
+      c4a.appendChild(numberInput(r.allow != null ? r.allow : 1, v => ctx.setEdgeProp(r.i, 'allow', v),
+        { step: '0.5', title: 'припуск (allow), мм', className: 'rcad-cell-in' }));
+      tr.appendChild(c4a);
+      const c4b = document.createElement('td');
+      c4b.className = 'rcad-td-num';
+      c4b.appendChild(numberInput(r.over != null ? r.over : 0, v => ctx.setEdgeProp(r.i, 'over', v),
+        { step: '0.5', title: 'свес (over), мм', className: 'rcad-cell-in' }));
+      tr.appendChild(c4b);
+      const c4c = document.createElement('td');
+      const clipIn = document.createElement('input');
+      clipIn.type = 'checkbox';
+      clipIn.checked = r.clip !== false;
+      clipIn.title = 'подрезка панели под кромку (clip)';
+      clipIn.onchange = () => ctx.setEdgeProp(r.i, 'clip', clipIn.checked);
+      c4c.appendChild(clipIn);
+      tr.appendChild(c4c);
       const c5 = document.createElement('td');
       c5.className = 'rcad-td-num';
       c5.textContent = fmt(r.len);

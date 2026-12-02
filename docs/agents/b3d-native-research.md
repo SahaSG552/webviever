@@ -111,3 +111,13 @@ BZ85 01 00 00 FF 00            — magic (9 байт)
    вариантов, различимых по позиции/имени.
 3. Подтверждение дизом только там, где опыты расходятся.
 4. Каждый контракт — с замером-основанием в комментарии и тестом.
+
+## TexDir — ориентация текстуры панели (2026-12)
+
+* Поле подтверждено по DLL: RTTI-enum `TFurnTextureOrientation`
+  (0x1766baa: ftoNone/ftoHorizontal/ftoVertical/ftoCustom = 0/1/2/3) и кластер
+  строк writer'а 0x1773bb4 (`Thick, TexDir, TexAngle, FrontFace, IsDoor, …`).
+* Реализация в JS-writer/reader: `src/b3d/native-doc.js` (§front-tex).
+* Эталонные потоки пересняты с TexDir (gen_native1.py tex_dir=2;
+  `native-ref/` в research/ и tools/). Контроль в живом Базисе —
+  diag-native1.b3d (вертикальная) / diag-native2.b3d (горизонтальная).

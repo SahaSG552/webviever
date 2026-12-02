@@ -84,6 +84,28 @@ test('native: write→read round-trip (панели/пазы/кромки/кре
   assert.equal(f.fast.drill[1].mode, 1);
 });
 
+test('native: tex (TexDir) — round-trip 1/2, отсутствие = None(0), Базис None не пишет', () => {
+  for (const tex of [1, 2, 0, undefined]) {
+    const model = testModel();
+    if (tex === undefined) delete model.root.children[0].children[0].panel.tex;
+    else model.root.children[0].children[0].panel.tex = tex;
+    const { document } = buildNativeDocument(model, { name: 'Т' });
+    const stream = encodeStream(document);
+    // словарь потока содержит TexDir только при ненулевой ориентации
+    const dv = new DataView(stream.buffer, stream.byteOffset, stream.byteLength);
+    let off = 0;
+    const n = dv.getUint32(off, true); off += 4;
+    const keys = [];
+    for (let k = 0; k < n; k++) { const L = dv.getUint32(off, true); off += 4; keys.push(String.fromCharCode(...stream.slice(off, off + L))); off += L; }
+    const inDict = keys.includes('TexDir');
+    if (tex === 1 || tex === 2) assert.equal(inDict, true, `tex=${tex}: TexDir должен быть в словаре`);
+    else assert.equal(inDict, false, `tex=${tex}: None не пишется (как у Базиса)`);
+    const { model: back } = nativeToViewerModel(writeNativeB3d(model, { name: 'Т' }).bytes);
+    const p = back.root.children.find((c) => c.type === 'block').children.find((c) => c.type === 'panel');
+    assert.equal(p.panel.tex, tex === undefined ? 0 : tex, `tex=${tex} round-trip`);
+  }
+});
+
 test('native: чужой контейнер отбраковывается честной ошибкой', () => {
   assert.throws(() => nativeToViewerModel(new Uint8Array([1, 2, 3, 4])), /BZ85/);
 });

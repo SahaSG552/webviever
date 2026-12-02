@@ -67,3 +67,25 @@ XBS не сериализует поле, равное его default ⇒ отс
 - `node dev/scratch/_ft-rule.mjs`: 46 файлов / 4066 панелей; носитель выбран: front в 20 файлах, tex в 28; кандидатов всегда ровно 1.
 - `tools/b3d.fronttex.test.mjs`: 14/14 (включая 4 теста на угловой маркер).
 - `node --test tools/*.test.mjs`: 934/934; `npm run build` ✓.
+
+## Нативный .b3d (поток BZ85): поле TexDir
+
+Ориентация текстуры пишется в нативный документ целым полем `TexDir` панели
+(Obj/4002) — домен **TFurnTextureOrientation** (RTTI LibKernel3D 0x1766baa:
+`ftoNone=0 / ftoHorizontal=1 / ftoVertical=2 / ftoCustom=3` — те же значения,
+что `panel.tex`). Порядок полей — кластер строк writer'а 0x1773bb4:
+`Thick → TexDir → TexAngle → FrontFace → IsDoor → …`.
+
+* **Writer** (`src/b3d/native-doc.js → panelNode`): `TexDir` пишется только при
+  ненулевой ориентации (1..3) — Базис None не пишет (эталон `document.bin`
+  без TexDir до правки; поле добавлено в эталон при tex=2).
+* **Reader** (`nativeToViewerModel → buildPanel`): нет `TexDir` ⇒ `tex=0`
+  (ftoNone; рендер без поворота — как tex=1, u вдоль X панели). Round-trip
+  0/1/2 точен; `verifyB3dRoundTrip` сверяет tex как ошибку.
+* `TexAngle` (произвольный угол, ftoCustom=3) вьюер не хранит — угол теряется,
+  сама ориентация (TexDir=3) переживает round-trip.
+* Контрольные опыты для живого Базиса: `research/b3d-native/gen_native1.py`
+  (tex_dir=2, вертикальная) и `gen_native2.py` (tex_dir=1, горизонтальная) →
+  `_diag-basis/diag-native1.b3d` / `diag-native2.b3d`. Эталонные потоки
+  пересняты (`dump_streams.py` → `research/b3d-native/native-ref/` и
+  `tools/native-ref/`).

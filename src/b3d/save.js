@@ -143,10 +143,11 @@ function samePanels(errors, warnings, a, b, native = false) {
   // front/tex в модели из model.xml приходят СТРОКАМИ (атрибуты XML) —
   // сверяем численно, иначе «front 2 → 2» ложно блокирует сохранение.
   if (num(na.panel.front, 2) !== num(nb.panel.front, 2)) errors.push(`${tag}: front ${na.panel.front} → ${nb.panel.front}`);
-  // tex нативный writer НЕ пишет (домен TexDir 0..3 не сверен с tex 1/2) —
-  // расхождение предупреждение, а не блокировка сохранения.
+  // tex теперь пишется в нативный .b3d полем TexDir (домен fto*, сверён по
+  // RTTI LibKernel3D 0x1766baa и кластеру полей 0x1773bb4: Thick→TexDir→
+  // TexAngle→FrontFace) — расхождение блокирует сохранение, как остальные.
   if (num(na.panel.tex, 0) !== num(nb.panel.tex, 0)) {
-    warnings.push(`${tag}: ориентация текстуры ${na.panel.tex} → ${nb.panel.tex} (в нативный .b3d не пишется)`);
+    errors.push(`${tag}: ориентация текстуры ${na.panel.tex} → ${nb.panel.tex}`);
   }
   samePose(errors, tag, a.world, b.world);
   sameContour(errors, `${tag}.contour`, na.panel.contour, nb.panel.contour);

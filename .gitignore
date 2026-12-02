@@ -34,3 +34,4 @@ Thumbs.db
 /tmp-call.json
 /logs-now.json
 /first-panel-uid.txt
+__pycache__/

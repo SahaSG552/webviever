@@ -20,6 +20,7 @@ pocket = {"circle": (300.0, 500.0, 10.0), "depth": 5.0, "entryZ": 0.0}  # Ø20 �
 panel = b.panel(
     "ТЕСТ-NATIVE панель", "1", 600, 720, T, "ЛДСП 16\rАрт.Тест16",
     position=(0.0, 0.0, 0.0),
+    tex_dir=2,  # ftoVertical — проверка TexDir в живом Базисе (вертикальный рисунок)
     butts=[b.butt("Кромка ПВХ 2 мм\rАрт.Кромка2", 2.0, 19.0, 0)],
     cuts=[b.cut_type0(groove), b.cut_type2("Карман D20", "тест", pocket, T)],
 )

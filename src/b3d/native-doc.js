@@ -358,6 +358,12 @@ export function buildNativeDocument(model, opts = {}) {
       if (cn) cuts.push(cn);
     }
     const pose = poseIn(hostWorld, world);
+    // TexDir — ориентация текстуры, домен TFurnTextureOrientation
+    // (RTTI LibKernel3D 0x1766baa: ftoNone=0/ftoHorizontal=1/ftoVertical=2/
+    // ftoCustom=3 — те же значения, что panel.tex). Поле стоит после Thick
+    // перед FrontFace (кластер 0x1773bb4). Базис пишет его только для
+    // ненулевой ориентации (эталон document.bin без TexDir) — None опускаем.
+    const texDir = Math.trunc(num(p.tex, 0));
     return g('Obj',
       i('Type', 4002),
       s('Name', node.name || ''),
@@ -368,6 +374,7 @@ export function buildNativeDocument(model, opts = {}) {
       propsNode({}),
       s('Mat', MAT_FULL(p.mat, p.matArt)),
       n5('Thick', num(p.thickness, 16)),
+      ...(texDir >= 1 && texDir <= 3 ? [i('TexDir', texDir)] : []),
       i('FrontFace', num(p.front)),
       b7('Contour', contourBlobOf(p.contour)),
       g('Butts', ...(p.butts || []).map(buttNode)),
@@ -936,7 +943,13 @@ export function nativeToViewerModel(buf, opts = {}) {
         mat: (kidv(obj, 'Mat') || '').split('\r')[0] || undefined,
         matArt: (kidv(obj, 'Mat') || '').split('\r')[1] || undefined,
         front: num(kidv(obj, 'FrontFace')),
-        tex: 2,
+        // TexDir (0 none/1 horiz/2 vert/3 custom, домен fto*); Базис не пишет
+        // поле при None — отсутствие читаем как 0 (рендер без поворота, как
+        // и tex=1: u вдоль X панели).
+        tex: (() => {
+          const td = kid(obj, 'TexDir') ? Math.trunc(num(kidv(obj, 'TexDir'), 0)) : 0;
+          return td >= 0 && td <= 3 ? td : 0;
+        })(),
         contour: primsToContour(kidv(obj, 'Contour')) || { ccw: true, elems: [] },
         cuts: [],
         butts: [],

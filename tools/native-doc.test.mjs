@@ -84,8 +84,47 @@ test('native: write→read round-trip (панели/пазы/кромки/кре
   assert.equal(f.fast.drill[1].mode, 1);
 });
 
-test('native: tex (TexDir) — round-trip 1/2, отсутствие = None(0), Базис None не пишет', () => {
-  for (const tex of [1, 2, 0, undefined]) {
+test('native: мета вьюера (suppressed/эскиз/elastic/scheme/visible/matColor) — round-trip по новым ID', () => {
+  const model = testModel();
+  // структура fixture: root → block → panel + fastener
+  const blk = model.root.children.find((c) => c.type === 'block');
+  const panel = blk.children.find((c) => c.type === 'panel');
+  panel.features = { suppressed: ['3', '7'] };
+  panel.panel.matColor = '#cc8844';
+  blk.elastic = { planes: [{ axis: 2, pos: 300, recurse: 1, weight: 1 }] };
+  blk.scheme = { kind: 'linear', axis: 0, offsetStart: 37, offsetEnd: 37, step: 32, stepMode: 'grid32', count: 4 };
+  blk.visible = 0;
+  const res = saveB3dBytes(model, { name: 'М.b3d', dirty: true, template: null });
+  assert.equal(res.reused, false);
+  const { model: back } = nativeToViewerModel(res.bytes);
+  const rblk = back.root.children.find((c) => c.type === 'block');
+  const rpanel = rblk.children.find((c) => c.type === 'panel');
+  // мета легла на НОВЫЕ ID writer'а и восстановилась по ним же
+  assert.deepStrictEqual(rpanel.features.suppressed, ['3', '7'], 'suppressed');
+  assert.equal(rpanel.panel.matColor, '#cc8844', 'matColor');
+  assert.deepStrictEqual(rblk.elastic.planes, [{ axis: 2, pos: 300, recurse: 1, weight: 1 }], 'elastic');
+  assert.equal(rblk.scheme.stepMode, 'grid32');
+  assert.equal(rblk.scheme.step, 32);
+  assert.equal(rblk.scheme.offsetStart, 37);
+  assert.equal(rblk.scheme.count, 4);
+  assert.equal(rblk.visible, 0, 'visible');
+  // без меты группа ViewerMeta в документ не пишется (эталон байт-в-байт)
+  const clean = buildNativeDocument(testModel(), { name: 'Ч' });
+  const keys = [];
+  {
+    const stream = encodeStream(clean.document);
+    const dv = new DataView(stream.buffer, stream.byteOffset, stream.byteLength);
+    let off = 0;
+    const n = dv.getUint32(off, true); off += 4;
+    for (let k = 0; k < n; k++) { const L = dv.getUint32(off, true); off += 4; keys.push(String.fromCharCode(...stream.slice(off, off + L))); off += L; }
+  }
+  assert.equal(keys.includes('ViewerMeta'), false, 'ViewerMeta не должен быть в словаре файла без меты');
+  // verifyB3dRoundTrip зелёный с метой
+  const check = verifyB3dRoundTrip(model, res.bytes);
+  assert.equal(check.ok, true, 'verify: ' + (check.errors || []).join('; '));
+});
+
+test('native: tex (TexDir) — round-trip 1/2, отсутствие = None(0), Базис None не пишет', () => {  for (const tex of [1, 2, 0, undefined]) {
     const model = testModel();
     if (tex === undefined) delete model.root.children[0].children[0].panel.tex;
     else model.root.children[0].children[0].panel.tex = tex;

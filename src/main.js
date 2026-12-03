@@ -651,13 +651,13 @@ addPanel('scripts', 'Скрипты', scriptsPanel.el, 'right', { float: true })
 // выглядит как стандартная панель вьювера и не перекрывается с «Скриптами».
 addPanel('scripts-fav', 'Быстрый запуск', scriptsFavorites.el, 'right', { float: false });
 // Панель «Диагностика»: журнал ошибок/предупреждений открытого документа
-// (тот же журнал, что отдаёт MCP get_diagnostics). По умолчанию скрыта —
-// открывается из меню панелей (ПКМ по тулбару); счётчик ошибок и так виден
-// в строке состояния.
+// (тот же журнал, что отдаёт MCP get_diagnostics). Скрыта при ПЕРВОМ запуске
+// (defaultHidden — один раз, пока нет записи в bv.layout.v1); дальше видимость
+// — только решение пользователя (меню панелей ПКМ по тулбару), счётчик ошибок
+// и так виден в строке состояния.
 {
   const diagPanel = createDiagPanel();
-  addPanel('diag', 'Диагностика', diagPanel.el, 'right', { float: true });
-  setPanelVisible('diag', false);
+  addPanel('diag', 'Диагностика', diagPanel.el, 'right', { float: true, defaultHidden: true });
 }
 hist.render();
 updateChrome();

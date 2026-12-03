@@ -58,7 +58,7 @@ import {
   gripsForSelection, pickGrip, gripTarget, gripId, gripsInBox, splitEntityAt,
   removeGrip, GRIP_PX,
 } from './ui/geomarea.js';
-import { addPanel, removePanel, setPanelTempVisible, isPanelVisible, onLayout } from '../panels.js';
+import { addPanel, removePanel, setPanelTempVisible, isPanelVisible, onLayout, panelMenuEntries } from '../panels.js';
 import { createCmdBar } from './ui/cmdbar.js';
 import { COMMANDS, findCommand, variantsOf, rememberVariant, lastVariant,
   CONSTRAINTS, entryForHotkey, titleOf } from './commands.js';
@@ -1363,7 +1363,11 @@ export function openSketchMode(node, deps) {
     { id: 'entities', title: 'Сущности' },
     { id: 'section', title: 'Сечение паза' }
   ];
-  const MAIN_PANELS = ['tree', 'info', 'hist', 'agent', 'scripts', 'scripts-fav'];
+  // Панели 3D, скрываемые на время 2D-режима: ВСЕ панели registry, кроме
+  // временных панелей самого 2D-режима ('sk-*'). Ручной список не заводим —
+  // он разъезжался с registry (панель «Диагностика» оставалась висеть поверх
+  // чертежа). Новая панель addPanel() попадает сюда автоматически.
+  const main3dPanelIds = () => panelMenuEntries().map(e => e.id).filter(id => !id.startsWith('sk-'));
 
   function mountDockPanels() {
     // 2D-панели — плавающие, как инструменты в основном канвасе: их можно
@@ -1385,13 +1389,13 @@ export function openSketchMode(node, deps) {
     // основные панели 3D на время 2D-режима убираем — освобождаем колонки.
     // Скрытие ВРЕМЕННОЕ: в раскладку (localStorage) оно не попадает, иначе
     // после перезагрузки страницы панели остались бы скрытыми (итерация 49).
-    for (const id of MAIN_PANELS) setPanelTempVisible(id, false);
+    for (const id of main3dPanelIds()) setPanelTempVisible(id, false);
     // сброс раскладки (Ctrl+Shift+P) не должен выводить панели 3D поверх чертежа
     document.addEventListener('bv-layout-reset', onLayoutReset);
   }
 
   function onLayoutReset() {
-    for (const id of MAIN_PANELS) setPanelTempVisible(id, false);
+    for (const id of main3dPanelIds()) setPanelTempVisible(id, false);
     const wasVisible = [...panelBoxes.keys()].filter(id => isPanelVisible('sk-' + id));
     closePanels();
     wasVisible.forEach(togglePanel);
@@ -1405,7 +1409,7 @@ export function openSketchMode(node, deps) {
     }
     // основные панели возвращаются в том виде, в каком их оставил пользователь:
     // сохранённая раскладка не менялась, снимаем только ВРЕМЕННОЕ скрытие
-    for (const id of MAIN_PANELS) setPanelTempVisible(id, true);
+    for (const id of main3dPanelIds()) setPanelTempVisible(id, true);
     opsBox = null;
   }
 

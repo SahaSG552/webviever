@@ -149,6 +149,13 @@ function samePanels(errors, warnings, a, b, native = false) {
   if (num(na.panel.tex, 0) !== num(nb.panel.tex, 0)) {
     errors.push(`${tag}: ориентация текстуры ${na.panel.tex} → ${nb.panel.tex}`);
   }
+  // мета вьюера: matColor/visible восстанавливаются каналом ViewerMeta
+  if ((na.panel.matColor || '') !== (nb.panel.matColor || '')) {
+    errors.push(`${tag}: matColor «${na.panel.matColor || ''}» → «${nb.panel.matColor || ''}»`);
+  }
+  if ((num(na.visible, 1) === 0) !== (num(nb.visible, 1) === 0)) {
+    errors.push(`${tag}: видимость ${na.visible} → ${nb.visible}`);
+  }
   samePose(errors, tag, a.world, b.world);
   sameContour(errors, `${tag}.contour`, na.panel.contour, nb.panel.contour);
 

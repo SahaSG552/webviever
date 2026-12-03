@@ -16,8 +16,27 @@ import { readB3dSync } from '../src/b3d/readb3d.js';
 import { verifyB3dRoundTrip } from '../src/b3d/save.js';
 import { writeTemplateB3d } from '../src/b3d/template-save.js';
 import {
-  collectViewerMeta, patchViewerMeta, scanViewerMeta,
+  collectViewerMeta, patchViewerMeta, scanViewerMeta, applyMetaEntries,
 } from '../src/b3d/viewer-meta.js';
+// локальная сборка записи меты — та же форма, что metaRecord в viewer-meta.js
+const metaRecordForTest = (entries) => ({
+  type: 0,
+  kids: [
+    { type: 6, name: 'Meta', v: 'WebviewerMeta1' },
+    ...entries.map((e) => ({
+      type: 0,
+      kids: [
+        { type: 4, name: 'Uid', v: e.uid },
+        ...(e.suppressed ? [{ type: 6, name: 'Suppressed', v: e.suppressed }] : []),
+        ...(e.sketch ? [{ type: 6, name: 'Sketch', v: e.sketch }] : []),
+        ...(e.elastic ? [{ type: 6, name: 'Elastic', v: e.elastic }] : []),
+        ...(e.scheme ? [{ type: 6, name: 'Scheme', v: e.scheme }] : []),
+        ...(e.visible === 0 ? [{ type: 4, name: 'Visible', v: 0 }] : []),
+        ...(e.matColor ? [{ type: 6, name: 'MatColor', v: e.matColor }] : []),
+      ],
+    })),
+  ],
+});
 import { parseRecords } from '../src/b3d/records.js';
 import { parseContainer } from '../src/b3d/container.js';
 import { inflateSync } from '../src/b3d/inflate.js';
@@ -50,6 +69,50 @@ const SKETCH = {
 
 test('meta: пустая модель не даёт записей', () => {
   assert.deepEqual(collectViewerMeta({ root: { type: 'model', children: [] } }), []);
+});
+
+test('meta: elastic/scheme/visible/matColor узлов переживают сохранение (template-путь)', () => {
+  // чистый unit-контракт без образца: collect → metaRecord-форма → scan → apply
+  const model = {
+    root: {
+      type: 'model',
+      children: [{
+        type: 'block', uid: 42, visible: 0,
+        elastic: { planes: [{ axis: 1, pos: 250, recurse: 1, weight: 1 }] },
+        scheme: { kind: 'linear', axis: 0, offsetStart: 37, offsetEnd: 37, step: 32, stepMode: 'grid32', count: 4 },
+        children: [{
+          type: 'panel', uid: 43,
+          panel: { matColor: '#cc8844', contour: { elems: [] } },
+        }],
+      }],
+    },
+  };
+  const entries = collectViewerMeta(model);
+  assert.equal(entries.length, 2);
+  const blk = entries.find((e) => e.uid === 42);
+  const pnl = entries.find((e) => e.uid === 43);
+  assert.equal(blk.visible, 0);
+  assert.deepEqual(JSON.parse(blk.elastic), [{ axis: 1, pos: 250, recurse: 1, weight: 1 }]);
+  assert.equal(JSON.parse(blk.scheme).stepMode, 'grid32');
+  assert.equal(pnl.matColor, '#cc8844');
+  assert.ok(!blk.sketch && !pnl.suppressed);
+
+  // scan(запись) → applyMetaEntries восстанавливает всё на места
+  const rec = { kids: [metaRecordForTest(entries)] };
+  const scanned = scanViewerMeta(rec);
+  assert.equal(scanned.length, 2);
+  const target = {
+    children: [{
+      type: 'block', uid: 42, visible: 1,
+      children: [{ type: 'panel', uid: 43, panel: { contour: { elems: [] } } }],
+    }],
+  };
+  applyMetaEntries(scanned, target);
+  const tb = target.children[0];
+  assert.equal(tb.visible, 0);
+  assert.deepEqual(tb.elastic.planes, [{ axis: 1, pos: 250, recurse: 1, weight: 1 }]);
+  assert.equal(tb.scheme.step, 32);
+  assert.equal(tb.children[0].panel.matColor, '#cc8844');
 });
 
 test('meta: подавление + эскиз панели переживают сохранение .b3d (template-путь)', () => {

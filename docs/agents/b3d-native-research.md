@@ -121,3 +121,21 @@ BZ85 01 00 00 FF 00            — magic (9 байт)
 * Эталонные потоки пересняты с TexDir (gen_native1.py tex_dir=2;
   `native-ref/` в research/ и tools/). Контроль в живом Базисе —
   diag-native1.b3d (вертикальная) / diag-native2.b3d (горизонтальная).
+
+## ViewerMeta — мета вьюера в нативном документе (2026-12)
+
+* У нативного формата нет слотов под нашу надстройку; раньше suppressed/
+  эскизы писались только в template-пути (анонимная запись в payload), а
+  elastic/scheme/visible/matColor не сериализовались вовсе.
+* Канал: группа `ViewerMeta` последним ребёнком `Document` потока. Записи —
+  группы `E` с `Uid` (int) и строками `Suppressed`/`Sketch`/`Elastic`/
+  `Scheme`/`MatColor`, `Visible` (int, только 0). Ключ в словаре появляется
+  только при наличии меты — файлы без надстройки байт-в-байт с эталоном.
+* Ключи записей — НОВЫЕ ID writer'а (`idByNode`): writer перенумеровывает
+  ID Obj, reader восстанавливает по тем же ID (`nativeMetaEntries` →
+  `applyMetaEntries` из `src/b3d/viewer-meta.js`).
+* elastic в template-путь не пишется (уже в записях Базиса через
+  patchElasticPlanes); в нативном — единственный носитель.
+* Толерантность Базиса к неизвестной группе — проверить диаг-файлом
+  `diag-native3-meta.b3d` (панель+кромка+паз+присадка + ViewerMeta).
+* verifyB3dRoundTrip: matColor/visible панелей — ошибка при расхождении.

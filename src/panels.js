@@ -343,8 +343,13 @@ export function mountPanels(list) {
  * `float: true` — панель сразу ПЛАВАЮЩАЯ (в свободной полосе холста):
  * так сделана панель «Скрипты» — её некуда стыковать по умолчанию, она
  * нужна рядом со сценой и не должна занимать колонку.
+ *
+ * `defaultHidden: true` — панель скрыта при ПЕРВОМ появлении (нет сохранённой
+ * записи в раскладке); дальше видимостью управляет только пользователь
+ * (меню ПКМ), и выбор переживает перезагрузку. Вызывать setPanelVisible(id,
+ * false) при старте приложения нельзя — это затирает пользовательский выбор.
  */
-export function addPanel(id, title, el, side = 'right', { temp = false, float = false } = {}) {
+export function addPanel(id, title, el, side = 'right', { temp = false, float = false, defaultHidden = false } = {}) {
   if (registry.has(id)) return;
   if (temp) tempPanels.add(id);
   const wrap = document.createElement('div');
@@ -399,8 +404,13 @@ export function addPanel(id, title, el, side = 'right', { temp = false, float = 
       h: fd.h || d.h,
       col: false,
     });
+    // Скрытость по умолчанию — только при ПЕРВОЙ постановке (нет сохранённой
+    // записи): иначе принудительное скрытие при каждом старте затирает выбор
+    // пользователя в bv.layout.v1 (жалоба «панель перестаёт показываться»).
+    if (defaultHidden && !state.hidden.includes(id)) state.hidden.push(id);
   } else {
     state[side].items.push({ id, h: 300, col: false });
+    if (defaultHidden && !state.hidden.includes(id)) state.hidden.push(id);
   }
   if (wasHidden) state.hidden.push(id);
   render();

@@ -45,6 +45,7 @@ import { decodeBlob } from './geom.js';
 import { inflateSync } from './inflate.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
 import { drillHoles } from './adapter.js';
+import { collectViewerMeta, applyMetaEntries } from './viewer-meta.js';
 import { parseTriData, parseTriDataTail, triExtent, parseTriEdges, edgeSegments } from './tridata.js';
 
 export const NATIVE_MAGIC = [0x42, 0x5a, 0x38, 0x35, 0x01, 0x00, 0x00, 0xff, 0x00];
@@ -208,6 +209,8 @@ export function buildNativeDocument(model, opts = {}) {
   const artName = typeof art === 'string' ? art : (art && art.name);
   const name = opts.name || artName || 'Модель';
   let nextid = 2;                       // ID=1 у габаритной рамки
+  const idByNode = new Map();           // node → ID Obj (мета вьюера пишется по НОВЫМ ID: writer перенумеровывает)
+  const allocId = (nd) => { const id = nextid++; if (nd) idByNode.set(nd, id); return id; };
   const definitions = [];               // FurnList
 
   // --- проход 1: мировые рамки и группировка ---
@@ -369,7 +372,7 @@ export function buildNativeDocument(model, opts = {}) {
       s('Name', node.name || ''),
       s('ArtPos', node.artPos !== undefined && node.artPos !== null ? String(node.artPos) : ''),
       s('Des', node.desig || ''),
-      i('ID', nextid++),
+      i('ID', allocId(node)),
       transNode(pose),
       propsNode({}),
       s('Mat', MAT_FULL(p.mat, p.matArt)),
@@ -394,7 +397,7 @@ export function buildNativeDocument(model, opts = {}) {
     return g('Obj',
       i('Type', 1001),
       s('Name', node.name || 'Габаритная рамка'),
-      i('ID', nextid++),
+      i('ID', allocId(node)),
       i('Color', num(node.color, 65280)),
       g('Params'),
       transNode(pose),
@@ -415,7 +418,7 @@ export function buildNativeDocument(model, opts = {}) {
     const kids = [
       i('Type', old999 ? 999 : 2004),
       s('Name', node.name || ''),
-      i('ID', nextid++),
+      i('ID', allocId(node)),
       transNode(pose),
       g('Params'),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
@@ -440,7 +443,7 @@ export function buildNativeDocument(model, opts = {}) {
       return g('Obj',
         i('Type', 4006),
         s('Name', node.name || ''),
-        i('ID', nextid++),
+        i('ID', allocId(node)),
         i('BazisFlags', 30),
         transNode(pose),
         g('Params'),
@@ -450,7 +453,7 @@ export function buildNativeDocument(model, opts = {}) {
     return g('Obj',
       i('Type', 2001),
       s('Name', node.name || ''),
-      i('ID', nextid++),
+      i('ID', allocId(node)),
       i('BazisFlags', 0),
       transNode(pose),
       g('Params'),
@@ -467,7 +470,7 @@ export function buildNativeDocument(model, opts = {}) {
     return g('Obj',
       i('Type', 10000),
       s('Name', node.name || ''),
-      i('ID', nextid++),
+      i('ID', allocId(node)),
       transNode(pose),
       g('Params'),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
@@ -489,7 +492,7 @@ export function buildNativeDocument(model, opts = {}) {
     const kids = [
       i('Type', 10001),
       s('Name', node.name || ''),
-      i('ID', nextid++),
+      i('ID', allocId(node)),
       transNode(pose),
       g('Params'),
     ];
@@ -511,7 +514,7 @@ export function buildNativeDocument(model, opts = {}) {
       : node.type === 'hole' ? 3000 : 8002;
     const kids = [i('Type', code)];
     if (node.type !== 'hole') kids.push(i('Color', num(node.color, 65280)));
-    kids.push(s('Name', node.name || ''), i('ID', nextid++));
+    kids.push(s('Name', node.name || ''), i('ID', allocId(node)));
     if (node.type === 'hole') kids.push(i('Color', num(node.color, 65280)));
     kids.push(transNode(pose), g('Params'));
     if (node.type === 'size3d') {
@@ -550,7 +553,7 @@ export function buildNativeDocument(model, opts = {}) {
     return g('Obj',
       i('Type', 2002),
       s('Name', node.name || ''),
-      i('ID', nextid++),
+      i('ID', allocId(node)),
       transNode(pose),
       g('Params'),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
@@ -577,7 +580,7 @@ export function buildNativeDocument(model, opts = {}) {
     const kids = [
       i('Type', 1004),
       s('Name', node.name || ''),
-      i('ID', nextid++),
+      i('ID', allocId(node)),
       transNode(pose),
       node.paramsRaw || g('Params'),
     ];
@@ -593,6 +596,7 @@ export function buildNativeDocument(model, opts = {}) {
     const fastid = 1000000 + nextid;
     const oid = nextid;
     nextid += 1;
+    idByNode.set(node, oid);
     const holes = (node.uid !== undefined && holesByUid.get(node.uid)) || [];
     if (node.uid !== undefined && !holes.length) {
       warnings.push(`крепёж «${fname}» без отверстий на панелях — записан без сверлений`);
@@ -638,6 +642,7 @@ export function buildNativeDocument(model, opts = {}) {
         || c.type === 'auxline' || c.type === 'hole' || c.type === 'holedes') objs.push(draftObj(c, cw, world));
     }
     const oid = nextid++;
+    idByNode.set(node, oid);
     // тип контейнера переживает round-trip: блок/сборка/комплект/слой
     const typeCode = node.type === 'asm' ? 4001 : node.type === 'asmkit' ? 4004 : node.type === 'layer' ? 1002 : 1005;
     const kids = [
@@ -724,6 +729,22 @@ export function buildNativeDocument(model, opts = {}) {
     g('ExtraInfo'),
     g('RotationList'));
 
+  // Мета вьюера (suppressed/эскизы/эластичность/схемы/видимость/matColor) —
+  // у нативного формата своих слотов нет; пишем группой ViewerMeta последним
+  // ребёнком Document. Ключ в словаре только при наличии меты (файлы без
+  // нашей надстройки байт-в-байт совпадают с эталоном). Ключи — НОВЫЕ ID
+  // writer'а (перенумерация), reader восстановит по тем же ID.
+  const meta = collectViewerMeta(model, (n) => idByNode.get(n));
+  const metaGroup = meta.length ? [g('ViewerMeta',
+    ...meta.map((e) => g('E',
+      i('Uid', num(e.uid)),
+      ...(e.suppressed ? [s('Suppressed', e.suppressed)] : []),
+      ...(e.sketch ? [s('Sketch', e.sketch)] : []),
+      ...(e.elastic ? [s('Elastic', e.elastic)] : []),
+      ...(e.scheme ? [s('Scheme', e.scheme)] : []),
+      ...(e.visible === 0 ? [i('Visible', 0)] : []),
+      ...(e.matColor ? [s('MatColor', e.matColor)] : []))))] : [];
+
   const document = g('Document',
     i('VersionMajor', 25),
     i('VersionMinor', 17),
@@ -731,7 +752,8 @@ export function buildNativeDocument(model, opts = {}) {
       '<Estimate><Order><OrderName/><CreatorName/><OrderCount>1</OrderCount></Order><Materials></Materials></Estimate>')),
     g('FurnList', ...definitions),
     g('Model', ...(synthLimits ? [synthLimits] : []), ...modelKids),
-    g('ModelParams', s('Name', name)));
+    g('ModelParams', s('Name', name)),
+    ...metaGroup);
 
   // Thumbnail — как у реальных BZ85-файлов Базиса (LERCOM1059: blob 31204b
   // между Version и Article); без него Базис показывает пустое превью.
@@ -892,9 +914,35 @@ export function readNativeB3d(buf) {
   return { header, document };
 }
 
+/** Мета вьюера из документа нативного потока — записи в форме scanViewerMeta. */
+function nativeMetaEntries(document) {
+  const mg = kid(document, 'ViewerMeta');
+  const out = [];
+  for (const e of (mg && mg.kids) || []) {
+    if (e.tag !== TAG_GROUP) continue;
+    const entry = {};
+    const u = kidv(e, 'Uid');
+    if (u === undefined || u === null || !Number.isFinite(Number(u))) continue;
+    entry.uid = Number(u);
+    const sup = kidv(e, 'Suppressed');
+    if (sup) entry.suppressed = String(sup);
+    const sk = kidv(e, 'Sketch');
+    if (sk) entry.sketch = String(sk);
+    const el = kidv(e, 'Elastic');
+    if (el) entry.elastic = String(el);
+    const sc = kidv(e, 'Scheme');
+    if (sc) entry.scheme = String(sc);
+    const vis = kidv(e, 'Visible');
+    if (Number(vis) === 0) entry.visible = 0;
+    const mc = kidv(e, 'MatColor');
+    if (mc) entry.matColor = String(mc);
+    out.push(entry);
+  }
+  return out;
+}
+
 /** Прочитать нативный .b3d → модель вьюера { model } (для открытия во вьювере). */
-export function nativeToViewerModel(buf, opts = {}) {
-  const { header, document } = readNativeB3d(buf);
+export function nativeToViewerModel(buf, opts = {}) {  const { header, document } = readNativeB3d(buf);
   const warnings = [];
   const ulog = opts.unknownLog || null;      // журнал неизвестных сущностей
   const fileName = opts.fileName || '';
@@ -1572,6 +1620,9 @@ export function nativeToViewerModel(buf, opts = {}) {
   // служебные ссылки не сериализуем
   const strip = (node) => { delete node._parent; for (const c of node.children || []) strip(c); };
   strip(root);
+
+  // мета вьюера: suppressed/эскизы/эластичность/схемы/видимость/matColor
+  applyMetaEntries(nativeMetaEntries(document), root);
 
   // article — та же форма, что у шаблонного readHeaderArticle: {name, order, fileType}
   const order = (article && kidv(article, 'OrderName')) || name;

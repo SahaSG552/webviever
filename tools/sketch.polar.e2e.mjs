@@ -59,8 +59,8 @@ const moveM = async (x, y) => { const p = await proj(x, y); await page.mouse.mov
 const snapOf = () => page.evaluate(() => window.__viewer.sketchMode.snap ? window.__viewer.sketchMode.snap() : null);
 /** Включён ли режим привязки (кнопка топбара). */
 const topOn = title => page.evaluate(t => {
-  const b = document.querySelector(`.rcad-topbar button[title^="${t}"]`);
-  return b ? b.classList.contains('rcad-on') : null;
+  const b = document.querySelector(`button[data-bid^="bv.sk2d.snaptb:${t}"]`);
+  return b ? (b.classList.contains('on') || b.classList.contains('rcad-on')) : null;
 }, title);
 const areaOf = () => page.evaluate(() => window.__viewer.sketchMode.area());
 /** Галочка режима в меню привязок (null — меню закрыто/нет строки). */
@@ -135,23 +135,23 @@ const geo = await page.evaluate(() => {
 /* ---------------- 1. орто и полярное взаимоисключающие (AutoCAD F8/F10) ------ */
 {
   check('полярное: по умолчанию выключено, орто включено',
-    (await topOn('Полярное отслеживание')) === false && (await topOn('Привязка к горизонтали')) === true,
-    `полярная=${await topOn('Полярное отслеживание')} орто=${await topOn('Привязка к горизонтали')}`);
+    (await topOn('Полярное отслеживание')) === false && (await topOn('Орто')) === true,
+    `полярная=${await topOn('Полярное отслеживание')} орто=${await topOn('Орто')}`);
 
-  await page.click('.rcad-topbar button[title^="Полярное отслеживание"]');
+  await page.click("button[data-bid^='bv.sk2d.snaptb:Полярное']");
   await page.waitForTimeout(120);
   check('полярное: включение снимает орто (AutoCAD: F8/F10 взаимоисключающие)',
-    (await topOn('Полярное отслеживание')) === true && (await topOn('Привязка к горизонтали')) === false,
-    `полярная=${await topOn('Полярное отслеживание')} орто=${await topOn('Привязка к горизонтали')}`);
+    (await topOn('Полярное отслеживание')) === true && (await topOn('Орто')) === false,
+    `полярная=${await topOn('Полярное отслеживание')} орто=${await topOn('Орто')}`);
 
-  await page.click('.rcad-topbar button[title^="Привязка к горизонтали"]');
+  await page.click("button[data-bid^='bv.sk2d.snaptb:Орто']");
   await page.waitForTimeout(120);
   check('полярное: включение орто снимает полярное',
-    (await topOn('Привязка к горизонтали')) === true && (await topOn('Полярное отслеживание')) === false,
-    `полярная=${await topOn('Полярное отслеживание')} орто=${await topOn('Привязка к горизонтали')}`);
+    (await topOn('Орто')) === true && (await topOn('Полярное отслеживание')) === false,
+    `полярная=${await topOn('Полярное отслеживание')} орто=${await topOn('Орто')}`);
 
   // то же в меню привязок
-  await page.click('.rcad-topbar button[title^="Состав активных привязок"]');
+  await page.click("button[data-bid^='bv.sk2d.snaptb:Состав']");
   await page.waitForTimeout(150);
   check('полярное: в меню привязок есть режим «Полярная»',
     (await menuBox('Полярная')) !== null, JSON.stringify(await menuBox('Полярная')));
@@ -166,14 +166,14 @@ const geo = await page.evaluate(() => {
     (await menuBox('Орто')) === true && (await menuBox('Полярная')) === false,
     `полярная=${await menuBox('Полярная')} орто=${await menuBox('Орто')}`);
   // закрыть меню повторным кликом по «Привязки» (Escape закрыл бы весь 2D-режим)
-  await page.click('.rcad-topbar button[title^="Состав активных привязок"]');
+  await page.click("button[data-bid^='bv.sk2d.snaptb:Состав']");
   await page.waitForTimeout(150);
 }
 
 /* ---------------- 2. угол кратен 15°, длина свободна ---------------------- */
 {
   // полярная включена, орто выключено
-  await page.click('.rcad-topbar button[title^="Полярное отслеживание"]');
+  await page.click("button[data-bid^='bv.sk2d.snaptb:Полярное']");
   await page.waitForTimeout(120);
   await page.evaluate(() => window.__viewer.sketchMode.setTool('line'));
   await page.waitForTimeout(150);
@@ -220,7 +220,7 @@ const geo = await page.evaluate(() => {
 
 /* ---------------- 3. без полярной линия идёт под произвольным углом ------- */
 {
-  await page.click('.rcad-topbar button[title^="Полярное отслеживание"]');   // выключить полярное
+  await page.click("button[data-bid^='bv.sk2d.snaptb:Полярное']");   // выключить полярное
   await page.waitForTimeout(120);
   await page.evaluate(() => window.__viewer.sketchMode.setTool('line'));
   await page.waitForTimeout(150);
@@ -252,7 +252,7 @@ const geo = await page.evaluate(() => {
 
 /* ---------------- 4. объектные привязки приоритетнее отслеживания ---------- */
 {
-  await page.click('.rcad-topbar button[title^="Полярное отслеживание"]');   // включить полярное
+  await page.click("button[data-bid^='bv.sk2d.snaptb:Полярное']");   // включить полярное
   await page.waitForTimeout(120);
   await page.evaluate(() => window.__viewer.sketchMode.setTool('line'));
   await page.waitForTimeout(150);

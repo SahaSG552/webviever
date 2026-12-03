@@ -36,7 +36,7 @@ import { openFurnitureModal } from './furn/ui.js';
 import { openMaterialCatalogEditor } from './catalog/materials-ui.js';
 import { mountDrills, mountName, normalizeMountInfo } from './furn/mount.js';
 import { redrillFastener, drillCreated } from './scripts/adopt-drill.js';
-import { nextUid } from './treeops.js';
+import { nextUid, duplicateNode, findParentOf } from './treeops.js';
 import { createFurnPlacer } from './furn/placer.js';
 import { bodyRadius } from './furn/placement.js';
 import { validateFurniture } from './furn/validate.js';
@@ -2178,6 +2178,7 @@ const elasticHandles = new ElasticHandles(scene, {
   getObject: (uid) => objByUid.get(uk(uid)),
   onResize: (node, axes) => handleElasticResize(node, axes),
   onMove: (node, delta) => handleElasticMove(node, delta),
+  onCopy: (node, delta) => handleElasticCopy(node, delta),
   onRotate: (node, rot) => handleElasticRotate(node, rot),
   onPlaneMove: (node, pl) => handleElasticPlaneMove(node, pl),
   snapMove: (node, axis, dist, dir) => snapMoveDelta(node, axis, dist, dir),
@@ -2865,6 +2866,44 @@ function openDimInput(node, x, y) {
  * Ось поворота — МИРОВАЯ (как нарисованное кольцо), точка опоры — центр
  * габарита узла (там же, где стоят стрелки осей). Угол приходит в радианах.
  */
+/**
+ * Копирование узла Ctrl-драгом стрелки манипулятора (§render3d-plan R6):
+ * дубликат поддерева со свободными uid (duplicateNode), ставится в родителя
+ * сразу после оригинала и сдвигается на дельту переноса (мировой вектор →
+ * система родителя — как в handleElasticMove). Отверстия копии сохраняют
+ * fast исходной фурнитуры (крепёж не дублируется). История — через histOp.
+ */
+function handleElasticCopy(node, delta) {
+  if (!node || !delta) return;
+  if (opGumball && opGumball.node === node) {
+    setStats('копия: отверстия копируются через меню обработки'); return;
+  }
+  const root = st.currentModel && st.currentModel.root;
+  if (!root) return;
+  const op = duplicateNode(root, node);
+  if (!op) { setStats('копия: узел вне дерева'); return; }
+  const copy = op.node;
+  // дельта — в мировой системе; pos узла — в системе родителя
+  const o = objByUid.get(uk(node.uid));
+  let local = new THREE.Vector3(delta.x, delta.y, delta.z);
+  if (o && o.parent) {
+    const q = new THREE.Quaternion();
+    o.parent.getWorldQuaternion(q);
+    local.applyQuaternion(q.invert());
+  }
+  const p0 = copy.pos || { x: 0, y: 0, z: 0 };
+  copy.pos = { x: round3(p0.x + local.x), y: round3(p0.y + local.y), z: round3(p0.z + local.z) };
+  const title = 'Копия: ' + (node.name || node.artPos || node.uid);
+  const apply = () => {
+    op.apply();
+    syncSceneModel(root);
+    selectByUids([uk(copy.uid)]);
+  };
+  const revert = () => { op.revert(); syncSceneModel(root); };
+  histOp(title, apply, revert);
+  setStats(title + ' → uid ' + copy.uid);
+}
+
 async function handleElasticRotate(node, rot) {
   if (!node || !rot) return;
   const angle = Number(rot.angle);

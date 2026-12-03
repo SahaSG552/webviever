@@ -187,6 +187,55 @@ export function nextUid(root) {
   return uid;
 }
 
+/**
+ * Дублировать узел (§render3d-plan R6, копирование по Ctrl-драге).
+ * Глубокий клон поддерева; ВСЕ uid клона переозначаются свободными
+ * (поля-ссылки вида hole.fast — uid ЧУЖОГО крепежа — не трогаются: копия
+ * панели остаётся привязанной к исходной фурнитуре). Копия вставляется
+ * в родителя сразу после оригинала; apply идемпотентен (перед вставкой
+ * копия удаляется, позиция ищется заново — после undo/redo индексы плывут).
+ * Возвращает { node, apply, revert } или null (узел вне дерева/корень).
+ */
+export function duplicateNode(root, node, opts = {}) {
+  if (!root || !node || node === root) return null;
+  const parent = findParentOf(root, node);
+  if (!parent) return null;
+  const copy = JSON.parse(JSON.stringify(node));
+  const used = collectUids(root);
+  let max = 0;
+  for (const u of used) {
+    const v = Number(u);
+    if (Number.isFinite(v) && v > max) max = Math.floor(v);
+  }
+  const walk = (n) => {
+    if (n.uid != null) {
+      max++;
+      while (used.has(String(max))) max++;
+      n.uid = max;
+      used.add(String(max));
+    }
+    for (const c of kids(n)) walk(c);
+  };
+  walk(copy);
+  if (opts.nameSuffix !== false && copy.name) copy.name = copy.name + ' (копия)';
+  return {
+    node: copy,
+    parent,
+    apply() {
+      if (!parent.children) parent.children = [];
+      const i = parent.children.indexOf(copy);
+      if (i >= 0) parent.children.splice(i, 1);
+      const at = parent.children.indexOf(node);
+      if (at >= 0) parent.children.splice(at + 1, 0, copy);
+      else parent.children.push(copy);
+    },
+    revert() {
+      const i = parent.children ? parent.children.indexOf(copy) : -1;
+      if (i >= 0) parent.children.splice(i, 1);
+    },
+  };
+}
+
 // ─────────────────────────── сортировка ───────────────────────────
 
 function cmpText(a, b) {

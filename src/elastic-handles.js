@@ -1121,7 +1121,10 @@ export class ElasticHandles {
     const pivot = it.kind === 'rotate'
       ? this.toWorld(it.center).toArray()
       : (this.anchor ? this.anchor.slice() : this.toWorld(it.mesh.position.toArray()).toArray());
-    this.drag = { item: it, parts, moved: false, ghostPivot: pivot };
+    this.drag = { item: it, parts, moved: false, ghostPivot: pivot,
+      // Копирование по Ctrl-драге (§render3d-plan R6): стрелка переносит
+      // КОПИЮ узла (opts.onCopy), оригинал остаётся на месте
+      copyMode: !!(e.ctrlKey || e.metaKey) };
     // привязки: точки сцены собираются заново на каждый драг (§R5)
     this.snapPts = null;
     this.trackActive = [];
@@ -1246,7 +1249,8 @@ export class ElasticHandles {
           this._ghostTranslate(p.dir.clone().multiplyScalar(dist));
         }
       }
-      const lab = this.dragLabel(d) + (snapInfo ? '  ·  ' + snapInfo : '');
+      const lab = this.dragLabel(d) + (snapInfo ? '  ·  ' + snapInfo : '')
+        + (d.copyMode ? '  ·  копия' : '');
       this.showValue(lab, this.toWorld(d.item.mesh.position.toArray()).toArray());
     }
     if (!any) return;
@@ -1394,12 +1398,16 @@ export class ElasticHandles {
     if (!this.opts.onResize && !this.opts.onMove) { this.resetPreview(); return; }
     if (it.kind === 'axis') {
       // смещение узла вдоль ЛОКАЛЬНОЙ оси объекта (знак — по стрелке);
-      // вектор смещения — в МИРОВОЙ системе
+      // вектор смещения — в МИРОВОЙ системе. Ctrl-драг — КОПИЯ узла
+      // со сдвигом (§render3d-plan R6), оригинал не двигается.
       const v = (it.newVals && it.newVals[it.axis] != null) ? it.newVals[it.axis] : 0;
       const dirw = it.worldDir || it.dir || [1, 0, 0];
       const delta = new THREE.Vector3().fromArray(dirw).multiplyScalar(v);
       this.resetPreview();
-      if (Math.abs(v) > 1e-4 && this.opts.onMove) this.opts.onMove(this.node, delta);
+      if (Math.abs(v) > 1e-4) {
+        if (d.copyMode && this.opts.onCopy) this.opts.onCopy(this.node, delta);
+        else if (this.opts.onMove) this.opts.onMove(this.node, delta);
+      }
       return;
     }
     // ресайз: знаковое смещение по затронутым осям + сторона грани.

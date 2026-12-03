@@ -29,6 +29,10 @@ export const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 400, 0);
 // зум к курсору (solidcraft: навигация — точка под курсором остаётся на месте)
 controls.zoomToCursor = true;
+// Навигация как в Rhino: ПКМ — орбита, Shift+ПКМ — панорама. OrbitControls
+// сам обрабатывает модификатор: действие ROTATE с Shift/Ctrl → панорама
+// (и наоборот), поэтому достаточно RIGHT: ROTATE — без слушателей.
+controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
 
 export const objByUid = new Map();  // uid -> THREE.Object3D (группа или меш)
 export const brepByUid = new Map(); // uid -> smlibwasm Part (ЛСК панели) — ядро модели для редактирования

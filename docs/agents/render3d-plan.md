@@ -111,7 +111,7 @@
 | фаза | что сделано |
 |---|---|
 | R0+R1 | `viewstate.js` — единый применятель состояния; селект-материалы по режиму со сбросом; diag-счётчики рендера (`__renderInfo` → diag-панель) |
-| R2 | `interact.js` — рамка выбора (окно/пересечение), prehighlight (клон + emissive, троттлинг 60мс), плавная камера `flyTo` 220мс, куб видов с кликабельными углами, `render-scheduler.js` |
+| R2 | `interact.js` — рамка выбора (окно/пересечение), prehighlight (клон + emissive, троттлинг 60мс), плавная камера `flyTo` 220мс, куб видов с кликабельными углами, `render-scheduler.js`; навигация как в Rhino: ПКМ — орбита, Shift+ПКМ — панорама (`controls.mouseButtons.RIGHT = ROTATE` в `src/app/state.js`; Shift-ветка — встроенная в OrbitControls: ROTATE с модификатором = PAN); e2e `b3d-nav-modes` |
 | R3 | режим «Ч/Б» (`tech`: монохром + рёбра со скрытыми, двухпроходный рендер), реалистичный свет (ACES + RoomEnvironment, `bv.env`), сечение: кэп разреза + ручка drag плоскости (плоскость драга содержит ось сечения) |
 | R4 | on-demand рендер по dirty-флагу (0 кадров в простое — замерено); кэш `EdgesGeometry` по uuid (переиспользование между режимами/выделением); общие материалы `matFromColor` без клона (клон только для `edgeColor`-узлов — и в build, и в wire-ветке viewstate); тумблер «Быстрый» (pixelRatio 1, рёбра off, hover off, `bv.fast`) |
 | R5 | `src/snap.js` — чистая логика привязок: collectSnapPoints (вершины контуров + углы/центры габаритов), nearestSnap (экранный магнит 12px), trackCursor (smart track: направляющие верт/гориз + проекция на плоскость драга), orthoLockScreen (Shift — доминирующая ось), snapAxisPoint (магнит на оси переноса); в манипуляторе — маркер-сфера + направляющие, пункт меню «Привязки» (`bv.gumball.snapPts`); e2e `b3d-snap` |

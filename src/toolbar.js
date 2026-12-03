@@ -8,7 +8,7 @@ import { ICON_DRAWINGS, icon } from './ui/design/icons.js';
 
 const ICONS = Object.fromEntries(Object.keys(ICON_DRAWINGS).map(k => [k, icon(k)]));
 
-const TITLES = { shade: 'Заливка', edges: 'С гранями', wire: 'Каркас', xray: 'Рентген' };
+const TITLES = { shade: 'Заливка', edges: 'С гранями', wire: 'Каркас', xray: 'Рентген', tech: 'Ч/Б' };
 
 const registry = []; // {key, api, hidden}
 // полосы: стыковка тулбаров друг в друга (как доки в Windows/VS): одна полоса = общий
@@ -778,9 +778,21 @@ export function mountViewsToolbar() {
       {
         title: 'Режим отображения', icon: 'shade',
         cur: () => window.__viewer && window.__viewer.viewMode || 'shade',
-        items: ['shade', 'edges', 'wire', 'xray'].map(k => ({
+        items: ['shade', 'edges', 'wire', 'xray', 'tech'].map(k => ({
           icon: k, title: TITLES[k], onClick: () => window.__viewer.setMode(k)
         }))
+      },
+      {
+        id: 'envtb',
+        title: 'Реалистичный свет (окружение + tone mapping)',
+        cur: () => (document.getElementById('envbtn') || {}).classList?.contains('on') ? 'lightOn' : 'sun',
+        onClick: () => { const b = document.getElementById('envbtn'); if (b) b.click(); },
+      },
+      {
+        id: 'fasttb',
+        title: 'Быстрый рендер: pixelRatio 1, без рёбер и наведения',
+        cur: () => (document.getElementById('fastbtn') || {}).classList?.contains('on') ? 'fastOn' : 'fast',
+        onClick: () => { const b = document.getElementById('fastbtn'); if (b) b.click(); },
       },
       { sep: 1 },
       {

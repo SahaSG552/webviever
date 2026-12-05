@@ -260,8 +260,10 @@ try {
     };
   });
   check('меню привязок открывается и перечисляет режимы',
-    !!menu && menu.rows === 12 && menu.labels.includes('Сетка')
-      && menu.labels.includes('Выравнивание') && menu.labels.includes('Осевые ограничения'),
+    !!menu && menu.rows === 15 && menu.labels.includes('Сетка')
+      && menu.labels.includes('Выравнивание') && menu.labels.includes('Осевые ограничения')
+      && menu.labels.includes('Перпендикуляр') && menu.labels.includes('Касательная')
+      && menu.labels.includes('Параллельно'),
     menu ? `${menu.rows} строк: ${menu.labels.join(', ')}` : 'меню не найдено');
   // включаем «Сетка» (по умолнию выключена)
   await page.evaluate(() => {

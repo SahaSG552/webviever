@@ -1,10 +1,16 @@
 /**
- * Привязки (снаппер) 2D-редактора — по БАЗИС-Мебельщику.
+ * Привязки (снаппер) 2D-редактора — набор БАЗИС + объектные привязки Rhino.
  *
- * БАЗИС (Drawings.pdf, гл. «Настройка чертежей») даёт набор привязок:
- *   вершина, конец элемента, середина элемента, пересечение элементов,
- *   центр дуги/окружности, ближайшая точка элемента, сетка (ЛСК),
- *   орто (режим Орто) и полярное отслеживание.
+ * БАЗИС (Drawings.pdf, гл. «Настройка чертежей»): вершина, конец элемента,
+ * середина элемента, пересечение элементов, центр дуги/окружности, ближайшая
+ * точка элемента, сетка (ЛСК), орто (режим Орто) и полярное отслеживание.
+ * Из Rhino (Osnap, Modeling Aids) добавлены: Perp (перпендикуляр),
+ * Tan (касательная) и Parallel (параллельное отслеживание); выравнивание —
+ * solidcraft. Полный риновский список покрывается так: End/Mid/Cen/Int/Quad/
+ * Near/Point — есть; Perp/Tan/Parallel — добавлены; Knot — узлы сплайна
+ * уже дают кандидаты «вершина»; Vertex/Focus — 3D/SubD-специфичные, в
+ * плоском скетче не применимы. Все режимы — тумблерами в меню «Состав
+ * активных привязок» (SNAP_MODES → чекбоксы).
  *
  * Здесь привязки описаны как кандидаты с типом (kind) и подписью (label) —
  * по типу строится «пилюля» у курсора, как в БАЗИС.
@@ -17,24 +23,30 @@ export const SNAP_MODES = [
   { id: 'center', name: 'Центр', hint: 'центр дуги или окружности' },
   { id: 'quadrant', name: 'Квадрант', hint: 'точка на окружности под углом 0/90/180/270°' },
   { id: 'intersect', name: 'Пересечение', hint: 'пересечение двух элементов' },
+  { id: 'perp', name: 'Перпендикуляр', hint: 'точка на элементе, где отрезок от базовой точки падает на него под прямым углом (Rhino Perp)' },
+  { id: 'tangent', name: 'Касательная', hint: 'точка касания на окружности/дуге луча из базовой точки (Rhino Tan)' },
   { id: 'nearest', name: 'Ближайшая точка', hint: 'ближайшая точка на элементе' },
   { id: 'align', name: 'Выравнивание', hint: 'уровень или отступ по другой точке (solidcraft)' },
   { id: 'grid', name: 'Сетка', hint: 'узел сетки' },
   { id: 'ortho', name: 'Орто', hint: 'горизонталь/вертикаль от базовой точки' },
-  { id: 'polar', name: 'Полярная', hint: 'отслеживание под заданным углом' }
+  { id: 'polar', name: 'Полярная', hint: 'отслеживание под заданным углом' },
+  { id: 'parallel', name: 'Параллельно', hint: 'луч от базовой точки параллельно ближайшему отрезку (Rhino Parallel)' }
 ];
 
 /** Привязки включены по умолчанию (как в БАЗИС: большинство — включены). */
 export const DEFAULT_SNAPS = {
   point: true, endpoint: true, midpoint: true, center: true, quadrant: true,
-  intersect: true, nearest: true, align: true, grid: false, ortho: true, polar: false
+  intersect: true, perp: true, tangent: true, nearest: true, align: true,
+  grid: false, ortho: true, polar: false, parallel: false
 };
 
 export const SNAP_LABEL = {
   point: 'вершина', endpoint: 'конец', midpoint: 'середина', center: 'центр',
-  quadrant: 'квадрант', intersect: 'пересечение', nearest: 'ближайшая',
+  quadrant: 'квадрант', intersect: 'пересечение', perp: 'перпендикуляр',
+  tangent: 'касательная', nearest: 'ближайшая',
   align: 'выравнивание',
-  grid: 'сетка', ortho: 'орто', polar: 'полярная', track: 'отслеживание', free: 'свободно'
+  grid: 'сетка', ortho: 'орто', polar: 'полярная', parallel: 'параллель',
+  track: 'отслеживание', free: 'свободно'
 };
 
 /**
@@ -242,6 +254,147 @@ export function polarPoint(base, p, stepDeg = POLAR_STEP, opts = {}) {
   consider(best);
   for (const deg of (opts.extra || POLAR_EXTRA)) consider(deg * Math.PI / 180);
   if (opts.rel != null) consider(opts.rel);
+  return { x: base.x + len * Math.cos(best), y: base.y + len * Math.sin(best), ang: best };
+}
+
+/**
+ * Угловая зона параллельного отслеживания, °: курсор приводится к лучу,
+ * параллельному отрезку, только если угол до луча не больше зоны (как
+ * «Зона ортогональности» у орто) — иначе параллель перехватывал бы
+ * свободное рисование.
+ */
+export const PARALLEL_ZONE_DEG = 5;
+
+/**
+ * Перпендикуляр (Rhino Perp): точки на элементах, где отрезок от базовой
+ * точки падает на элемент под прямым углом.
+ *   отрезок — основание перпендикуляра (проекция base на прямую, только
+ *   внутри сегмента); окружность/дуга — точки на луче center→base (там
+ *   отрезок base—P коллинеарен радиусу, а касательная кривой ему
+ *   перпендикулярна); у дуги точка должна лежать на её диапазоне.
+ * Кандидаты, попавшие в зону курсора (tolPx экранных), сортируются по
+ * удалённости от курсора.
+ * @returns {Array<{x:number,y:number,kind:'perp'}>}
+ */
+export function perpCandidates(sk, base, p, entities, project, tolPx = 8) {
+  const out = [];
+  if (!base) return out;
+  const pp = project(p);
+  const near = f => {
+    const fs = project(f);
+    return Math.hypot(fs.x - pp.x, fs.y - pp.y) <= tolPx;
+  };
+  for (const e of entities) {
+    if (e.type === 'line') {
+      const a = sk.points.find(q => q.id === e.p1);
+      const b = sk.points.find(q => q.id === e.p2);
+      if (!a || !b) continue;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const L2 = dx * dx + dy * dy;
+      if (L2 < 1e-12) continue;
+      const t = ((base.x - a.x) * dx + (base.y - a.y) * dy) / L2;
+      if (t < 0 || t > 1) continue;          // основание вне отрезка — не предлагаем
+      const f = { x: a.x + dx * t, y: a.y + dy * t };
+      if (near(f)) out.push({ x: f.x, y: f.y, kind: 'perp' });
+    } else if (e.type === 'circle' || e.type === 'arc') {
+      const c = sk.points.find(q => q.id === e.c);
+      if (!c) continue;
+      const r = e.r || 0;
+      const ang = Math.atan2(base.y - c.y, base.x - c.x);
+      if (e.type === 'arc') {
+        const aa = arcAnglesLocal(sk, e);
+        if (!aa) continue;
+        let dd = ang - aa.a1;
+        while (dd < 0) dd += 2 * Math.PI;
+        if (dd > aa.a2 - aa.a1) continue;    // точка вне диапазона дуги
+      }
+      for (const rr of [r, -r]) {
+        const f = { x: c.x + rr * Math.cos(ang), y: c.y + rr * Math.sin(ang) };
+        if (near(f)) out.push({ x: f.x, y: f.y, kind: 'perp' });
+      }
+    }
+  }
+  out.sort((q1, q2) => {
+    const s1 = project(q1), s2 = project(q2);
+    return Math.hypot(s1.x - pp.x, s1.y - pp.y) - Math.hypot(s2.x - pp.x, s2.y - pp.y);
+  });
+  return out;
+}
+
+/**
+ * Касательная (Rhino Tan): точки касания на окружности/дуге для лучей из
+ * базовой точки — пересечение окружности (c, r) с окружностью диаметром
+ * base—c: вдоль оси c→base на расстоянии r²/dc, по перпендикуляру ±h.
+ * Базовая точка внутри окружности — касательных нет. К отрезкам не
+ * применяется: любой луч из базы в точку отрезка «касателен» ему.
+ * @returns {Array<{x:number,y:number,kind:'tangent'}>}
+ */
+export function tangentCandidates(sk, base, p, entities, project, tolPx = 8) {
+  const out = [];
+  if (!base) return out;
+  const pp = project(p);
+  for (const e of entities) {
+    if (e.type !== 'circle' && e.type !== 'arc') continue;
+    const c = sk.points.find(q => q.id === e.c);
+    if (!c) continue;
+    const r = e.r || 0;
+    if (r <= 1e-9) continue;
+    const dx = base.x - c.x, dy = base.y - c.y;
+    const dc = Math.hypot(dx, dy);
+    if (dc <= r + 1e-9) continue;            // база внутри — касательных нет
+    const a = r * r / dc;                    // вдоль оси от центра к базе
+    const h2 = r * r - a * a;
+    if (h2 < 0) continue;
+    const h = Math.sqrt(h2);
+    const ux = dx / dc, uy = dy / dc;
+    for (const s of [1, -1]) {
+      const f = { x: c.x + a * ux - s * h * uy, y: c.y + a * uy + s * h * ux };
+      if (e.type === 'arc') {
+        const aa = arcAnglesLocal(sk, e);
+        if (!aa) continue;
+        let dd = Math.atan2(f.y - c.y, f.x - c.x) - aa.a1;
+        while (dd < 0) dd += 2 * Math.PI;
+        if (dd > aa.a2 - aa.a1) continue;
+      }
+      const fs = project(f);
+      if (Math.hypot(fs.x - pp.x, fs.y - pp.y) <= tolPx) out.push({ x: f.x, y: f.y, kind: 'tangent' });
+    }
+  }
+  out.sort((q1, q2) => {
+    const s1 = project(q1), s2 = project(q2);
+    return Math.hypot(s1.x - pp.x, s1.y - pp.y) - Math.hypot(s2.x - pp.x, s2.y - pp.y);
+  });
+  return out;
+}
+
+/**
+ * Параллельное отслеживание (Rhino Parallel): луч от базовой точки,
+ * параллельный направлению ближайшего отрезка; длина свободна. Срабатывает
+ * только в угловой зоне (PARALLEL_ZONE_DEG) — иначе перехватывал бы
+ * свободное рисование. Оба направления отрезка (+180°) отслеживаются.
+ * @returns {{x:number,y:number,ang:number}|null} точка на луче и его угол
+ */
+export function parallelPoint(sk, base, p, entities, project, zoneDeg = PARALLEL_ZONE_DEG) {
+  if (!base) return null;
+  const dx = p.x - base.x, dy = p.y - base.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-9) return null;
+  const a = Math.atan2(dy, dx);
+  let best = null, bestAbs = zoneDeg * Math.PI / 180;
+  for (const e of entities) {
+    if (e.type !== 'line') continue;
+    const A = sk.points.find(q => q.id === e.p1);
+    const B = sk.points.find(q => q.id === e.p2);
+    if (!A || !B) continue;
+    const la = Math.atan2(B.y - A.y, B.x - A.x);
+    for (const cand of [la, la + Math.PI]) {
+      let d = cand - a;
+      while (d > Math.PI) d -= 2 * Math.PI;
+      while (d < -Math.PI) d += 2 * Math.PI;
+      if (Math.abs(d) < bestAbs) { bestAbs = Math.abs(d); best = cand; }
+    }
+  }
+  if (best == null) return null;
   return { x: base.x + len * Math.cos(best), y: base.y + len * Math.sin(best), ang: best };
 }
 

@@ -79,6 +79,7 @@ import {
 // Привязки и выделение — одним входом (фасад П4).
 import {
   snapCandidates, orthoPoint, polarPoint, nearestOnEntity,
+  perpCandidates, tangentCandidates, parallelPoint,
   DEFAULT_SNAPS, SNAP_MODES, SNAP_LABEL, POLAR_STEP, ORTHO_ZONE_DEG, snapHotkeyKinds,
   selectInBox, applyBoxSelection, inRect, entityHitsBox,
   unitOf, unitElements, selectUnit, selectElements, toggleElement,
@@ -1950,6 +1951,23 @@ export function openSketchMode(node, deps) {
       if (last && typeof last.x === 'number') return last;   // у построений в tmp лежит сущность
     }
     if (state.rubber && state.rubber.base) return state.rubber.base;
+    /* Сессия команды (Ф5а): точки шагов лежат в session.results, а не в
+       state.tmp — базой отслеживания служит последний точечный результат
+       (AutoCAD: вектор отслеживания всегда от последней указанной точки).
+       Без этого орто/полярная/перпендикуляр не работали в сессиях (оснап
+       команд Ф5). Числа/enum/массивы-не-точки не подходят. */
+    const sess = state.session;
+    if (sess && !sess.done && sess.results) {
+      const vals = Object.values(sess.results);
+      for (let i = vals.length - 1; i >= 0; i--) {
+        const v = vals[i];
+        if (v && typeof v.x === 'number' && typeof v.y === 'number') return v;
+        if (Array.isArray(v)) {
+          const q = v[v.length - 1];
+          if (q && typeof q.x === 'number' && typeof q.y === 'number') return q;
+        }
+      }
+    }
     return null;
   }
 
@@ -2029,6 +2047,22 @@ export function openSketchMode(node, deps) {
       if (ev2) return { x: ev2.x, y: ev2.y, id: ev2.id, kind: ev2.kind };
     }
 
+    /* ПЕРПЕНДИКУЛЯР и КАСАТЕЛЬНАЯ (Rhino Perp/Tan): объектные привязки с
+       базовой точкой — точки на элементах, где отрезок от базы падает на
+       элемент под прямым углом / касается его. После обычного оснапа и ДО
+       орто/полярной: в Rhino объектная привязка перебивает отслеживание.
+       Горячие клавиши (БАЗИС) сужают набор — режимы с базой не действуют. */
+    if (base && !hot) {
+      if (state.snaps.perp !== false) {
+        const cands = perpCandidates(sk, base, p, solid, project, SNAP_PX);
+        if (cands.length) return { x: cands[0].x, y: cands[0].y, kind: 'perp' };
+      }
+      if (state.snaps.tangent !== false) {
+        const cands = tangentCandidates(sk, base, p, solid, project, SNAP_PX);
+        if (cands.length) return { x: cands[0].x, y: cands[0].y, kind: 'tangent' };
+      }
+    }
+
     /* ОРТО — ПОСЛЕ объектных привязок: в AutoCAD объектная привязка
        перебивает орто (osnap overrides ortho). Раньше орто проверялся первым,
        и точка, взятая на вершине другого объекта, «уезжала» на ось —
@@ -2045,6 +2079,20 @@ export function openSketchMode(node, deps) {
     if (base && state.snaps.polar && !hot) {
       const o = polarPoint(base, p, POLAR_STEP, { rel: lastPolarAngle() });
       if (o) return { x: o.x, y: o.y, kind: 'polar', ang: o.ang };
+    }
+
+    /* ПАРАЛЛЕЛЬНО (Rhino Parallel): луч от базовой точки параллельно
+       направлению ближайшего отрезка — после орто/полярной, в угловой зоне
+       (иначе перехватывал бы свободное рисование). Направляющая — пунктиром
+       (drawSnapGuides читает snap.guides, как у выравнивания). */
+    if (base && state.snaps.parallel && !hot) {
+      const o = parallelPoint(sk, base, p, solid, project);
+      if (o) {
+        return {
+          x: o.x, y: o.y, kind: 'parallel', ang: o.ang,
+          guides: [[[base.x, base.y], [o.x, o.y]]]
+        };
+      }
     }
 
     // ближайшая точка элемента

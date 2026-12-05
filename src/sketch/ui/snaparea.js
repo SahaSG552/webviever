@@ -6,6 +6,7 @@
 
 export {
   snapCandidates, pickSnap, orthoPoint, polarPoint, nearestOnEntity,
+  perpCandidates, tangentCandidates, parallelPoint,
   DEFAULT_SNAPS, SNAP_MODES, SNAP_LABEL, POLAR_STEP, ORTHO_ZONE_DEG, snapHotkeyKinds,
 } from '../snap.js';
 export { selectInBox, applyBoxSelection, inRect, entityHitsBox } from '../select.js';

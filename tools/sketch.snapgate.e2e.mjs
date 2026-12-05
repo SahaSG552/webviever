@@ -46,6 +46,7 @@ const proj = (x, y) => page.evaluate(([x, y]) => {
 }, [x, y]);
 const snapOf = () => page.evaluate(() => window.__viewer.sketchMode.snap ? window.__viewer.sketchMode.snap() : null);
 const moveM = async (x, y) => { const p = await proj(x, y); await page.mouse.move(p.x, p.y); await page.waitForTimeout(120); };
+const clickM = async (x, y) => { const p = await proj(x, y); await page.mouse.click(p.x, p.y); await page.waitForTimeout(120); };
 
 let pass = 0, failN = 0;
 const check = (name, ok, info = '') => { ok ? pass++ : failN++; console.log((ok ? 'ok   ' : 'FAIL ') + name + (info ? '   :: ' + info : '')); };
@@ -97,6 +98,51 @@ await page.waitForTimeout(200);
 await moveM(seg.a.x, seg.a.y);
 s = await snapOf();
 check('4. ховер после драга: snap === null', s == null, JSON.stringify(s));
+
+/* ── 5. Режимы Rhino (Perp/Tan/Parallel) — тумблеры в меню привязок ── */
+await page.click("button[data-bid^='bv.sk2d.snaptb:Состав']");
+await page.waitForTimeout(200);
+const modeRows = await page.evaluate(() => {
+  const rows = [...document.querySelectorAll('.rcad-snaprow')];
+  return {
+    perp: rows.some(r => (r.querySelector('span') || {}).textContent === 'Перпендикуляр'),
+    tan: rows.some(r => (r.querySelector('span') || {}).textContent === 'Касательная'),
+    par: rows.some(r => (r.querySelector('span') || {}).textContent === 'Параллельно'),
+  };
+});
+check('5. в меню привязок есть Перпендикуляр/Касательная/Параллельно',
+  modeRows.perp && modeRows.tan && modeRows.par, JSON.stringify(modeRows));
+await page.keyboard.press('Escape');
+await page.waitForTimeout(150);
+
+/* ── 6. Перпендикуляр функционально: линия из точки — основание на ребре ── */
+const cont = await page.evaluate(() => {
+  const s = window.__viewer.sketchMode.sketch;
+  const pts = new Map(s.points.map(p => [p.id, p]));
+  const e = s.entities.find(e => e.type === 'line' && e.meta && e.meta.loop === 0 &&
+    Math.abs(pts.get(e.p1).y - pts.get(e.p2).y) < 1e-6);
+  if (!e) return null;
+  const a = pts.get(e.p1), b = pts.get(e.p2);
+  return { x1: Math.min(a.x, b.x), x2: Math.max(a.x, b.x), y: a.y };
+});
+if (cont) {
+  // база — над точкой в 1/3 ребра: основание не совпадает с концами
+  // и серединой (иначе обычный оснап — endpoint/midpoint — сильнее perp)
+  const bx = cont.x1 + (cont.x2 - cont.x1) / 3, by = cont.y + 120;
+  const foot = { x: bx, y: cont.y };
+  await page.evaluate(() => window.__viewer.sketchMode.setTool('line'));
+  await page.waitForTimeout(150);
+  await moveM(bx + 60, by);                       // в стороне — нет кандидатов
+  await clickM(bx, by);                           // базовая точка
+  await moveM(foot.x, foot.y);                    // курсор на основании
+  const sp = await snapOf();
+  check('6. перпендикуляр от базы к ребру: kind=perp', sp != null && sp.kind === 'perp', JSON.stringify(sp));
+  await page.keyboard.press('Escape');            // отмена сессии без построения
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(200);
+} else {
+  check('6. перпендикуляр: в контуре нет горизонтального ребра', false);
+}
 
 console.log('ошибки страницы:', errors.length ? errors.slice(0, 4) : 'нет');
 console.log(`ИТОГ: ${pass} ok, ${failN} FAIL`);

@@ -207,7 +207,11 @@ export function buildNativeDocument(model, opts = {}) {
   const warnings = [];
   const art = model && model.article;
   const artName = typeof art === 'string' ? art : (art && art.name);
-  const name = opts.name || artName || 'Модель';
+  // Наименование изделия: приоритет — параметры модели (article.name);
+  // имя файла — фолбэк, но БЕЗ расширения (иначе в наименование попадало
+  // «model.b3d», жалоба пользователя).
+  const baseName = String(opts.name || '').replace(/\.b3d$/i, '');
+  const name = artName || baseName || 'Модель';
   let nextid = 2;                       // ID=1 у габаритной рамки
   const idByNode = new Map();           // node → ID Obj (мета вьюера пишется по НОВЫМ ID: writer перенумеровывает)
   const allocId = (nd) => { const id = nextid++; if (nd) idByNode.set(nd, id); return id; };
@@ -717,15 +721,24 @@ export function buildNativeDocument(model, opts = {}) {
     n5('GridSize', 0),
     n5('LDistance', 200));
 
+  // Параметры изделия (§b3d-native-research: класс TFurnArticleB в DLL несёт
+  // FCode/FShortSign/FOrderName/FOrderCode/FAuthor/…): Name — наименование,
+  // Code — артикул, ShortSign — префикс обозначения, OrderName — заказ
+  // (пишем только настоящий заказ, не синтетический «= имени» из ридера),
+  // FileType — тип файла. Поля добавляются только при наличии значения —
+  // эталонный поток fixture (без article) не меняется.
   const article = g('Article',
     s('Name', name),
+    ...(art && art.code ? [s('Code', String(art.code))] : []),
+    ...(art && art.shortSign ? [s('ShortSign', String(art.shortSign))] : []),
+    ...(art && art.order && art.order !== name ? [s('OrderName', String(art.order))] : []),
     i('ID', 0),
     g('Params'),
     n5('LDistance', 0),
     n5('LDistance.Min', 0),
     n5('LDistance.Max', 0),
     b3('Furniture', false),
-    i('FileType', 1),
+    i('FileType', num(art && art.fileType, 1)),
     g('ExtraInfo'),
     g('RotationList'));
 
@@ -1624,12 +1637,21 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document 
   // мета вьюера: suppressed/эскизы/эластичность/схемы/видимость/matColor
   applyMetaEntries(nativeMetaEntries(document), root);
 
-  // article — та же форма, что у шаблонного readHeaderArticle: {name, order, fileType}
+  // article — та же форма, что у шаблонного readHeaderArticle: {name, order,
+  // fileType} + code/shortSign (поля TFurnArticleB нативного Article)
   const order = (article && kidv(article, 'OrderName')) || name;
   const ftype = (article && kidv(article, 'FileType'));
+  const artCode = (article && kidv(article, 'Code')) || '';
+  const artSign = (article && kidv(article, 'ShortSign')) || '';
   const model = {
     file: opts.file || '',
-    article: { name, order, fileType: ftype === undefined || ftype === null ? '1' : String(ftype) },
+    article: {
+      name,
+      order,
+      fileType: ftype === undefined || ftype === null ? '1' : String(ftype),
+      ...(artCode ? { code: String(artCode) } : {}),
+      ...(artSign ? { shortSign: String(artSign) } : {}),
+    },
     stats: { errors: [], panels: stats.panels, cuts: stats.cuts, nodes: stats.nodes, fasteners: stats.fasteners, holes: stats.holes, butts: stats.butts, bodies: stats.bodies },
     root,
   };

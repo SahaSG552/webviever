@@ -84,6 +84,38 @@ test('native: write→read round-trip (панели/пазы/кромки/кре
   assert.equal(f.fast.drill[1].mode, 1);
 });
 
+test('native: параметры изделия (Article Name/Code/ShortSign/OrderName/FileType) — round-trip', () => {
+  const model = testModel();
+  model.article = {
+    name: 'Шкаф навесной ШВГ', code: 'ШВГ-600-1200', shortSign: 'ШВГ',
+    order: 'Кухня Иванова', fileType: '1',
+  };
+  const res = saveB3dBytes(model, { name: 'Шкаф ШВГ.b3d', dirty: true, template: null });
+  const { model: back } = nativeToViewerModel(res.bytes);
+  assert.equal(back.article.name, 'Шкаф навесной ШВГ', 'наименование — из article, не из имени файла');
+  assert.equal(back.article.code, 'ШВГ-600-1200', 'артикул (Code)');
+  assert.equal(back.article.shortSign, 'ШВГ', 'ShortSign');
+  assert.equal(back.article.order, 'Кухня Иванова', 'заказ (OrderName)');
+  assert.equal(back.article.fileType, '1');
+  const check = verifyB3dRoundTrip(model, res.bytes);
+  assert.equal(check.ok, true, 'verify: ' + (check.errors || []).join('; '));
+
+  // синтетический «order = имени» из ридера не пишется обратно как заказ
+  const m2 = testModel();
+  m2.article = { name: 'Полка', order: 'Полка', fileType: '1' };
+  const r2 = saveB3dBytes(m2, { name: 'Полка.b3d', dirty: true, template: null });
+  const { model: b2 } = nativeToViewerModel(r2.bytes);
+  assert.equal(b2.article.name, 'Полка');
+  assert.equal(b2.article.order, 'Полка');   // ридер восстанавливает order=name
+
+  // без article — имя файла без расширения (раньше в Name попадало «model.b3d»)
+  const m3 = testModel();
+  delete m3.article;
+  const r3 = saveB3dBytes(m3, { name: 'model.b3d', dirty: true, template: null });
+  const { model: b3 } = nativeToViewerModel(r3.bytes);
+  assert.equal(b3.article.name, 'model', 'расширение .b3d срезано');
+});
+
 test('native: мета вьюера (suppressed/эскиз/elastic/scheme/visible/matColor) — round-trip по новым ID', () => {
   const model = testModel();
   // структура fixture: root → block → panel + fastener

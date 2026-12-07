@@ -330,6 +330,19 @@ export function verifyB3dRoundTrip(model, bytes, opts = {}) {
     cmp(a.blobRaw, b.blobRaw, 'TriData');
     cmp(a.edgesRaw, b.edgesRaw, 'Edges');
   }
+  // Параметры изделия (§header.js): name — наименование, code — артикул,
+  // order — заказ, fileType. Нативный writer пишет их в Article
+  // (TFurnArticleB: Name/Code/ShortSign/OrderName/FileType).
+  const aa = (model && model.article) || {};
+  const ba = (back && back.article) || {};
+  const an = String(aa.name || ''), bn = String(ba.name || '');
+  if (an && bn && an !== bn) errors.push(`article.name «${an}» → «${bn}»`);
+  const ac = String(aa.code || ''), bc = String(ba.code || '');
+  if (ac && ac !== bc) errors.push(`article.code «${ac}» → «${bc}»`);
+  const ao = String(aa.order || ''), bo = String(ba.order || '');
+  if (ao && ao !== an && ao !== bo) errors.push(`article.order «${ao}» → «${bo}»`);
+  const af = String(aa.fileType || ''), bf = String(ba.fileType || '');
+  if (af && bf && af !== bf) errors.push(`article.fileType «${af}» → «${bf}»`);
   return {
     ok: errors.length === 0,
     errors,

@@ -38,6 +38,7 @@
 | `docs/agents/model-builder.md` | агент-сборщик моделей: конвейер бриф→вопросы→сборка, build-spec v0.1, карта знаний, фазы AB0–AB5, панель «Агент» |
 | `docs/agents/unknown-log.md` | журнал неизвестных сущностей при открытии .b3d (`src/b3d/unknowns.js`, сканер `tools/b3d-unknown-scan.mjs`): увидели → изучили → внедрили |
 | `docs/agents/phases.md` | итог фаз 1–6 |
+| `docs/agents/save-params-map.md` | карта параметров модели при сохранении .b3d (изделие/панели/крепёж/мета — что где живёт и чем контролируется) |
 | `docs/agents/script-engine.md` | движок скриптов Базиса: фазы Ф0–Ф7, контракты realm/ФС/API/GUI, инварианты, сводка боевого прогона |
 | `docs/agents/script-engine-plan.md` | план развития движка: панель свойств `Action.Properties`, интерактивный `Action`, доступ на запись, остаточные API |
 | `docs/agents/render3d-plan.md` | 3D-движок: отображение и интерактив — аудит, визуальное состояние (`src/viewstate.js`), план R0–R4 (режимы/перфоманс) |

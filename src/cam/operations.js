@@ -21,6 +21,9 @@
 
 import { holeSide, cutSide, sideState } from '../ops/side.js';
 import { kindOfCut } from '../ops/kinds.js';
+import { cutMetrics } from '../ops/edit.js';
+import { profileKindOf } from '../ops/profiles.js';
+import { featuresOfOperation, selectStrategy } from './strategies.js';
 
 const num = (v, d = 0) => {
   const n = Number(v);
@@ -58,14 +61,53 @@ function pocketDepth(cut) {
   return d > 0 ? d : 0;
 }
 
+// Паз по траектории (type 0|1 с traj): ширина/глубина и сдвиг профиля поперёк
+// траектории. ptype 1|2 -- ширина = габарит сечения (cutMetrics, §cuts);
+// прочие типы с параметрами -- w/d главнее габарита (ptype=3: в эталоне
+// перепутаны); без w -- габарит. Глубина: |thick|, иначе |d|, иначе габарит
+// сечения по Y в пределах толщины. x0/x1 -- края паза вдоль нормали профиля
+// (0 -- линия траектории, как в draw/groove.js).
+function slotGeom(cut, thk) {
+  const m = cutMetrics(cut, thk);
+  const pt = Number(cut.ptype);
+  let width = 0, x0 = 0, x1 = 0;
+  if ((pt === 1 || pt === 2) && m) { x0 = m.x0; x1 = m.x1; width = m.w; }
+  else if (num(cut.w) > 0) {
+    width = Math.abs(num(cut.w));
+    const cx = m ? (m.x0 + m.x1) / 2 : 0;
+    x0 = cx - width / 2; x1 = cx + width / 2;
+  } else if (m) { x0 = m.x0; x1 = m.x1; width = m.w; }
+  let depth = pocketDepth(cut);
+  if (!(depth > 0) && m) depth = Math.min(thk, Math.max(0, m.d));
+  return { width, x0, x1, depth, profBox: m ? { x0: m.x0, y0: m.y0, x1: m.x1, y1: m.y1 } : null };
+}
+
+function isSlotCut(cut) {
+  const t = String(cut && cut.type);
+  return (t === '0' || t === '1') && !!(cut && cut.traj && cut.traj.elems && cut.traj.elems.length);
+}
+
+// Автовыбор стратегии (strategies.js): признаки + выбранная стратегия и причина.
+function attachStrategy(op, toolD) {
+  op.features = featuresOfOperation(op);
+  const sel = selectStrategy(op, toolD);
+  op.strategy = sel.strategy;
+  op.strategyReason = sel.strategyReason;
+  op.strategyParams = sel.params;
+  op.warnings = sel.warnings;
+  if (op.type === 'slot') op.toolKind = sel.params.toolKind || 'endmill';
+  return op;
+}
+
 /**
  * CAM-операции одной панели.
  * @param {object} panel node.panel ({contour, holes, cuts, thickness, ...})
- * @param {object} [opts] {face:'top'|'bottom', pos, uid, name, desig}
+ * @param {object} [opts] {face:'top'|'bottom', pos, uid, name, desig, toolD}
  * @returns {{frame:string, units:string, source:object, operations:Array, skipped:Array}}
  */
 export function camOperationsForPanel(panel, opts = {}) {
   const thk = Math.abs(num(panel && panel.thickness) || 16);
+  const toolD = num(opts.toolD) > 0 ? num(opts.toolD) : 6;
   const face = opts.face === 'top' || opts.face === 'bottom' ? opts.face : null;
   const operations = [];
   const skipped = [];
@@ -77,7 +119,7 @@ export function camOperationsForPanel(panel, opts = {}) {
   // --- наружный контур: сквозной рез по контуру панели ---
   const contourElems = cloneElems(panel && panel.contour && panel.contour.elems);
   if (contourElems.length >= 2) {
-    operations.push({
+    operations.push(attachStrategy({
       id: 'contour',
       type: 'contour-cut',
       side: face || 'top',
@@ -87,7 +129,7 @@ export function camOperationsForPanel(panel, opts = {}) {
       elems: contourElems,
       ccw: panel.contour.ccw !== undefined ? !!panel.contour.ccw : null,
       source: { kind: 'panel', index: -1 },
-    });
+    }, toolD));
   } else {
     skip({ kind: 'panel', index: -1, type: 'contour-cut', side: face || 'top', reason: 'no-contour: у панели нет наружного контура' });
   }
@@ -112,7 +154,7 @@ export function camOperationsForPanel(panel, opts = {}) {
       return;
     }
     const through = String(h.mode) === '1' || (thk > 0 && depthAbs >= thk - 0.5);
-    operations.push({
+    operations.push(attachStrategy({
       id: `hole:${i}`,
       type: 'drill',
       // сквозное -- свои обе стороны; машинная сторона -- выбранная грань (по умолчанию верх)
@@ -126,7 +168,7 @@ export function camOperationsForPanel(panel, opts = {}) {
       fast: h.fast ?? null,
       frame: 'panel-local',
       source: { kind: 'hole', index: i },
-    });
+    }, toolD));
   });
 
   // --- пазы/выборки ---
@@ -134,34 +176,81 @@ export function camOperationsForPanel(panel, opts = {}) {
     if (!cut) return;
     const side = cutSide(cut, thk);
     const base = { kind: 'cut', index: i, cutKind: kindOfCut(cut), side, name: cut.name || '' };
-    if (!isPocketCut(cut)) {
-      skip({ ...base, type: 'pocket', reason: 'unsupported-cut: в CAM-фазе только плоская выборка (type=2, prof -- область); паз по траектории/сечение не строится' });
+    if (isPocketCut(cut)) {
+      const depth = pocketDepth(cut);
+      if (!(depth > 0)) {
+        skip({ ...base, type: 'pocket', reason: 'pocket-depth-unknown: нет глубины (thick/d пустые)' });
+        return;
+      }
+      if (!own(side)) {
+        skip({ ...base, type: 'pocket', depth, reason: `foreign-side: выборка на стороне ${side}, выбрана грань ${face}` });
+        return;
+      }
+      if (side === 'side') {
+        skip({ ...base, type: 'pocket', depth, reason: 'end-side: выборка привязана к торцу, плоская CAM-фаза пропускает' });
+        return;
+      }
+      const profElems = cloneElems(cut.prof.elems);
+      operations.push(attachStrategy({
+        id: `cut:${i}`,
+        type: 'pocket',
+        side: side === 'both' ? (face || 'top') : side,
+        depth,
+        through: false,
+        thickness: thk,
+        elems: profElems,
+        ccw: cut.prof.ccw !== undefined ? !!cut.prof.ccw : null,
+        frame: 'panel-local',
+        source: { kind: 'cut', index: i, name: cut.name || '', cutType: String(cut.type), ptype: cut.ptype ?? null },
+      }, toolD));
       return;
     }
-    const depth = pocketDepth(cut);
-    if (!(depth > 0)) {
-      skip({ ...base, type: 'pocket', reason: 'pocket-depth-unknown: нет глубины (thick/d пустые)' });
+    if (!isSlotCut(cut)) {
+      skip({ ...base, type: 'slot', reason: 'unsupported-cut: паз без траектории и не плоская выборка (type=2 без traj) — строить нечего' });
       return;
     }
+    // --- паз по траектории (type 0|1): своя сторона по §cuts, как у выборки ---
+    const g = slotGeom(cut, thk);
+    const profKind = profileKindOf(cut.prof, thk);
+    const slotBase = { ...base, type: 'slot', depth: g.depth, width: g.width, profKind };
     if (!own(side)) {
-      skip({ ...base, type: 'pocket', depth, reason: `foreign-side: выборка на стороне ${side}, выбрана грань ${face}` });
+      skip({ ...slotBase, reason: `foreign-side: паз на стороне ${side}, выбрана грань ${face}` });
       return;
     }
     if (side === 'side') {
-      skip({ ...base, type: 'pocket', depth, reason: 'end-side: выборка привязана к торцу, плоская CAM-фаза пропускает' });
+      skip({ ...slotBase, reason: 'end-side: паз привязан к торцу, плоская CAM-фаза пропускает' });
       return;
     }
-    operations.push({
+    if (!(g.width > 0) || !(g.depth > 0)) {
+      skip({ ...slotBase, reason: 'slot-unknown: нет ширины/глубины паза (w/d/thick и профиль пусты)' });
+      return;
+    }
+    if (profKind === 'custom' || base.cutKind === 'profileGroove' || base.cutKind === 'mill') {
+      skip({ ...slotBase, reason: 'custom-profile: сечение паза не прямоугольное/треугольное/дуговое — нужен профильный инструмент, прямым пазом не заменяется' });
+      return;
+    }
+    const trajElems = cloneElems(cut.traj.elems);
+    operations.push(attachStrategy({
       id: `cut:${i}`,
-      type: 'pocket',
+      type: 'slot',
       side: side === 'both' ? (face || 'top') : side,
-      depth,
-      through: false,
+      depth: g.depth,
+      through: g.depth >= thk - 0.5,
       thickness: thk,
-      elems: cloneElems(cut.prof.elems),
+      elems: trajElems,
+      traj: trajElems,
+      width: g.width,
+      x0: g.x0,
+      x1: g.x1,
+      profBox: g.profBox,
+      cutKind: base.cutKind,
+      profKind,
+      ang: num(cut.ang),
+      r: num(cut.r),
+      ptype: cut.ptype ?? null,
       frame: 'panel-local',
       source: { kind: 'cut', index: i, name: cut.name || '', cutType: String(cut.type), ptype: cut.ptype ?? null },
-    });
+    }, toolD));
   });
 
   return {

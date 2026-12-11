@@ -31,6 +31,7 @@ export function emitGrbl(toolpaths, opts = {}) {
 
   for (const tp of list) {
     lines.push(`(operation ${ascii(tp.id || tp.type)} type=${ascii(tp.type)} side=${ascii(tp.side)} depth=${f3(tp.depth)})`);
+    if (tp.strategy) lines.push(`(strategy ${ascii(tp.strategy)}${tp.toolKind ? ` tool=${ascii(tp.toolKind)}` : ''})`);
     if (tp.side === 'bottom') {
       lines.push('(side bottom: flip part and rezero Z at working face before this operation)');
     }

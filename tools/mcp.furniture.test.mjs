@@ -21,6 +21,19 @@ test('describe_furniture: паспорт, формы и установка', asy
   assert.ok(r.install.length >= 2);
 });
 
+test('describe_furniture: петля — свежий паспорт с чашкой и планкой', async () => {
+  const hinge = CAT.groups.flatMap(g => g.fasteners || [])
+    .find(f => Number(f.class) === 4 && f.dims && f.dims.D > 0 && f.dims.X2 > 0);
+  assert.ok(hinge, 'нужна петля с габаритами чашки и планки');
+  const r = await tools.describe_furniture({ key: hinge.key });
+  assert.equal(r.info.drilling.source, 'dims (hinge)');
+  assert.equal(r.drilling.panel1.length, 1, 'чашка');
+  assert.equal(r.drilling.panel2.length, 2, 'планка');
+  assert.equal(r.infoErrors.length, 0);
+  const check = await tools.check_furniture({ key: hinge.key });
+  assert.ok(!check.warnings.some(w => /нет форм сверления/.test(w)), 'у петли формы есть');
+});
+
 test('recommend_furniture: роль и монтаж фильтруют выдачу', async () => {
   const r = await tools.recommend_furniture({ role: 'hinge', panels: 2, limit: 5 });
   assert.ok(r.items.length > 0);

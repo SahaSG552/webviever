@@ -8,7 +8,7 @@ import {
   searchFasteners, fastenerTitle, fastenerArticle, groupNameOf,
   roleOf, roleTitle, schemePositions, schemeApplies, schemeQuantity, fastenerByKey,
 } from '../furn/catalog.js';
-import { validateInfo } from '../furn/info.js';
+import { validateInfo, freshInfo } from '../furn/info.js';
 import { planScheme } from '../furn/plan.js';
 import { findJoints } from '../furn/joints.js';
 
@@ -40,6 +40,19 @@ function allFasteners(cat) {
   return (cat.groups || []).flatMap(g => (g.fasteners || []).map(f => ({ ...f, groupName: g.name })));
 }
 
+/**
+ * Свежий паспорт позиции (buildInfo + ручные уточнения из `--info`).
+ * Замороженный `f.info` из furniture.json устарел: у петли в нём нет чашки и
+ * планки, формы сверления пустые.
+ */
+function infoOf(cat, f) {
+  try {
+    return freshInfo(f, { groupName: f.groupName || groupNameOf(cat, f.id) || '' });
+  } catch {
+    return f.info || null;
+  }
+}
+
 function findFurniture(cat, args = {}) {
   const key = args.key != null ? String(args.key) : '';
   if (key) {
@@ -60,7 +73,7 @@ function findFurniture(cat, args = {}) {
 }
 
 function furnitureRow(cat, f) {
-  const info = f.info || null;
+  const info = infoOf(cat, f);
   return {
     id: f.id,
     key: f.key || null,
@@ -230,7 +243,7 @@ export function createMcpTools(opts = {}) {
       const panels = Number(args.panels);
       const thick = Number(args.thick);
       let rows = query ? searchFasteners(cat, query) : allFasteners(cat);
-      rows = rows.map(f => ({ f, info: f.info || null }))
+      rows = rows.map(f => ({ f, info: infoOf(cat, f) }))
         .filter(({ f }) => !role || (f.info && f.info.role) === role || f.role === role)
         .filter(({ info }) => !Number.isFinite(panels) || !info || !info.mount || info.mount.panels === panels)
         .filter(({ info }) => !Number.isFinite(thick) || !info || !info.mount || !info.mount.params ||
@@ -250,7 +263,7 @@ export function createMcpTools(opts = {}) {
       const cat = await catalog();
       const f = findFurniture(cat, args);
       if (!f) throw new Error('Фурнитура не найдена: ' + (args.key || args.id || args.name || ''));
-      const info = f.info || null;
+      const info = infoOf(cat, f);
       const issues = [];
       const warnings = [];
       if (!info) {

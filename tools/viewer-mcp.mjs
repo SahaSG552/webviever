@@ -134,6 +134,7 @@ const TOOLS = [
   { name: 'snapshot', description: 'PNG-снимок сцены (base64)', inputSchema: { type: 'object', properties: { w: { type: 'number' }, h: { type: 'number' } } } },
   { name: 'export_step', description: 'Экспорт STEP выделенного/видимого (base64)', inputSchema: { type: 'object', properties: {} } },
   { name: 'export_stl', description: 'Экспорт STL выделенного/видимого (base64)', inputSchema: { type: 'object', properties: {} } },
+  { name: 'history', description: 'История правок документа: action=undo|redo|status (по умолчанию status) → idx/length/dirty (есть несохранённые правки)', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['undo', 'redo', 'status'] } } } },
   {
     name: 'run_script',
     description: 'Выполнить JS агента в синхронном движке Базис и пересобрать сцену',

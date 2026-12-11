@@ -6826,6 +6826,7 @@ for (const [id, name, label] of [['stepOut', 'download', 'STEP'], ['stlOut', 'do
 
 initMcpApi({
   getModel: () => st.currentModel,
+  hist,
   findNode,
   selectByUids,
   setVisByUids: (uids, vis) => setVisOp(uids.map(findNode).filter(Boolean), vis),

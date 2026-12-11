@@ -38,7 +38,7 @@ export function createMcpApi(d = {}) {
     exportStepWorld, exportMeshWorld, loadText, runtime, loadCatalog,
     rebuildScene, buildAllBrep, panelDebug,
     scriptRun, scriptLogs, guiList, guiClick, guiSetValue, uiClickBid,
-    mountScriptsDirHost, saveB3d, openB3d,
+    mountScriptsDirHost, saveB3d, openB3d, hist,
     applyMaterialFn, loadMaterialsDb,
   } = d;
 
@@ -162,6 +162,13 @@ export function createMcpApi(d = {}) {
       return btoa(s);
     },
     runScript: mcpTools.run_script,
+    // История правок для агента: откат/повтор шага и признак несохранённых правок.
+    history: (action) => {
+      if (!hist) throw new Error('история недоступна');
+      if (action === 'undo') hist.undo();
+      else if (action === 'redo') hist.redo();
+      return { ok: true, idx: hist.idx, length: hist.length, dirty: hist.isDirty() };
+    },
     // GUI скриптов для агента: смонтированный скрипт по имени, журнал, контролы.
     runScriptFile: async args => {
       if (!runtime || typeof runtime.run !== 'function') throw new Error('Движок скриптов недоступен');

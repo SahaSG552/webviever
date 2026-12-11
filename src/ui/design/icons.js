@@ -460,7 +460,8 @@ export const PANEL_ICONS = {
   'sk-cons': 'constraints',
   'sk-entities': 'entities',
   'sk-section': 'section',
-  'sk-edit': 'edit'
+  'sk-edit': 'edit',
+  'sk-nesting': 'grid'
 };
 
 export function panelIconName(id) {

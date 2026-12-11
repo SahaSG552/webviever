@@ -469,7 +469,8 @@ export const PANEL_ICONS = {
   'sk-section': 'section',
   'sk-edit': 'edit',
   'sk-nesting': 'grid',
-  'sk-cam': 'cam'
+  'sk-cam': 'cam',
+  production: 'exp'
 };
 
 export function panelIconName(id) {

@@ -92,6 +92,7 @@ import { faceOfNormal } from './sketch/frames.js';
 import { openDrawings } from './draw/ui.js';
 import { openNestingPanel } from './nesting/ui.js';
 import { openCamPanel } from './cam/ui.js';
+import { mountProductionPanel } from './production/ui.js';
 import { buildPanelMesh } from './brep.js';
 // Дерево модели и BREP-конструкции — по одному входу (фасады П4).
 import {
@@ -445,6 +446,7 @@ mountPanels([
   { id: 'hist', title: 'История', el: document.getElementById('hist') },
   { id: 'agent', title: 'Агент', el: document.getElementById('agent') }
 ]);
+mountProductionPanel();
 mountHistoryActions();
 mountAgentPanel(document.getElementById('agent'), { model: () => st.currentModel });
 mountViewsToolbar();

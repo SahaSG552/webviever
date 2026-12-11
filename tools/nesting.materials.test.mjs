@@ -111,3 +111,22 @@ test('overrides: field replaces wholesale, empty sheets fall back to DB', () => 
   reloaded.removeMaterial(key);
   assert.deepEqual(reloaded.getFor(key), {});
 });
+
+test('tex: DB TEXTURE_ORIENTATION wins over none, override wins over DB', () => {
+  const row = rowOf({
+    ID_M: '1', ARTICLE: 'U708', NAME: 'LDSP White U708', GROUP_TYPE: '2',
+    THICKNESS: '16.00', LENGTH: '2780.00', WIDTH: '2050.00', TEXTURE_ORIENTATION: '2',
+  });
+  const db = { format: 2, fields: MATERIAL_FIELDS, rows: [row] };
+  const fromDb = resolveMaterialParams(part(), db, null);
+  assert.equal(fromDb.tex, 2);
+  assert.equal(fromDb.texSource, 'db');
+
+  const withOverride = resolveMaterialParams(part(), db, { tex: 1 });
+  assert.equal(withOverride.tex, 1);
+  assert.equal(withOverride.texSource, 'override');
+
+  const noDb = resolveMaterialParams(part(), null, null);
+  assert.equal(noDb.tex, 0);
+  assert.equal(noDb.texSource, 'none');
+});

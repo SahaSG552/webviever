@@ -120,6 +120,16 @@ test('priority: group > per-material override > db/fallback', () => {
   assert.equal(eff.sheetSource, 'override');
 });
 
+test('normalize: bazis strategy dropped (it is a postprocessor), packAxis validated', () => {
+  const g = normalizeGroup({ id: 'x', strategies: ['bazis', 'sparrow', 'junk'], packAxis: 'y', postprocessor: 'bazis' });
+  assert.deepEqual(g.strategies, ['sparrow']);
+  assert.equal(g.packAxis, 'y');
+  assert.deepEqual(g.postprocessors, [], 'legacy bazis postprocessor dropped');
+  const g2 = normalizeGroup({ id: 'y', postprocessor: 'selco_xml' });
+  assert.deepEqual(g2.postprocessors, ['selco_xml'], 'legacy selco migrates to the array');
+  assert.equal(g2.packAxis, null);
+});
+
 test('empty/invalid group sheets are dropped, never a broken format', () => {
   assert.deepEqual(normalizeGroup({ id: 'x', sheets: [{ w: 0, h: 5 }, { w: 100, h: 50 }] }).sheets, [{ w: 100, h: 50 }]);
   assert.deepEqual(normalizeGroup({ id: 'x', sheets: 'junk' }).sheets, []);

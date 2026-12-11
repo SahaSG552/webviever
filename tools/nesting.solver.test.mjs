@@ -22,10 +22,15 @@ const paramsFor = (part, o = {}) => resolveMaterialParams(part, null, {
   trimMm: o.trimMm ?? 0,
   kerf: o.kerf ?? 0,
   ...(o.rotation ? { rotation: o.rotation } : {}),
+  ...(o.tex != null ? { tex: o.tex } : {}),
 });
 
 function solo(parts, o = {}) {
-  const params = new Map(parts.map((p) => [paramsFor(p, o).key, paramsFor(p, o)]));
+  const params = new Map(parts.map((p) => {
+    const q = paramsFor(p, o);
+    if (o.packAxis) q.packAxis = o.packAxis;
+    return [q.key, q];
+  }));
   return solveNesting(groupParts(parts, params));
 }
 
@@ -121,5 +126,29 @@ test('groups: different materials never share a sheet; instances sorted by blank
   assert.equal(keys.size, 2);
   for (const s of res.sheets) {
     assert.ok(s.placements.every((pl) => pl.instanceId.startsWith('i')));
+  }
+});
+
+test('sheet grain: part grain must align with sheet grain (rotates 90 when perpendicular)', () => {
+  const grained = mkPart('G1', 450, 250, { tex: 2, rotation_allow: 180 }); // grain along Y
+  // sheet grain horizontal (tex=1, along X): part must rotate 90 to align
+  const r1 = solo([grained], { sheets: [{ w: 1000, h: 1000 }], rotation: 'free', tex: 1 });
+  assert.equal(r1.unplaced.length, 0);
+  assert.equal(r1.sheets[0].placements[0].rot, 90);
+  // sheet grain vertical (tex=2): rot 0 aligns
+  const r2 = solo([grained], { sheets: [{ w: 1000, h: 1000 }], rotation: 'free', tex: 2 });
+  assert.equal(r2.sheets[0].placements[0].rot, 0);
+  // no sheet grain: previous behaviour (grain part never rotates 90)
+  const tallSheet = { sheets: [{ w: 300, h: 500 }], rotation: 'free' };
+  const r3 = solo([grained], tallSheet);
+  assert.equal(r3.unplaced.length, 1, 'still does not fit rotated without sheet grain');
+});
+
+test('packAxis: x/y/optimal all place every part', () => {
+  const parts = [mkPart('P1', 600, 400), mkPart('P2', 300, 300), mkPart('P3', 200, 200)];
+  for (const packAxis of ['x', 'y', 'optimal']) {
+    const res = solo(parts, { kerf: 4, packAxis });
+    assert.equal(res.unplaced.length, 0, `packAxis=${packAxis}`);
+    assert.equal(res.sheets.reduce((a, s) => a + s.placements.length, 0), 3);
   }
 });

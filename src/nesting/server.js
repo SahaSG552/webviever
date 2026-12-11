@@ -88,6 +88,8 @@ export function materialsFromGroups(groups) {
           .filter((s) => s.w > 0 && s.h > 0),
         trim_mm: Number(p.trimMm ?? p.trim_mm) || 0,
         kerf: Number(p.kerf) || 0,
+        tex: Number(p.tex) || 0,
+        pack_axis: p.packAxis || 'optimal',
         spacing: Number(p.spacing) || 0,
         rotation: p.rotation || 'free',
         ...(p.postprocessor ? { postprocessor: p.postprocessor } : {}),

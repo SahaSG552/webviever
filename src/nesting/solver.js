@@ -26,9 +26,27 @@ export function rotation90Allowed(part, params) {
   return true;
 }
 
+// Ось текстуры: 2 — вдоль Y (первый размер детали), 1 — вдоль X, иначе нет.
+const grainAxisOf = (tex) => {
+  const t = Number(tex) || 0;
+  return t === 2 ? 'y' : t === 1 ? 'x' : null;
+};
+
 function orientations(inst, params) {
-  const out = [{ rot: 0, w: inst.w, h: inst.h }];
-  if (inst.w !== inst.h && rotation90Allowed(inst.part, params)) {
+  const partAxis = grainAxisOf(inst.part && inst.part.tex);
+  const sheetAxis = grainAxisOf(params && params.tex);
+  const fixed = params && params.rotation === 'fixed';
+  const axisOk = (rot) => {
+    if (!partAxis || !sheetAxis) return true;
+    const a = rot === 90 ? (partAxis === 'x' ? 'y' : 'x') : partAxis;
+    return a === sheetAxis;
+  };
+  const out = [];
+  if (axisOk(0)) out.push({ rot: 0, w: inst.w, h: inst.h });
+  // Зерно детали и листа обязаны совпасть: если оси перпендикулярны, деталь
+  // обязана лечь повёрнутой на 90° — даже если rotation_allow=180 (зерно).
+  const need90 = partAxis && sheetAxis && partAxis !== sheetAxis;
+  if (inst.w !== inst.h && !fixed && axisOk(90) && (rotation90Allowed(inst.part, params) || need90)) {
     out.push({ rot: 90, w: inst.h, h: inst.w });
   }
   return out;
@@ -59,16 +77,20 @@ function chooseFormat(group, formats) {
 }
 
 // Кандидат в free-rect: раздутый прямоугольник (ow,oh) впихивается или нет.
-function bestInRect(rect, floors) {
+// axis: 'x' — укладка преимущественно вдоль X (сначала низкие y, строка по X),
+//       'y' — вдоль Y (сначала малые x, колонка по Y), null — прежний BSSF.
+function bestInRect(rect, floors, axis) {
   let best = null;
   for (const o of floors) {
     if (o.ow > rect.w + EPS || o.oh > rect.h + EPS) continue;
     const shortLeftover = Math.min(rect.w - o.ow, rect.h - o.oh);
     const areaLeftover = rect.w * rect.h - o.ow * o.oh;
-    const cand = { ...o, shortLeftover, areaLeftover };
+    const primary = axis === 'x' ? rect.y : axis === 'y' ? rect.x : 0;
+    const cand = { ...o, shortLeftover, areaLeftover, primary };
     if (!best
-      || cand.shortLeftover < best.shortLeftover - EPS
-      || (Math.abs(cand.shortLeftover - best.shortLeftover) <= EPS && cand.areaLeftover < best.areaLeftover - EPS)) {
+      || cand.primary < best.primary - EPS
+      || (Math.abs(cand.primary - best.primary) <= EPS && cand.shortLeftover < best.shortLeftover - EPS)
+      || (Math.abs(cand.primary - best.primary) <= EPS && Math.abs(cand.shortLeftover - best.shortLeftover) <= EPS && cand.areaLeftover < best.areaLeftover - EPS)) {
       best = cand;
     }
   }
@@ -104,7 +126,7 @@ function splitFreeRects(freeRects, used) {
   return pruneFreeRects(out);
 }
 
-function solveGroup(group, sheets, unplaced) {
+function solveGroupAxis(group, sheets, unplaced, axis) {
   const params = group.params;
   const kerf = Number(params.kerf) || 0;
   const trimMm = Number(params.trimMm) || 0;
@@ -137,21 +159,30 @@ function solveGroup(group, sheets, unplaced) {
 
   for (const inst of group.instances) {
     const floors = orientations(inst, params).map((o) => ({ rot: o.rot, w: o.w, h: o.h, ow: o.w + kerf, oh: o.h + kerf }));
+    if (!floors.length) {
+      unplaced.push({
+        instanceId: inst.instanceId,
+        part_id: inst.part_id,
+        reason: 'grain: направление текстуры детали не совпадает с текстурой листа при фиксированном повороте',
+      });
+      continue;
+    }
     let best = null;
     for (const sheet of runSheets) {
       for (const rect of sheet.freeRects) {
-        const cand = bestInRect(rect, floors);
+        const cand = bestInRect(rect, floors, axis);
         if (!cand) continue;
         const scored = { ...cand, sheet, rect };
         if (!best
-          || scored.shortLeftover < best.shortLeftover - EPS
-          || (Math.abs(scored.shortLeftover - best.shortLeftover) <= EPS && scored.areaLeftover < best.areaLeftover - EPS)) {
+          || scored.primary < best.primary - EPS
+          || (Math.abs(scored.primary - best.primary) <= EPS && scored.shortLeftover < best.shortLeftover - EPS)
+          || (Math.abs(scored.primary - best.primary) <= EPS && Math.abs(scored.shortLeftover - best.shortLeftover) <= EPS && scored.areaLeftover < best.areaLeftover - EPS)) {
           best = scored;
         }
       }
     }
     if (!best) {
-      const fresh = bestInRect({ x: 0, y: 0, w: usable.w, h: usable.h }, floors);
+      const fresh = bestInRect({ x: 0, y: 0, w: usable.w, h: usable.h }, floors, axis);
       if (!fresh) {
         unplaced.push({
           instanceId: inst.instanceId,
@@ -181,6 +212,32 @@ function solveGroup(group, sheets, unplaced) {
       ? Math.round((100 * (1 - sheet.usedArea / usableArea)) * 100) / 100
       : 100;
   }
+}
+
+/**
+ * Раскрой одной группы с учётом packAxis: 'x'/'y' — укладка преимущественно
+ * вдоль оси; 'optimal' — обе оси, побеждает вариант с меньшим числом листов
+ * (при равенстве — меньший суммарный отход); без packAxis — прежний BSSF.
+ */
+function solveGroup(group, sheets, unplaced) {
+  const axis = group.params && group.params.packAxis;
+  if (axis === 'x' || axis === 'y') {
+    solveGroupAxis(group, sheets, unplaced, axis);
+    return;
+  }
+  if (axis !== 'optimal') {
+    solveGroupAxis(group, sheets, unplaced, null);
+    return;
+  }
+  const s1 = [], u1 = [], s2 = [], u2 = [];
+  solveGroupAxis(group, s1, u1, 'x');
+  solveGroupAxis(group, s2, u2, 'y');
+  const score = (ss, uu) => [ss.length + uu.length * 1000, ss.reduce((a, s) => a + (s.wastePct || 100), 0)];
+  const [a1, b1] = score(s1, u1);
+  const [a2, b2] = score(s2, u2);
+  const win = (a1 < a2 || (a1 === a2 && b1 <= b2)) ? [s1, u1] : [s2, u2];
+  sheets.push(...win[0]);
+  unplaced.push(...win[1]);
 }
 
 /**

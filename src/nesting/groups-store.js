@@ -35,7 +35,6 @@ export const NESTING_STRATEGIES = [
   { id: 'blf', label: 'BLF (NFP)' },
   { id: 'guillotine', label: 'Гильотина (2-stage saw)' },
   { id: 'linear', label: 'Линейный (1D)' },
-  { id: 'bazis', label: 'Базис раскрой' },
 ];
 const STRATEGY_IDS = NESTING_STRATEGIES.map((s) => s.id);
 export const DEFAULT_STRATEGIES = ['sparrow', 'extreme', 'blf'];
@@ -81,6 +80,9 @@ export function normalizeGroup(raw, fallbackId) {
     // Тип кроя группы: null — по кромкам детали (Базис clip/allow, как раньше),
     // 'finish' — чистовой (деталь в точный размер), 'rough' — черновой (минус кромка).
     cutType: raw.cutType === 'finish' || raw.cutType === 'rough' ? raw.cutType : null,
+    // Ось формирования раскроя: 'x'/'y' — укладка преимущественно вдоль оси,
+    // 'optimal' — перебрать обе и взять лучшую; null — оптимально (дефолт).
+    packAxis: raw.packAxis === 'x' || raw.packAxis === 'y' || raw.packAxis === 'optimal' ? raw.packAxis : null,
     sheets: normalizeSheets(raw.sheets),
   };
 }
@@ -217,7 +219,7 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
   const gid = st.assignment[base.key] || null;
   const group = gid ? st.groups.find((g) => g.id === gid) || null : null;
   if (!group) {
-    return { ...base, configured: false, groupId: null, groupName: null, postprocessor: 'dxf', postprocessors: [], strategies: [...DEFAULT_STRATEGIES], spacing: 0, cutType: null };
+    return { ...base, configured: false, groupId: null, groupName: null, postprocessor: 'dxf', postprocessors: [], strategies: [...DEFAULT_STRATEGIES], spacing: 0, cutType: null, packAxis: 'optimal' };
   }
   const sheets = normalizeSheets(group.sheets);
   return {
@@ -231,6 +233,7 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
     postprocessor: (group.postprocessors && group.postprocessors[0]) || 'dxf',
     postprocessors: [...(group.postprocessors || [])],
     strategies: (group.strategies && group.strategies.length) ? [...group.strategies] : [...DEFAULT_STRATEGIES],
+    packAxis: group.packAxis || 'optimal',
     cutType: group.cutType || null,
     configured: (sheets.length ? sheets : base.sheets).length > 0,
     groupId: group.id,

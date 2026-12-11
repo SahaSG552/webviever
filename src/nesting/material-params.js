@@ -96,6 +96,28 @@ function normSheets(arr) {
   return out.length ? out : null;
 }
 
+/** Нормализация направления текстуры: 0=default, 1=горизонтально, 2=вертикально, 3=произвольное. */
+export function parseTexOrientation(v) {
+  if (v == null || v === '') return null;
+  if (typeof v === 'string') {
+    if (/vert/i.test(v)) return 2;
+    if (/horiz/i.test(v)) return 1;
+  }
+  const n = Number(v);
+  return [0, 1, 2, 3].includes(n) ? n : null;
+}
+
+/** Направление текстуры листа из строки базы (TEXTURE_ORIENTATION). */
+export function texOfDbRow(row, db) {
+  if (!row) return null;
+  if (Array.isArray(row)) {
+    const norm = normalizeDb(db);
+    if (!norm) return null;
+    return parseTexOrientation(rowGet(norm, row, 'TEXTURE_ORIENTATION'));
+  }
+  return parseTexOrientation(row.TEXTURE_ORIENTATION ?? row.textureOrientation);
+}
+
 function normOverride(raw) {
   if (!raw || typeof raw !== 'object') return {};
   const out = {};
@@ -110,6 +132,8 @@ function normOverride(raw) {
     if (v >= 0) out.kerf = v;
   }
   if (ROTATIONS.includes(raw.rotation)) out.rotation = raw.rotation;
+  const tex = parseTexOrientation(raw.tex);
+  if (tex != null) out.tex = tex;
   return out;
 }
 
@@ -200,6 +224,11 @@ export function createMaterialOverrides(opts = {}) {
         if (ROTATIONS.includes(patch.rotation)) next.rotation = patch.rotation;
         else delete next.rotation;
       }
+      if ('tex' in patch) {
+        const tex = parseTexOrientation(patch.tex);
+        if (tex != null) next.tex = tex;
+        else delete next.tex;
+      }
       if (Object.keys(next).length) state[key] = next;
       else delete state[key];
       persist();
@@ -228,8 +257,8 @@ function overrideFor(key, overrides) {
     return normOverride(overrides.materials[key]);
   }
   if (overrides[key] && typeof overrides[key] === 'object') return normOverride(overrides[key]);
-  // Прямой патч одного материала: {sheets|trimMm|kerf|rotation}
-  if ('sheets' in overrides || 'trimMm' in overrides || 'kerf' in overrides || 'rotation' in overrides) {
+  // Прямой патч одного материала: {sheets|trimMm|kerf|rotation|tex}
+  if ('sheets' in overrides || 'trimMm' in overrides || 'kerf' in overrides || 'rotation' in overrides || 'tex' in overrides) {
     return normOverride(overrides);
   }
   return {};
@@ -258,11 +287,13 @@ export function resolveMaterialParams(part, db, overrides) {
 
   let sheets = null;
   let sheetSource = 'fallback';
+  let dbTex = null;
   if (db) {
     const { db: norm, idx } = dbWithIndex(db);
     if (norm && idx) {
       const match = matchRow(norm, idx, { name, article: matArt, thick: thickness, types: ['2'] });
       if (match.row) {
+        dbTex = texOfDbRow(match.row, norm);
         const fmt = sheetFormatOfDbRow(match.row, norm);
         if (fmt) {
           sheets = [fmt];
@@ -287,5 +318,7 @@ export function resolveMaterialParams(part, db, overrides) {
     trimMm: override.trimMm != null ? override.trimMm : DEFAULT_TRIM_MM,
     kerf: override.kerf != null ? override.kerf : DEFAULT_KERF_MM,
     rotation: override.rotation || defaultRotationOfPart(part),
+    tex: override.tex != null ? override.tex : (dbTex != null ? dbTex : 0),
+    texSource: override.tex != null ? 'override' : (dbTex != null ? 'db' : 'none'),
   };
 }

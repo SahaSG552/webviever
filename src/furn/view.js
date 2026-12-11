@@ -73,6 +73,29 @@ function holeBodyMaterial() {
   return m;
 }
 
+// ponytail: геометрии тел сверления шарятся по ключу (r, depth, сегменты) на
+// весь сеанс. dispose() в three освобождает только GPU-буферы — атрибуты
+// остаются в JS, и расшаренная геометрия соседа перегружается при рендере,
+// поэтому traverse-dispose в rebuild/clear сцены её не ломает. Ключей —
+// каталог размеров сверления, а не число деталей модели.
+const drillGeoCache = new Map();
+function sharedPair(key, makeGeo) {
+  let rec = drillGeoCache.get(key);
+  if (!rec) {
+    const geo = makeGeo();
+    rec = { geo, edges: new THREE.EdgesGeometry(geo, 22) };
+    drillGeoCache.set(key, rec);
+  }
+  return rec;
+}
+function drillPair(r, depth) {
+  return sharedPair(`cyl20:${r}:${depth}`, () => {
+    const geo = new THREE.CylinderGeometry(r, r, depth, 20, 1, false);
+    geo.translate(0, depth / 2, 0); // основание — в точке входа
+    return geo;
+  });
+}
+
 /** Выделение фурнитуры — обычная заливка, без проволочной сетки. */
 export function frameSelectionMaterial() {
   if (matCache.has('frame-sel')) return matCache.get('frame-sel');
@@ -145,17 +168,17 @@ export function buildFastenerFrame(node) {
   const showHoles = !(node.fast && node.fast.showHoles === false);
   const up = new THREE.Vector3(0, 1, 0);
 
-  const addPart = (geo, position, quaternion, hole = false) => {
+  const addPart = (pair, position, quaternion, hole = false) => {
     const part = new THREE.Group();
     if (hole) { part.userData.holeBody = true; part.visible = showHoles; }
-    const mesh = new THREE.Mesh(geo, hole ? holeBodyMaterial() : mat);
+    const mesh = new THREE.Mesh(pair.geo, hole ? holeBodyMaterial() : mat);
     mesh.userData.furnitureFrame = true;
     if (hole) mesh.userData.holeBody = true;
     mesh.userData.node = node;
     mesh.position.copy(position);
     mesh.quaternion.copy(quaternion);
     part.add(mesh);
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 22), edgeMat);
+    const edges = new THREE.LineSegments(pair.edges, edgeMat);
     edges.userData.furnitureEdge = true;
     edges.position.copy(position);
     edges.quaternion.copy(quaternion);
@@ -170,16 +193,14 @@ export function buildFastenerFrame(node) {
     if (!(r > 0) || !(depth > 0)) continue;
     const axis = (d.axis === 0 || d.axis === 1 || d.axis === 2) ? d.axis : 2;
     const sign = d.sign < 0 ? -1 : 1;
-    const geo = new THREE.CylinderGeometry(r, r, depth, 20, 1, false);
-    geo.translate(0, depth / 2, 0);                  // основание — в точке входа
     const dir = new THREE.Vector3(axis === 0 ? sign : 0, axis === 1 ? sign : 0, axis === 2 ? sign : 0);
     const quat = new THREE.Quaternion().setFromUnitVectors(up, dir);
-    addPart(geo, new THREE.Vector3(Number(d.x) || 0, Number(d.y) || 0, Number(d.z) || 0), quat, true);
+    addPart(drillPair(r, depth), new THREE.Vector3(Number(d.x) || 0, Number(d.y) || 0, Number(d.z) || 0), quat, true);
     drew++;
   }
   if (!drew) {
     const size = 8;
-    addPart(new THREE.BoxGeometry(size, size, size), new THREE.Vector3(0, 0, 0), new THREE.Quaternion());
+    addPart(sharedPair('box8', () => new THREE.BoxGeometry(size, size, size)), new THREE.Vector3(0, 0, 0), new THREE.Quaternion());
   }
   return g;
 }

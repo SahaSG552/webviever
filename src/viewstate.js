@@ -182,7 +182,8 @@ export function dropEdgesCacheFor(obj) {
 export function refreshMeshEdges(mesh, mode) {
   for (const k of ['edges', 'edgesDash']) {
     const e = mesh.userData[k];
-    if (e) { mesh.remove(e); if (k === 'edgesDash') e.material.dispose(); mesh.userData[k] = null; }
+    if (e) { mesh.remove(e); if (k === 'edgesDash') e.material.dispose(); }
+    mesh.userData[k] = null;
   }
   // геометрию снятых слоёв НЕ dispose-им: она в кэше (см. выше)
   const n = mesh.userData.node;
@@ -194,10 +195,11 @@ export function refreshMeshEdges(mesh, mode) {
   if (!plan.solid) return;
   let cached = edgesGeoCache.get(mesh.geometry.uuid);
   if (!cached) {
-    const solid = new THREE.EdgesGeometry(mesh.geometry, 25);
-    cached = { solid, dash: dashedSegsFromEdges(solid, 10, 7) };
+    cached = { solid: new THREE.EdgesGeometry(mesh.geometry, 25), dash: null };
     edgesGeoCache.set(mesh.geometry.uuid, cached);
   }
+  // perf3d(c): пунктир считаем ЛЕНИВО — только когда план реально скрытый
+  // (xray/tech). В 'edges'/'wire' dashedSegs — чистая трата на каждый меш.
   const eGeo = cached.solid;
   const mat = (mode === 'xray')
     ? xEdgeMat(plan.color)
@@ -206,6 +208,7 @@ export function refreshMeshEdges(mesh, mode) {
   mesh.add(eg);
   mesh.userData.edges = eg;
   if (plan.hidden) {
+    if (!cached.dash) cached.dash = dashedSegsFromEdges(cached.solid, 10, 7);
     const dg = new THREE.LineSegments(cached.dash, new THREE.LineBasicMaterial({
       color: plan.hiddenColor, transparent: true, opacity: 0.9,
       depthTest: true, depthFunc: THREE.GreaterDepth, depthWrite: false,
@@ -250,6 +253,39 @@ export function disposeSelCover(o) {
     m.dispose();
     o.userData.selCoverMat = null;
   }
+}
+
+/**
+ * Освободить материалы умирающего поддерева (perf3d(d)): закрытие/переоткрытие
+ * модели и точечные пересборки раньше диспозили только геометрии — per-node
+ * клоны (edgeColor, draft, tex, пунктир, покрытие, hover) текли в GPU.
+ * Каждый материал диспозится ОДИН раз (Set): общие кэшированные материалы
+ * после dispose() переинициализируются three при следующем рендере, поэтому
+ * dispose общего материала соседа безопасен. userData.baseMat НЕ трогаем —
+ * это общий материал из кэша build.js, а не per-node клон. Текстуру-клон
+ * (texMat) диспозим вместе с материалом; исходник в texCache не трогаем.
+ * @returns {number} сколько материалов освобождено
+ */
+export function disposeSubtreeMaterials(root) {
+  if (!root || !root.traverse) return 0;
+  const seen = new Set();
+  let n = 0;
+  const kill = (m) => {
+    if (m && !seen.has(m)) { seen.add(m); if (m.dispose) m.dispose(); n++; }
+  };
+  root.traverse(o => {
+    const ud = o.userData || {};
+    if (ud.selCoverMat) { kill(ud.selCoverMat); ud.selCoverMat = null; }
+    if (ud.selMat) { kill(ud.selMat); ud.selMat = null; }
+    if (ud.hoverMat) { kill(ud.hoverMat); delete ud.hoverMat; delete ud.hoverBase; }
+    if (ud.draftMat) { kill(ud.draftMat); ud.draftMat = null; }
+    const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    for (const m of mats) {
+      kill(m);
+      if (ud.texMat && m && m.map && m.map.dispose) m.map.dispose();
+    }
+  });
+  return n;
 }
 
 /** Каркас фурнитуры в выделении остаётся каркасом (свой материал). */
@@ -380,6 +416,9 @@ function eachVisual(obj, fn) {
 }
 
 function hoverMesh(m) {
+  // perf3d(b): линии клонировать бессмысленно (emissive у LineBasic нет),
+  // кромочные полосы — не тело узла; клон только на меши тела.
+  if (!m.isMesh || m.userData.edge || m.userData.edgeLayer) return;
   if (m.userData.op || m.userData.issue || m.userData.origMat) return;
   if (m.userData.hoverMat) return;
   const base = m.material;

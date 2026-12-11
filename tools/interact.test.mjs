@@ -1,7 +1,7 @@
 // tools/interact.test.mjs — рамка выбора и hover-политика (§render3d-plan R2)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { marqueeRect, selectByMarquee, projectNodeBounds, setMathClasses, hoverAllowed } from '../src/interact.js';
+import { marqueeRect, selectByMarquee, projectNodeBounds, setMathClasses, hoverAllowed, hoverPickKey, hoverPickNeeded } from '../src/interact.js';
 
 test('marqueeRect: окно слева-направо, пересечение справа-налево', () => {
   assert.equal(marqueeRect(10, 10, 50, 50).window, true);
@@ -42,6 +42,15 @@ test('hoverAllowed: запрещён при инструментах, драге
   assert.equal(hoverAllowed({ ...ok, furnPlacerActive: true }), false);
   assert.equal(hoverAllowed({ ...ok, marquee: true }), false);
   assert.equal(hoverAllowed({ ...ok, actionOpen: true }), false);
+});
+
+test('perf3d(b): hoverPickKey — пик нужен только при смене пикселя/камеры/версии сцены', () => {
+  const k1 = hoverPickKey(100, 200, 'camA', 3);
+  assert.equal(hoverPickNeeded(k1, hoverPickKey(100, 200, 'camA', 3)), false, 'тот же пиксель+камера+сцена — пик не нужен');
+  assert.equal(hoverPickNeeded(k1, hoverPickKey(101, 200, 'camA', 3)), true, 'курсор сдвинулся');
+  assert.equal(hoverPickNeeded(k1, hoverPickKey(100, 200, 'camB', 3)), true, 'камера сдвинулась');
+  assert.equal(hoverPickNeeded(k1, hoverPickKey(100, 200, 'camA', 4)), true, 'сцена пересобрана');
+  assert.equal(hoverPickNeeded(null, k1), true, 'первый пик');
 });
 
 // projectNodeBounds — с настоящими three-классами

@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import {
   applySceneState, applySelectedState, selectionMaterial, resetSelectionMaterials,
   refreshMeshEdges, HIGHLIGHT, disposeEdgesCache, dropEdgesCacheFor, setFastEdges,
+  disposeSubtreeMaterials, setHoverObject, clearHoverObject,
 } from '../src/viewstate.js';
 import { MODE_STYLE } from '../src/viewmodes.js';
 
@@ -161,6 +162,80 @@ test('R4: кэш рёбер — одна EdgesGeometry на исходную г�
   assert.equal(a.userData.edges.geometry, g1, 'после цикла режимов геометрия переиспользована');
   disposeEdgesCache();
   assert.ok(true, 'disposeEdgesCache не падает');
+});
+
+test('perf3d(c): пунктир только в режимах со скрытыми рёбрами (xray), кэш переиспользуется', () => {
+  resetSelectionMaterials();
+  const a = mesh(0x444444, { uid: '60', type: 'panel' });
+  refreshMeshEdges(a, 'edges');
+  assert.ok(a.userData.edges, 'в «Гранях» сплошные рёбра есть');
+  assert.equal(a.userData.edgesDash, null, 'в «Гранях» пунктира нет');
+  refreshMeshEdges(a, 'xray');
+  assert.ok(a.userData.edgesDash, 'в xray пунктир скрытых рёбер есть');
+  const solid1 = a.userData.edges.geometry, dash1 = a.userData.edgesDash.geometry;
+  refreshMeshEdges(a, 'edges');
+  assert.equal(a.userData.edgesDash, null, 'возврат в «Грани» снимает пунктир');
+  assert.equal(a.userData.edges.geometry, solid1, 'solid из кэша по uuid');
+  refreshMeshEdges(a, 'xray');
+  assert.equal(a.userData.edgesDash.geometry, dash1, 'dash из кэша по uuid, не пересчитан');
+  refreshMeshEdges(a, 'tech');
+  assert.ok(a.userData.edgesDash, 'в tech скрытые — пунктиром');
+  refreshMeshEdges(a, 'shade');
+  assert.equal(a.userData.edges, null);
+  assert.equal(a.userData.edgesDash, null);
+  disposeEdgesCache();
+});
+
+test('perf3d(b): hover клонирует только тело меша — линии и кромки без клонов', () => {
+  resetSelectionMaterials();
+  const g = new THREE.Group();
+  const body = mesh(0x777777, { uid: '80', type: 'panel' });
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x999999 }));
+  edge.userData.edge = true;
+  const ln = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x555555 }));
+  g.add(body, edge, ln);
+  const bodyMat = body.material, edgeMat = edge.material, lineMat = ln.material;
+  assert.equal(setHoverObject(g), true);
+  assert.notEqual(body.material, bodyMat, 'тело получило hover-клон');
+  assert.equal(edge.material, edgeMat, 'кромка не клонируется');
+  assert.equal(ln.material, lineMat, 'линия не клонируется');
+  assert.equal(setHoverObject(g), false, 'повторный set тем же объектом — no-op');
+  clearHoverObject();
+  assert.equal(body.material, bodyMat, 'снятие вернуло базовый материал');
+});
+
+test('perf3d(d): disposeSubtreeMaterials — каждый материал один раз, per-node клоны и tex-клон, baseMat цел', () => {
+  resetSelectionMaterials();
+  const spy = (m) => { m.__n = 0; const orig = m.dispose.bind(m); m.dispose = () => { m.__n++; orig(); }; return m; };
+  const g = new THREE.Group();
+  const shared = spy(new THREE.MeshStandardMaterial({ color: 0x111111 }));
+  const a = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), shared);
+  a.userData.node = { uid: '70', type: 'panel' };
+  const b = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), shared);
+  b.userData.node = { uid: '71', type: 'panel' };
+  const cover = spy(new THREE.MeshStandardMaterial({ color: 0x222222 }));
+  a.userData.selCoverMat = cover;
+  const draftBase = spy(new THREE.LineBasicMaterial({ color: 0x333333 }));
+  const line = new THREE.Line(new THREE.BufferGeometry(), draftBase);
+  line.userData.draft = true; line.userData.draftMat = draftBase;
+  const baseMat = spy(new THREE.MeshStandardMaterial({ color: 0x444444 }));
+  const texMat = spy(new THREE.MeshStandardMaterial({ color: 0xffffff }));
+  const texClone = spy(Object.assign(new THREE.Texture(), {}));
+  texMat.map = texClone;
+  const c = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), texMat);
+  c.userData.node = { uid: '72', type: 'panel' };
+  c.userData.texMat = true; c.userData.baseMat = baseMat;
+  g.add(a, b, line, c);
+  const n = disposeSubtreeMaterials(g);
+  assert.equal(shared.__n, 1, 'общий материал — один dispose на два меша');
+  assert.equal(cover.__n, 1, 'клон покрытия dispose');
+  assert.equal(draftBase.__n, 1, 'draftMat dispose один раз');
+  assert.equal(texMat.__n, 1, 'tex-материал dispose');
+  assert.equal(texClone.__n, 1, 'tex-клон dispose');
+  assert.equal(baseMat.__n, 0, 'baseMat (общий кэш) не тронут');
+  assert.equal(a.userData.selCoverMat, null, 'ссылки на клоны очищены');
+  assert.ok(n >= 4);
+  assert.equal(disposeSubtreeMaterials(null), 0);
 });
 
 test('R4: dropEdgesCacheFor выбрасывает записи умерших геометрий', () => {

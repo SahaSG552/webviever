@@ -14,12 +14,8 @@ import {
   createGroupsStore, materialsOfParts, effectiveMaterialParams,
   POSTPROCESSORS, NESTING_STRATEGIES, normalizeSheets,
 } from './groups-store.js';
-import { solveNesting } from './solver.js';
 import { sheetDxfFiles, nestingResultJson } from './export.js';
-import {
-  buildServerPayload, solveOnServer, serverResultToSheets,
-  loadServerSettings, saveServerSettings,
-} from './server.js';
+import { raceGroupStrategies, BROWSER_STRATEGY_IDS } from './strategies.js';
 import { mountEditor } from './editor.js';
 
 export const NESTING_STAGES = ['Детали', 'Материалы и группы', 'Раскрой', 'Сохранение'];
@@ -224,6 +220,8 @@ const CSS = `
   padding:var(--bv-sp-1) var(--bv-sp-2);margin-bottom:var(--bv-sp-1);cursor:grab}
 .bv-nest-ws .mat-item button{width:26px;height:26px;padding:0;flex:none}
 .bv-nest-ws fieldset.drop-ok{border-color:var(--bv-ok)}
+.bv-nest-ws .sheet-chip.sel{background:var(--bv-selected-bg);color:var(--bv-ink);border-color:var(--bv-accent-line)}
+.bv-nest-ws .mat-section legend{font-weight:600}
 .bv-nest-ws .grp-head{display:flex;align-items:center;gap:var(--bv-sp-2);flex-wrap:wrap;margin-bottom:var(--bv-sp-1)}
 .bv-nest-ws .grp-toggle{width:26px;padding:0;flex:none}
 `;
@@ -273,6 +271,12 @@ function createWorkspace(rootEl, opts) {
     materials: [],
     checkedGroups: new Set(),
     result: null,
+    // этап 3: результат гонки по материалам (ключ материала -> {sheets,
+    // unplaced, unplacedInstances, view}) — переключение без пересчёта.
+    resultByMaterial: new Map(),
+    strategyByMaterial: {},
+    selMaterialKey: null,
+    selSheetByMaterial: {},
     report: [],
     status: '',
     statusErr: false,
@@ -291,9 +295,10 @@ function createWorkspace(rootEl, opts) {
     bulkGroups: new Set(),
     partOverrides: loadPartOverrides(storage),
   };
-  const { url: initUrl, timeLimitS: initTime } = loadServerSettings(storage);
-  state.serverUrl = initUrl;
-  state.timeLimitS = initTime;
+  // Серверный путь (server.js) из UI этапа 3 снят: расчёт — гонка браузерных
+  // стратегий. Модуль server.js оставлен (может пригодиться), из UI не зовётся.
+  let editorApi = null;
+  let matSectionEls = new Map();
 
   function recomputeMaterials() {
     state.materials = materialsOfParts(state.parts, state.db, state.overrides, state.groupsStore);
@@ -359,19 +364,56 @@ function createWorkspace(rootEl, opts) {
     return state.materials.filter((m) => m.configured && m.groupId);
   }
 
-  function enrichPlacements(result, matGroups) {
-    // браузерный солвер кладёт только instanceId — scoped по groupKey-ищу деталь
-    for (const sheet of result.sheets || []) {
-      const g = matGroups.find((x) => x.key === sheet.groupKey);
-      for (const pl of sheet.placements || []) {
-        if (!pl.part && g) {
-          const inst = (g.instances || []).find((i) => i.instanceId === pl.instanceId);
-          if (inst) pl.part = inst.part;
-        }
-      }
+  /** Статистика по материалу для заголовка секции этапа 3. */
+  function matStats(key) {
+    const sheets = state.resultByMaterial.get(key)?.sheets || [];
+    const avgWaste = sheets.length
+      ? Math.round((sheets.reduce((a, s) => a + (Number(s.wastePct) || 0), 0) / sheets.length) * 10) / 10
+      : 0;
+    const m = state.materials.find((x) => x.key === key);
+    const name = m?.params?.name || sheets[0]?.materialName || key;
+    return {
+      name,
+      count: sheets.length,
+      avgWaste,
+      text: `${name} — листов: ${sheets.length}, средний отход: ${avgWaste}%`,
+    };
+  }
+
+  function sheetChipsHtml(key) {
+    const sheets = state.resultByMaterial.get(key)?.sheets || [];
+    const sel = state.selSheetByMaterial[key] || 0;
+    return sheets.map((s, i) => `<button type="button" class="sheet-chip${i === sel ? ' sel' : ''}" data-mat-sheet="${esc(key)}" data-sheet-idx="${i}">Лист ${s.sheetNo ?? i + 1} · ${s.format?.w}×${s.format?.h} · отход ${s.wastePct}%</button>`).join('')
+      || '<span class="hint">Нет листов</span>';
+  }
+
+  /** Глобальный результат (этап 4/экспорт) собирается из per-material записей. */
+  function syncGlobalResult() {
+    const sheets = [];
+    const unplaced = [];
+    for (const entry of state.resultByMaterial.values()) {
+      sheets.push(...entry.sheets);
+      unplaced.push(...entry.unplaced);
     }
-    result.sheets.forEach((s, i) => { s.sheetNo = i + 1; });
-    return result;
+    sheets.forEach((s, i) => { s.sheetNo = i + 1; });
+    state.result = { source: 'browser', sheets, unplaced, strategies: state.strategyByMaterial };
+  }
+
+  function refreshChipClasses(key) {
+    const els = matSectionEls.get(key);
+    if (!els?.chipsEl) return;
+    const sel = state.selSheetByMaterial[key] || 0;
+    els.chipsEl.querySelectorAll('[data-mat-sheet]').forEach((b) => {
+      b.classList.toggle('sel', Number(b.dataset.sheetIdx) === sel);
+    });
+  }
+
+  /** После правки редактора: обновить заголовок/чипсы секции без перерендера. */
+  function refreshMatSection(key) {
+    const els = matSectionEls.get(key);
+    if (!els) return;
+    if (els.statsEl) els.statsEl.textContent = matStats(key).text;
+    if (els.chipsEl) els.chipsEl.innerHTML = sheetChipsHtml(key);
   }
 
   function setStatus(msg, isErr = false) {
@@ -379,71 +421,50 @@ function createWorkspace(rootEl, opts) {
     state.statusErr = isErr;
   }
 
-  async function calculateServer() {
-    if (state.busy) return;
-    const urlInput = rootEl.querySelector('[data-server-url]');
-    const timeInput = rootEl.querySelector('[data-time-limit]');
-    if (urlInput && urlInput.value.trim()) state.serverUrl = urlInput.value.trim();
-    const t = timeInput ? Number(timeInput.value) : NaN;
-    if (Number.isFinite(t) && t > 0) state.timeLimitS = t;
-    saveServerSettings(storage, { url: state.serverUrl, timeLimitS: state.timeLimitS });
-    const groups = nestingGroups().filter((ng) => state.checkedGroups.has(ng.id));
-    if (!groups.length) { setStatus('Нет отмеченных групп с материалами — назначьте материалы группам на этапе 2.', true); render(); return; }
-    state.busy = true;
-    state.report = [];
-    setStatus('Запросы на сервер по группам…');
-    render();
-    const sheets = [];
-    const unplaced = [];
-    let anyOk = false;
-    for (const ng of groups) {
-      const mats = ng.materials;
-      const effSheets = mats.flatMap((m) => m.params.sheets || []);
-      if (!mats.length || !effSheets.length) {
-        state.report.push(`Группа «${ng.group?.name || ng.id}» не настроена (нет материалов/листов) — в запрос не отправлялась.`);
-        continue;
-      }
-      const keys = new Set(mats.map((m) => m.key));
-      const parts = state.parts.filter((p) => keys.has(materialKeyOf(p)));
-      const docFiltered = { ...(state.doc || state.seedDoc || {}), parts };
-      if (!docFiltered.params) docFiltered.params = {};
-      const spacing = ng.group && ng.group.spacing != null ? ng.group.spacing : (mats[0].params.spacing || 0);
-      try {
-        const payload = buildServerPayload(docFiltered, mats, {
-          timeLimitS: state.timeLimitS, spacing, kerf: mats[0].params.kerf,
-          strategies: mats[0].params.strategies,
-        });
-        const data = await solveOnServer(payload, {
-          url: state.serverUrl,
-          timeoutMs: Math.max(120000, (state.timeLimitS + 30) * 1000),
-        });
-        const res = serverResultToSheets(data, mats);
-        sheets.push(...res.sheets);
-        unplaced.push(...res.unplaced);
-        anyOk = true;
-      } catch (e) {
-        state.report.push(`Группа «${ng.group?.name || ng.id}»: ${e && e.message ? e.message : String(e)}`);
-      }
-    }
-    state.busy = false;
-    if (anyOk) {
-      state.result = enrichPlacements({ source: 'server', sheets, unplaced }, configuredMaterials());
-      setStatus(`Сервер: листов ${state.result.sheets.length} · не размещено: ${unplaced.length}`);
-    } else {
-      setStatus('Серверный расчёт не удался ни по одной группе — см. отчёт; доступен быстрый расчёт в браузере.', true);
-    }
-    render();
-  }
-
-  function calculateBrowser() {
+  /**
+   * Расчёт этапа 3: гонка ВЫБРАННЫХ стратегий группы по отмеченным группам,
+   * всё в браузере (серверный путь из UI снят). Пустой выбор стратегий —
+   * внутренний maxrects-фолбэк (raceGroupStrategies).
+   */
+  function calculateBrowserRace() {
     const mats = configuredMaterials().filter((m) => state.checkedGroups.has(m.groupId));
     if (!mats.length) { setStatus('Нет настроенных материалов в отмеченных группах.', true); render(); return; }
-    state.result = enrichPlacements({ source: 'browser', ...solveNesting(mats) }, mats);
-    state.report = ['Быстрый расчёт в браузере: прямоугольный солвер по заготовкам (blank), без контуров.'];
+    const byMat = new Map();
+    const strategyByMaterial = {};
+    const report = [];
+    for (const m of mats) {
+      const ids = (m.params.strategies || []).filter((id) => BROWSER_STRATEGY_IDS.includes(id));
+      const res = raceGroupStrategies(m, ids);
+      strategyByMaterial[m.key] = res.strategy;
+      const unplaced = res.unplaced.map((u) => ({ ...u, groupKey: m.key }));
+      // метаданные для кнопки «На лист» редактора, выровнены по индексам unplaced
+      const unplacedInstances = unplaced.map((u) => {
+        const inst = (m.instances || []).find((i) => i.instanceId === u.instanceId);
+        return inst ? {
+          placement: { instanceId: inst.instanceId, part_id: inst.part_id, x: 0, y: 0, w: inst.w, h: inst.h, rot: 0 },
+          groupKey: m.key,
+          part: inst.part,
+        } : null;
+      });
+      const entry = { sheets: res.sheets, unplaced, unplacedInstances };
+      entry.view = {
+        sheets: entry.sheets,
+        unplaced: entry.unplaced,
+        unplacedInstances: entry.unplacedInstances,
+        source: 'browser',
+      };
+      byMat.set(m.key, entry);
+      report.push(`${m.params.name || m.key}: стратегия ${res.strategy} — листов ${res.sheets.length}, не размещено ${unplaced.length}`);
+    }
+    state.resultByMaterial = byMat;
+    state.strategyByMaterial = strategyByMaterial;
+    state.selMaterialKey = mats.find((m) => byMat.get(m.key)?.sheets.length)?.key || mats[0].key;
+    state.selSheetByMaterial = {};
+    state.report = report;
+    syncGlobalResult();
     setStatus(`Листов: ${state.result.sheets.length} · не размещено: ${state.result.unplaced.length}`);
     render();
   }
-
   // ---- рендер стадий -------------------------------------------------------
 
   function render() {
@@ -999,37 +1020,86 @@ function createWorkspace(rootEl, opts) {
       </label>`;
     }).join('');
     const unconfigured = state.materials.filter((m) => !m.groupId);
+    // Серверный результат прошлых сессий игнорируем: карты рисуем только из
+    // браузерной гонки (resultByMaterial); нет результата — кнопка ниже.
+    const hasResult = Boolean(state.result && state.result.source !== 'server' && state.resultByMaterial?.size);
+    const sectionKeys = hasResult
+      ? [...state.resultByMaterial.keys()].filter((k) => state.materials.some((m) => m.key === k))
+      : [];
+    if (hasResult && !sectionKeys.includes(state.selMaterialKey)) {
+      state.selMaterialKey = sectionKeys[0] || null;
+    }
+    const sections = sectionKeys.map((key) => {
+      const st = matStats(key);
+      const sel = key === state.selMaterialKey;
+      return `<fieldset class="mat-section" data-mat-section="${esc(key)}">
+        <legend data-mat-stats>${esc(st.text)}</legend>
+        <div class="row" data-mat-chips>${sheetChipsHtml(key)}</div>
+        ${sel ? '<div data-mat-editor></div>' : ''}
+      </fieldset>`;
+    }).join('');
     body.innerHTML = `
       <fieldset><legend>Группы к расчёту</legend>
         ${groupRows || '<p class="hint">Нет материалов с группой — этап 2.</p>'}
         ${unconfigured.length ? `<p class="warn">Без группы (не кроятся): ${unconfigured.map((m) => esc(m.params.name || m.key)).join(', ')}</p>` : ''}
         <div class="row">
-          <label>Сервис <input type="text" style="width:220px" data-server-url value="${esc(state.serverUrl)}" aria-label="URL сервиса раскроя"></label>
-          <label>Бюджет, с <input type="number" class="num-s" min="0.5" max="120" step="1" data-time-limit value="${esc(state.timeLimitS)}"></label>
-          <button type="button" class="primary" data-calc-server ${state.busy ? 'disabled' : ''}>${state.busy ? 'Расчёт…' : 'Рассчитать раскрой'}</button>
-          <button type="button" data-calc-browser>Быстрый расчёт в браузере</button>
+          <button type="button" class="primary" data-calc-race>Рассчитать раскрой</button>
         </div>
-        <p class="hint">Сервер: отдельный запрос на каждую отмеченную группу (контурный sparrow, произвольный угол).
-        Браузер: прямоугольный солвер по заготовкам, без контуров.</p>
-        ${state.report.length ? `<div class="err">${state.report.map((r) => esc(r)).join('<br>')}</div>` : ''}
+        <p class="hint">Гонка выбранных стратегий группы в браузере по отмеченным группам: BLF/extreme по контурам,
+        гильотина полосами, линейный полками, sparrow-lite — локальный поиск перестановок (не jagua-rs).
+        Побеждает меньшее число неразмещённых, затем листов, затем отхода.</p>
+        ${state.report.length ? `<div class="${state.statusErr ? 'err' : 'hint'}">${state.report.map((r) => esc(r)).join('<br>')}</div>` : ''}
       </fieldset>
-      <div data-editor></div>
-      ${state.result && state.result.unplaced?.length ? `<div class="unplaced">Не размещены:<br>${state.result.unplaced.map((u) => `${esc(u.part_id)}: ${esc(u.reason)}`).join('<br>')}</div>` : ''}`;
+      ${sections || '<p class="hint">Рассчитайте раскрой — карты кроя появятся по каждому материалу.</p>'}`;
     body.querySelectorAll('[data-group-check]').forEach((cb) => cb.addEventListener('change', () => {
       if (cb.checked) state.checkedGroups.add(cb.dataset.groupCheck);
       else state.checkedGroups.delete(cb.dataset.groupCheck);
     }));
-    body.querySelector('[data-calc-server]').addEventListener('click', () => calculateServer());
-    body.querySelector('[data-calc-browser]').addEventListener('click', () => calculateBrowser());
-    if (state.result) {
-      mountEditor(body.querySelector('[data-editor]'), {
-        result: state.result,
-        materialGroups: configuredMaterials(),
-        onChange: () => {},
+    body.querySelector('[data-calc-race]').addEventListener('click', () => calculateBrowserRace());
+    // чипсы листов: выбор материала/листа без пересчёта (делегирование на body)
+    body.addEventListener('click', (e) => {
+      const btn = e.target.closest?.('[data-mat-sheet]');
+      if (!btn) return;
+      const key = btn.dataset.matSheet;
+      const idx = Number(btn.dataset.sheetIdx) || 0;
+      state.selSheetByMaterial[key] = idx;
+      if (key !== state.selMaterialKey) {
+        state.selMaterialKey = key;
+        render();
+      } else {
+        refreshChipClasses(key);
+        editorApi?.selectSheet(idx);
+      }
+    });
+    matSectionEls = new Map();
+    for (const key of sectionKeys) {
+      const sec = body.querySelector(`[data-mat-section="${key.replace(/"/g, '')}"]`);
+      if (sec) matSectionEls.set(key, {
+        statsEl: sec.querySelector('[data-mat-stats]'),
+        chipsEl: sec.querySelector('[data-mat-chips]'),
       });
     }
+    if (hasResult && state.selMaterialKey) {
+      const entry = state.resultByMaterial.get(state.selMaterialKey);
+      const host = body.querySelector('[data-mat-editor]');
+      if (host && entry) {
+        const matKey = state.selMaterialKey;
+        editorApi = mountEditor(host, {
+          result: entry.view,
+          materialGroups: configuredMaterials(),
+          initialSheetIndex: state.selSheetByMaterial[matKey] || 0,
+          onSheetSelect: (idx) => {
+            state.selSheetByMaterial[matKey] = idx;
+            refreshChipClasses(matKey);
+          },
+          onChange: () => {
+            syncGlobalResult();
+            refreshMatSection(matKey);
+          },
+        });
+      }
+    }
   }
-
   function saveSummary() {
     if (!state.result) return null;
     const byMat = new Map();

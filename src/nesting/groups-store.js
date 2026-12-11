@@ -28,9 +28,12 @@ export const POSTPROCESSORS = [
 ];
 const POST_IDS = POSTPROCESSORS.map((p) => p.id);
 
-// Стратегии раскроя (wm-nesting params.STRATEGIES, id совпадают с сервером).
+// Стратегии раскроя (id совпадают с wm-nesting params.STRATEGIES и
+// браузерными BROWSER_STRATEGIES). 'sparrow' в браузере — sparrow-lite:
+// локальный поиск перестановок в духе sparrow, НЕ порт jagua-rs, поэтому
+// подписи «(jagua-rs)» в UI нет.
 export const NESTING_STRATEGIES = [
-  { id: 'sparrow', label: 'Sparrow (jagua-rs)' },
+  { id: 'sparrow', label: 'Sparrow (локальный поиск)' },
   { id: 'extreme', label: 'Extreme Point' },
   { id: 'blf', label: 'BLF (NFP)' },
   { id: 'guillotine', label: 'Гильотина (2-stage saw)' },

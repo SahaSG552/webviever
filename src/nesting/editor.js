@@ -264,7 +264,7 @@ export function mountEditor(host, opts = {}) {
   };
   const placementsChecked = (sheet) => (sheet.placements || []).map((pl) => ({ ...pl, part: pl.part || partOf(pl) }));
 
-  let selectedSheet = 0;
+  let selectedSheet = Math.max(0, Math.min(Number(opts.initialSheetIndex) || 0, Math.max(0, result.sheets.length - 1)));
   let selectedInst = null;
   let invalidInst = null;
   let errorText = '';
@@ -449,7 +449,11 @@ export function mountEditor(host, opts = {}) {
 
   function bind(wrap) {
     wrap.querySelectorAll('[data-sheet-btn]').forEach((btn) => {
-      btn.addEventListener('click', () => { selectedSheet = Number(btn.dataset.sheetBtn); selectedInst = null; errorText = ''; render(); });
+      btn.addEventListener('click', () => {
+        selectedSheet = Number(btn.dataset.sheetBtn); selectedInst = null; errorText = '';
+        if (typeof opts.onSheetSelect === 'function') opts.onSheetSelect(selectedSheet);
+        render();
+      });
       btn.addEventListener('dragover', (e) => { e.preventDefault(); btn.classList.add('drop-ok'); });
       btn.addEventListener('dragleave', () => btn.classList.remove('drop-ok'));
       btn.addEventListener('drop', (e) => {
@@ -556,5 +560,15 @@ export function mountEditor(host, opts = {}) {
   }
 
   render();
-  return { render, get result() { return result; } };
+  return {
+    render,
+    get result() { return result; },
+    /** Выбрать лист по индексу в result.sheets без пересоздания редактора. */
+    selectSheet(i) {
+      const idx = Number(i) || 0;
+      if (idx < 0 || idx >= result.sheets.length) return;
+      selectedSheet = idx; selectedInst = null; errorText = ''; invalidInst = null;
+      render();
+    },
+  };
 }

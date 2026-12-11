@@ -14,6 +14,7 @@ import { primsToPoints } from '../sketch/geom2d.js';
 import { camDocumentForNode } from './operations.js';
 import { toolpathsForOperations, resolveCamParams, elemsToPrims, DEFAULT_CAM_PARAMS } from './toolpath.js';
 import { emitGrbl } from './grbl.js';
+import { STRATEGY_CATALOG } from './strategies.js';
 
 const PANEL_ID = 'sk-cam';
 const PARAMS_KEY = 'bv.cam.params.v1';
@@ -47,6 +48,9 @@ const CSS = `
 .bv-cam svg .hole{fill:none;stroke:var(--bv-accent);stroke-width:2}
 .bv-cam svg .tp{fill:none;stroke:var(--bv-accent);stroke-width:2;opacity:.75}
 .bv-cam svg .tp-pocket{stroke:var(--bv-ink-2)}
+.bv-cam svg .slot{fill:none;stroke:var(--bv-ink-3);stroke-width:2;stroke-dasharray:5 3}
+.bv-cam .oprow{padding:var(--bv-sp-1) 0;border-bottom:1px solid var(--bv-line)}
+.bv-cam .oprow .params{margin-top:var(--bv-sp-1)}
 `;
 
 let styleAdded = false;
@@ -88,12 +92,19 @@ function download(data, mime, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
-const TYPE_LABEL = { 'contour-cut': 'Контур (раскрой)', drill: 'Сверление', pocket: 'Карман/выборка' };
+const TYPE_LABEL = { 'contour-cut': 'Контур (раскрой)', drill: 'Сверление', pocket: 'Карман/выборка', slot: 'Паз по траектории' };
 const SIDE_LABEL = { top: 'верх', bottom: 'низ', both: 'сквозь', side: 'торец' };
+const STRATEGY_LABEL = {
+  'contour-line': 'Прямой вход', 'contour-arc': 'Дуговой вход', 'contour-none': 'Без входа',
+  direct: 'Прямое сверление', peck: 'Ступенчатое (peck)',
+  plunge: 'Погружение', ramp: 'Рампа', helix: 'Винт (helix)',
+  slot: 'Паз по траектории', chamfer: 'Фаска (V-инструмент)', fillet: 'Скругление (bit)',
+};
 
 function opLabel(op) {
   const side = SIDE_LABEL[op.side] || op.side || '';
   if (op.type === 'drill') return `${TYPE_LABEL[op.type]} Ø${op.d} · ${op.through ? 'сквозное' : `глубина ${op.depth}`} · ${side}`;
+  if (op.type === 'slot') return `${TYPE_LABEL[op.type]} · ширина ${op.width} · глубина ${op.depth} · ${side}${op.toolKind ? ` · инструмент ${op.toolKind}` : ''}`;
   return `${TYPE_LABEL[op.type] || op.type} · глубина ${op.depth} · ${side}`;
 }
 
@@ -128,6 +139,7 @@ function createPanel(host, opts) {
   let chosen = -1;
   let doc = null;
   let checked = new Set();
+  let overrides = {};
   let toolpaths = [];
 
   const api = {
@@ -195,6 +207,14 @@ function createPanel(host, opts) {
             ${field('Stepdown, мм', 'stepdown', '0.5')}
             ${field('Безоп. высота, мм', 'safeZ', '1')}
           </div>
+          <div class="row">
+            <label>Тип инструмента <select data-toolkind aria-label="Тип инструмента">
+              <option value="endmill"${params.toolKind === 'endmill' ? ' selected' : ''}>Пальцевая фреза</option>
+              <option value="v-bit"${params.toolKind === 'v-bit' ? ' selected' : ''}>V-фреза</option>
+              <option value="bit"${params.toolKind === 'bit' ? ' selected' : ''}>Круглая/коническая (bit)</option>
+            </select></label>
+            <label><input type="checkbox" data-sacrificial${params.sacrificialSheet ? ' checked' : ''}> Жертвенный лист (overshoot)</label>
+          </div>
         </fieldset>
         <div data-ops></div>
         <div data-preview></div>
@@ -214,16 +234,28 @@ function createPanel(host, opts) {
         params = resolveCamParams({ ...params, [input.dataset.p]: num(input.value, params[input.dataset.p]) });
         input.value = params[input.dataset.p];
         saveParams();
-        refreshToolpaths();
+        if (input.dataset.p === 'toolD') rebuildOps();
+        else refreshToolpaths();
       });
+    });
+    host.querySelector('[data-toolkind]').addEventListener('change', (e) => {
+      params = resolveCamParams({ ...params, toolKind: e.target.value });
+      saveParams();
+      refreshToolpaths();
+    });
+    host.querySelector('[data-sacrificial]').addEventListener('change', (e) => {
+      params = resolveCamParams({ ...params, sacrificialSheet: e.target.checked });
+      saveParams();
+      refreshToolpaths();
     });
   }
 
   function rebuildOps() {
     if (chosen < 0 || !parts[chosen]) { doc = null; return; }
     const part = parts[chosen];
-    doc = camDocumentForNode(part.node, { face: face === 'auto' ? undefined : face, pos: part.pos });
+    doc = camDocumentForNode(part.node, { face: face === 'auto' ? undefined : face, pos: part.pos, toolD: params.toolD });
     checked = new Set(doc.operations.map((o) => o.id));
+    overrides = {};
     renderOpsArea();
     refreshToolpaths();
   }
@@ -232,12 +264,47 @@ function createPanel(host, opts) {
     return doc ? doc.operations.filter((o) => checked.has(o.id)) : [];
   }
 
+  function opParamsHtml(op) {
+    const ov = overrides[op.id] || {};
+    const sp = { ...(op.strategyParams || {}), ...ov };
+    const numField = (label, key, val, step) => `<label>${label} <input type="number" class="p" data-pp="${key}" data-opid="${esc(op.id)}" min="0" step="${step}" value="${val}" aria-label="${label}"></label>`;
+    const chk = (label, key, val) => `<label><input type="checkbox" data-pc="${key}" data-opid="${esc(op.id)}"${val ? ' checked' : ''}> ${label}</label>`;
+    if (op.type === 'contour-cut') return `<div class="row params">
+      ${chk('Мосты (tabs)', 'tabs', sp.tabs)}
+      ${numField('Высота мостика, мм', 'tabHeight', sp.tabHeight ?? '', '0.5')}
+      ${chk('Финишный проход', 'finishPass', sp.finishPass)}
+      ${numField('Overshoot, %', 'overshootPct', sp.overshootPct ?? 0, '1')}
+    </div>`;
+    if (op.type === 'drill') return `<div class="row params">
+      ${chk('Peck (ступени)', 'peck', sp.peck)}
+      ${numField('Шаг peck q, мм', 'peckDepth', sp.peckDepth ?? '', '0.5')}
+    </div>`;
+    if (op.type === 'pocket') return `<div class="row params">
+      ${numField('StepOver, % Ø', 'stepoverPct', sp.stepoverPct ?? 80, '5')}
+      ${chk('Чистовой проход по контуру', 'finishPass', sp.finishPass !== false)}
+    </div>`;
+    if (op.type === 'slot') return `<div class="row params"><span class="hint">Инструмент: ${esc(op.toolKind || sp.toolKind || 'endmill')}</span></div>`;
+    return '';
+  }
+
   function renderOpsArea() {
     const box = host.querySelector('[data-ops]');
     if (!box) return;
     if (!doc) { box.innerHTML = ''; return; }
-    const ops = doc.operations.map((op) => `
-      <label><input type="checkbox" data-op="${esc(op.id)}"${checked.has(op.id) ? ' checked' : ''}> <span>${esc(opLabel(op))}</span></label>`).join('');
+    const ops = doc.operations.map((op) => {
+      const ov = overrides[op.id] || {};
+      const stratOpts = (STRATEGY_CATALOG[op.type] || []).map((s) => `<option value="${esc(s)}"${(ov.strategy || 'auto') === s ? ' selected' : ''}>${esc(STRATEGY_LABEL[s] || s)}</option>`).join('');
+      const reason = ov.strategy && ov.strategy !== 'auto' ? `выбрано вручную: ${ov.strategy}` : (op.strategyReason || '');
+      const warn = (op.warnings || []).map((w) => `<div class="warn">${esc(w)}</div>`).join('');
+      return `<div class="oprow">
+        <label><input type="checkbox" data-op="${esc(op.id)}"${checked.has(op.id) ? ' checked' : ''}> <span>${esc(opLabel(op))}</span></label>
+        <div class="row"><label>Стратегия <select data-strat data-opid="${esc(op.id)}" aria-label="Стратегия операции">
+          <option value="auto"${!ov.strategy || ov.strategy === 'auto' ? ' selected' : ''}>Автовыбор</option>${stratOpts}
+        </select></label><span class="hint">${esc(reason)}</span></div>
+        ${opParamsHtml(op)}
+        ${warn}
+      </div>`;
+    }).join('');
     const skipped = doc.skipped.length ? `
       <fieldset class="skipped"><legend>Пропущено</legend>
       ${doc.skipped.map((s) => `<div class="rowline">${esc(s.kind === 'hole' ? `Отверстие · ${s.reason}` : s.reason)}</div>`).join('')}
@@ -259,6 +326,20 @@ function createPanel(host, opts) {
         refreshToolpaths();
       });
     });
+    const patchOverride = (id, patch) => {
+      overrides[id] = { ...(overrides[id] || {}), ...patch };
+      renderOpsArea();
+      refreshToolpaths();
+    };
+    box.querySelectorAll('[data-strat]').forEach((sel) => {
+      sel.addEventListener('change', () => patchOverride(sel.dataset.opid, { strategy: sel.value }));
+    });
+    box.querySelectorAll('[data-pc]').forEach((cb) => {
+      cb.addEventListener('change', () => patchOverride(cb.dataset.opid, { [cb.dataset.pc]: cb.checked }));
+    });
+    box.querySelectorAll('[data-pp]').forEach((input) => {
+      input.addEventListener('change', () => patchOverride(input.dataset.opid, { [input.dataset.pp]: num(input.value, 0) }));
+    });
     box.querySelector('[data-a=gcode]').addEventListener('click', downloadGcode);
     box.querySelector('[data-a=json]').addEventListener('click', downloadOpsJson);
     const any = checkedOps().length > 0;
@@ -267,7 +348,7 @@ function createPanel(host, opts) {
   }
 
   function refreshToolpaths() {
-    toolpaths = toolpathsForOperations(checkedOps(), params);
+    toolpaths = toolpathsForOperations(checkedOps(), { ...params, strategyOverrides: overrides });
     renderPreview();
     const stat = host.querySelector('[data-stat]');
     if (stat) {
@@ -286,7 +367,7 @@ function createPanel(host, opts) {
   const fileBase = () => `cam-pos${doc && doc.source.pos != null ? doc.source.pos : 'x'}`;
 
   function downloadGcode() {
-    const tps = toolpathsForOperations(checkedOps(), params);
+    const tps = toolpathsForOperations(checkedOps(), { ...params, strategyOverrides: overrides });
     const title = `CAM pos${doc.source.pos} ${doc.source.desig || doc.source.name} side=${face}`;
     download(emitGrbl(tps, { title, safeZ: params.safeZ }), 'text/plain', `${fileBase()}.gcode`);
   }
@@ -298,7 +379,7 @@ function createPanel(host, opts) {
       units: 'mm',
       source: doc.source,
       face,
-      params: { ...params },
+      params: { ...params, strategyOverrides: overrides },
       operations: checkedOps(),
       skipped: doc.skipped,
     };
@@ -371,11 +452,13 @@ function createPanel(host, opts) {
     const margin = Math.max(params.toolD * 3, (x1 - x0) * 0.04, (y1 - y0) * 0.04, 5);
     const pockets = checkedOps().filter((o) => o.type === 'pocket')
       .map((o) => `<path class="pocket" d="${elemsPath(o.elems)}"/>`).join('');
+    const slots = checkedOps().filter((o) => o.type === 'slot')
+      .map((o) => `<path class="slot" d="${elemsPath(o.elems)}"/>`).join('');
     const holes = checkedOps().filter((o) => o.type === 'drill')
       .map((o) => `<circle class="hole" cx="${o.x}" cy="${Y(o.y)}" r="${o.r}"/>`).join('');
     const paths = toolpaths.map((tp) => `<path class="tp${tp.type === 'pocket' ? ' tp-pocket' : ''}" d="${toolpathPath(tp)}"/>`).join('');
     box.innerHTML = `<div class="preview"><svg viewBox="${x0 - margin} ${-y1 - margin} ${(x1 - x0) + margin * 2} ${(y1 - y0) + margin * 2}" role="img" aria-label="Превью траекторий">
-      <path class="contour" d="${elemsPath(elems)}"/>${pockets}${holes}${paths}</svg></div>`;
+      <path class="contour" d="${elemsPath(elems)}"/>${pockets}${slots}${holes}${paths}</svg></div>`;
   }
 
   return {

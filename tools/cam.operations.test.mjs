@@ -38,17 +38,22 @@ function syntheticPanel() {
     cuts: [
       { type: '2', front: 1, thick: 3, prof: rect(10, 10, 40, 30) }, // pocket top
       { type: '2', front: 0, thick: 4, prof: rect(20, 20, 30, 20) }, // pocket bottom
-      { type: '0', ptype: '1', front: 1, thick: 0, w: 4, d: 6, traj: rect(0, 0, 10, 10), prof: rect(0, 0, 4, 6) }, // groove -> unsupported
+      { type: '0', ptype: '1', front: 1, thick: 0, w: 4, d: 6, traj: rect(0, 0, 10, 10), prof: rect(0, 0, 4, 6) }, // groove with traj -> slot
     ],
   };
 }
 
 const ids = (r) => r.operations.map((o) => o.id);
 
-test('face=top: contour, through+blind-top drill, top pocket only', () => {
+test('face=top: contour, through+blind-top drill, top pocket and top slot only', () => {
   const r = camOperationsForPanel(syntheticPanel(), { face: 'top' });
   assert.equal(r.frame, 'panel-local');
-  assert.deepEqual(ids(r), ['contour', 'hole:0', 'hole:1', 'cut:0']);
+  assert.deepEqual(ids(r), ['contour', 'hole:0', 'hole:1', 'cut:0', 'cut:2']);
+  const slot = r.operations.find((o) => o.id === 'cut:2');
+  assert.equal(slot.type, 'slot');
+  assert.equal(slot.depth, 6);
+  assert.equal(slot.width, 4);
+  assert.equal(slot.strategy, 'slot');
   const contour = r.operations[0];
   assert.equal(contour.type, 'contour-cut');
   assert.equal(contour.side, 'top');
@@ -75,7 +80,7 @@ test('face=top: foreign side and end holes never enter operations, they are skip
   assert.match(byId.get('hole:3').reason, /end-axis/);
   assert.equal(byId.get('hole:3').fast, 777);
   assert.match(byId.get('cut:1').reason, /foreign-side/);
-  assert.match(byId.get('cut:2').reason, /unsupported-cut/);
+  assert.equal(byId.get('cut:2'), undefined, 'top slot is an operation, not skipped');
 });
 
 test('face=bottom: gate mirrors, through hole belongs to both sides', () => {
@@ -84,11 +89,12 @@ test('face=bottom: gate mirrors, through hole belongs to both sides', () => {
   assert.equal(r.operations[0].side, 'bottom');
   assert.equal(r.operations.find((o) => o.id === 'hole:0').side, 'bottom');
   assert.match(r.skipped.map((s) => s.reason).join('\n'), /foreign-side/);
+  assert.ok(r.skipped.some((s) => s.kind === 'cut' && s.index === 2 && /foreign-side/.test(s.reason)), 'top slot foreign-skipped on bottom');
 });
 
 test('no face (auto): every operation carries its own side, end holes still skipped', () => {
   const r = camOperationsForPanel(syntheticPanel());
-  assert.deepEqual(ids(r), ['contour', 'hole:0', 'hole:1', 'hole:2', 'cut:0', 'cut:1']);
+  assert.deepEqual(ids(r), ['contour', 'hole:0', 'hole:1', 'hole:2', 'cut:0', 'cut:1', 'cut:2']);
   assert.equal(r.operations.find((o) => o.id === 'hole:1').side, 'top');
   assert.equal(r.operations.find((o) => o.id === 'hole:2').side, 'bottom');
   assert.equal(r.operations.find((o) => o.id === 'hole:0').side, 'top');
@@ -106,7 +112,7 @@ test('node wrapper: source comes from the node, non-panel node is honest', () =>
   assert.match(empty.skipped[0].reason, /no-panel/);
 });
 
-test('Test.model.xml: a real panel yields contour + type-2 pocket, grooves are skipped', async () => {
+test('Test.model.xml: a real panel yields contour + type-2 pocket, traj grooves become slots', async () => {
   const file = join(ROOT, 'public', 'samples', 'Test.model.xml');
   assert.ok(existsSync(file), 'sample present');
   const { parseBazisXml } = await import('../src/parse.js');
@@ -120,8 +126,14 @@ test('Test.model.xml: a real panel yields contour + type-2 pocket, grooves are s
   const pockets = r.operations.filter((o) => o.type === 'pocket');
   assert.ok(pockets.length >= 1, 'pocket operation built');
   assert.ok(pockets.every((o) => o.depth > 0 && o.elems.length >= 3));
+  const slots = r.operations.filter((o) => o.type === 'slot');
+  assert.ok(slots.every((o) => o.depth > 0 && o.width > 0 && o.elems.length >= 1));
+  // traj grooves of other parts become slot operations (sample pos1-3);
+  // this pocket part's traj cuts are custom profiles -> skipped with reason
+  const anySlot = doc.parts.some((p) => camDocumentForNode(p.node, { pos: p.pos }).operations.some((o) => o.type === 'slot'));
+  assert.ok(anySlot, 'traj groove becomes slot operation somewhere in the sample');
   // every other cut of that panel is accounted for, nothing silently dropped
-  const cutIdx = new Set(pockets.map((o) => o.source.index));
+  const cutIdx = new Set([...pockets, ...slots].map((o) => o.source.index));
   for (const s of r.skipped.filter((s) => s.kind === 'cut')) cutIdx.add(s.index);
   assert.equal(cutIdx.size, (part.panel.cuts || []).length);
 });

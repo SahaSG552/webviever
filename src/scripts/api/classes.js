@@ -72,6 +72,10 @@ export function createBazisClasses(model) {
     constructor(value) { this._value = value === undefined ? '' : value; }
     get Value() { return this._value; }
     set Value(v) { this._value = v; }
+    // Нижний регистр: скрипты читают именно его («Добавление пазов на панель.js»:
+    // `let contourZ = ref.value;` после `TangentOn(0, ref)`).
+    get value() { return this._value; }
+    set value(v) { this._value = v; }
   };
 
   return classes;

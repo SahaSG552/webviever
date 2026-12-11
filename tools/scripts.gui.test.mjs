@@ -60,6 +60,22 @@ test('UI.components: десять фабрик из продакшн-скрип�
   }
 });
 
+test('UI.components.NewPanel + Colors/Properties.Alignment контролов (бой: маска v20)', () => {
+  const rt = makeRuntime({
+    'p.js': [
+      'var f = UI.components.NewForm(); f.Show();',
+      'var pn = UI.components.NewPanel(f, f); pn.Left = 328; pn.Width = 202;',
+      'var btn = UI.components.NewButton(f, pn);',
+      'btn.Colors.AssignedColors = new Set([]);',
+      'var lab = UI.components.NewLabel(f, pn); lab.Properties.Alignment.Horz = 2;',
+      "system.log('P=' + pn.Width + ' H=' + lab.Properties.Alignment.Horz + ' C=' + (btn.Colors.AssignedColors instanceof Set));",
+    ].join('\n'),
+  });
+  const res = rt.run('p.js');
+  assert.equal(res.ok, true, JSON.stringify(res.error));
+  assert.ok(rt.lines().some((l) => l.text.includes('P=202 H=2 C=true')), rt.lines().map((l) => l.text).join(' | '));
+});
+
 test('UI.constants: значения (а не функции-заглушки), путь в две ступени', () => {
   const rt = makeRuntime();
   const C = rt.realm.get('UI').constants;

@@ -16,7 +16,7 @@
 
 import { createUiConstants } from './constants.js';
 import {
-  Form, Label, Button, ButtonInput, CheckBox, TextEdit, GroupBox, ScrollBox, ListBox, ComboBox, StringGrid, FloatInput, ButtMaterialInput,
+  Form, Label, Button, ButtonInput, CheckBox, TextEdit, GroupBox, ScrollBox, ListBox, ComboBox, StringGrid, FloatInput, ButtMaterialInput, Panel,
 } from './controls.js';
 import { createDomRenderer } from './dom.js';
 import { runInRealm } from '../sandbox.js';
@@ -28,6 +28,7 @@ const FACTORIES = {
   NewCheckBox: CheckBox,
   NewTextEdit: TextEdit,
   NewGroupBox: GroupBox,
+  NewPanel: Panel,
   NewScrollBox: ScrollBox,
   NewListBox: ListBox,
   NewComboBox: ComboBox,

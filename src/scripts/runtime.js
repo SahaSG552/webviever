@@ -1214,6 +1214,8 @@ export function createScriptRuntime(opts = {}) {
     // временная панель и очистка созданного скриптом.
     realm.set('AddPanel', writing.panelHelpers.AddPanel);
     realm.set('DeleteNewObjects', writing.panelHelpers.DeleteNewObjects);
+    // `AddExtrusion()` — тоже свободный глобал Базиса («Двери купе.js»:234).
+    realm.set('AddExtrusion', writing.panelHelpers.AddExtrusion);
     realm.set('modelIOOperations', writing.modelIOOperations);
     realm.set('historyOperations', writing.historyOperations);
     realm.set('materialData', writing.materialData);

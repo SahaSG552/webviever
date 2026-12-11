@@ -94,6 +94,7 @@ export function createDomRenderer(opts = {}) {
       case 'combobox': return buildComboBox(ctl);
       case 'listbox': return buildListBox(ctl);
       case 'groupbox': return buildGroupBox(ctl);
+      case 'panel': return buildGroupBox(ctl);   // TPanel рисуем тем же билдером
       case 'scrollbox': return buildScrollBox(ctl);
       case 'stringgrid': return buildGrid(ctl);
       default: return doc.createElement('div');

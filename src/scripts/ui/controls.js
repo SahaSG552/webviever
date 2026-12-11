@@ -91,8 +91,25 @@ export class Control {
     this.showHint = false;
     this.autoSize = false;
     this.font = makeFont();
+    // VCL: у контролов есть Colors с AssignedColors («Выделение по маске v20.js»:25
+    // пишет `btn.Colors.AssignedColors = new Set([])`). Цвет не применяется —
+    // только чтобы запись не падала; движок контролы рисует токенами вьювера.
+    this.Colors = { AssignedColors: new Set() };
     this.destroyed = false;
   }
+
+  /**
+   * Выравнивание текста (VCL Properties.Alignment): скрипты пишут Horz/Vert
+   * («Выделение по маске v20.js»:51). На рендер не влияет — только хранение.
+   * Accessor на Control: Form и ComboBox перекрывают своим `Properties`
+   * (палитра формы / Items выпадающего списка) — поле в конструкторе ломало
+   * их создание («has only a getter»).
+   */
+  get Properties() {
+    if (!this._propsAlign) this._propsAlign = { Alignment: { Horz: 0, Vert: 0 } };
+    return this._propsAlign;
+  }
+  set Properties(v) { this._propsAlign = v; }
 
   /** Оповестить рендерер: модель изменилась. */
   touch() {
@@ -352,6 +369,15 @@ export class TextEdit extends Control {
 /** Группа (рамка с заголовком). */
 export class GroupBox extends Control {
   constructor(ctx, owner, parent) { super(ctx, 'groupbox', owner, parent); }
+}
+
+/**
+ * Панель-область без рамки (VCL TPanel). Замер: «Выделение по маске v20.js»
+ * зовёт `UI.components.NewPanel(...)` десятки раз; фабрики не было ⇒ undefined.
+ * Рендерится тем же билдером, что GroupBox (dom.js case 'panel').
+ */
+export class Panel extends Control {
+  constructor(ctx, owner, parent) { super(ctx, 'panel', owner, parent); }
 }
 
 /** Прокручиваемая область. */

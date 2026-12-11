@@ -476,6 +476,18 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     },
 
     /**
+     * `AddExtrusion()` — ГЛОБАЛЬНАЯ функция Базиса (в d.ts её нет): тело
+     * выдавливания во «временной области» — контур/толщину/материал скрипт
+     * задаёт после создания. Замер: «Двери купе.js»:234,244,343
+     * (`BotNap = AddExtrusion(); BotNap.MaterialName = …; BotNap.Contour.Load(File)`).
+     */
+    AddExtrusion() {
+      const body = objects3d.NewExtrusionBody(0, 0, 0);
+      body.Contour.Clear();   // сечение задаст скрипт (обычно Contour.Load из .frw)
+      return body;
+    },
+
+    /**
      * `DeleteNewObjects()` — ГЛОБАЛЬНАЯ функция Базиса (в d.ts её нет):
      * удаляет объекты, созданные скриптом (панели, крепёж, блоки), чтобы
      * пересчитать сцену с нуля. Панели исходной модели не трогает.

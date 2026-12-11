@@ -4,6 +4,11 @@
 > Оба сайд-проекта изучены чтением кода и тестов, без запуска.
 > Прототип фазы N0 уже в дереве: `src/nesting/parts-json.js` + `tools/nesting.parts-json.test.mjs`.
 >
+> **Обновление 2026-12-11 (ветка `feat/nesting-strategies`):** серверный путь
+> снят с этапа 3 UI — раскрой считается гонкой браузерных стратегий
+> (`src/nesting/strategies.js`, §7 «Браузерные стратегии»). Текст §0/§4 ниже —
+> исходный аудит варианта C; актуальное состояние — этот блок и §7.
+>
 > Смежные: `docs/agents/draw-export.md` (наш DXF-генератор), `docs/agents/front-tex.md`
 > (домен `tex`), `docs/agents/edges-plan.md` (`blankDims`: clip/allow),
 > `docs/agents/cuts.md` (гейт стороны операции), `docs/agents/panels-layout.md`
@@ -132,13 +137,13 @@ vendor `PathEditor` из facade), свои компоненты/темы (@theme
 | фича | источник | куда в WV | фаза |
 |---|---|---|---|
 | Инжест детали (контур/дырки из DXF) | wm-nesting `geometry+service` | **не нужен**: `collectDrawing` + `src/nesting/parts-json.js` (уже есть) | N0 |
-| Контурная нестинга sparrow (jagua) | wm-nesting `solvers/sparrow_engine` | sidecar `POST`-jobs, WV только шлёт JSON и рисует результат | N1–N2 |
-| BLF/extreme/guillotine/linear | оба | sidecar; guillotine/rect — также браузер (§4) | N1, N3 |
-| Race стратегий + score-ранжирование | wm-nesting `race/score` | sidecar целиком, WV показывает ранжированный список | N1–N2 |
+| Контурная нестинга sparrow (jagua) | wm-nesting `solvers/sparrow_engine` | браузерный sparrow-lite (локальный поиск в духе sparrow, не jagua) в `strategies.js`; серверный клиент `server.js` сохранён, из UI не вызывается | N3 |
+| BLF/extreme/guillotine/linear | оба | браузерные стратегии `src/nesting/strategies.js` (порт механизмов на outer-полигоны) | N3 |
+| Race стратегий + score-ранжирование | wm-nesting `race/score` | браузерная гонка `raceGroupStrategies`: (неразмещённые, листы, отход) | N3 |
 | Каскад размеров листов + остатки | wm-nesting `cascade/offcuts` | sidecar; листы-источники — из каталога материалов WV (seed, не sync БД) | N1–N2 |
 | Базис-раскрой + CutTree → Filato/Selco | wm-nesting `solvers/bazis, cuttree, exporters` | sidecar, экспорт файлами станка из браузера WV | N1–N2 |
 | Единая схема params | wm-nesting `params.py` | форма панели генерируется из `GET settings` sidecar'а | N2 |
-| Редактор размещений (drag) | wm-nesting `edit.py`+`editor.js` | переписать на sketch-машинерии WV, серверная валидация — sidecar `PUT` | N5 |
+| Редактор размещений (drag) | wm-nesting `edit.py`+`editor.js` | `src/nesting/editor.js` (drag/rotate/remove/add sheet, локальная валидация `validatePlacement`) | N3/N5 |
 | Контур/карман/сверление CAM | wm-cam `cam/contour,pocket,drill` | sidecar wm-cam: новый endpoint ops-JSON (§6 N4) | N4 |
 | Offset с рефитом дуг | wm-cam `geometry/offset*` | только внутри sidecar'ов; в браузере не нужен (rect-путь) | N4 |
 | Постпроцессоры grbl/syntec/multicut | wm-cam `post/engine` | sidecar wm-cam, диалект-данные как есть | N4 |
@@ -226,7 +231,7 @@ Kerf в геометрию **не вшивается**: едет `params.kerf`, 
 | **N0** | Адаптер `src/nesting/parts-json.js` + тест на синтетике и Test.model.xml | **S** ✅ | `node --test tools/nesting.parts-json.test.mjs` зелёный |
 | **N1** | JSON-инжест в wm-nesting: `POST /api/parts/json` (строки деталей из `contours`, без spool; экспорт — существующий fallback плоскими полилиниями) + jobs из этих деталей | **M** | деталь из WV гнездится sparrow без DXF на диске |
 | **N2** | Панель WV: `addPanel('sk-nesting', …, {temp:true})` в 2D-режиме (+ вход из 3D тулбаром), токены `tokens.css`, форма из схемы sidecar, листы из каталога, результат — SVG-сцена (не Konva) | **M/L** | оператор запускает раскрой текущей модели, видит варианты и governed export (DXF/Filato) — ✅ браузерная часть (`src/nesting/ui.js` + `material-params.js`): вход из меню «Экспорт», параметры по материалу из базы WV; форма из схемы sidecar — после N1 |
-| **N3** | Браузерный rect-гильотина на том же контракте (`blank`+kerf/spacing, раздутие прямоугольников арифметикой, без offset-библиотеки): офлайн-оценка и быстрый путь типовой мебельной задачи | **S/M** | та же модель раскраивается без сети; совпадение с sidecar-guillotine на прямоугольниках — ✅ (`src/nesting/solver.js`: прямоугольный MaxRects BSSF по заготовкам, контур — только в экспорте; совпадение с гильотиной sidecar не требуется) |
+| **N3** | Браузерные стратегии на том же контракте (`src/nesting/strategies.js` + `solver.js`): порт механизмов BLF/extreme/guillotine/linear wm-nesting на outer-полигоны, sparrow-lite локальным поиском, гонка по score; прежний MaxRects — внутренний фолбэк `maxrects` | **M** | та же модель раскраивается без сети гонкой выбранных стратегий; каждая стратегия без полигональных пересечений — ✅ (`tools/nesting.strategies.test.mjs`) |
 | **N4** | CAM-маппинг в wm-cam: `contour` (SN, дуги из `elems`) + `holes` face→drill с гейтом стороны (§cuts: чужая сторона не уходит в станок), сквозные cuts→shape-holes/pocket, пост grbl/syntec/multicut, торцевые — только warning | **L** | G-code детали из WV без ручного DXF и без выбора инструмента в имени слоя — ✅ браузерное ядро (`src/cam/*`, панель `sk-cam`): операции→траектории→GRBL без сервера, стратегии с автовыбором (`src/cam/strategies.js`, включая slot по траектории); sidecar-клиент wm-cam и диалекты syntec/multicut — следующая фаза, контракт ops JSON ниже |
 | **N5** | Редактор размещений в WV (drag варианта, серверная валидация через sidecar) — только по спросу, переиспользуя sketch-инфраструктуру, не порт `editor.js` | **L** | правка варианта мышью без ошибок коллизий |
 
@@ -246,7 +251,7 @@ UI-конвенция (N2, из `panels-layout.md`): панель только �
 
 | поле (`resolveMaterialParams`) | дефолт | источник |
 |---|---|---|
-| `sheets[]` | `LENGTH×WIDTH` строки базы; нет строки/размеров — 2440×1220 (`sheetSource: db\|fallback\|override` честно помечает) | база / локально |
+| `sheets[]` | канонически `{w: WIDTH, h: LENGTH}` строки базы (w = ширина по X, h = высота по Y; ЛДСП: высота 2800, ширина 2070); нет строки/размеров — `{w: 1220, h: 2440}` (`sheetSource: db\|fallback\|override` честно помечает). Текстура листа горизонтальная (tex=1, из базы или override) разворачивает автоматические форматы базы/fallback; форматы из override (ручные w×h) не трогаются | база / локально |
 | `trimMm` | 10 | локально (`bv.nesting.materials.v1`) |
 | `kerf` | 4 (ширина пропила обычной пилы — настройка материала) | локально |
 | `rotation` | из зерна первой детали группы: tex 1\|2 → `grain`, иначе `free`; `free\|grain\|fixed` | локально |
@@ -262,6 +267,59 @@ UI-конвенция (N2, из `panels-layout.md`): панель только �
 `unplaced` с причиной `oversize`). Экспорт: DXF листа (`panelToDxf` по
 синтетической панели: контур поворотами 0/90/180/270 + placement + trim,
 лицевые отверстия кругами) и JSON размещений как есть.
+
+### Браузерные стратегии раскроя (N3, ветка feat/nesting-strategies)
+
+Серверный путь с этапа 3 воркспейса снят (2026-12-11, решение владельца):
+поля URL/бюджета и кнопка серверного расчёта удалены из UI, осталась одна
+кнопка «Рассчитать раскрой» — гонка выбранных стратегий группы в браузере.
+Модуль `src/nesting/server.js` НЕ удалён (может пригодиться) и его тесты
+живы, но из UI он не вызывается; старый серверный результат в state
+(`source:'server'`) этап 3 игнорирует и пересчитывает браузером.
+
+`src/nesting/strategies.js` — порт МЕХАНИЗМОВ оригиналов
+(`wm-nesting/app/nesting/solvers/*` + `race.py`) на наши данные
+(groupParts: outer-полигон детали, повороты из общей
+`allowedRotations(part, params)`, kerf+spacing — раздутие полигона на
+gap/2 miter-offset'ом без pyclipper, trim — usable area, один формат на
+прогон группы как у прежнего солвера). Интерфейс стратегии:
+`group -> {sheets, unplaced}` в формате solver.js (placements с `rot`
+0/90/180/270 из допустимых). `allowedRotations` — пересечение
+`rotation_allow` детали × режима материала (`free` все / `grain` 0·180 /
+`fixed` только 0) × выравнивания осей зерна детали×листа (`params.tex`);
+оси перпендикулярны — деталь ложится на 90°/270° (кроме `fixed`:
+честный unplaced по зерну). Используется всеми стратегиями и MaxRects.
+
+| id | что портировано | как работает здесь |
+|---|---|---|
+| `blf` | bottom-left-fill оригинала (без NFP) | кандидаты: контакты вершин placed×moving + экстремумы/проекции placed + (0,0); сортировка по `packAxis` (x: (y,x), y: (x,y), optimal — обе оси, лучшая по score); коллизия — пересечение ПОЛИГОНОВ (segment intersection + point-in-polygon, экспортирован `polygonsOverlap`), дырки игнорируются как в sparrow |
+| `extreme` | extreme points (`solvers/extreme.py`) | EP-список на лист (кардинальные экстремумы + reflex-вершины placed, frontier-pruning по bbox), кандидаты anchor×moving-vertex (reflex×reflex запрещён), выбор по score (ключ оси); нормали и bound-отсечки оригинала не перенесены — список мал, полный скан детерминирован |
+| `guillotine` | 2-stage пила (`solvers/guillotine.py`) | полосы на всю ширину (разрез по прямой на всю полосу), полоса задаётся первой деталью, детали слева направо, best-fit по пулу полос поперёк листов; повороты только из `allowedRotations` |
+| `linear` | shelf-полки (`solvers/linear.py`) | строки (packAxis x) / колонки (y), first-fit по строкам текущего листа; поворот — первый допустимый `allowedRotations` (оригинал не поворачивает — адаптация под зерно листа) |
+| `sparrow` | **sparrow-lite, НЕ порт jagua-rs** | начальная укладка BLF (порядок по площади) + локальный поиск перестановок (swap/move) с детерминированным PRNG mulberry32 (seed фиксирован, `params.seed` переопределяет); бюджет — число итераций от размера задачи (`clamp(500/n, 16, 90)`), не wall-time; score = (неразмещённые, листы, суммарный отход); ранняя остановка на нижней границе листов по площади. В UI подпись — «Sparrow (локальный поиск)», не «(jagua-rs)» |
+| `maxrects` | прежний `solver.js` | внутренний фолбэк пустого выбора стратегий, в UI-списке отсутствует |
+
+Гонка (`race.py` spirit): на каждую отмеченную группу запускаются
+ВЫБРАННЫЕ стратегии группы (`params.strategies` из groups-store),
+побеждает лучшая по (неразмещённые asc, листы asc, суммарный отход asc),
+ничья — раньше перечисленная. Этап 3 показывает по каждому материалу свою
+секцию (имя, листов, средний отход), список его листов-чипсов и канвас
+выбранной карты (существующий `editor.js`: drag/rotate/remove/add sheet);
+переключение материала/листа — без пересчёта (`resultByMaterial` в state).
+
+Конвенция листа везде: первый размер — высота = Y (вверх), второй —
+ширина = X (вправо); `{w: WIDTH, h: LENGTH}` из базы, fallback
+`{w: 1220, h: 2440}`. Горизонтальная текстура листа (tex=1) разворачивает
+автоматические форматы базы/fallback (зерно вдоль X), ручные форматы
+override/groups не трогает (§«Контракт параметров материала» выше).
+
+Не перенесено: NFP/extreme-нормали и bound-отсечки оригинала (заменены
+сканированием кандидатов по score), gravity-compaction из race.py,
+каскад размеров листов и остатки (offcuts), CutTree/посты станков,
+непрерывный поворот sparrow/jagua, серверное редактирование (PUT) —
+редактор валидирует локально. Раздутие — miter-offset: точно для
+прямоугольников, приближение для прочих контуров (самопересечение
+офсета откатывается в раздутый bbox).
 
 ### Контракт CAM-операций (N4, браузерное ядро реализовано)
 
@@ -399,7 +457,7 @@ drill` + `post/engine` диалект-данные (`grbl|syntec6mb|multicut3000
 
 ```powershell
 node --test tools/nesting.parts-json.test.mjs   # N0, синтетика + Test.model.xml
-node --test tools/nesting.materials.test.mjs tools/nesting.solver.test.mjs tools/nesting.export.test.mjs  # N2/N3
+node --test tools/nesting.materials.test.mjs tools/nesting.solver.test.mjs tools/nesting.export.test.mjs tools/nesting.strategies.test.mjs  # N2/N3 + браузерные стратегии/гонка
 node --test tools/cam.operations.test.mjs tools/cam.toolpath.test.mjs tools/cam.grbl.test.mjs  # N4
 node --test tools/cam.strategies.test.mjs                          # стратегии + автовыбор + slot
 node --test tools/*.test.mjs                   # полный набор

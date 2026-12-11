@@ -64,6 +64,13 @@ export const ICON_DRAWINGS = {
     `<g data-role="sub"><path d="M7 12h5.5M7 15h4"/></g>` +
     `<path d="M10.5 17.2 14 19l-3.5 1.8Z" data-role="solid"/>`,
 
+  // CAM: плита, внутренний контур траектории и центр сверления
+  cam:
+    plate() +
+    `<g data-role="sub"><rect x="7" y="7.5" width="10" height="9" rx="1"/></g>` +
+    `<circle cx="12" cy="12" r="1.8"/>` +
+    `<g data-role="sub"><path d="M12 8.5v1.6M12 13.9v1.6M8.5 12h1.6M13.9 12h1.6"/></g>`,
+
   // быстрый запуск: лист с закладкой
   favorites:
     `<path d="M4.5 3.5H14L19 8.5V20.5H4.5Z"/><path d="M14 3.5V8.5H19"/>` +
@@ -461,7 +468,8 @@ export const PANEL_ICONS = {
   'sk-entities': 'entities',
   'sk-section': 'section',
   'sk-edit': 'edit',
-  'sk-nesting': 'grid'
+  'sk-nesting': 'grid',
+  'sk-cam': 'cam'
 };
 
 export function panelIconName(id) {

@@ -46,7 +46,7 @@ import { inflateSync } from './inflate.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
 import { drillHoles } from './adapter.js';
 import { collectViewerMeta, applyMetaEntries } from './viewer-meta.js';
-import { parseTriData, parseTriDataTail, triExtent, parseTriEdges, edgeSegments } from './tridata.js';
+import { parseTriData, parseTriDataTail, triExtent, parseTriEdges, edgeSegments, encodeTriData } from './tridata.js';
 
 export const NATIVE_MAGIC = [0x42, 0x5a, 0x38, 0x35, 0x01, 0x00, 0x00, 0xff, 0x00];
 const BODY_MARKER = [0x01, 0x00, 0x00, 0xff, 0x01];
@@ -467,10 +467,13 @@ export function buildNativeDocument(model, opts = {}) {
   };
 
   /** importmesh (Obj/10000): TriData и Edges пишутся СЫРЫМИ блобами
-   *  (байт-в-байт, §b3d/tridata.js) — парсинг только для рендера, запись без потерь. */
+   *  (байт-в-байт, §b3d/tridata.js) — парсинг только для рендера, запись без потерь.
+   *  Узел без blobRaw (OBJ-импорт скриптов) — TriData собирается из tris/norms
+   *  энкодером, иначе при перечтении узел терялся (10000-unparsed). */
   const importmeshObj = (node, world, hostWorld) => {
     const b = node.body || {};
     const pose = poseIn(hostWorld, world);
+    const triBlob = b.blobRaw || (b.tris && b.tris.length ? encodeTriData(b.tris, b.norms, b.mat || '') : undefined);
     return g('Obj',
       i('Type', 10000),
       s('Name', node.name || ''),
@@ -478,7 +481,7 @@ export function buildNativeDocument(model, opts = {}) {
       transNode(pose),
       g('Params'),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
-      b7('TriData', b.blobRaw),
+      b7('TriData', triBlob),
       ...(b.edgesRaw ? [b7('Edges', b.edgesRaw)] : []));
   };
 

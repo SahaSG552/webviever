@@ -673,6 +673,7 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       if (t === 'contour3d' || t === 'line3d' || t === 'auxline') return OBJECT_TYPE_VALUES.contour;
       if (t === 'block') return OBJECT_TYPE_VALUES.structObject; // блок — структурный объект
       if (t === 'asm' || t === 'asmkit') return OBJECT_TYPE_VALUES.furnAsm;
+      if (t === 'importmesh') return OBJECT_TYPE_VALUES.importedMesh;
       if (t === 'model') return OBJECT_TYPE_VALUES.structObject;
       if (Array.isArray(node.children) && node.children.length) return OBJECT_TYPE_VALUES.structObject;
       return '';
@@ -715,7 +716,9 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       const t = str((nodeOfArg(obj) || {}).type);
       return t === 'asm' || t === 'asmkit';
     },
-    ObjectIsImportedMesh: () => false,          // импортированных полигональных нет
+    // Импортированный полигональный меш (узел importmesh класса 10000, в т.ч.
+    // созданный OBJ-импортом скрипта; d.ts:11650-рядом, `TImportedMesh`).
+    ObjectIsImportedMesh: (obj) => str((nodeOfArg(obj) || {}).type) === 'importmesh',
     ObjectIsLayer: () => false,                 // слоёв в модели нет
     ObjectIsLimits: (obj) => typeOfObject(obj) === OBJECT_TYPE_VALUES.limits,
     ObjectIsPanel: (obj) => typeOfObject(obj) === OBJECT_TYPE_VALUES.panel,
@@ -1026,7 +1029,9 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
         },
       });
     }
-    if (node.type !== 'block') return base;
+    // Контейнеры-списки: блок (structObject) и сборка (TFurnAsm — результат
+    // `ImportModelMeshFormat`, скрипт читает `imported.Objects[0]`).
+    if (node.type !== 'block' && node.type !== 'asm') return base;
 
     // Block-specific fields - use getter for children to always get current array
     const getKids = () => node.children || [];
@@ -1064,7 +1069,7 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
 
     const blockExtras = {
       get List() { return true; },
-      get Type() { return 'structObject'; }, // ObjectTypeValue для структурных объектов
+      get Type() { return node.type === 'asm' ? OBJECT_TYPE_VALUES.furnAsm : 'structObject'; }, // ObjectTypeValue для структурных объектов / сборок
       get GMin() { const b = localBox(node); return { x: b.min.x, y: b.min.y, z: b.min.z }; },
       get GMax() { const b = localBox(node); return { x: b.max.x, y: b.max.y, z: b.max.z }; },
       get GabMin() { const b = worldBox(node); return { x: b.min.x, y: b.min.y, z: b.min.z }; },

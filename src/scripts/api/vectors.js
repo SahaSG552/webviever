@@ -38,6 +38,11 @@ export function createVectorApi() {
     AxisX: vec(1, 0, 0),
     AxisY: vec(0, 1, 0),
     AxisZ: vec(0, 0, 1),
+    // Обратные оси (d.ts:11157-11165: `Axis_X` — вектор −X и т.д.).
+    // Замер: «Aventos HF.js»:562 зовёт `AddSymmetry(…, Axis_X)`.
+    Axis_X: vec(-1, 0, 0),
+    Axis_Y: vec(0, -1, 0),
+    Axis_Z: vec(0, 0, -1),
   };
 }
 

@@ -1084,6 +1084,9 @@ export function createScriptRuntime(opts = {}) {
     realm.set('AxisX', vectors.AxisX);
     realm.set('AxisY', vectors.AxisY);
     realm.set('AxisZ', vectors.AxisZ);
+    realm.set('Axis_X', vectors.Axis_X);
+    realm.set('Axis_Y', vectors.Axis_Y);
+    realm.set('Axis_Z', vectors.Axis_Z);
     // Интерактивный запрос объекта — свободный глобал Базиса
     // (`GetObject('Укажите объект')`); в движке отдаёт выделение вьювера.
     realm.set('GetObject', requests.GetObject);
@@ -1106,6 +1109,9 @@ export function createScriptRuntime(opts = {}) {
     });
     // `AddCopy(obj)` — копия объекта сцены («Тонко-толсто.js»:5).
     realm.set('AddCopy', (obj) => writing.objects3d.CloneObject(obj));
+    // `AddSymmetry(obj, point, axis)` — зеркальная копия объекта (свободный
+    // глобал Базиса, в d.ts нет; «Шкаф кухонный нижний.js.js»:125).
+    realm.set('AddSymmetry', writing.panelHelpers.AddSymmetry);
     // Выбор ребра — тоже свободный глобал Базиса («Двери купе.js»:8-13),
     // хотя в d.ts он живёт только в `getRequest` (:11470-11471). Скрипт встаёт
     // на паузу, вьювер ждёт клика по ребру и зовёт `rt.resumePick(edge)`.

@@ -47,6 +47,9 @@ import { applyFurnitureReplacement } from '../../furn/replace.js';
 import { checkPlacement, bodyRadius, conflictNotes } from '../../furn/placement.js';
 import { markSchemes } from '../../furn/scheme.js';
 import { worldFrame } from '../../geom/world.js';
+import { arcXmlAngles, isCcw } from '../../contour.js';
+import { parseObj, objFromMesh } from '../../geom/objmesh.js';
+import { triExtent } from '../../b3d/tridata.js';
 
 const DEFAULT_THICKNESS = 16;
 
@@ -95,6 +98,74 @@ function rectElems(x1, y1, x2, y2) {
     { t: 'line', p1: p(x2, y2), p2: p(x1, y2) },
     { t: 'line', p1: p(x1, y2), p2: p(x1, y1) },
   ];
+}
+
+/* ---- математика отражения (AddSymmetry) ---- */
+
+/** Матрица поворота 3×3 (строки) из кватерниона {x,y,z,w} (нормализуется). */
+function quatToMat(q) {
+  const n = Math.hypot(num(q && q.x), num(q && q.y), num(q && q.z), num(q && q.w)) || 1;
+  const x = num(q && q.x) / n, y = num(q && q.y) / n, z = num(q && q.z) / n, w = num(q && q.w) / n;
+  return [
+    [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+    [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+    [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+  ];
+}
+
+/** Кватернион (единичный) из матрицы поворота 3×3 (строки). */
+function matToQuat(m) {
+  const [a, b, c] = m[0], [d, e, f] = m[1], [g, h, i] = m[2];
+  const tr = a + e + i;
+  let x, y, z, w;
+  if (tr > 0) {
+    const s = Math.sqrt(tr + 1) * 2;
+    w = s / 4; x = (h - f) / s; y = (c - g) / s; z = (b - d) / s;
+  } else if (a > d && a > i) {
+    const s = Math.sqrt(1 + a - e - i) * 2;
+    w = (h - f) / s; x = s / 4; y = (b + d) / s; z = (c + g) / s;
+  } else if (e > i) {
+    const s = Math.sqrt(1 + e - a - i) * 2;
+    w = (c - g) / s; x = (b + d) / s; y = s / 4; z = (f + h) / s;
+  } else {
+    const s = Math.sqrt(1 + i - a - e) * 2;
+    w = (b - d) / s; x = (c + g) / s; y = (f + h) / s; z = s / 4;
+  }
+  const n = Math.hypot(x, y, z, w) || 1;
+  return { x: x / n, y: y / n, z: z / n, w: w / n };
+}
+
+const matMul = (A, B) => A.map((r) => B[0].map((_, j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+const matT = (A) => [[A[0][0], A[1][0], A[2][0]], [A[0][1], A[1][1], A[2][1]], [A[0][2], A[1][2], A[2][2]]];
+const matVec = (A, v) => A.map((r) => r[0] * v.x + r[1] * v.y + r[2] * v.z);
+
+/** Зеркало элемента контура в ЛСК (x → −x) с разворотом обхода: порядок
+ *  элементов обращается, концы меняются местами; дуга: отражение точек и
+ *  замена p1↔p2 дважды инвертируют ориентацию ⇒ dir сохраняется. Итог —
+ *  тот же ccw-обход, что у исходной панели (геометрия та же при любом
+ *  выборе; индексы кромок перенумеровывает вызывающий). */
+function mirrorContour(contour) {
+  if (!contour || !Array.isArray(contour.elems)) return { ccw: true, elems: [] };
+  const mx = (p) => ({ x: -num(p && p.x), y: num(p && p.y) });
+  const one = (e) => {
+    if (!e) return e;
+    if (e.t === 'line') return { t: 'line', p1: mx(e.p2), p2: mx(e.p1) };
+    if (e.t === 'arc') {
+      const m = {
+        t: 'arc', p1: mx(e.p2), p2: mx(e.p1), c: mx(e.c), dir: isCcw(e),
+        r: num(e.r) > 0 ? num(e.r) : Math.hypot(num(e.p1 && e.p1.x) - num(e.c && e.c.x), num(e.p1 && e.p1.y) - num(e.c && e.c.y)),
+      };
+      if (e.a1 !== undefined || e.a2 !== undefined) {
+        const a = arcXmlAngles(m);
+        m.a1 = a.a1.toFixed(3); m.a2 = a.a2.toFixed(3);
+      }
+      return m;
+    }
+    if (e.t === 'circle') return { t: 'circle', c: mx(e.c), r: num(e.r) };
+    if (e.t === 'list') return { t: 'list', contour: mirrorContour(e.contour) };
+    return JSON.parse(JSON.stringify(e));
+  };
+  return { ccw: contour.ccw !== false, elems: contour.elems.slice().reverse().map(one) };
 }
 
 function defaultDrill() {
@@ -488,6 +559,116 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
     },
 
     /**
+     * `AddSymmetry(obj, point, axis)` — СВОБОДНЫЙ глобал Базиса (в d.ts его
+     * нет; есть парный `objectTransformation.ReflectObject`, d.ts:11634):
+     * зеркальная копия объекта относительно плоскости через точку `point`
+     * с нормалью `axis` (знак нормали не важен: `AxisX` и `Axis_X` — одна
+     * плоскость). Замер: «Шкаф кухонный нижний.js.js»:125
+     * (`PravBok = AddSymmetry(LevBok, NewVector(Dl.Value/2,0,0), AxisX)`),
+     * «Aventos HF.js»:540,562,698 (полки/рамки дверей).
+     *
+     * Реализовано для ПАНЕЛИ: узел неизменяем-инвариант «quat единичный»
+     * сохраняется — отражение (det −1) раскладывается в собственное
+     * вращение `R' = M·R·S` (M — зеркало плоскости, S — зеркало локальной
+     * оси x панели, det −1): контур панели зеркалится в своей ЛСК
+     * (x → −x, порядок обращается), позиция — через отражение мировой.
+     * Кромки перенумеровываются под развёрнутый порядок, пазы — зеркалятся,
+     * отверстия — зеркалятся по x (привязка `_part` к чужой фурнитуре
+     * сбрасывается). Для прочих типов и панели с детьми-деталями —
+     * честный отказ с фазой, как в заглушках движка.
+     */
+    AddSymmetry(obj, point, axis) {
+      const node = model.nodeOfArg(obj);
+      if (!node) {
+        throw new Error('API «AddSymmetry» ещё не реализован (фаза Ф6): объект не найден');
+      }
+      if (node.type !== 'panel' || !node.panel || (node.children && node.children.length)) {
+        throw new Error(`API «AddSymmetry» для объекта типа «${node.type || '?'}» ещё не реализован (фаза Ф6)`);
+      }
+      const nRaw = { x: num(axis && axis.x), y: num(axis && axis.y), z: num(axis && axis.z) };
+      const nl = Math.hypot(nRaw.x, nRaw.y, nRaw.z);
+      if (!(nl > 1e-12)) throw new Error('AddSymmetry: нулевой вектор оси зеркала');
+      const n = { x: nRaw.x / nl, y: nRaw.y / nl, z: nRaw.z / nl };
+      const P0 = { x: num(point && point.x), y: num(point && point.y), z: num(point && point.z) };
+      const mirrorPt = (p) => {
+        const d = (p.x - P0.x) * n.x + (p.y - P0.y) * n.y + (p.z - P0.z) * n.z;
+        return { x: p.x - 2 * d * n.x, y: p.y - 2 * d * n.y, z: p.z - 2 * d * n.z };
+      };
+      // Мировая матрица зеркала M = I − 2nnᵀ; локальное S = diag(−1,1,1).
+      const M = [[1 - 2 * n.x * n.x, -2 * n.x * n.y, -2 * n.x * n.z],
+                 [-2 * n.y * n.x, 1 - 2 * n.y * n.y, -2 * n.y * n.z],
+                 [-2 * n.z * n.x, -2 * n.z * n.y, 1 - 2 * n.z * n.z]];
+      const S = [[-1, 0, 0], [0, 1, 0], [0, 0, 1]];
+      // Мировые рамки — через помощники модели (тот же sceneRoot, что у Ф1):
+      // столбцы мировой матрицы = образы базисных векторов.
+      const worldMat = (nd) => {
+        const cx = model.nToGlobal(nd, { x: 1, y: 0, z: 0 });
+        const cy = model.nToGlobal(nd, { x: 0, y: 1, z: 0 });
+        const cz = model.nToGlobal(nd, { x: 0, z: 1 });
+        return [[cx.x, cy.x, cz.x], [cx.y, cy.y, cz.y], [cx.z, cy.z, cz.z]];
+      };
+      const NOTFOUND = {};
+      const findParent = (target) => {
+        const walk = (cur, parent) => {
+          if (cur === target) return parent;
+          for (const c of cur.children || []) {
+            const hit = walk(c, cur);
+            if (hit !== NOTFOUND) return hit;
+          }
+          return NOTFOUND;
+        };
+        for (const r of [state().root, ...created]) {
+          if (!r) continue;
+          const hit = walk(r, null);
+          if (hit !== NOTFOUND) return hit;
+        }
+        return null;
+      };
+      const parent = findParent(node);
+      const Pw = model.toGlobal(node, { x: 0, y: 0, z: 0 });
+      const Rw = worldMat(node);
+      const Rw2 = matMul(M, matMul(Rw, S));
+      const Pw2 = mirrorPt(Pw);
+      let parentMat = null, parentPos = null;
+      if (parent) {
+        parentMat = worldMat(parent);
+        parentPos = model.toGlobal(parent, { x: 0, y: 0, z: 0 });
+      }
+      const copy = JSON.parse(JSON.stringify(node));
+      copy.uid = ++uidSeq;
+      copy.children = [];
+      const p = copy.panel;
+      const nElems = (node.panel.contour && node.panel.contour.elems || []).length;
+      p.contour = mirrorContour(node.panel.contour);
+      for (const cut of p.cuts || []) {
+        if (cut.prof) cut.prof = mirrorContour(cut.prof);
+        if (cut.traj) cut.traj = mirrorContour(cut.traj);
+      }
+      for (const h of p.holes || []) {
+        h.x = -num(h.x); h.dx = -num(h.dx);
+        delete h._part;
+      }
+      for (const b of p.butts || []) {
+        if (num(b.elem) >= 0 && b.elem < nElems) b.elem = nElems - 1 - b.elem;
+      }
+      if (parentMat) {
+        const rel = matVec(matT(parentMat), { x: Pw2.x - parentPos.x, y: Pw2.y - parentPos.y, z: Pw2.z - parentPos.z });
+        copy.pos = { x: rel.x, y: rel.y, z: rel.z };
+        copy.quat = matToQuat(matMul(matT(parentMat), Rw2));
+      } else {
+        copy.pos = Pw2;
+        copy.quat = matToQuat(Rw2);
+      }
+      if (parent) {
+        parent.children.push(copy);
+        adopted.push(copy);   // уже в дереве — DeleteNewObjects должен его убрать
+      } else {
+        created.push(copy);   // подхватит adoptCreated в конце прогона
+      }
+      return model.objectOf(copy);
+    },
+
+    /**
      * `DeleteNewObjects()` — ГЛОБАЛЬНАЯ функция Базиса (в d.ts её нет):
      * удаляет объекты, созданные скриптом (панели, крепёж, блоки), чтобы
      * пересчитать сцену с нуля. Панели исходной модели не трогает.
@@ -553,22 +734,121 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
      * НЕ исключение (так проверяет боевой скрипт «Фасады_сохранить.js»:98).
      */
     /**
-     * `ExportModelMeshFormat(obj, filename, textureFolderName)` — экспорт объекта
-     * в полигональный формат (d.ts:11527). В движке скриптов BREP-воркера нет
-     * ⇒ честно сообщаем и возвращаем `false`.
+     * `ExportModelMeshFormat(obj, filename, textureFolderName)` — экспорт
+     * объекта в полигональный формат (d.ts:11527). Реализован для
+     * ПРЯМОУГОЛЬНОЙ панели (габаритный бокс 0…thickness по контуру, в мировых
+     * координатах) — боевой пример «Сторонние форматы.js» экспортирует именно
+     * `NewPanel(1000,1000)` и тут же импортирует обратно. Вырезы/пазы в бокс
+     * не переносятся (предупреждаем); прочая геометрия — честный `false`.
      */
-    ExportModelMeshFormat(obj, filename, textureFolderName) {
-      if (host.warn) host.warn('ExportModelMeshFormat: экспорт меша из скрипта недоступен');
-      return false;
+    ExportModelMeshFormat(obj, filename) {
+      const node = model.nodeOfArg(obj);
+      const warn = (m) => { if (host.warn) host.warn('ExportModelMeshFormat: ' + m); };
+      if (!node || node.type !== 'panel' || !node.panel) { warn('поддерживается только панель'); return false; }
+      const elems = (node.panel.contour && node.panel.contour.elems) || [];
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, rect = elems.length > 0;
+      const corners = new Set();
+      for (const e of elems) {
+        if (!e || e.t !== 'line' || !e.p1 || !e.p2) { rect = false; break; }
+        for (const p of [e.p1, e.p2]) {
+          x0 = Math.min(x0, num(p.x)); x1 = Math.max(x1, num(p.x));
+          y0 = Math.min(y0, num(p.y)); y1 = Math.max(y1, num(p.y));
+          corners.add(`${num(p.x)},${num(p.y)}`);
+        }
+      }
+      if (!rect || corners.size !== 4 || !(x1 > x0) || !(y1 > y0)) {
+        warn('поддерживается только прямоугольная панель');
+        return false;
+      }
+      if ((node.panel.cuts && node.panel.cuts.length) || (node.panel.holes && node.panel.holes.length)) {
+        if (host.log) host.log('ExportModelMeshFormat: вырезы/отверстия панели не переносятся (экспорт по габариту)');
+      }
+      const T = num(node.panel.thickness) > 0 ? num(node.panel.thickness) : 16;
+      const A = { x: x0, y: y0, z: 0 }, B = { x: x1, y: y0, z: 0 }, C = { x: x1, y: y1, z: 0 }, D = { x: x0, y: y1, z: 0 };
+      const E = { ...A, z: T }, F = { ...B, z: T }, G = { ...C, z: T }, H = { ...D, z: T };
+      const faces = [
+        E, F, G, E, G, H,        // верх +Z
+        A, C, B, A, D, C,        // низ −Z
+        A, F, B, A, E, F,        // передняя грань y0 −Y
+        D, H, G, D, G, C,        // задняя грань y1 +Y
+        A, E, D, D, E, H,        // левая грань x0 −X
+        B, C, G, B, G, F,        // правая грань x1 +X
+      ];
+      const tris = new Float32Array(faces.length * 3);
+      const norms = new Float32Array(faces.length * 3);
+      for (let t = 0; t < faces.length; t += 3) {
+        const p = faces.slice(t, t + 3).map((q) => model.toGlobal(node, q));
+        const ux = p[1].x - p[0].x, uy = p[1].y - p[0].y, uz = p[1].z - p[0].z;
+        const vx = p[2].x - p[0].x, vy = p[2].y - p[0].y, vz = p[2].z - p[0].z;
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const l = Math.hypot(nx, ny, nz) || 1;
+        for (let i = 0; i < 3; i++) {
+          tris[(t + i) * 3] = p[i].x; tris[(t + i) * 3 + 1] = p[i].y; tris[(t + i) * 3 + 2] = p[i].z;
+          norms[(t + i) * 3] = nx / l; norms[(t + i) * 3 + 1] = ny / l; norms[(t + i) * 3 + 2] = nz / l;
+        }
+      }
+      const text = objFromMesh(tris, norms);
+      try {
+        if (host.writeTextFile) host.writeTextFile(filename, text);
+        else if (host.writeFileBytes) host.writeFileBytes(filename, new TextEncoder().encode(text));
+        else { warn('хост не умеет писать файлы'); return false; }
+      } catch (e) { warn(String(e && e.message)); return false; }
+      return true;
     },
 
     /**
-     * `ImportModelMeshFormat(filename, owner?)` — импорт меша (d.ts:11529).
-     * Как и экспорт — недоступен из движка скриптов.
+     * `ImportModelMeshFormat(filename, owner?, scale?)` — импорт меша
+     * (d.ts:11529, возвращает TFurnAsm). Читает Wavefront OBJ из виртуальной
+     * ФС (относительный путь — от папки скрипта, как `LoadModelFromFile`) и
+     * создаёт сборку `asm` с единственным importmesh-ребёнком (трисы/нормали
+     * как у TriData, src/b3d/tridata.js) — меш живёт в модели, рендерится
+     * (`build.js`) и сохраняется в .b3d (энкодер TriData в native-doc).
+     * Нет файла / нет граней ⇒ warn + `undefined` (скрипт проверяет возврат).
      */
-    ImportModelMeshFormat(filename) {
-      if (host.warn) host.warn('ImportModelMeshFormat: импорт меша из скрипта недоступен');
-      return undefined;
+    ImportModelMeshFormat(filename, owner, scale) {
+      const p = normalizePath(filename);
+      let bytes = null;
+      try {
+        bytes = host.readFileBytes ? host.readFileBytes(p) : null;
+      } catch (e) {
+        if (host.warn) host.warn('ImportModelMeshFormat: файла нет — ' + (e && e.message));
+        return undefined;
+      }
+      if (!bytes || !bytes.length) {
+        if (host.warn) host.warn('ImportModelMeshFormat: файла нет — ' + p);
+        return undefined;
+      }
+      let text;
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+      catch (e) { text = new TextDecoder('windows-1251').decode(bytes); }
+      const mesh = parseObj(text, scale === undefined ? 1 : scale);
+      if (!mesh) {
+        if (host.warn) host.warn('ImportModelMeshFormat: в «' + p + '» нет граней (не OBJ?)');
+        return undefined;
+      }
+      const base = String(filename).replace(/\\/g, '/').split('/').pop().replace(/\.[^.]*$/, '');
+      const ext = triExtent(mesh.tris);
+      const meshNode = {
+        type: 'importmesh',
+        name: mesh.name || base,
+        uid: ++uidSeq,
+        pos: { x: 0, y: 0, z: 0 },
+        quat: { x: 0, y: 0, z: 0, w: 1 },
+        body: { tris: mesh.tris, norms: mesh.norms, nTri: mesh.nTri },
+        gmin: ext ? ext.gmin : undefined,
+        gsize: ext ? ext.gsize : undefined,
+        children: [],
+      };
+      const asmNode = {
+        type: 'asm',
+        name: base,
+        uid: ++uidSeq,
+        pos: { x: 0, y: 0, z: 0 },
+        quat: { x: 0, y: 0, z: 0, w: 1 },
+        children: [meshNode],
+      };
+      addOwned(asmNode, owner);
+      return model.objectOf(asmNode);
     },
 
     LoadModelFromFile(path) {

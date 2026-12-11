@@ -3107,6 +3107,9 @@ function rebuildScene() {
   objByUid.clear();
   st.modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
   stampSceneSignatures(st.modelGroup);
+  // Новая сцена собрана с базовыми материалами: без этого после скрипта,
+  // установки фурнитуры или отката текстуры пропадали до перезагрузки страницы.
+  applyMaterialTextures(st.modelGroup).catch(() => {});
   clearHoverObject(); hoverUid = null;       // hover ссылался на старую сцену
   applyDraft();
   clearDraftHover();         // маркеры наведения инструмента построений — к старой сцене

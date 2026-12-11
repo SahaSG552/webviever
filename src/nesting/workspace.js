@@ -751,6 +751,13 @@ function createWorkspace(rootEl, opts) {
           <span class="stat">Постпроцессоры:</span>
           ${POSTPROCESSORS.map((pp) => `<label><input type="checkbox" data-grp-posts="${esc(g.id)}:${esc(pp.id)}"${(g.postprocessors || []).includes(pp.id) ? ' checked' : ''}> ${esc(pp.label)}</label>`).join('')}
         </div>
+        ${(g.postprocessors || []).map((pid) => {
+          const pp = POSTPROCESSORS.find((x) => x.id === pid);
+          const ps = (g.postSettings || {})[pid] || {};
+          return `<div class="row"><span class="stat">${esc(pp?.label || pid)} файл:</span>`
+            + `<input type="text" style="width:190px" data-post-tpl="${esc(g.id)}:${esc(pid)}" value="${esc(ps.fileNameTemplate || '')}" placeholder="{order}-{material}" aria-label="Шаблон имени файла ${esc(pp?.label || pid)}">`
+            + `<input type="text" style="width:150px" data-post-mat="${esc(g.id)}:${esc(pid)}" value="${esc(ps.material || '')}" placeholder="Материал в файле" aria-label="Материал в файле ${esc(pp?.label || pid)}"></div>`;
+        }).join('')}
         <div class="row">
           <span class="stat">Стратегии раскроя:</span>
           ${NESTING_STRATEGIES.map((st) => `<label><input type="checkbox" data-grp-strats="${esc(g.id)}:${esc(st.id)}"${(g.strategies || []).includes(st.id) ? ' checked' : ''}> ${esc(st.label)}</label>`).join('')}
@@ -975,6 +982,16 @@ function createWorkspace(rootEl, opts) {
       const vals = [...body.querySelectorAll(`[data-grp-posts^="${gid}:"]`)].filter((x) => x.checked).map((x) => x.dataset.grpPosts.split(':')[1]);
       upd(gid, { postprocessors: vals });
     }));
+    // приватные настройки выбранных постов (шаблон имени файла/материал в файле)
+    const postField = (attr, field) => body.querySelectorAll(`[data-${attr}]`).forEach((inp) => inp.addEventListener('change', () => {
+      const [gid, pid] = inp.dataset[attr === 'post-tpl' ? 'postTpl' : 'postMat'].split(':');
+      const g = state.groupsStore.groups().find((x) => x.id === gid);
+      if (!g || !pid) return;
+      const cur = (g.postSettings || {})[pid] || {};
+      upd(gid, { postSettings: { ...(g.postSettings || {}), [pid]: { ...cur, [field]: inp.value } } });
+    }));
+    postField('post-tpl', 'fileNameTemplate');
+    postField('post-mat', 'material');
     body.querySelectorAll('[data-grp-strats]').forEach((cb) => cb.addEventListener('change', () => {
       const [gid] = cb.dataset.grpStrats.split(':');
       const vals = [...body.querySelectorAll(`[data-grp-strats^="${gid}:"]`)].filter((x) => x.checked).map((x) => x.dataset.grpStrats.split(':')[1]);

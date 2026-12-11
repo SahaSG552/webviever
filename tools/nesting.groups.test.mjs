@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 import {
   createGroupsStore, effectiveMaterialParams, materialsOfParts,
-  normalizeGroup, NESTING_GROUPS_KEY,
+  normalizeGroup, normalizePostSettings, NESTING_GROUPS_KEY,
 } from '../src/nesting/groups-store.js';
 import { createMaterialOverrides, materialKeyOf } from '../src/nesting/material-params.js';
 import { buildServerPayload } from '../src/nesting/server.js';
@@ -128,6 +128,40 @@ test('normalize: bazis strategy dropped (it is a postprocessor), packAxis valida
   const g2 = normalizeGroup({ id: 'y', postprocessor: 'selco_xml' });
   assert.deepEqual(g2.postprocessors, ['selco_xml'], 'legacy selco migrates to the array');
   assert.equal(g2.packAxis, null);
+});
+
+test('postSettings: private per-post fields normalised, unknown posts dropped', () => {
+  const ps = normalizePostSettings({
+    filato_csv: { fileNameTemplate: ' {order}-{material} ', material: ' LDSP 16 ', enabled: 0 },
+    selco_xml: { file_name_template: 'selco-{order}' },
+    bazis: { fileNameTemplate: 'nope' },
+    dxf: 'junk',
+  });
+  assert.deepEqual(ps, {
+    filato_csv: { fileNameTemplate: '{order}-{material}', material: 'LDSP 16', enabled: false },
+    selco_xml: { fileNameTemplate: 'selco-{order}' },
+  });
+  assert.deepEqual(normalizePostSettings(null), {});
+  assert.deepEqual(normalizePostSettings({ filato_csv: { fileNameTemplate: '  ' } }), {}, 'empty entry dropped');
+
+  // roundtrip through the store + effective params of an assigned material
+  seq = 300;
+  const storage = fakeStorage();
+  const store = createGroupsStore({ storage, idgen });
+  const g = store.createGroup('Posts', {
+    postprocessors: ['filato_csv'],
+    postSettings: { filato_csv: { fileNameTemplate: '{order}-{material}', material: 'LDSP 16' } },
+  });
+  const key = materialKeyOf(part());
+  store.assign(key, g.id);
+  const reloaded = createGroupsStore({ storage, idgen });
+  assert.deepEqual(reloaded.groupFor(key).postSettings, {
+    filato_csv: { fileNameTemplate: '{order}-{material}', material: 'LDSP 16' },
+  });
+  const eff = effectiveMaterialParams(part(), null, createMaterialOverrides({ storage: fakeStorage() }), reloaded);
+  assert.deepEqual(eff.postSettings, {
+    filato_csv: { fileNameTemplate: '{order}-{material}', material: 'LDSP 16' },
+  });
 });
 
 test('empty/invalid group sheets are dropped, never a broken format', () => {

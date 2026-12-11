@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {
   validatePlacement, polygonsOverlap, canRotate90, rotationAllowed,
   placementBBox, findSpot, recalcSheet,
+  resolveSetDrag, pushAside, pushClears, sheetPolygonOk, turnAllowedByPart,
 } from '../src/nesting/editor.js';
 
 function rectPart(o = {}) {
@@ -117,4 +118,95 @@ test('polygonsOverlap: touching is not overlapping, containment is', () => {
   const inside = [[2, 2], [5, 2], [5, 5], [2, 5]];
   assert.equal(polygonsOverlap(a, touching), false);
   assert.equal(polygonsOverlap(a, inside), true);
+});
+
+// --- magnet/push port (edResolveSet/edPush of wm-nesting editor.js) ---------
+
+const box = (id, bx, by, bw, bh) => ({ id, bx, by, bw, bh });
+
+test('resolveSetDrag: snaps to the neighbour edge with spacing, ref = neighbour edge', () => {
+  const members = [box('a', 100, 100, 600, 400)];
+  const neighbors = [box('b', 500, 100, 400, 300)];
+  // desired drop at bx=850 overlaps the neighbour -> magnet dodge to its right face
+  const r = resolveSetDrag({
+    members, neighbors, wx: 850, wy: 100, sheetW: 2000, sheetH: 1000, margin: 10, spacing: 4,
+  });
+  assert.equal(r.stuck, true);
+  assert.equal(r.snapX, true);
+  assert.equal(r.refX, 900, 'guide reference is the NEIGHBOUR right edge (500+400)');
+  const landedBx = members[0].bx + r.dx;
+  assert.equal(landedBx, 904, 'flush right of the neighbour with the 4mm gap');
+  assert.equal(landedBx - 900, 4);
+});
+
+test('resolveSetDrag: no neighbours -> wall clamp, no snap reference', () => {
+  const r = resolveSetDrag({
+    members: [box('a', 100, 100, 600, 400)], neighbors: [], wx: -999, wy: 100,
+    sheetW: 2000, sheetH: 1000, margin: 10, spacing: 4,
+  });
+  assert.equal(r.dx, 10 - 100, 'clamped to the sheet margin wall');
+  assert.equal(r.refX, null, 'walls carry no snap reference');
+});
+
+test('resolveSetDrag: stuck group stays at its valid spot (never overlaps)', () => {
+  const r = resolveSetDrag({
+    members: [box('a', 0, 0, 200, 200)],
+    neighbors: [box('b', 100, 0, 300, 500)],
+    wx: 150, wy: 0, sheetW: 500, sheetH: 500, margin: 0, spacing: 4,
+  });
+  assert.equal(r.stuck, true);
+  assert.equal(r.dx, 0);
+  assert.equal(r.dy, 0);
+});
+
+test('pushAside: neighbour slides clear of the landed piece, sheet validates', () => {
+  const landed = [box('l', 400, 100, 600, 400)];
+  const others = [box('b', 650, 100, 600, 400)];
+  const push = pushAside(landed, others, { sheetW: 2000, sheetH: 1000, margin: 10, spacing: 4, horiz: true });
+  assert.equal(push.get('b').dx, (400 + 600 + 4) - 650, 'pushed flush past the landed piece + spacing');
+  assert.equal(pushClears(push, landed, others, 4), true);
+  // polygon validation after the push on real placements
+  const part = rectPart();
+  const sheet = sheetOf([]);
+  const items = [
+    { part, placement: placed(390, 90, 'i0', part) },
+    { part, placement: placed(640, 90, 'i1', part) },
+  ];
+  assert.equal(sheetPolygonOk(sheet, items), false, 'overlapping before the push');
+  items[1].placement.x += push.get('b').dx;
+  assert.equal(sheetPolygonOk(sheet, items), true, 'valid after the push');
+});
+
+test('pushAside: clamped at the sheet wall, pushClears refuses the push', () => {
+  const landed = [box('l', 400, 100, 300, 200)];
+  const others = [box('b', 650, 100, 300, 200)];
+  const push = pushAside(landed, others, { sheetW: 1000, sheetH: 1000, margin: 10, spacing: 4, horiz: true });
+  // wants bx=704 (right edge 1004 > 990) -> clamped at the wall, still clashing
+  assert.equal(650 + push.get('b').dx + 300, 990, 'stopped at the wall (sheetW - margin)');
+  assert.equal(pushClears(push, landed, others, 4), false, 'push does not clear -> magnet dodge instead');
+});
+
+test('pushAside: vertical axis pushes along Y only', () => {
+  const landed = [box('l', 100, 400, 200, 300)];
+  const others = [box('b', 100, 650, 200, 300)];
+  const push = pushAside(landed, others, { sheetW: 1000, sheetH: 2000, margin: 10, spacing: 4, horiz: false });
+  assert.equal(push.get('b').dy, (400 + 300 + 4) - 650);
+  assert.equal(push.get('b').dx, 0);
+  assert.equal(pushClears(push, landed, others, 4), true);
+});
+
+test('sheetPolygonOk: outside the trim frame is rejected', () => {
+  const part = rectPart();
+  const sheet = sheetOf([]);
+  assert.equal(sheetPolygonOk(sheet, [{ part, placement: placed(-1, 0, 'i0', part) }]), false);
+  assert.equal(sheetPolygonOk(sheet, [{ part, placement: placed(0, 0, 'i0', part) }]), true);
+});
+
+test('turnAllowedByPart: the part setting decides (0 never, 180 step, -1 free)', () => {
+  assert.equal(turnAllowedByPart({ rotation_allow: 0 }, 90), false);
+  assert.equal(turnAllowedByPart({ rotation_allow: 180 }, 90), false);
+  assert.equal(turnAllowedByPart({ rotation_allow: 180 }, 180), true);
+  assert.equal(turnAllowedByPart({ rotation_allow: -1 }, 90), true);
+  assert.equal(turnAllowedByPart({ rotation_allow: 90 }, 270), true);
+  assert.equal(turnAllowedByPart({}, 90), true, 'no setting -> 90 grid');
 });

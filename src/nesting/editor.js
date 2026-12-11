@@ -1,11 +1,22 @@
-// editor.js — редактор карт раскроя (этап 3 воркспейса, аналог static/editor.js
-// оригинала: drag размещений, серверная валидация edit.py там; здесь
-// валидация локальная validatePlacement — stateless-эндпоинт PUT не умеет).
+// editor.js — редактор карт раскроя (этап 3 воркспейса). Механика портирована
+// с последней редакции оригинала wm-nesting static/editor.js (W29.3–W32):
+//   edResolveSet -> resolveSetDrag (магнит группы по решётке кандидатов
+//     соседей/стен, SNAP REFERENCE — направляющая на ребре СОСЕДА),
+//   edPush       -> pushAside (W29.8: при дропе соседи ТОЛКАЮТСЯ по оси
+//     компакции, а не отменяют дроп; фронтир = landed + pushed),
+//   edPushClears -> pushClears (bbox-проверка всего листа после push),
+//   edTurnAllowed-> turnAllowedByPart, поворот ПКМ/кнопкой вокруг центра
+//     (группы — вокруг центра группы), отказ если деталь не встаёт в лист,
+//   выделение группы Ctrl/Shift+клик + marquee Shift+drag по холсту,
+//   undo-стек (Ctrl+Z / кнопка) вместо серверного PUT — в WV состояние
+//   локально (result + onChange в воркспейс), валидация после push —
+//   полигональная по всему листу, иначе откат к до-дроп состоянию
+//   (серверного rescue, как в оригинале, у нас нет).
 //
-// Внутренняя модель та же, что у solver/server/export: result.sheets[] с
-// placements. Двиг = сдвиг (x,y) размещения (обе семантики anchor это
-// соблюдают), поворот = +90° вокруг origin детали с компенсацией bbox-min
-// (transformPoint из export.js — единственная геометрия).
+// Внутренняя модель та же, что у solver/strategies/export: result.sheets[]
+// с placements {x,y,w,h,rot} — (x,y) bbox-min повёрнутого оригинала в
+// usable-СК; placementBBox даёт координаты листа (с offset). Сдвиг по листу
+// равен сдвигу размещения (offset листа константен).
 
 import { transformedOuter } from './export.js';
 import { instancePartMap } from './group.js';
@@ -16,7 +27,7 @@ export { polygonsOverlap };
 const EPS = 1e-6;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-}[c]));
+}));
 const r3 = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
 
 /** Зерно детали запрещает поворот на 90° (tex 1|2 / rotation_allow=180). */
@@ -37,6 +48,22 @@ export function rotationAllowed(part, rot, rotationMode) {
 /** Повернуть на +90° можно, только если новый угол разрешён. */
 export function canRotate90(part, currentRot, rotationMode) {
   return rotationAllowed(part, (Number(currentRot) || 0) + 90, rotationMode);
+}
+
+/**
+ * Поворот по настройке самой детали (edTurnAllowed оригинала):
+ * 0 — никогда; 180 — только 0/180; -1 — свободно; иначе шаг allow.
+ * Зерно (tex) в WV живёт в rotation_allow детали (parts-json: tex 1|2 -> 180),
+ * режим материала добавляет rotationAllowed выше.
+ */
+export function turnAllowedByPart(part, nextRot) {
+  let allow = part && part.rotation_allow != null ? Number(part.rotation_allow) : 90;
+  if (!Number.isFinite(allow)) allow = 90;
+  const next = ((Number(nextRot) || 0) % 360 + 360) % 360;
+  if (allow === 0) return false;
+  if (allow === 180) return next % 180 === 0;
+  if (allow < 0) return true;
+  return next % allow === 0;
 }
 
 /** bbox размещённой на листе детали в координатах листа (с offset листа). */
@@ -61,14 +88,9 @@ function trimOf(sheet) {
   return Number(sheet.offset?.x) || 0;
 }
 
-// --- полигональное пересечение: единая реализация в strategies.js
-// (segment intersection + point-in-polygon с гарантированной внутренней
-// точкой); здесь только реэкспорт для потребителей редактора. --------------
 /**
  * Валидация установки размещения на лист.
  * @param {object} a {part, placement, sheet, placements, rotationMode}
- *   placement — кандидат (x/y/rot|rotation); placements — текущие на листе;
- *   ignoreInstanceId — своё текущее размещение не считаем препятствием.
  * @returns {{ok:boolean, reasons:string[]}} reasons: 'outside'|'overlap'|
  *   'grain-rotation'|'rotation' (fixed-режим)
  */
@@ -90,12 +112,32 @@ export function validatePlacement({ part, placement, sheet, placements = [], ign
     for (const other of placements) {
       if (ignoreInstanceId != null && other.instanceId === ignoreInstanceId) continue;
       const ob = placementBBox(other.part || part, other, sheet);
-      // other.part может отсутствовать для браузерных размещений — деталь
-      // подтянет вызывающий через partOf; здесь bbox из w/h как fallback.
       if (polygonsOverlap(bb.pts, ob.pts)) { reasons.push('overlap'); break; }
     }
   }
   return { ok: reasons.length === 0, reasons };
+}
+
+/**
+ * Валидация ВСЕГО листа после дропа/push/поворота: каждая деталь внутри
+ * trim-рамки листа и никакие две не пересекаются полигонально. items —
+ * [{part, placement}] в финальных позициях. Замена серверного rescue.
+ */
+export function sheetPolygonOk(sheet, items) {
+  if (!sheet) return false;
+  const W = Number(sheet.format?.w) || 0;
+  const H = Number(sheet.format?.h) || 0;
+  const trim = trimOf(sheet);
+  const bbs = (items || []).map((it) => placementBBox(it.part, it.placement, sheet));
+  for (const bb of bbs) {
+    if (W > 0 && H > 0 && (bb.x0 < trim - 1e-4 || bb.y0 < trim - 1e-4 || bb.x1 > W - trim + 1e-4 || bb.y1 > H - trim + 1e-4)) return false;
+  }
+  for (let i = 0; i < bbs.length; i++) {
+    for (let j = i + 1; j < bbs.length; j++) {
+      if (polygonsOverlap(bbs[i].pts, bbs[j].pts)) return false;
+    }
+  }
+  return true;
 }
 
 /** Площадь детали для учёта листа: blank, иначе area контура, иначе bbox. */
@@ -120,6 +162,175 @@ export function recalcSheet(sheet) {
   return sheet;
 }
 
+// --- магнит и push (порт edResolveSet/edPush/edPushClears оригинала) --------
+// Боксы — в координатах листа (y вверх как в оригинале): {id, bx, by, bw, bh}.
+
+/** Зазор между интервалами по одной оси (0 при перекрытии) — edGap. */
+export function boxGap(a0, aw, b0, bw) {
+  return Math.max(0, Math.max(a0, b0) - Math.min(a0 + aw, b0 + bw));
+}
+
+/** 2-D дистанция-гипотинуза меньше spacing — конфликт (edClash2d, EPS 0.005). */
+export function clash2d(gx, gy, spacing) {
+  return Math.hypot(gx, gy) < (Number(spacing) || 0) - 0.005;
+}
+
+const groupBoxOf = (members) => {
+  const x0 = Math.min(...members.map((m) => m.bx));
+  const y0 = Math.min(...members.map((m) => m.by));
+  const x1 = Math.max(...members.map((m) => m.bx + m.bw));
+  const y1 = Math.max(...members.map((m) => m.by + m.bh));
+  return { x0, y0, w: x1 - x0, h: y1 - y0 };
+};
+
+/**
+ * Магнит ГРУППЫ (edResolveSet): группа как жёсткое тело тянется к соседям;
+ * кандидаты — кросс-продукт интересных рёбер (контакт с зазором spacing и
+ * выравнивания) + стены листа + сама точка дропа. Каждый кандидат помнит
+ * SNAP REFERENCE — ребро соседа, откуда пришёл: направляющая рисуется на
+ * ребре соседа, а не на самой детали. Ближайшая свободная точка решётки в
+ * радиусе `radius` (оригинал: clamp(5/scale, sp, 150)) выигрывает;
+ * застрявшая группа остаётся на месте (stuck, dx=dy=0).
+ * wx,wy — желаемый bbox-min группы в координатах листа.
+ */
+export function resolveSetDrag({ members, neighbors = [], wx, wy, sheetW, sheetH, margin = 0, spacing = 0, radius = null }) {
+  if (!members?.length) return null;
+  const gb = groupBoxOf(members);
+  const gw = gb.w; const gh = gb.h;
+  const gx0 = gb.x0; const gy0 = gb.y0;
+  const lo = Number(margin) || 0;
+  const hiX = sheetW - lo - gw;
+  const hiY = sheetH - lo - gh;
+  const clampX = (v) => Math.min(Math.max(v, lo), Math.max(hiX, lo));
+  const clampY = (v) => Math.min(Math.max(v, lo), Math.max(hiY, lo));
+  const bx = clampX(wx); const by = clampY(wy);
+  const clash = (nx, ny) => members.some((m) => {
+    const mx = m.bx + (nx - gx0); const my = m.by + (ny - gy0);
+    return neighbors.some((o) => clash2d(boxGap(mx, m.bw, o.bx, o.bw), boxGap(my, m.bh, o.by, o.bh), spacing));
+  });
+  const xs = []; const ys = [];
+  for (const b of neighbors) {
+    xs.push({ v: b.bx + b.bw + spacing, ref: b.bx + b.bw }); // справа, зазор в упор
+    xs.push({ v: b.bx - gw - spacing, ref: b.bx }); // слева, зазор в упор
+    xs.push({ v: b.bx, ref: b.bx }); // левые рёбра выровнены
+    xs.push({ v: b.bx + b.bw - gw, ref: b.bx + b.bw }); // правые выровнены
+    ys.push({ v: b.by + b.bh + spacing, ref: b.by + b.bh });
+    ys.push({ v: b.by - gh - spacing, ref: b.by });
+    ys.push({ v: b.by, ref: b.by });
+    ys.push({ v: b.by + b.bh - gh, ref: b.by + b.bh });
+  }
+  xs.push({ v: lo, ref: null });
+  xs.push({ v: hiX, ref: null });
+  xs.push({ v: bx, ref: null });
+  ys.push({ v: lo, ref: null });
+  ys.push({ v: hiY, ref: null });
+  ys.push({ v: by, ref: null });
+  const stuck = clash(bx, by);
+  const R = radius != null ? radius : Math.max(spacing, 50);
+  let bd = stuck ? Infinity : R;
+  let best = null;
+  for (const cx of xs) {
+    const nx = clampX(cx.v);
+    for (const cy of ys) {
+      const ny = clampY(cy.v);
+      const dd = Math.hypot(nx - bx, ny - by);
+      if (dd >= bd) continue;
+      if (clash(nx, ny)) continue;
+      bd = dd; best = { nx, ny, refX: cx.ref, refY: cy.ref };
+    }
+  }
+  if (stuck && !best) {
+    return { dx: 0, dy: 0, stuck: true, bx, by, snapX: false, snapY: false, refX: null, refY: null };
+  }
+  const nx = best ? best.nx : bx;
+  const ny = best ? best.ny : by;
+  return {
+    dx: nx - gx0, dy: ny - gy0, stuck, bx, by,
+    snapX: !!(best && best.nx !== bx), snapY: !!(best && best.ny !== by),
+    refX: best ? best.refX : null, refY: best ? best.refY : null,
+  };
+}
+
+/**
+ * PUSH-проход (edPush, W29.8): соседи, стоящие на пути landed-группы по оси
+ * компакции, сдвигаются на дальнюю сторону блокирующего (сторона — та, где
+ * уже стоят), каскад до неподвижности. Фронтир = landed + pushed.
+ * Возвращает Map(id -> {dx, dy}). У стены листа деталь клампится и может
+ * не сдвинуться — тогда push не чистит лист (pushClears скажет false).
+ */
+export function pushAside(landed, others, { sheetW, sheetH, margin = 0, spacing = 0, horiz = true }) {
+  const res = new Map();
+  if (!landed?.length || !others?.length) return res;
+  const lo = Number(margin) || 0;
+  const hiX = sheetW - lo; const hiY = sheetH - lo;
+  const boxNow = (b) => {
+    const t = res.get(b.id);
+    return t ? { ...b, bx: b.bx + t.dx, by: b.by + t.dy } : b;
+  };
+  const clampBox = (b) => ({
+    ...b,
+    bx: Math.min(Math.max(b.bx, lo), Math.max(hiX - b.bw, lo)),
+    by: Math.min(Math.max(b.by, lo), Math.max(hiY - b.bh, lo)),
+  });
+  const place = (c, o) => ({
+    bx: horiz ? (c.bx + c.bw / 2 >= o.bx + o.bw / 2 ? o.bx + o.bw + spacing : o.bx - spacing - c.bw) : c.bx,
+    by: !horiz ? (c.by + c.bh / 2 >= o.by + o.bh / 2 ? o.by + o.bh + spacing : o.by - spacing - c.bh) : c.by,
+  });
+  const occ = landed.map((b) => ({ ...b }));
+  let progress = true;
+  let guard = 60;
+  while (progress && guard-- > 0) {
+    progress = false;
+    for (const cand of others) {
+      const c = boxNow(cand);
+      for (const o of occ) {
+        if (o.id === cand.id) continue;
+        const crossGap = horiz ? boxGap(c.by, c.bh, o.by, o.bh) : boxGap(c.bx, c.bw, o.bx, o.bw);
+        const axisGap = horiz ? boxGap(c.bx, c.bw, o.bx, o.bw) : boxGap(c.by, c.bh, o.by, o.bh);
+        if (crossGap > 1e-9 || axisGap >= spacing) continue;
+        const n = clampBox({ ...c, ...place(c, o) });
+        if (Math.abs(n.bx - c.bx) > 1e-9 || Math.abs(n.by - c.by) > 1e-9) {
+          res.set(cand.id, { dx: n.bx - cand.bx, dy: n.by - cand.by });
+          occ.push({ ...c, bx: n.bx, by: n.by });
+          progress = true;
+        }
+        break; // одно освобождение за проход — следующий проход видит новый бокс
+      }
+    }
+  }
+  return res;
+}
+
+/**
+ * Чистит ли push лист целиком (edPushClears): попарная bbox-проверка всех
+ * деталей в пост-push позициях. Bbox — суперсет полигонов: чисто здесь —
+ * гарантированно чисто полигонально; ложный конфликт вогнутых деталей
+ * просто отклоняет push (магнит уводит группу вместо push).
+ */
+export function pushClears(push, want, oboxes, spacing = 0) {
+  const boxes = [];
+  for (const b of want || []) {
+    const t = push && push.get(b.id);
+    boxes.push(t ? { bx: b.bx + t.dx, by: b.by + t.dy, bw: b.bw, bh: b.bh } : b);
+  }
+  for (const o of oboxes || []) {
+    const t = push && push.get(o.id);
+    boxes.push(t ? { bx: o.bx + t.dx, by: o.by + t.dy, bw: o.bw, bh: o.bh } : o);
+  }
+  for (let a = 0; a < boxes.length; a++) {
+    for (let b = a + 1; b < boxes.length; b++) {
+      const p = boxes[a]; const q = boxes[b];
+      if (clash2d(boxGap(p.bx, p.bw, q.bx, q.bw), boxGap(p.by, p.bh, q.by, q.bh), spacing)) return false;
+    }
+  }
+  return true;
+}
+
+/** Конфликтует ли группа боксов с соседями по bbox-гипотинузе (для drag-превью). */
+function boxesClash(boxes, obs, spacing) {
+  return boxes.some((b) => obs.some((o) => clash2d(boxGap(b.bx, b.bw, o.bx, o.bw), boxGap(b.by, b.bh, o.by, o.bh), spacing)));
+}
+
 /**
  * Скан-позиция для размещения на листе (перенос между листами / возврат из
  * «не размещены»): текущие (x,y) кандидатом, затем сетка 25 мм от trim.
@@ -134,7 +345,6 @@ export function findSpot(part, placement, sheet, placements, rotationMode) {
   if (hit) return { x: hit.x, y: hit.y };
   const trim = trimOf(sheet);
   const offset = sheet.offset || { x: 0, y: 0 };
-  // сетка в СИСТЕМЕ РАЗМЕЩЕНИЯ (bbox-min минус offset для браузерной семантики)
   for (let gy = trim; gy < (Number(sheet.format?.h) || 0); gy += 25) {
     for (let gx = trim; gx < (Number(sheet.format?.w) || 0); gx += 25) {
       const cand = test(gx - (Number(offset.x) || 0), gy - (Number(offset.y) || 0));
@@ -145,18 +355,20 @@ export function findSpot(part, placement, sheet, placements, rotationMode) {
 }
 
 /** SVG-разметка листа (полилинии деталей; Y листа -> Y экрана инверсией). */
-export function sheetSvgMarkup(sheet, { selectedInstanceId = null, invalidInstanceId = null, partOf = null } = {}) {
+export function sheetSvgMarkup(sheet, { selectedInstanceId = null, selectedIds = null, invalidInstanceId = null, partOf = null } = {}) {
   const W = Number(sheet?.format?.w) || 0;
   const H = Number(sheet?.format?.h) || 0;
   if (!(W > 0) || !(H > 0)) return '';
   const trim = trimOf(sheet);
   const Y = (y) => H - y;
+  const selSet = selectedIds ? new Set(selectedIds) : null;
   const parts = (sheet.placements || []).map((pl) => {
     const part = pl.part || (partOf ? partOf(pl) : null);
     const bb = placementBBox(part, pl, sheet);
     const pts = bb.pts.map(([x, y]) => `${r3(x)},${r3(Y(y))}`).join(' ');
+    const isSel = selSet ? selSet.has(pl.instanceId) : pl.instanceId === selectedInstanceId;
     const cls = pl.instanceId === invalidInstanceId ? 'part-invalid'
-      : pl.instanceId === selectedInstanceId ? 'part-sel' : 'part';
+      : isSel ? 'part-sel' : 'part';
     const cx = (bb.x0 + bb.x1) / 2;
     const cy = Y((bb.y0 + bb.y1) / 2);
     const labelSize = Math.max(14, Math.round(Math.min(bb.x1 - bb.x0, bb.y1 - bb.y0) / 8));
@@ -177,10 +389,12 @@ const CSS = `
 .bv-nest-ed .sheet-btn{text-align:left;height:auto;padding:var(--bv-sp-2) var(--bv-sp-3);white-space:normal}
 .bv-nest-ed .sheet-btn.sel{background:var(--bv-selected-bg);color:var(--bv-ink);border-color:var(--bv-selected-line)}
 .bv-nest-ed .sheet-btn.drop-ok{border-color:var(--bv-ok)}
-.bv-nest-ed .canvas-wrap{flex:1;min-width:0;background:var(--bv-paper);border:1px solid var(--bv-paper-line);border-radius:var(--bv-r-sm);padding:var(--bv-sp-1)}
+.bv-nest-ed .canvas-wrap{flex:1;min-width:0;background:var(--bv-paper);border:1px solid var(--bv-paper-line);border-radius:var(--bv-r-sm);padding:var(--bv-sp-1);position:relative}
 .bv-nest-ed .canvas-wrap svg{width:100%;height:auto;display:block;touch-action:none}
+.bv-nest-ed .marquee{position:absolute;border:1px solid var(--bv-accent);background:var(--bv-accent-weak);pointer-events:none;z-index:2}
 .bv-nest-ed svg .sheet-frame{fill:none;stroke:var(--bv-ink-2);stroke-width:6}
 .bv-nest-ed svg .trim-frame{fill:none;stroke:var(--bv-ink-3);stroke-width:3;stroke-dasharray:18 10}
+.bv-nest-ed svg .guide{stroke:var(--bv-accent);stroke-width:4;pointer-events:none}
 .bv-nest-ed svg .part polygon{fill:var(--bv-accent-weak);stroke:var(--bv-accent-line);stroke-width:2;cursor:grab}
 .bv-nest-ed svg .part-sel polygon{fill:var(--bv-accent-weak);stroke:var(--bv-accent);stroke-width:4;cursor:grab}
 .bv-nest-ed svg .part-invalid polygon{fill:var(--bv-danger-weak);stroke:var(--bv-danger);stroke-width:5;cursor:grab}
@@ -209,9 +423,9 @@ const REASON_LABEL = {
 
 /**
  * Редактор карт: монтируется в host; мутирует result.sheets/unplaced,
- * onChange(result) после каждой принятой правки.
- * opts: {result, materialGroups|groups, onChange}
- * materialGroups — группы groupParts (для partOf по instanceId и форматов).
+ * onChange(result) после каждой принятой правки. Undo — локальный стек
+ * снимков (аналог edPut/edUndoFn оригинала без PUT: спасение — откат снимка).
+ * opts: {result, materialGroups|groups, onChange, initialSheetIndex, onSheetSelect}
  */
 export function mountEditor(host, opts = {}) {
   const doc = host.ownerDocument || document;
@@ -219,23 +433,78 @@ export function mountEditor(host, opts = {}) {
   const result = opts.result;
   const matGroups = opts.materialGroups || opts.groups || [];
   const index = instancePartMap(matGroups);
+  // Деталь по instanceId ищем внутри группы листа (instanceId повторяются
+  // между материалами — глобальная карта врала бы на мульти-материале).
+  const partOfInSheet = (sheet, pl) => {
+    const g = sheet ? matGroups.find((x) => x.key === sheet.groupKey) : null;
+    const inst = g?.instances?.find((i) => i.instanceId === pl.instanceId);
+    return pl.part || inst?.part || index.get(pl.instanceId) || null;
+  };
   const partOf = (pl) => pl.part || index.get(pl.instanceId) || null;
   const modeOf = (sheet) => {
     const g = matGroups.find((x) => x.key === sheet.groupKey);
     return g?.params?.rotation || null;
   };
-  const placementsChecked = (sheet) => (sheet.placements || []).map((pl) => ({ ...pl, part: pl.part || partOf(pl) }));
+  const gapOfSheet = (sheet) => {
+    const g = matGroups.find((x) => x.key === sheet.groupKey);
+    return Math.max(0, (Number(g?.params?.kerf) || 0) + (Number(g?.params?.spacing) || 0));
+  };
+  const placementsChecked = (sheet) => (sheet.placements || []).map((pl) => ({ ...pl, part: partOfInSheet(sheet, pl) }));
 
   let selectedSheet = Math.max(0, Math.min(Number(opts.initialSheetIndex) || 0, Math.max(0, result.sheets.length - 1)));
   let selectedInst = null;
+  const selection = new Set(); // instanceId на текущем листе (группа drag/rotate)
   let invalidInst = null;
   let errorText = '';
+  const undoStack = [];
+
+  const snapshotState = () => JSON.parse(JSON.stringify({
+    sheets: result.sheets,
+    unplaced: result.unplaced || [],
+    unplacedInstances: result.unplacedInstances || [],
+  }));
+  function restoreState(snap) {
+    result.sheets.splice(0, result.sheets.length, ...(snap.sheets || []));
+    if (!Array.isArray(result.unplaced)) result.unplaced = [];
+    result.unplaced.splice(0, result.unplaced.length, ...(snap.unplaced || []));
+    if (!Array.isArray(result.unplacedInstances)) result.unplacedInstances = [];
+    result.unplacedInstances.splice(0, result.unplacedInstances.length, ...(snap.unplacedInstances || []));
+    if (selectedSheet >= result.sheets.length) selectedSheet = Math.max(0, result.sheets.length - 1);
+  }
+  function pushUndo(snap) {
+    undoStack.push(snap);
+    if (undoStack.length > 50) undoStack.shift();
+  }
+  function undo() {
+    const snap = undoStack.pop();
+    if (!snap) return;
+    restoreState(snap);
+    selection.clear();
+    selectedInst = null;
+    errorText = '';
+    invalidInst = null;
+    changed();
+    render();
+  }
+
+  function boxOf(sheet, pl, dx = 0, dy = 0, rotOverride = null) {
+    const cand = rotOverride ? { ...pl, ...rotOverride, x: (Number(pl.x) || 0) + dx, y: (Number(pl.y) || 0) + dy } : { ...pl, x: (Number(pl.x) || 0) + dx, y: (Number(pl.y) || 0) + dy };
+    const bb = placementBBox(partOfInSheet(sheet, pl), cand, sheet);
+    return { id: pl.instanceId, bx: bb.x0, by: bb.y0, bw: bb.x1 - bb.x0, bh: bb.y1 - bb.y0 };
+  }
+  const sheetDims = (sheet) => ({ w: Number(sheet.format?.w) || 0, h: Number(sheet.format?.h) || 0 });
 
   function selectedPlacement() {
     const sheet = result.sheets[selectedSheet];
     return sheet && selectedInst != null
       ? sheet.placements.find((p) => p.instanceId === selectedInst) || null
       : null;
+  }
+  /** Группа текущего листа: выделенные детали листа (или одна primary). */
+  function groupPlacements(sheet, fallbackPl) {
+    const inSel = (sheet.placements || []).filter((p) => selection.has(p.instanceId));
+    if (inSel.length && (!fallbackPl || inSel.some((p) => p.instanceId === fallbackPl.instanceId))) return inSel;
+    return fallbackPl ? [fallbackPl] : inSel;
   }
 
   function render() {
@@ -251,8 +520,8 @@ export function mountEditor(host, opts = {}) {
         + `Лист ${s.sheetNo ?? i + 1} · ${esc(label)}<br>${s.format?.w}×${s.format?.h} · заполнение ${used}% · отход ${s.wastePct}%</button>`;
     }).join('');
     const partItems = sheet ? sheet.placements.map((pl) => {
-      const part = partOf(pl);
-      return `<div class="part-item${pl.instanceId === selectedInst ? ' sel' : ''}" draggable="true" data-part-item="${esc(pl.instanceId)}">`
+      const part = partOfInSheet(sheet, pl);
+      return `<div class="part-item${selection.has(pl.instanceId) ? ' sel' : ''}" draggable="true" data-part-item="${esc(pl.instanceId)}" title="Ctrl/Shift+клик — добавить в группу">`
         + `<span>${esc(pl.part_id)}</span><span>${esc(part?.name || '')}</span>`
         + `<span>${Math.round(Number(pl.w) || 0)}×${Math.round(Number(pl.h) || 0)}</span>`
         + `<span>угол ${Math.round(Number(pl.rot ?? pl.rotation) || 0)}°</span></div>`;
@@ -261,7 +530,6 @@ export function mountEditor(host, opts = {}) {
     const selPart = sel ? partOf(sel) : null;
     const canRot = sel ? canRotate90(selPart, sel.rot ?? sel.rotation, modeOf(sheet)) : false;
     const unplaced = (result.unplaced || []).map((u, i) => {
-      const it = result.unplacedInstances?.[i];
       return `<div class="part-item"><span>${esc(u.part_id)}</span><span>${esc(u.reason)}</span>`
         + `<button type="button" data-place-back="${i}">На лист</button></div>`;
     }).join('');
@@ -273,12 +541,14 @@ export function mountEditor(host, opts = {}) {
           ${partItems ? `<div class="part-list">${partItems}</div>` : ''}
         </div>
         <div style="flex:1;min-width:0">
-          <div class="canvas-wrap" data-canvas>${sheet ? sheetSvgMarkup(sheet, { selectedInstanceId: selectedInst, invalidInstanceId: invalidInst, partOf }) : '<span>Нет листов</span>'}</div>
+          <div class="canvas-wrap" data-canvas>${sheet ? sheetSvgMarkup(sheet, { selectedInstanceId: selectedInst, selectedIds: selection, invalidInstanceId: invalidInst, partOf: (pl) => partOfInSheet(sheet, pl) }) : '<span>Нет листов</span>'}</div>
           <div class="row" style="display:flex;gap:var(--bv-sp-1);flex-wrap:wrap;margin-top:var(--bv-sp-2)">
-            <button type="button" data-rotate ${sel && canRot ? '' : 'disabled'} title="${canRot ? 'Повернуть на 90°' : 'Поворот на 90° запрещён: зерно или режим группы'}">Повернуть 90°</button>
+            <button type="button" data-rotate ${sel && canRot ? '' : 'disabled'} title="${canRot ? 'Повернуть выделенные на 90° вокруг центра группы (или ПКМ по детали)' : 'Поворот на 90° запрещён: зерно или режим группы'}">Повернуть 90°</button>
+            <button type="button" data-undo ${undoStack.length ? '' : 'disabled'} title="Отменить последнюю правку (Ctrl+Z)">Отменить</button>
             <button type="button" data-remove ${sel ? '' : 'disabled'}>Снять с листа</button>
             <span class="err" role="alert">${esc(errorText)}</span>
           </div>
+          <div class="hint">Тяните деталь или группу (Ctrl/Shift+клик — группа, Shift+drag по полю — рамка): магнит к рёбрам соседей, при дропе соседи отодвигаются. ПКМ по детали — поворот.</div>
           ${unplaced ? `<div><div class="hint">Не размещены:</div>${unplaced}</div>` : ''}
         </div>
       </div>`;
@@ -305,57 +575,104 @@ export function mountEditor(host, opts = {}) {
     render();
   }
 
-  function tryMove(pl, sheetIdx, newX, newY) {
-    const sheet = result.sheets[sheetIdx];
-    const part = partOf(pl);
-    const cand = { ...pl, x: newX, y: newY, part };
-    const check = validatePlacement({
-      part, placement: cand, sheet,
-      placements: sheetIdx === result.sheets.indexOf(sheet) ? placementsChecked(sheet) : placementsChecked(sheet),
-      ignoreInstanceId: sheet.placements.includes(pl) ? pl.instanceId : null,
-      rotationMode: modeOf(sheet),
-    });
-    return check;
-  }
-
   function movePlacementTo(pl, fromSheet, toSheet, spot) {
     fromSheet.placements = fromSheet.placements.filter((p) => p !== pl);
     pl.x = spot.x;
     pl.y = spot.y;
-    if (fromSheet !== toSheet) pl.part = pl.part || partOf(pl);
+    if (fromSheet !== toSheet) pl.part = pl.part || partOfInSheet(fromSheet, pl);
     toSheet.placements.push(pl);
     changed();
   }
 
-  function rotateSelected() {
+  /** Поворот выделенной группы на +90° вокруг центра группы (ПКМ и кнопка). */
+  function rotateGroup90(clickedPl) {
     const sheet = result.sheets[selectedSheet];
-    const pl = selectedPlacement();
-    if (!sheet || !pl) return;
-    const part = partOf(pl);
-    const rot0 = Number(pl.rot ?? pl.rotation) || 0;
-    if (!rotationAllowed(part, rot0 + 90, modeOf(sheet))) {
-      reject('Поворот запрещён: зерно детали не допускает 90°.', pl.instanceId);
-      return;
+    const anchorPl = clickedPl || selectedPlacement();
+    if (!sheet || !anchorPl) return;
+    const members = groupPlacements(sheet, anchorPl);
+    const mode = modeOf(sheet);
+    const trim = trimOf(sheet);
+    const { w: W, h: H } = sheetDims(sheet);
+    // правила поворота каждой детали: настройка детали + режим/зерно материала
+    for (const pl of members) {
+      const part = partOfInSheet(sheet, pl);
+      const rot0 = Number(pl.rot ?? pl.rotation) || 0;
+      const next = ((rot0 + 90) % 360 + 360) % 360;
+      if (!turnAllowedByPart(part, next) || !rotationAllowed(part, next, mode)) {
+        reject('Поворот запрещён: зерно или настройка детали не допускает этот угол.', pl.instanceId);
+        return;
+      }
     }
-    const before = placementBBox(part, pl, sheet);
-    const cand = { ...pl, rot: rot0 + 90, rotation: rot0 + 90 };
-    if (pl.anchor !== 'origin' && pl.w != null) { cand.w = pl.h; cand.h = pl.w; }
-    const after = placementBBox(part, cand, sheet);
-    cand.x = r3(pl.x + (before.x0 - after.x0));
-    cand.y = r3(pl.y + (before.y0 - after.y0));
-    const check = validatePlacement({
-      part, placement: cand, sheet, placements: placementsChecked(sheet),
-      ignoreInstanceId: pl.instanceId, rotationMode: modeOf(sheet),
+    // edFitsFrame оригинала: повёрнутая деталь обязана влезать в trim-рамку листа
+    const usableW = W - 2 * trim; const usableH = H - 2 * trim;
+    const startBoxes = members.map((pl) => boxOf(sheet, pl));
+    const gb = groupBoxOf(startBoxes);
+    const ccx = gb.x0 + gb.w / 2; const ccy = gb.y0 + gb.h / 2;
+    const cands = [];
+    for (const [idx, pl] of members.entries()) {
+      const part = partOfInSheet(sheet, pl);
+      const rot0 = Number(pl.rot ?? pl.rotation) || 0;
+      const next = ((rot0 + 90) % 360 + 360) % 360;
+      const cand = { ...pl, rot: next, rotation: next };
+      if (pl.anchor !== 'origin' && pl.w != null) { cand.w = pl.h; cand.h = pl.w; }
+      const bbT = placementBBox(part, cand, sheet);
+      if ((bbT.x1 - bbT.x0) > usableW + EPS || (bbT.y1 - bbT.y0) > usableH + EPS) {
+        reject(`Поворот отменён: деталь не встаёт на лист в этом положении (${Math.round(bbT.x1 - bbT.x0)}×${Math.round(bbT.y1 - bbT.y0)} при поле ${Math.round(usableW)}×${Math.round(usableH)}).`, pl.instanceId);
+        return;
+      }
+      // центр детали орбитит центр группы (+90° CCW в СК листа, y вверх)
+      const ob = startBoxes[idx];
+      const ocx = ob.bx + ob.bw / 2; const ocy = ob.by + ob.bh / 2;
+      const dcx = members.length > 1 ? ccx - (ocy - ccy) : ocx;
+      const dcy = members.length > 1 ? ccy + (ocx - ccx) : ocy;
+      cand.x = r3((Number(pl.x) || 0) + (dcx - ((bbT.x0 + bbT.x1) / 2)));
+      cand.y = r3((Number(pl.y) || 0) + (dcy - ((bbT.y0 + bbT.y1) / 2)));
+      cands.push(cand);
+    }
+    // посадка: resolveSet (магнит к соседям + кламп в лист), затем push, затем полигонная валидация
+    const spacing = gapOfSheet(sheet);
+    const candBoxes = cands.map((cand) => {
+      const bb = placementBBox(partOfInSheet(sheet, cand), cand, sheet);
+      return { id: cand.instanceId, bx: bb.x0, by: bb.y0, bw: bb.x1 - bb.x0, bh: bb.y1 - bb.y0 };
     });
-    if (!check.ok) {
-      reject(`Поворот отклонён: ${check.reasons.map((r) => REASON_LABEL[r] || r).join(', ')}.`, pl.instanceId);
+    const cg = groupBoxOf(candBoxes);
+    const others = sheet.placements.filter((p) => !members.some((m) => m.instanceId === p.instanceId));
+    const oboxes = others.map((p) => boxOf(sheet, p));
+    const res = resolveSetDrag({
+      members: candBoxes, neighbors: oboxes, wx: cg.x0, wy: cg.y0,
+      sheetW: W, sheetH: H, margin: trim, spacing, radius: Math.max(spacing, 50),
+    });
+    let landDx = res ? res.dx : 0;
+    let landDy = res ? res.dy : 0;
+    const landedBoxes = candBoxes.map((b) => ({ ...b, bx: b.bx + landDx, by: b.by + landDy }));
+    let push = null;
+    if (oboxes.length && boxesClash(landedBoxes, oboxes, spacing)) {
+      const p = pushAside(landedBoxes, oboxes, { sheetW: W, sheetH: H, margin: trim, spacing, horiz: true });
+      if (p.size && pushClears(p, landedBoxes, oboxes, spacing)) push = p;
+    }
+    const snap = snapshotState();
+    cands.forEach((cand) => {
+      const pl = sheet.placements.find((p) => p.instanceId === cand.instanceId);
+      pl.x = r3(cand.x + landDx); pl.y = r3(cand.y + landDy);
+      pl.rot = cand.rot; pl.rotation = cand.rotation;
+      if (cand.w != null) { pl.w = cand.w; pl.h = cand.h; }
+      const bb = placementBBox(partOfInSheet(sheet, pl), pl, sheet);
+      pl.w = r3(bb.x1 - bb.x0); pl.h = r3(bb.y1 - bb.y0);
+      if (push && push.has(pl.instanceId)) { /* группа не толкается сама */ }
+    });
+    if (push) {
+      for (const [id, dv] of push) {
+        const pl = sheet.placements.find((p) => p.instanceId === id);
+        if (pl) { pl.x = r3((Number(pl.x) || 0) + dv.dx); pl.y = r3((Number(pl.y) || 0) + dv.dy); }
+      }
+    }
+    const ok = sheetPolygonOk(sheet, placementsChecked(sheet).map((pl) => ({ part: pl.part, placement: pl })));
+    if (!ok) {
+      restoreState(snap);
+      reject('Поворот отклонён: после поворота детали не встают без пересечений. Деталь возвращена.', anchorPl.instanceId);
       return;
     }
-    pl.x = cand.x; pl.y = cand.y; pl.rot = cand.rot; pl.rotation = cand.rotation;
-    if (cand.w != null) { pl.w = cand.w; pl.h = cand.h; }
-    // bbox после поворота 90 — пересчитать честно
-    const bb = placementBBox(part, pl, sheet);
-    pl.w = r3(bb.x1 - bb.x0); pl.h = r3(bb.y1 - bb.y0);
+    pushUndo(snap);
     accept();
   }
 
@@ -363,29 +680,38 @@ export function mountEditor(host, opts = {}) {
     const sheet = result.sheets[selectedSheet];
     const pl = selectedPlacement();
     if (!sheet || !pl) return;
-    sheet.placements = sheet.placements.filter((p) => p !== pl);
-    result.unplaced = result.unplaced || [];
-    result.unplaced.push({ instanceId: pl.instanceId, part_id: pl.part_id, reason: 'снято пользователем (не размещено)' });
-    // держим instance-метаданные для возврата «На лист»
-    result.unplacedInstances = result.unplacedInstances || [];
-    result.unplacedInstances.push({ placement: pl, groupKey: sheet.groupKey, part: partOf(pl) });
+    const members = groupPlacements(sheet, pl);
+    const snap = snapshotState();
+    for (const m of members) {
+      sheet.placements = sheet.placements.filter((p) => p !== m);
+      result.unplaced = result.unplaced || [];
+      result.unplaced.push({ instanceId: m.instanceId, part_id: m.part_id, reason: 'снято пользователем (не размещено)' });
+      result.unplacedInstances = result.unplacedInstances || [];
+      result.unplacedInstances.push({ placement: m, groupKey: sheet.groupKey, part: partOfInSheet(sheet, m) });
+      selection.delete(m.instanceId);
+    }
     selectedInst = null;
+    pushUndo(snap);
     accept();
   }
 
   function placeBack(ui) {
     const meta = result.unplacedInstances?.[ui];
     const entry = result.unplaced?.[ui];
-    if (!meta || !entry) return;
+    if (!meta?.placement || !entry) return;
     const target = result.sheets.find((s) => s.groupKey === meta.groupKey) || result.sheets[selectedSheet];
     if (!target) { errorText = 'Нет листов этого материала.'; render(); return; }
     const spot = findSpot(meta.part, meta.placement, target, placementsChecked(target), modeOf(target));
     if (!spot) { errorText = 'Деталь не помещается никуда на листе этого материала.'; render(); return; }
+    const snap = snapshotState();
     result.unplaced.splice(ui, 1);
     result.unplacedInstances.splice(ui, 1);
     movePlacementTo(meta.placement, { placements: [] }, target, spot);
     selectedSheet = result.sheets.indexOf(target);
+    selection.clear();
+    selection.add(meta.placement.instanceId);
     selectedInst = meta.placement.instanceId;
+    pushUndo(snap);
     accept();
   }
 
@@ -403,8 +729,12 @@ export function mountEditor(host, opts = {}) {
       placements: [], usedArea: 0, wastePct: 100,
     };
     if (result.source === 'server') fresh.offset = { x: 0, y: 0 };
+    const snap = snapshotState();
     result.sheets.push(fresh);
     selectedSheet = result.sheets.length - 1;
+    selection.clear();
+    selectedInst = null;
+    pushUndo(snap);
     changed();
     render();
   }
@@ -412,7 +742,7 @@ export function mountEditor(host, opts = {}) {
   function bind(wrap) {
     wrap.querySelectorAll('[data-sheet-btn]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        selectedSheet = Number(btn.dataset.sheetBtn); selectedInst = null; errorText = '';
+        selectedSheet = Number(btn.dataset.sheetBtn); selectedInst = null; selection.clear(); errorText = '';
         if (typeof opts.onSheetSelect === 'function') opts.onSheetSelect(selectedSheet);
         render();
       });
@@ -421,104 +751,306 @@ export function mountEditor(host, opts = {}) {
       btn.addEventListener('drop', (e) => {
         e.preventDefault();
         btn.classList.remove('drop-ok');
-        const inst = e.dataTransfer?.getData('text/plain');
-        const fromIdx = result.sheets.findIndex((s) => s.placements.some((p) => p.instanceId === inst));
+        const ids = String(e.dataTransfer?.getData('text/plain') || '').split(',').filter(Boolean);
         const toIdx = Number(btn.dataset.sheetBtn);
+        const toSheet = result.sheets[toIdx];
+        if (!ids.length || !toSheet) return;
+        const fromIdx = result.sheets.findIndex((s) => ids.every((id) => s.placements.some((p) => p.instanceId === id)));
         if (fromIdx < 0 || fromIdx === toIdx) return;
         const fromSheet = result.sheets[fromIdx];
-        const toSheet = result.sheets[toIdx];
-        const pl = fromSheet.placements.find((p) => p.instanceId === inst);
-        const part = partOf(pl);
         if (toSheet.groupKey !== fromSheet.groupKey) { errorText = 'Перенос только между листами того же материала.'; render(); return; }
-        const spot = findSpot(part, pl, toSheet, placementsChecked(toSheet), modeOf(toSheet));
-        if (!spot) { errorText = 'На этом листе нет места для детали.'; render(); return; }
-        movePlacementTo(pl, fromSheet, toSheet, spot);
+        const snap = snapshotState();
+        for (const id of ids) {
+          const pl = fromSheet.placements.find((p) => p.instanceId === id);
+          const part = partOfInSheet(fromSheet, pl);
+          const spot = findSpot(part, pl, toSheet, placementsChecked(toSheet), modeOf(toSheet));
+          if (!spot) {
+            restoreState(snap);
+            errorText = 'На этом листе нет места для детали.'; render(); return;
+          }
+          movePlacementTo(pl, fromSheet, toSheet, spot);
+        }
+        pushUndo(snap);
         selectedSheet = toIdx;
-        selectedInst = pl.instanceId;
+        selection.clear();
+        ids.forEach((id) => selection.add(id));
+        selectedInst = ids[ids.length - 1];
         accept();
       });
     });
     wrap.querySelectorAll('[data-part-item]').forEach((el) => {
-      el.addEventListener('click', () => { selectedInst = el.dataset.partItem; errorText = ''; invalidInst = null; render(); });
+      el.addEventListener('click', (e) => {
+        const id = el.dataset.partItem;
+        if (e.ctrlKey || e.metaKey || e.shiftKey) {
+          if (selection.has(id)) selection.delete(id);
+          else selection.add(id);
+          selectedInst = id;
+        } else {
+          selection.clear();
+          selection.add(id);
+          selectedInst = id;
+        }
+        errorText = ''; invalidInst = null;
+        render();
+      });
       el.addEventListener('dragstart', (e) => {
-        e.dataTransfer?.setData('text/plain', el.dataset.partItem);
+        const sheet = result.sheets[selectedSheet];
+        const ids = sheet && selection.has(el.dataset.partItem)
+          ? sheet.placements.filter((p) => selection.has(p.instanceId)).map((p) => p.instanceId)
+          : [el.dataset.partItem];
+        e.dataTransfer?.setData('text/plain', ids.join(','));
         if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
       });
     });
     const addBtn = wrap.querySelector('[data-add-sheet]');
     if (addBtn) addBtn.addEventListener('click', addSheet);
     const rotBtn = wrap.querySelector('[data-rotate]');
-    if (rotBtn) rotBtn.addEventListener('click', rotateSelected);
+    if (rotBtn) rotBtn.addEventListener('click', () => rotateGroup90(null));
+    const undoBtn = wrap.querySelector('[data-undo]');
+    if (undoBtn) undoBtn.addEventListener('click', undo);
+    wrap.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undo(); }
+    });
     const remBtn = wrap.querySelector('[data-remove]');
     if (remBtn) remBtn.addEventListener('click', removeSelected);
     wrap.querySelectorAll('[data-place-back]').forEach((b) => b.addEventListener('click', () => placeBack(Number(b.dataset.placeBack))));
     bindCanvasDrag(wrap);
   }
 
+  function drawGuides(svg, sheet, refX, refY) {
+    if (!svg) return;
+    svg.querySelectorAll('[data-guide]').forEach((n) => n.remove());
+    const { w: W, h: H } = sheetDims(sheet);
+    const mk = (attrs) => {
+      const ln = doc.createElementNS('http://www.w3.org/2000/svg', 'line');
+      ln.setAttribute('data-guide', '1');
+      ln.setAttribute('class', 'guide');
+      for (const [k, v] of Object.entries(attrs)) ln.setAttribute(k, String(r3(v)));
+      svg.appendChild(ln);
+    };
+    if (refX != null) mk({ x1: refX, y1: 0, x2: refX, y2: H });
+    if (refY != null) mk({ x1: 0, y1: H - refY, x2: W, y2: H - refY });
+  }
+
+  /** Превью-перерисовка одного <g>: полигон по placement (x,y — в СК размещения). */
+  function previewPlacement(svg, sheet, pl, x, y) {
+    const el = [...svg.querySelectorAll('[data-inst]')].find((n) => n.dataset.inst === pl.instanceId);
+    if (!el) return;
+    const bb = placementBBox(partOfInSheet(sheet, pl), { ...pl, x, y }, sheet);
+    const H = Number(sheet.format.h) || 0;
+    const poly = el.querySelector('polygon');
+    if (poly) poly.setAttribute('points', bb.pts.map(([px, py]) => `${r3(px)},${r3(H - py)}`).join(' '));
+  }
+
   function bindCanvasDrag(wrap) {
     const svg = wrap.querySelector('[data-sheet-svg]');
     if (!svg) return;
     let drag = null;
+    let marquee = null;
+
     svg.addEventListener('pointerdown', (e) => {
-      const g = e.target.closest?.('[data-inst]');
-      if (!g) return;
       const sheet = result.sheets[selectedSheet];
-      const pl = sheet?.placements.find((p) => p.instanceId === g.dataset.inst);
+      if (!sheet) return;
+      const rect = svg.getBoundingClientRect();
+      const W = Number(sheet.format.w) || 1;
+      const scale = rect.width > 0 ? W / rect.width : 1;
+      const target = e.target.closest?.('[data-inst]');
+      if (!target) {
+        // marquee: Shift+drag по пустому холсту (edMarquee оригинала)
+        if (!(e.shiftKey && e.button === 0)) return;
+        e.preventDefault();
+        const wrapEl = svg.closest('.canvas-wrap') || svg.parentElement;
+        const box = doc.createElement('div');
+        box.className = 'marquee';
+        wrapEl.appendChild(box);
+        marquee = { box, wrapEl, x0: e.clientX, y0: e.clientY, sheet, rect, scale };
+        try { svg.setPointerCapture(e.pointerId); } catch { /* noop */ }
+        return;
+      }
+      if (e.button !== 0) return;
+      const pl = sheet.placements.find((p) => p.instanceId === target.dataset.inst);
       if (!pl) return;
+      const additive = !!(e.ctrlKey || e.metaKey || e.shiftKey);
+      if (additive && selection.has(pl.instanceId)) {
+        selection.delete(pl.instanceId);
+        if (selectedInst === pl.instanceId) selectedInst = null;
+        render();
+        return; // снято из группы — drag не начинается (как в оригинале)
+      }
+      if (additive) selection.add(pl.instanceId);
+      else if (!selection.has(pl.instanceId)) { selection.clear(); selection.add(pl.instanceId); }
       selectedInst = pl.instanceId;
       errorText = '';
       invalidInst = null;
-      const rect = svg.getBoundingClientRect();
-      const W = Number(sheet.format.w) || 1;
+      const members = groupPlacements(sheet, pl).map((m) => ({
+        pl: m, startX: Number(m.x) || 0, startY: Number(m.y) || 0,
+      }));
       drag = {
-        pl, sheet, startX: pl.x, startY: pl.y,
-        clientX: e.clientX, clientY: e.clientY,
-        scale: rect.width > 0 ? W / rect.width : 1,
+        sheet, members, primary: pl,
+        startClientX: e.clientX, startClientY: e.clientY, scale,
+        moved: false, dx: 0, dy: 0, push: null, refX: null, refY: null,
       };
       try { svg.setPointerCapture(e.pointerId); } catch { /* noop */ }
       e.preventDefault();
     });
+
     svg.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      const dx = (e.clientX - drag.clientX) * drag.scale;
-      const dy = -(e.clientY - drag.clientY) * drag.scale; // экран вниз = лист вниз наоборот
-      drag.pl.x = drag.startX + dx;
-      drag.pl.y = drag.startY + dy;
-      const part = partOf(drag.pl);
-      const check = validatePlacement({
-        part, placement: drag.pl, sheet: drag.sheet,
-        placements: placementsChecked(drag.sheet),
-        ignoreInstanceId: drag.pl.instanceId, rotationMode: modeOf(drag.sheet),
-      });
-      invalidInst = check.ok ? null : drag.pl.instanceId;
-      // живо перерисовать только полигон выбранной детали + рамку ошибки
-      const el = [...svg.querySelectorAll('[data-inst]')].find((n) => n.dataset.inst === drag.pl.instanceId);
-      if (el) {
-        el.setAttribute('class', check.ok ? 'part-sel' : 'part-invalid');
-        const bb = placementBBox(part, drag.pl, drag.sheet);
-        const H = Number(drag.sheet.format.h) || 0;
-        const poly = el.querySelector('polygon');
-        if (poly) poly.setAttribute('points', bb.pts.map(([x, y]) => `${r3(x)},${r3(H - y)}`).join(' '));
-      }
-    });
-    const finish = () => {
-      if (!drag) return;
-      const { pl, sheet, startX, startY } = drag;
-      drag = null;
-      const part = partOf(pl);
-      const check = validatePlacement({
-        part, placement: pl, sheet, placements: placementsChecked(sheet),
-        ignoreInstanceId: pl.instanceId, rotationMode: modeOf(sheet),
-      });
-      if (!check.ok) {
-        pl.x = startX; pl.y = startY;
-        reject(`Перемещение отклонено: ${check.reasons.map((r) => REASON_LABEL[r] || r).join(', ')}. Деталь возвращена.`, pl.instanceId);
+      if (marquee) {
+        const wr = marquee.wrapEl.getBoundingClientRect();
+        const x = Math.min(e.clientX, marquee.x0) - wr.left;
+        const y = Math.min(e.clientY, marquee.y0) - wr.top;
+        marquee.box.style.left = `${x}px`;
+        marquee.box.style.top = `${y}px`;
+        marquee.box.style.width = `${Math.abs(e.clientX - marquee.x0)}px`;
+        marquee.box.style.height = `${Math.abs(e.clientY - marquee.y0)}px`;
         return;
       }
+      if (!drag) return;
+      const ddx = (e.clientX - drag.startClientX) * drag.scale;
+      const ddy = -(e.clientY - drag.startClientY) * drag.scale; // экран вниз = лист вниз наоборот
+      if (!drag.moved && Math.abs(ddx) + Math.abs(ddy) > 1) drag.moved = true;
+      if (!drag.moved) return;
+      const sheet = drag.sheet;
+      const trim = trimOf(sheet);
+      const spacing = gapOfSheet(sheet);
+      const { w: W, h: H } = sheetDims(sheet);
+      const startBoxes = drag.members.map((m) => boxOf(sheet, { ...m.pl, x: m.startX, y: m.startY }));
+      const gb = groupBoxOf(startBoxes);
+      const wx = gb.x0 + ddx;
+      const wy = gb.y0 + ddy;
+      const cx = Math.min(Math.max(wx, trim), Math.max(W - trim - gb.w, trim));
+      const cy = Math.min(Math.max(wy, trim), Math.max(H - trim - gb.h, trim));
+      const ddx0 = cx - gb.x0;
+      const ddy0 = cy - gb.y0;
+      const mboxesAt = (dx, dy) => startBoxes.map((b) => ({ ...b, bx: b.bx + dx, by: b.by + dy }));
+      const memberIds = new Set(drag.members.map((m) => m.pl.instanceId));
+      const oboxes = sheet.placements.filter((p) => !memberIds.has(p.instanceId)).map((p) => boxOf(sheet, p));
+      const horiz = Math.abs(ddx0) >= Math.abs(ddy0);
+      const want = mboxesAt(ddx0, ddy0);
+      let landed = false;
+      let push = null;
+      let landDx = ddx0; let landDy = ddy0;
+      // swap (W32 оригинала): центр одной детали строго внутри ровно одного соседа —
+      // меняются местами; проверку «всё чисто» делает pushClears + валидация на дропе
+      if (want.length === 1 && oboxes.length) {
+        const cb = want[0];
+        const ccx = cb.bx + cb.bw / 2; const ccy = cb.by + cb.bh / 2;
+        const inside = oboxes.filter((o) => ccx > o.bx && ccx < o.bx + o.bw && ccy > o.by && ccy < o.by + o.bh);
+        if (inside.length === 1) {
+          const o = inside[0];
+          const myOld = startBoxes[0];
+          if (myOld.bx >= trim - EPS && myOld.by >= trim - EPS
+            && myOld.bx + o.bw <= W - trim + EPS && myOld.by + o.bh <= H - trim + EPS) {
+            const sdx = ddx0 + (o.bx - cb.bx); const sdy = ddy0 + (o.by - cb.by);
+            const pushMap = new Map([[o.id, { dx: myOld.bx - o.bx, dy: myOld.by - o.by }]]);
+            if (pushClears(pushMap, mboxesAt(sdx, sdy), oboxes, spacing)) {
+              landed = true; landDx = sdx; landDy = sdy; push = pushMap;
+            }
+          }
+        }
+      }
+      // PUSH first (W29.8): куда мышь положила — туда и садимся, соседи едут
+      if (!landed && want.length && oboxes.length && boxesClash(want, oboxes, spacing)) {
+        const p = pushAside(want, oboxes, { sheetW: W, sheetH: H, margin: trim, spacing, horiz });
+        if (p.size && pushClears(p, want, oboxes, spacing)) { landed = true; push = p; }
+      }
+      let dx; let dy; let refX = null; let refY = null;
+      if (landed) {
+        dx = landDx; dy = landDy;
+      } else {
+        // магнит — фолбэк, куда push не дотянулся
+        const radius = Math.max(spacing, Math.min(5 / (drag.scale || 0.05), 150));
+        const res = resolveSetDrag({
+          members: startBoxes, neighbors: oboxes, wx, wy,
+          sheetW: W, sheetH: H, margin: trim, spacing, radius,
+        });
+        dx = res ? res.dx : ddx0;
+        dy = res ? res.dy : ddy0;
+        refX = res ? res.refX : null;
+        refY = res ? res.refY : null;
+        // opportunistic push на точке посадки — только если лист чистится целиком
+        const w2 = mboxesAt(dx, dy);
+        const p2 = pushAside(w2, oboxes, { sheetW: W, sheetH: H, margin: trim, spacing, horiz });
+        if (p2.size && pushClears(p2, w2, oboxes, spacing)) push = p2;
+      }
+      drag.dx = dx; drag.dy = dy; drag.push = push; drag.refX = refX; drag.refY = refY;
+      // превью: группа + pushed соседи (placement'ы не трогаем до дропа)
+      for (const m of drag.members) previewPlacement(svg, sheet, m.pl, m.startX + dx, m.startY + dy);
+      if (push) {
+        for (const [id, dv] of push) {
+          const pl = sheet.placements.find((p) => p.instanceId === id);
+          if (pl) previewPlacement(svg, sheet, pl, (Number(pl.x) || 0) + dv.dx, (Number(pl.y) || 0) + dv.dy);
+        }
+      }
+      drawGuides(svg, sheet, landed ? null : refX, landed ? null : refY);
+    });
+
+    const finishMarquee = (e) => {
+      if (!marquee) return;
+      const m = marquee;
+      marquee = null;
+      m.box.remove();
+      const sheet = m.sheet;
+      const rect = svg.getBoundingClientRect();
+      const W = Number(sheet.format?.w) || 0;
+      const H = Number(sheet.format?.h) || 0;
+      const sx = rect.width > 0 ? W / rect.width : m.scale;
+      const sy = rect.height > 0 ? H / rect.height : m.scale;
+      const x1 = (Math.min(e.clientX, m.x0) - rect.left) * sx;
+      const x2 = (Math.max(e.clientX, m.x0) - rect.left) * sx;
+      const y1 = H - (Math.max(e.clientY, m.y0) - rect.top) * sy;
+      const y2 = H - (Math.min(e.clientY, m.y0) - rect.top) * sy;
+      if (!e.shiftKey && !e.ctrlKey && !e.metaKey) selection.clear();
+      for (const pl of sheet.placements || []) {
+        const bb = placementBBox(partOfInSheet(sheet, pl), pl, sheet);
+        if (bb.x1 >= x1 && bb.x0 <= x2 && bb.y1 >= y1 && bb.y0 <= y2) selection.add(pl.instanceId);
+      }
+      render();
+    };
+
+    const finish = (e) => {
+      if (marquee) { finishMarquee(e || { clientX: marquee.x0, clientY: marquee.y0 }); return; }
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      const sheet = d.sheet;
+      drawGuides(svg, sheet, null, null);
+      if (!d.moved || (!d.dx && !d.dy && !d.push?.size)) { render(); return; }
+      const snap = snapshotState();
+      for (const m of d.members) {
+        m.pl.x = r3(m.startX + d.dx);
+        m.pl.y = r3(m.startY + d.dy);
+      }
+      if (d.push) {
+        for (const [id, dv] of d.push) {
+          const pl = sheet.placements.find((p) => p.instanceId === id);
+          if (pl) { pl.x = r3((Number(pl.x) || 0) + dv.dx); pl.y = r3((Number(pl.y) || 0) + dv.dy); }
+        }
+      }
+      // финальный судья — полигоны всего листа (серверного rescue нет)
+      const ok = sheetPolygonOk(sheet, placementsChecked(sheet).map((pl) => ({ part: pl.part, placement: pl })));
+      if (!ok) {
+        restoreState(snap);
+        reject('Деталь не встаёт здесь без пересечений (push не очистил лист). Позиция возвращена.', d.primary.instanceId);
+        return;
+      }
+      pushUndo(snap);
       accept();
     };
     svg.addEventListener('pointerup', finish);
     svg.addEventListener('pointercancel', finish);
+
+    svg.addEventListener('contextmenu', (e) => {
+      const g = e.target.closest?.('[data-inst]');
+      if (!g) return;
+      e.preventDefault();
+      const sheet = result.sheets[selectedSheet];
+      const pl = sheet?.placements.find((p) => p.instanceId === g.dataset.inst);
+      if (!pl) return;
+      selectedInst = pl.instanceId;
+      if (!selection.has(pl.instanceId)) { selection.clear(); selection.add(pl.instanceId); }
+      rotateGroup90(pl);
+    });
   }
 
   render();
@@ -529,8 +1061,11 @@ export function mountEditor(host, opts = {}) {
     selectSheet(i) {
       const idx = Number(i) || 0;
       if (idx < 0 || idx >= result.sheets.length) return;
-      selectedSheet = idx; selectedInst = null; errorText = ''; invalidInst = null;
+      selectedSheet = idx; selectedInst = null; selection.clear(); errorText = ''; invalidInst = null;
       render();
     },
+    /** Отменить последнюю правку (тот же стек, что у кнопки/Ctrl+Z). */
+    undo,
+    get canUndo() { return undoStack.length > 0; },
   };
 }

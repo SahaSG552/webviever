@@ -21,6 +21,10 @@ import { createMaterialOverrides, resolveMaterialParams } from './material-param
 import { groupParts, instancePartMap } from './group.js';
 import { solveNesting } from './solver.js';
 import { sheetToDxf, nestingResultJson, transformedOuter } from './export.js';
+import {
+  buildServerPayload, solveOnServer, serverResultToSheets,
+  loadServerSettings, saveServerSettings,
+} from './server.js';
 
 const PANEL_ID = 'sk-nesting';
 
@@ -40,11 +44,15 @@ const CSS = `
 .bv-nest .summary,.bv-nest .hint{color:var(--bv-ink-3);font-size:var(--bv-fs-sm)}
 .bv-nest .row{display:flex;align-items:center;gap:var(--bv-sp-1);flex-wrap:wrap;margin-top:var(--bv-sp-1)}
 .bv-nest label{display:inline-flex;align-items:center;gap:var(--bv-sp-1);color:var(--bv-ink-2);font-size:var(--bv-fs-sm)}
-.bv-nest input[type=number],.bv-nest select{height:26px;background:var(--bv-bg-control);color:var(--bv-ink);
+.bv-nest input[type=number],.bv-nest input[type=text],.bv-nest select{height:26px;background:var(--bv-bg-control);color:var(--bv-ink);
   border:1px solid var(--bv-line-input);border-radius:var(--bv-r-sm);padding:2px var(--bv-sp-1);font:var(--bv-fs-sm)/1 var(--bv-font-ui)}
-.bv-nest input[type=number]:focus,.bv-nest select:focus{border-color:var(--bv-accent);outline:none}
+.bv-nest input[type=number]:focus,.bv-nest input[type=text]:focus,.bv-nest select:focus{border-color:var(--bv-accent);outline:none}
 .bv-nest input.sheet-w,.bv-nest input.sheet-h{width:64px}
 .bv-nest input.trim,.bv-nest input.kerf{width:52px}
+.bv-nest input.server-url{flex:1;min-width:180px}
+.bv-nest input.time-limit{width:64px}
+.bv-nest .server-status{color:var(--bv-ink-3);font-size:var(--bv-fs-sm)}
+.bv-nest .server-status.err{color:var(--bv-danger)}
 .bv-nest table{border-collapse:collapse;width:100%;font-size:var(--bv-fs-sm);font-variant-numeric:tabular-nums}
 .bv-nest th,.bv-nest td{padding:2px var(--bv-sp-1);border-bottom:1px solid var(--bv-line);text-align:right;white-space:nowrap;color:var(--bv-ink-2)}
 .bv-nest th:first-child,.bv-nest td:first-child{text-align:left}
@@ -120,6 +128,12 @@ function createPanel(host, opts) {
   let result = null;
   let selectedSheet = 0;
   let refreshSeq = 0;
+  let drawingDoc = null;
+  const storage = safeStorage();
+  let { url: serverUrl, timeLimitS } = loadServerSettings(storage);
+  let serverBusy = false;
+  let serverStatus = '';
+  let serverStatusErr = false;
 
   const api = {
     refresh: () => refresh(),
@@ -132,6 +146,7 @@ function createPanel(host, opts) {
     const model = getModel();
     if (!model || !model.root) {
       groups = [];
+      drawingDoc = null;
       result = null;
       renderEmpty('Нет открытой модели', 'Сначала откройте модель — детали для раскроя берутся из неё.');
       return;
@@ -142,6 +157,7 @@ function createPanel(host, opts) {
       if (seq !== refreshSeq) return;
     }
     const doc = collectDrawing(model);
+    drawingDoc = doc;
     const parts = nestingDocument(doc).parts;
     if (!parts.length) {
       groups = [];
@@ -156,6 +172,8 @@ function createPanel(host, opts) {
     }
     groups = groupParts(parts, paramsByKey);
     result = null;
+    serverStatus = '';
+    serverStatusErr = false;
     selectedSheet = 0;
     render();
   }
@@ -204,12 +222,23 @@ function createPanel(host, opts) {
         <span class="stat" data-a="stat"></span>
       </div>
       <div class="body">
+        <fieldset>
+          <legend>Контурный раскрой на сервере (wm-nesting, sparrow)</legend>
+          <div class="row"><label>Сервис <input type="text" class="server-url" data-server-url value="${esc(serverUrl)}" aria-label="URL сервиса раскроя"></label></div>
+          <div class="row">
+            <label>Бюджет времени, с <input type="number" class="time-limit" data-time-limit min="0.5" max="120" step="1" value="${esc(timeLimitS)}" aria-label="Бюджет времени на сервере, секунд"></label>
+            <button type="button" class="primary" data-a="server-calc"${serverBusy ? ' disabled' : ''}>${serverBusy ? 'Запрос…' : 'Контурный раскрой на сервере'}</button>
+          </div>
+          <div class="row"><span class="server-status${serverStatusErr ? ' err' : ''}" data-a="server-stat" role="status">${esc(serverStatus)}</span></div>
+          <div class="hint">Произвольный угол и зеркало; обрезка листа уже в серверных координатах. Бюджет клампится сервером (0.5–120 с).</div>
+        </fieldset>
         ${groupsHtml}
         <div data-a="results"></div>
       </div>`;
 
     host.querySelector('[data-a=refresh]').addEventListener('click', () => refresh());
     host.querySelector('[data-a=calc]').addEventListener('click', calculate);
+    bindServerControls();
     bindGroupEditors();
     if (result) renderResults();
   }
@@ -302,28 +331,131 @@ function createPanel(host, opts) {
     setStat(`Листов: ${result.sheets.length} · не размещено: ${result.unplaced.length}`);
   }
 
+  function setServerStatus(msg, isErr = false) {
+    serverStatus = msg;
+    serverStatusErr = isErr;
+    const el = host.querySelector('[data-a=server-stat]');
+    if (el) {
+      el.textContent = msg;
+      el.className = `server-status${isErr ? ' err' : ''}`;
+    }
+  }
+
+  function readServerInputs() {
+    const urlInput = host.querySelector('[data-server-url]');
+    const timeInput = host.querySelector('[data-time-limit]');
+    if (urlInput && urlInput.value.trim()) serverUrl = urlInput.value.trim();
+    const t = timeInput ? Number(timeInput.value) : NaN;
+    if (Number.isFinite(t) && t > 0) timeLimitS = t;
+    saveServerSettings(storage, { url: serverUrl, timeLimitS });
+    return { url: serverUrl, timeLimitS };
+  }
+
+  function bindServerControls() {
+    const urlInput = host.querySelector('[data-server-url]');
+    const timeInput = host.querySelector('[data-time-limit]');
+    if (urlInput) urlInput.addEventListener('change', () => readServerInputs());
+    if (timeInput) timeInput.addEventListener('change', () => readServerInputs());
+    const btn = host.querySelector('[data-a=server-calc]');
+    if (btn) btn.addEventListener('click', () => { calculateServer(); });
+  }
+
+  function setServerBusy(busy) {
+    serverBusy = busy;
+    const btn = host.querySelector('[data-a=server-calc]');
+    if (btn) {
+      btn.disabled = busy;
+      btn.textContent = busy ? 'Запрос…' : 'Контурный раскрой на сервере';
+    }
+    const calcBtn = host.querySelector('[data-a=calc]');
+    if (calcBtn) calcBtn.disabled = busy;
+  }
+
+  async function calculateServer() {
+    if (serverBusy) return;
+    const { url, timeLimitS: budget } = readServerInputs();
+    const doc = drawingDoc || (getModel() && getModel().root ? collectDrawing(getModel()) : null);
+    if (!doc || !groups.length) {
+      setServerStatus('Нет деталей для серверного расчёта — сначала обновите детали.', true);
+      return;
+    }
+    setServerBusy(true);
+    setServerStatus('Запрос…');
+    try {
+      const payload = buildServerPayload(doc, groups, { timeLimitS: budget });
+      const data = await solveOnServer(payload, {
+        url,
+        timeoutMs: Math.max(120000, (budget + 30) * 1000),
+      });
+      result = serverResultToSheets(data, groups);
+      selectedSheet = 0;
+      renderResults();
+      const placed = data.parts_placed ?? result.sheets.reduce((n, s) => n + s.placements.length, 0);
+      const total = data.parts_total != null ? `/${data.parts_total}` : '';
+      setServerStatus(`Сервер: листов ${data.sheets_used ?? result.sheets.length} · ${placed}${total} · не размещено: ${result.unplaced.length}`);
+      setStat(`Листов: ${result.sheets.length} · не размещено: ${result.unplaced.length}`);
+    } catch (e) {
+      // Честная строка статуса, не падение панели (solveOnServer различает
+      // сеть/HTTP/таймауты/битый JSON в тексте и err.code)
+      setServerStatus(e && e.message ? e.message : String(e), true);
+    } finally {
+      setServerBusy(false);
+    }
+  }
+
   function sheetSvg(sheet) {
     const W = Number(sheet.format.w) || 0;
     const H = Number(sheet.format.h) || 0;
     if (!(W > 0) || !(H > 0)) return '';
     const off = sheet.offset || { x: 0, y: 0 };
+    // Браузерные листы: trim — offset листа. Серверные: offset {0,0}, trim уже
+    // в координатах placements, рамка обрезки — по sheet.trimMm.
+    const trimX = sheet.trimMm != null ? Number(sheet.trimMm) || 0 : (Number(off.x) || 0);
+    const trimY = sheet.trimMm != null ? Number(sheet.trimMm) || 0 : (Number(off.y) || 0);
     const index = instancePartMap(groups);
     const Y = (y) => H - y;
     const parts = (sheet.placements || []).map((pl) => {
-      const part = index.get(pl.instanceId);
+      const part = pl.part || index.get(pl.instanceId);
       const outer = part ? transformedOuter(part, pl, off) : [];
       const pts = outer.map(([x, y]) => `${x},${Y(y)}`).join(' ');
-      const rx = off.x + pl.x;
-      const ry = Y(off.y + pl.y + pl.h);
-      const cx = rx + pl.w / 2;
-      const cy = ry + pl.h / 2;
-      return `<rect class="part-bg" x="${rx}" y="${ry}" width="${pl.w}" height="${pl.h}"/>`
+      let bg = '';
+      let cx;
+      let cy;
+      let labelSize;
+      if (pl.anchor === 'origin') {
+        // Серверный placement: (x,y) — origin повёрнутой детали, подложка-
+        // прямоугольник не имеет смысла при произвольном угле; подпись —
+        // в центр bbox фактической полилинии на листе.
+        if (outer.length) {
+          const xs = outer.map(([x]) => x);
+          const ys = outer.map(([, y]) => y);
+          const bx = Math.min(...xs);
+          const by = Math.min(...ys);
+          const bw = Math.max(...xs) - bx;
+          const bh = Math.max(...ys) - by;
+          cx = bx + bw / 2;
+          cy = Y(by + bh / 2);
+          labelSize = Math.max(16, Math.round(Math.min(bw, bh) / 8));
+        } else {
+          cx = (Number(pl.x) || 0) + (Number(pl.w) || 0) / 2;
+          cy = Y((Number(pl.y) || 0) + (Number(pl.h) || 0) / 2);
+          labelSize = 16;
+        }
+      } else {
+        const rx = off.x + pl.x;
+        const ry = Y(off.y + pl.y + pl.h);
+        cx = rx + pl.w / 2;
+        cy = ry + pl.h / 2;
+        labelSize = Math.max(16, Math.round(Math.min(pl.w, pl.h) / 8));
+        bg = `<rect class="part-bg" x="${rx}" y="${ry}" width="${pl.w}" height="${pl.h}"/>`;
+      }
+      return bg
         + (pts ? `<polyline class="part-line" points="${pts}"/>` : '')
-        + `<text x="${cx}" y="${cy}" font-size="${Math.max(16, Math.round(Math.min(pl.w, pl.h) / 8))}">${esc(pl.part_id)}</text>`;
+        + `<text x="${cx}" y="${cy}" font-size="${labelSize}">${esc(pl.part_id)}</text>`;
     }).join('');
     return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Лист раскроя">`
       + `<rect class="sheet-frame" x="0" y="0" width="${W}" height="${H}"/>`
-      + `<rect class="trim-frame" x="${off.x}" y="${off.y}" width="${W - 2 * off.x}" height="${H - 2 * off.y}"/>`
+      + `<rect class="trim-frame" x="${trimX}" y="${trimY}" width="${W - 2 * trimX}" height="${H - 2 * trimY}"/>`
       + parts
       + '</svg>';
   }
@@ -333,7 +465,7 @@ function createPanel(host, opts) {
     if (!box || !result) return;
     const rows = result.sheets.map((s, i) => {
       const g = groups.find((x) => x.key === s.groupKey);
-      const mat = g ? (g.params.name || g.params.matArt || s.groupKey) : s.groupKey;
+      const mat = g ? (g.params.name || g.params.matArt || s.groupKey) : (s.materialName || s.groupKey);
       const used = Math.round((100 - s.wastePct) * 10) / 10;
       return `<tr data-sheet="${i}" class="${i === selectedSheet ? 'sel' : ''}"><td>Лист ${s.sheetNo}</td>`
         + `<td>${esc(mat)}</td><td>${s.format.w}×${s.format.h}</td><td>${used}%</td><td>${s.wastePct}%</td></tr>`;

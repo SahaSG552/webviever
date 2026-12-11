@@ -6,6 +6,7 @@
 // (Production-кнопка и меню «Экспорт» зовут __fileops.nesting -> сюда).
 
 import { collectDrawing } from '../draw/collect.js';
+import { blankDims } from '../draw/spec.js';
 import { loadMaterials } from '../materials.js';
 import { nestingDocument, GRAIN_OF_TEX, rotationAllowOfTex } from './parts-json.js';
 import { createMaterialOverrides, materialKeyOf } from './material-params.js';
@@ -39,6 +40,24 @@ export const flipTex = (tex) => (Number(tex) === 1 ? 2 : Number(tex) === 2 ? 1 :
 
 /** Стабильный ключ детали для выделения/переопределений: первый uid, иначе позиция. */
 export const partKeyOf = (p) => String((p && p.uids && p.uids[0]) || (p && (p.pos ?? p.part_id)) || '');
+
+/**
+ * Заготовка детали по типу кроя группы:
+ *  null    — как посчитал Базис по кромкам (clip/allow из файла);
+ *  'finish' — чистовой: деталь идёт в раскрой в точный фактический размер;
+ *  'rough'  — черновой: габарит минус толщина кромки по оклеенным сторонам.
+ */
+export function blankForCutType(part, cutType) {
+  if (!part) return { blankW: 0, blankH: 0 };
+  const size = part.size || { w: 0, h: 0 };
+  if (cutType === 'finish') return { blankW: size.w, blankH: size.h };
+  if (cutType !== 'rough') return part.blank || { blankW: size.w, blankH: size.h };
+  const panel = {
+    contour: part.contour,
+    butts: (part.edges || []).map((e) => ({ ...e, clip: 1, allow: 0 })),
+  };
+  return blankDims(panel, size);
+}
 
 const PART_SORT = {
   pos: (p) => Number(p.pos) || 0,
@@ -185,6 +204,12 @@ const CSS = `
 .bv-nest-ws th button.th-sort:hover{color:var(--bv-accent)}
 .bv-nest-ws tbody tr.sel{background:var(--bv-selected-bg)}
 .bv-nest-ws tbody tr.sel td{color:var(--bv-ink)}
+.bv-nest-ws tbody tr[data-partkey]{cursor:pointer}
+.bv-nest-ws .mat-item{display:flex;align-items:center;justify-content:space-between;gap:var(--bv-sp-2);
+  border:1px solid var(--bv-line);border-radius:var(--bv-r-sm);background:var(--bv-bg-control);
+  padding:var(--bv-sp-1) var(--bv-sp-2);margin-bottom:var(--bv-sp-1);cursor:grab}
+.bv-nest-ws .mat-item button{width:26px;height:26px;padding:0;flex:none}
+.bv-nest-ws fieldset.drop-ok{border-color:var(--bv-ok)}
 `;
 
 let styleAdded = false;
@@ -245,6 +270,7 @@ function createWorkspace(rootEl, opts) {
     filterText: '',
     filterMaterial: '',
     selectedParts: new Set(),
+    anchorPartKey: null,
     partOverrides: loadPartOverrides(storage),
   };
   const { url: initUrl, timeLimitS: initTime } = loadServerSettings(storage);
@@ -267,6 +293,7 @@ function createWorkspace(rootEl, opts) {
       state.doc = { version: 1, units: 'mm', params: {}, parts: state.parts };
       state.result = null;
       recomputeMaterials();
+      recomputeMaterialsLight();
       render();
       return;
     }
@@ -291,6 +318,7 @@ function createWorkspace(rootEl, opts) {
     state.result = null;
     state.report = [];
     recomputeMaterials();
+    recomputeMaterialsLight();
     render();
   }
 
@@ -487,7 +515,7 @@ function createWorkspace(rootEl, opts) {
     const rows = visible.map((p) => {
       const key = partKeyOf(p);
       const sel = state.selectedParts.has(key);
-      return `<tr${sel ? ' class="sel"' : ''}>
+      return `<tr data-partkey="${esc(key)}"${sel ? ' class="sel"' : ''}>
       <td><input type="checkbox" data-sel="${esc(key)}"${sel ? ' checked' : ''} aria-label="Выбрать деталь"></td>
       <td>${esc(p.pos ?? '')}</td><td>${esc(p.desig || '')}</td><td>${esc(p.name || '')}</td>
       <td style="text-align:left">${esc(String(p.material || '').split(/[\r\n]/)[0])}</td>
@@ -548,12 +576,42 @@ function createWorkspace(rootEl, opts) {
       render();
     }));
     const selAll = body.querySelector('[data-selall]');
-    if (selAll) selAll.addEventListener('change', () => {
-      for (const p of visible) {
-        const k = partKeyOf(p);
-        if (selAll.checked) state.selectedParts.add(k);
-        else state.selectedParts.delete(k);
+    if (selAll) {
+      const visKeys = visible.map((p) => partKeyOf(p));
+      const selVis = visKeys.filter((k) => state.selectedParts.has(k)).length;
+      selAll.checked = visKeys.length > 0 && selVis === visKeys.length;
+      selAll.indeterminate = selVis > 0 && selVis < visKeys.length;
+      selAll.addEventListener('change', () => {
+        if (visKeys.length && selVis === visKeys.length) visKeys.forEach((k) => state.selectedParts.delete(k));
+        else visKeys.forEach((k) => state.selectedParts.add(k));
+        render();
+      });
+    }
+    const tbody = body.querySelector('tbody');
+    if (tbody) tbody.addEventListener('click', (e) => {
+      if (e.target.closest && e.target.closest('input,select,button')) return;
+      const tr = e.target.closest && e.target.closest('tr[data-partkey]');
+      if (!tr) return;
+      const key = tr.dataset.partkey;
+      const idx = visible.findIndex((p) => partKeyOf(p) === key);
+      if (idx < 0) return;
+      if (e.shiftKey && state.anchorPartKey) {
+        const a = visible.findIndex((p) => partKeyOf(p) === state.anchorPartKey);
+        if (a >= 0) {
+          const lo = Math.min(a, idx), hi = Math.max(a, idx);
+          if (!(e.ctrlKey || e.metaKey)) state.selectedParts.clear();
+          for (let i = lo; i <= hi; i++) state.selectedParts.add(partKeyOf(visible[i]));
+          render();
+          return;
+        }
       }
+      if (e.ctrlKey || e.metaKey) {
+        if (state.selectedParts.has(key)) state.selectedParts.delete(key);
+        else state.selectedParts.add(key);
+      } else {
+        state.selectedParts = new Set([key]);
+      }
+      state.anchorPartKey = key;
       render();
     });
     body.querySelectorAll('[data-tex]').forEach((sel) => sel.addEventListener('change', () => {
@@ -587,26 +645,30 @@ function createWorkspace(rootEl, opts) {
   function renderStageMaterials(body) {
     recomputeMaterialsLight();
     const groups = state.groupsStore.groups();
-    const matCards = state.materials.map((m) => {
+    // Материалы без группы — слева отдельной зоной (drop сюда снимает из группы).
+    const matTitle = (m) => `${m.params.name || m.params.key}${m.params.matArt ? ` · ${m.params.matArt}` : ''} · ${m.params.thickness} мм`;
+    const unconfigured = state.materials.filter((m) => !m.groupId);
+    const matCards = unconfigured.map((m) => {
       const p = m.params;
-      const title = `${p.name || p.key}${p.matArt ? ` · ${p.matArt}` : ''} · ${p.thickness} мм`;
-      const badge = m.groupId
-        ? `<span class="badge yes">${esc(p.groupName || 'в группе')}</span>`
-        : `<span class="badge no">не настроен</span>`;
-      return `<div class="mat-card${m.groupId ? '' : ' unconfigured'}" draggable="true" data-mat="${esc(m.key)}">
-        <div><strong>${esc(title)}</strong> ${badge}</div>
+      return `<div class="mat-card unconfigured" draggable="true" data-mat="${esc(m.key)}">
+        <div><strong>${esc(matTitle(m))}</strong> <span class="badge no">не настроен</span></div>
         <div class="hint">Позиций: ${m.parts.length} · деталей: ${m.qty} · заготовки: ${fmtArea(m.blankArea)} ·`
         + ` листы: ${(p.sheets || []).map((s) => `${s.w}×${s.h}`).join(', ') || '—'} (${esc(p.sheetSource)})</div>
         <div class="row"><label>В группу
           <select data-assign="${esc(m.key)}" aria-label="Назначить материал в группу">
             <option value="">— не настроен —</option>
-            ${groups.map((g) => `<option value="${esc(g.id)}"${g.id === m.groupId ? ' selected' : ''}>${esc(g.name)}</option>`).join('')}
+            ${groups.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}
           </select></label></div>
       </div>`;
     }).join('');
 
     const groupCards = groups.map((g) => {
       const assigned = state.materials.filter((m) => m.groupId === g.id);
+      const matItems = assigned.map((m) => `<div class="mat-item" draggable="true" data-mat="${esc(m.key)}" title="Перетащите в другую группу или в «Без группы»">
+          <span><strong>${esc(matTitle(m))}</strong>
+          <span class="hint"> · позиций ${m.parts.length} · деталей ${m.qty} · ${fmtArea(m.blankArea)}</span></span>
+          <button type="button" data-unassign="${esc(m.key)}" title="Убрать материал из группы" aria-label="Убрать из группы">×</button>
+        </div>`).join('');
       const sheets = (g.sheets || []).map((s, si) => `
         <span class="row" data-sheet-row>
           <input type="number" class="sheet-w" min="1" step="1" value="${s.w}" data-g="${esc(g.id)}" data-si="${si}" aria-label="Ширина листа">×
@@ -630,11 +692,18 @@ function createWorkspace(rootEl, opts) {
             <option value="">по материалу</option>
             ${Object.keys(ROTATION_LABEL).map((r) => `<option value="${r}"${r === g.rotation ? ' selected' : ''}>${ROTATION_LABEL[r]}</option>`).join('')}
           </select></label>
+          <label>Крой <select data-grp-cuttype="${esc(g.id)}" title="Чистовой — деталь в точный размер; черновой — габарит минус кромка">
+            <option value=""${!g.cutType ? ' selected' : ''}>по кромкам (Базис)</option>
+            <option value="finish"${g.cutType === 'finish' ? ' selected' : ''}>Чистовой (точный размер)</option>
+            <option value="rough"${g.cutType === 'rough' ? ' selected' : ''}>Черновой (минус кромка)</option>
+          </select></label>
         </div>
+        <div class="hint">Материалы группы (перетащите между группами или в «Без группы»; × — убрать из группы):</div>
+        ${matItems || '<p class="hint">Пусто — перетащите материал сюда.</p>'}
         <div class="hint">Форматы листов группы (пусто — форматы материала из базы):</div>
         ${sheets}
         <div class="row"><button type="button" data-add-sheet="${esc(g.id)}">+ Формат</button>
-          <span class="stat">Материалов: ${assigned.length}${assigned.length ? ` (${assigned.map((m) => esc(m.params.name || m.key)).join(', ')})` : ' — перетащите материал сюда'}</span></div>
+          <span class="stat">Материалов: ${assigned.length}</span></div>
       </fieldset>`;
     }).join('');
 
@@ -645,14 +714,30 @@ function createWorkspace(rootEl, opts) {
         <span class="hint">Приоритет: группа &gt; локальные настройки материала &gt; база. Без группы материал не кроится.</span>
       </div>
       <div class="cols">
-        <div><fieldset><legend>Материалы деталей</legend>${matCards || '<p class="hint">Нет деталей — обновите модель на этапе 1.</p>'}</fieldset></div>
+        <div><fieldset data-drop-unconf><legend>Без группы — не кроятся</legend>${matCards || '<p class="hint">Все материалы распределены по группам.</p>'}</fieldset></div>
         <div>${groupCards || '<p class="hint">Групп пока нет — создайте группу и назначьте в неё материалы.</p>'}</div>
       </div>`;
     bindStageMaterials(body);
   }
 
+  // Пересчёт заготовок по типу кроя группы (идемпотентно: считается от size).
+  function applyGroupCutTypes() {
+    const assignment = state.groupsStore.assignment();
+    const byId = new Map(state.groupsStore.groups().map((g) => [g.id, g]));
+    let changed = false;
+    state.parts = state.parts.map((p) => {
+      const g = byId.get(assignment[materialKeyOf(p)]);
+      const blank = blankForCutType(p, (g && g.cutType) || null);
+      if (blank.blankW === (p.blank && p.blank.blankW) && blank.blankH === (p.blank && p.blank.blankH)) return p;
+      changed = true;
+      return { ...p, blank };
+    });
+    if (changed && state.doc) state.doc = { ...state.doc, parts: state.parts };
+  }
+
   // пересчёт materials без сброса чекбоксов (правки группы на этапе 2)
   function recomputeMaterialsLight() {
+    applyGroupCutTypes();
     state.materials = materialsOfParts(state.parts, state.db, state.overrides, state.groupsStore);
   }
 
@@ -666,6 +751,23 @@ function createWorkspace(rootEl, opts) {
       recomputeMaterialsLight();
       render();
     });
+    body.querySelectorAll('[data-unassign]').forEach((b) => b.addEventListener('click', () => {
+      state.groupsStore.assign(b.dataset.unassign, null);
+      recomputeMaterialsLight();
+      render();
+    }));
+    const dropUnconf = body.querySelector('[data-drop-unconf]');
+    if (dropUnconf) {
+      dropUnconf.addEventListener('dragover', (e) => { e.preventDefault(); dropUnconf.classList.add('drop-ok'); });
+      dropUnconf.addEventListener('dragleave', () => dropUnconf.classList.remove('drop-ok'));
+      dropUnconf.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropUnconf.classList.remove('drop-ok');
+        const key = e.dataTransfer?.getData('text/plain');
+        if (key) { state.groupsStore.assign(key, null); recomputeMaterialsLight(); render(); }
+      });
+    }
+    body.querySelectorAll('[data-grp-cuttype]').forEach((sel) => sel.addEventListener('change', () => upd(sel.dataset.grpCuttype, { cutType: sel.value || null })));
     body.querySelectorAll('[data-assign]').forEach((sel) => {
       sel.addEventListener('change', () => {
         state.groupsStore.assign(sel.dataset.assign, sel.value || null);

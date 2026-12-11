@@ -57,6 +57,9 @@ export function normalizeGroup(raw, fallbackId) {
     spacing: numOr(raw.spacing, null),
     trimMm: numOr(raw.trimMm ?? raw.trim_mm, null),
     rotation: ROTATIONS.includes(raw.rotation) ? raw.rotation : null,
+    // Тип кроя группы: null — по кромкам детали (Базис clip/allow, как раньше),
+    // 'finish' — чистовой (деталь в точный размер), 'rough' — черновой (минус кромка).
+    cutType: raw.cutType === 'finish' || raw.cutType === 'rough' ? raw.cutType : null,
     sheets: normalizeSheets(raw.sheets),
   };
 }
@@ -193,7 +196,7 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
   const gid = st.assignment[base.key] || null;
   const group = gid ? st.groups.find((g) => g.id === gid) || null : null;
   if (!group) {
-    return { ...base, configured: false, groupId: null, groupName: null, postprocessor: null, spacing: 0 };
+    return { ...base, configured: false, groupId: null, groupName: null, postprocessor: null, spacing: 0, cutType: null };
   }
   const sheets = normalizeSheets(group.sheets);
   return {
@@ -205,6 +208,7 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
     spacing: group.spacing != null ? group.spacing : 0,
     rotation: group.rotation || base.rotation,
     postprocessor: group.postprocessor || 'dxf',
+    cutType: group.cutType || null,
     configured: (sheets.length ? sheets : base.sheets).length > 0,
     groupId: group.id,
     groupName: group.name,

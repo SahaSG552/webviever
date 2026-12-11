@@ -9,6 +9,7 @@ import { parseHTML } from 'linkedom';
 import {
   sortPartsList, filterPartsList, applyPartOverrides, partKeyOf,
   loadPartOverrides, savePartOverrides, flipTex, openNestingWorkspace,
+  blankForCutType,
 } from '../src/nesting/workspace.js';
 import { materialKeyOf } from '../src/nesting/material-params.js';
 
@@ -115,6 +116,42 @@ async function makeDom() {
   return window.document;
 }
 
+test('blankForCutType: finish = exact size, rough = minus edge, null = as-is', () => {
+  const p = part(21, 1, 'Side', 'Oak 16', 600, 400, 0);
+  p.blank = { blankW: 590, blankH: 390 };
+  p.edges = [
+    { elem: 0, cutIndex: -1, thick: 2, clip: 1, allow: 1 },   // bottom -> H
+    { elem: 1, cutIndex: -1, thick: 2, clip: 1, allow: 1 },   // right  -> W
+  ];
+  assert.deepEqual(blankForCutType(p, 'finish'), { blankW: 600, blankH: 400 });
+  assert.deepEqual(blankForCutType(p, 'rough'), { blankW: 598, blankH: 398 });
+  assert.deepEqual(blankForCutType(p, null), { blankW: 590, blankH: 390 });
+});
+
+test('workspace stage 2: group lists its materials with remove button and cut-type select', async () => {
+  await makeDom();
+  const ws = openNestingWorkspace({
+    parts: parts().map((p) => ({ ...p })),
+    setPartTex: () => {},
+  });
+  const g = ws.state.groupsStore.createGroup('Main');
+  ws.state.groupsStore.assign(materialKeyOf(parts()[0]), g.id);
+  ws.state.stage = 1;
+  ws.render();
+  const root = ws.state.rootEl;
+  const card = root.querySelector(`[data-group-card="${g.id}"]`);
+  assert.ok(card, 'group card rendered');
+  const item = card.querySelector('[data-mat]');
+  assert.ok(item, 'material listed inside the group');
+  assert.equal(item.getAttribute('draggable'), 'true', 'material item is draggable between groups');
+  assert.ok(card.querySelector('[data-unassign]'), 'remove-from-group button present');
+  assert.ok(card.querySelector('[data-grp-cuttype]'), 'cut type select present');
+  // unconfigured zone holds the other materials, not the assigned one
+  const unconf = root.querySelector('[data-drop-unconf]');
+  assert.ok(unconf, 'unconfigured drop zone present');
+  assert.ok(!unconf.querySelector(`[data-mat="${item.dataset.mat}"]`), 'assigned material not in unconfigured zone');
+});
+
 test('workspace stage 1: sortable table with separate dimension columns and tex selects', async () => {
   const doc = await makeDom();
   const texWrites = [];
@@ -123,8 +160,11 @@ test('workspace stage 1: sortable table with separate dimension columns and tex 
     setPartTex: (uids, tex) => texWrites.push({ uids, tex }),
   });
   assert.ok(ws, 'workspace opened');
-  const root = doc.querySelector('.bv-nest-ws');
-  assert.ok(root, 'workspace root in DOM');
+  ws.state.stage = 0;
+  ws.render();
+  const root = ws.state.rootEl;
+  assert.ok(root, 'workspace root element exists');
+  assert.equal(root.hidden, false, 'workspace visible');
   const text = root.textContent;
   for (const col of ['Длина', 'Ширина', 'Заготовка Д', 'Заготовка Ш', 'Текстура']) {
     assert.ok(text.includes(col), `column ${col} present`);

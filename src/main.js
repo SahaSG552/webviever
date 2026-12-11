@@ -1477,7 +1477,9 @@ async function installPickedFurniture(picks, placement) {
     children: [],
     visible: true,
   };
-  if (!node.fast.drill.length) node.fast.drill = [{ x: 0, y: 0, z: 0, r: 1.5, depth: 1, axis: 2, sign: 1, mode: 0 }];
+  // Форм сверления нет — значит присадки нет. Раньше подставлялась «дыра-заглушка»
+  // Ø3×1 мм: она уходила в .b3d как настоящее сверление и в цех.
+  const noDrill = !node.fast.drill.length;
   const panels = picks.map(p => p && p.node).filter(n => n && n.type === 'panel');
   const removeHoles = () => {
     const id = String(node.uid);
@@ -1494,7 +1496,9 @@ async function installPickedFurniture(picks, placement) {
     try { drillCreated([node, ...panels]); } catch (e) { /* сверление не роняет монтаж */ }
     rebuildScene();
     selectByUids([String(node.uid)]);
-    setStats('Установлено: ' + node.name + (panels.length ? ' (панелей просверлено: ' + panels.length + ')' : ''));
+    setStats('Установлено: ' + node.name + (noDrill
+      ? ' — ⚠ в каталоге нет форм сверления, присадка не выполнена'
+      : (panels.length ? ' (панелей просверлено: ' + panels.length + ')' : '')));
   }, async () => {
     root.children = root.children.filter(c => c !== node);
     removeHoles();
@@ -3097,6 +3101,10 @@ function rebuildScene() {
     });
   }
   st.modelGroup = buildScene(st.currentModel, scene);
+  // Записи objByUid указывали на объекты УДАЛЁННОЙ сцены: выделение, наведение и
+  // манипулятор работали по мёртвым объектам — подсветка не видна, правки не
+  // появлялись. Регистрируем только новую сцену.
+  objByUid.clear();
   st.modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
   stampSceneSignatures(st.modelGroup);
   clearHoverObject(); hoverUid = null;       // hover ссылался на старую сцену
@@ -4587,7 +4595,7 @@ function showInfo(n) {
   h += row('Видимый', isHidden(n.visible) ? 'Нет' : 'Да');
   const fh = n._fastHealth;
   if (fh) {
-    const mark = fh.status === 'error' ? '✕ ' : fh.status === 'warning' ? '! ' : '✓ ';
+    const mark = fh.status === 'error' ? '✕ ' : fh.status === 'warning' ? '! ' : fh.status === 'ok' ? '✓ ' : '— ';
     h += secRow('Проверка установки') + row('Статус', mark + esc(fh.text));
     if (fh.parts) h += row('Форм сверления', fh.holes + ' / ' + fh.parts + ' (отверстий / форм)');
   }

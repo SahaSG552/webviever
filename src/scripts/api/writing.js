@@ -912,7 +912,8 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
       },
       children: [],
     };
-    if (!node.fast.drill.length) node.fast.drill = [defaultDrill()];
+    // Форм сверления нет — присадки нет (без «дыры-заглушки» Ø3×1, как в UI).
+    if (!node.fast.drill.length && host.warn) host.warn(`MountFurniture: у «${mountName(mi)}» нет форм сверления — присадка не выполнена`);
     created.push(node);
     // Панели могут быть уже в модели (Mount(panel1,panel2,...)) — сверлим их
     // вместе с созданным крепежом тем же движком, что и при загрузке .b3d.

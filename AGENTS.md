@@ -47,6 +47,7 @@
 | `docs/VIEWER-MCP.md` | мост агент ↔ вьювер (spec, инструменты) |
 | `docs/basis-drawing-reference.md` | эталон оформления чертежей БАЗИС-Мебельщика |
 | `docs/draw-export.md` | выгрузка чертежей |
+| `docs/agents/nesting-cam-plan.md` | раскрой/CAM: интеграция wm-nesting и wm-cam (контракт `src/nesting/parts-json.js`, фазы N0–N5) |
 
 ---
 

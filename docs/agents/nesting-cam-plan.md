@@ -313,6 +313,49 @@ gap/2 miter-offset'ом без pyclipper, trim — usable area, один фор�
 автоматические форматы базы/fallback (зерно вдоль X), ручные форматы
 override/groups не трогает (§«Контракт параметров материала» выше).
 
+**Редактор карт — порт последней редакции оригинала**
+(`wm-nesting/app/nesting/static/editor.js`, механика владельца «работает
+лучше»): магнит группы `edResolveSet` (editor.js:129 → наш
+`resolveSetDrag`): кросс-продукт рёбер соседей (контакт с зазором +
+выравнивания) и стен листа, SNAP REFERENCE — направляющая рисуется на
+ребре соседа (`refX/refY`), стены и точка дропа референса не несут;
+PUSH `edPush` (editor.js:259, W29.8) — при дропе соседи толкаются по оси
+компакции (фронтир landed+pushed), порядок в `edMove` (editor.js:572):
+swap при центре детали внутри ровно одного соседа (W32) → push →
+магнит-додж → opportunistic push; `edPushClears` (editor.js:317) требует
+полной чистоты листа. У нас серверного rescue/PUT нет: финальный судья —
+локальная полигонная валидация всего листа `sheetPolygonOk` (+bbox
+`pushClears`), при неудаче откат к снимку до дропа. Выделение группы —
+`edCapture` (editor.js:517, Ctrl/Shift+клик тогглом) и marquee
+`edMarqueeInit` (editor.js:978, Shift+drag по холсту); поворот —
+`edCtx` (editor.js:865, ПКМ по детали, группа — вокруг центра группы) с
+`edTurnAllowed` (editor.js:833, настройка детали) + отказом
+`edFitsFrame` (editor.js:846), если повёрнутая деталь не влезает в лист;
+зерно в WV дополнительно гейтит `rotationAllowed` (material mode).
+Undo — `edPut`/`edUndoFn` (editor.js:448/510): у оригинала PUT placements
+на сервер + стек снимков; в WV стек снимков локальный (Ctrl+Z/кнопка),
+сохранение — onChange воркспейса и экспорт этапа 4. Перенос между
+листами: в оригинале drag по мультилистовому холсту (`edMove`:
+лист по позиции мыши); в WV холст одного листа — перенос drag'ом
+детали/группы на кнопку листа (`findSpot`-скан, откат при неудаче).
+
+**Настройки постов в оригинале**: приватные поля поста живут в
+`templates/index.html` — `nzPostBody` (стр.1649) и таблица `nzPostsGrid`
+(стр.1673): `name, format, enabled, file_name_template, output_dir,
+material, create_order_folder, create_material_folder` (API
+`/nesting/api/postprocessors*`). Общие числа пилы — там же
+`NZ_COMMON_FIELDS` (стр.1514: kerf/edge/layers/max_strip_len/
+max_panel_size/max_cut_len/max_turns/variants_count/min_offcut_*/
+bazis_glue_* + критерии), импорт `.cutconfig` —
+`bazis_config.py:_parse_root` (стр.133), `common_settings` (стр.209),
+`post_profiles` (стр.229). В WV-группе (`groups-store.js
+normalizePostSettings`) портированы существенные для файлов станка поля:
+`postSettings{postId:{fileNameTemplate, material, enabled}}` — шаблон
+имени файла и материал в файле; `output_dir`/папки приказа/материала не
+перенесены (WV отдаёт файлы браузерной загрузкой). Общие числа пилы в
+WV — kerf/spacing/trimMm группы; лимиты bazis-стратегии (max_*/criteria/
+glue) появятся только вместе с ней (не портирована).
+
 Не перенесено: NFP/extreme-нормали и bound-отсечки оригинала (заменены
 сканированием кандидатов по score), gravity-compaction из race.py,
 каскад размеров листов и остатки (offcuts), CutTree/посты станков,

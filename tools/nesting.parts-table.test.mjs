@@ -9,7 +9,7 @@ import { parseHTML } from 'linkedom';
 import {
   sortPartsList, filterPartsList, applyPartOverrides, partKeyOf,
   loadPartOverrides, savePartOverrides, flipTex, openNestingWorkspace,
-  blankForCutType,
+  blankForCutType, displayDimsOf,
 } from '../src/nesting/workspace.js';
 import { materialKeyOf } from '../src/nesting/material-params.js';
 
@@ -116,6 +116,13 @@ async function makeDom() {
   return window.document;
 }
 
+test('displayDimsOf: first dim (height) is always along the grain', () => {
+  const mk = (tex) => part(31, 1, 'X', 'Oak 16', 600, 400, tex);
+  assert.deepEqual(displayDimsOf(mk(2)), { first: 400, second: 600 }, 'vertical: height = model h');
+  assert.deepEqual(displayDimsOf(mk(1)), { first: 600, second: 400 }, 'horizontal: height = model w (dims swap places)');
+  assert.deepEqual(displayDimsOf(mk(0)), { first: 600, second: 400 }, 'no tex: model as-is');
+});
+
 test('blankForCutType: finish = exact size, rough = minus edge, null = as-is', () => {
   const p = part(21, 1, 'Side', 'Oak 16', 600, 400, 0);
   p.blank = { blankW: 590, blankH: 390 };
@@ -171,7 +178,7 @@ test('workspace stage 1: sortable table with separate dimension columns and tex 
   assert.ok(root, 'workspace root element exists');
   assert.equal(root.hidden, false, 'workspace visible');
   const text = root.textContent;
-  for (const col of ['Длина', 'Ширина', 'Текстура']) {
+  for (const col of ['Высота', 'Ширина', 'Текстура']) {
     assert.ok(text.includes(col), `column ${col} present`);
   }
   assert.ok(!text.includes('Заготовка Д'), 'blank columns removed from the parts table');

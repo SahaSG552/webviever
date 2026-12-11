@@ -31,9 +31,10 @@ test('store: create/rename/update/remove group, assignment persisted', () => {
   const store = createGroupsStore({ storage, idgen });
   const g = store.createGroup('Base 16', { sheets: [{ w: 2440, h: 1220 }], kerf: 4 });
   assert.equal(g.id, 'g1');
-  assert.equal(g.postprocessor, 'dxf');
+  assert.deepEqual(g.postprocessors, [], 'no postprocessors by default (DXF export is always available)');
+  assert.deepEqual(g.strategies, ['sparrow', 'extreme', 'blf'], 'default race trio');
   store.renameGroup(g.id, 'LDSP 16');
-  store.updateGroup(g.id, { postprocessor: 'filato_csv', spacing: 3, rotation: 'grain' });
+  store.updateGroup(g.id, { postprocessors: ['filato_csv'], strategies: ['guillotine'], spacing: 3, rotation: 'grain' });
   const key = materialKeyOf(part());
   store.assign(key, g.id);
   assert.equal(store.groupFor(key).name, 'LDSP 16');
@@ -41,7 +42,8 @@ test('store: create/rename/update/remove group, assignment persisted', () => {
 
   const reloaded = createGroupsStore({ storage, idgen });
   assert.equal(reloaded.groups().length, 1);
-  assert.equal(reloaded.groupFor(key).postprocessor, 'filato_csv');
+  assert.deepEqual(reloaded.groupFor(key).postprocessors, ['filato_csv']);
+  assert.deepEqual(reloaded.groupFor(key).strategies, ['guillotine']);
   assert.equal(reloaded.groupFor(key).spacing, 3);
 
   store.removeGroup(g.id);

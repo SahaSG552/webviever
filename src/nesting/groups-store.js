@@ -19,13 +19,26 @@ export const NESTING_GROUPS_KEY = 'bv.nesting.groups.v1';
 
 // Значения — из экспортеров/постов wm-nesting (exporters: filato_csv,
 // selco_xml; bazis — пост-онли стратегия БАЗИС; dxf — обычный экспорт).
+// Постпроцессоры БАЗИСА (wm-nesting exporters): filato_csv, selco_xml.
+// «Базис» отдельным постпроцессором НЕ является — это стратегия раскроя ниже;
+// «обычный DXF» тоже не пост: DXF-карты отдаёт экспорт этапа 4 всегда.
 export const POSTPROCESSORS = [
-  { id: 'bazis', label: 'Базис' },
   { id: 'filato_csv', label: 'Filato' },
   { id: 'selco_xml', label: 'Selco' },
-  { id: 'dxf', label: 'Обычный (DXF)' },
 ];
 const POST_IDS = POSTPROCESSORS.map((p) => p.id);
+
+// Стратегии раскроя (wm-nesting params.STRATEGIES, id совпадают с сервером).
+export const NESTING_STRATEGIES = [
+  { id: 'sparrow', label: 'Sparrow (jagua-rs)' },
+  { id: 'extreme', label: 'Extreme Point' },
+  { id: 'blf', label: 'BLF (NFP)' },
+  { id: 'guillotine', label: 'Гильотина (2-stage saw)' },
+  { id: 'linear', label: 'Линейный (1D)' },
+  { id: 'bazis', label: 'Базис раскрой' },
+];
+const STRATEGY_IDS = NESTING_STRATEGIES.map((s) => s.id);
+export const DEFAULT_STRATEGIES = ['sparrow', 'extreme', 'blf'];
 
 const numOr = (v, fallback) => {
   if (v == null || v === '') return fallback;
@@ -52,7 +65,15 @@ export function normalizeGroup(raw, fallbackId) {
     id,
     name: String(raw.name || 'Группа').trim() || 'Группа',
     // null = не задано группой -> fallback на переопределение/базу
-    postprocessor: POST_IDS.includes(raw.postprocessor) ? raw.postprocessor : null,
+    postprocessors: (() => {
+      const fromArr = Array.isArray(raw.postprocessors) ? raw.postprocessors.filter((x) => POST_IDS.includes(x)) : [];
+      if (fromArr.length) return [...new Set(fromArr)];
+      // легаси: одиночный postprocessor (filato/selco — сохранить; bazis/dxf — отбросить)
+      return POST_IDS.includes(raw.postprocessor) ? [raw.postprocessor] : [];
+    })(),
+    strategies: Array.isArray(raw.strategies)
+      ? [...new Set(raw.strategies.filter((x) => STRATEGY_IDS.includes(x)))]
+      : [],
     kerf: numOr(raw.kerf, null),
     spacing: numOr(raw.spacing, null),
     trimMm: numOr(raw.trimMm ?? raw.trim_mm, null),
@@ -134,7 +155,7 @@ export function createGroupsStore(opts = {}) {
       const g = normalizeGroup({
         id: idgen(),
         name: name || 'Новая группа',
-        postprocessor: 'dxf',
+        postprocessor: 'dxf', postprocessors: [], strategies: [...DEFAULT_STRATEGIES],
         kerf: 4, spacing: 0, trimMm: 10, rotation: 'free', sheets: [],
         ...patch,
       });
@@ -196,7 +217,7 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
   const gid = st.assignment[base.key] || null;
   const group = gid ? st.groups.find((g) => g.id === gid) || null : null;
   if (!group) {
-    return { ...base, configured: false, groupId: null, groupName: null, postprocessor: null, spacing: 0, cutType: null };
+    return { ...base, configured: false, groupId: null, groupName: null, postprocessor: 'dxf', postprocessors: [], strategies: [...DEFAULT_STRATEGIES], spacing: 0, cutType: null };
   }
   const sheets = normalizeSheets(group.sheets);
   return {
@@ -207,7 +228,9 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
     kerf: group.kerf != null ? group.kerf : base.kerf,
     spacing: group.spacing != null ? group.spacing : 0,
     rotation: group.rotation || base.rotation,
-    postprocessor: group.postprocessor || 'dxf',
+    postprocessor: (group.postprocessors && group.postprocessors[0]) || 'dxf',
+    postprocessors: [...(group.postprocessors || [])],
+    strategies: (group.strategies && group.strategies.length) ? [...group.strategies] : [...DEFAULT_STRATEGIES],
     cutType: group.cutType || null,
     configured: (sheets.length ? sheets : base.sheets).length > 0,
     groupId: group.id,

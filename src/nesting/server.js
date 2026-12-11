@@ -123,6 +123,8 @@ export function buildServerPayload(doc, groups, opts = {}) {
     });
   document.materials = materials;
   document.params = { ...(document.params || {}), time_limit_s: budget };
+  const strategies = Array.isArray(opts.strategies) ? opts.strategies.filter(Boolean) : null;
+  if (strategies && strategies.length) document.params.strategies = strategies;
   // per-group (воркспейс): spacing/kerf/margin текущего запроса в params —
   // сервер читает entry.spacing, fallback — params.spacing (service.py).
   for (const [k, v] of [['kerf', opts.kerf], ['spacing', opts.spacing], ['sheet_margin', opts.sheet_margin]]) {

@@ -12,7 +12,7 @@ import { nestingDocument, GRAIN_OF_TEX, rotationAllowOfTex } from './parts-json.
 import { createMaterialOverrides, materialKeyOf } from './material-params.js';
 import {
   createGroupsStore, materialsOfParts, effectiveMaterialParams,
-  POSTPROCESSORS, normalizeSheets,
+  POSTPROCESSORS, NESTING_STRATEGIES, normalizeSheets,
 } from './groups-store.js';
 import { solveNesting } from './solver.js';
 import { sheetDxfFiles, nestingResultJson } from './export.js';
@@ -37,6 +37,18 @@ export const TEX_OPTIONS = [
 
 /** Поворот текстуры на 90° (обмен длины/ширины): горизонталь ↔ вертикаль. */
 export const flipTex = (tex) => (Number(tex) === 1 ? 2 : Number(tex) === 2 ? 1 : (Number(tex) || 0));
+
+/**
+ * Габариты детали для таблицы: ПЕРВЫЙ размер (высота) — всегда вдоль текстуры.
+ * Вертикаль (tex=2): вдоль Y ⇒ высота = size.h. Горизонталь (tex=1): вдоль X ⇒
+ * высота = size.w (размеры меняются местами относительно вертикали).
+ * Без текстуры (tex=0/3): габарит из модели как есть (высота = h, ширина = w).
+ */
+export function displayDimsOf(p) {
+  const w = Number(p && p.size && p.size.w) || 0;
+  const h = Number(p && p.size && p.size.h) || 0;
+  return Number(p && p.tex) === 2 ? { first: h, second: w } : { first: w, second: h };
+}
 
 /** Стабильный ключ детали для выделения/переопределений: первый uid, иначе позиция. */
 export const partKeyOf = (p) => String((p && p.uids && p.uids[0]) || (p && (p.pos ?? p.part_id)) || '');
@@ -67,6 +79,8 @@ const PART_SORT = {
   thickness: (p) => Number(p.thickness) || 0,
   w: (p) => Number(p.size && p.size.w) || 0,
   h: (p) => Number(p.size && p.size.h) || 0,
+  first: (p) => displayDimsOf(p).first,
+  second: (p) => displayDimsOf(p).second,
   blankW: (p) => Number(p.blank && p.blank.blankW) || 0,
   blankH: (p) => Number(p.blank && p.blank.blankH) || 0,
   qty: (p) => Number(p.qty) || 0,
@@ -396,6 +410,7 @@ function createWorkspace(rootEl, opts) {
       try {
         const payload = buildServerPayload(docFiltered, mats, {
           timeLimitS: state.timeLimitS, spacing, kerf: mats[0].params.kerf,
+          strategies: mats[0].params.strategies,
         });
         const data = await solveOnServer(payload, {
           url: state.serverUrl,
@@ -509,11 +524,17 @@ function createWorkspace(rootEl, opts) {
       filterPartsList(state.parts, { text: state.filterText, materialKey: state.filterMaterial }),
       state.sortKey, state.sortDir);
     const matKeys = [...new Set(state.parts.map((p) => materialKeyOf(p)))];
+    const matLabel = (k) => {
+      const m = state.materials.find((x) => x.key === k);
+      if (!m) return k;
+      const p = m.params;
+      return `${p.name || k}${p.matArt ? ` · ${p.matArt}` : ''} · ${p.thickness} мм`;
+    };
     const texOptions = (cur) => TEX_OPTIONS.map((o) =>
       `<option value="${o.v}"${Number(cur) === o.v ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
     const arrow = (key) => state.sortKey === key ? (state.sortDir > 0 ? ' ↑' : ' ↓') : '';
-    const th = (key, label) => PART_SORT[key]
-      ? `<th><button type="button" class="th-sort" data-sort="${key}" title="Сортировать">${esc(label)}${arrow(key)}</button></th>`
+    const th = (key, label, title) => PART_SORT[key]
+      ? `<th><button type="button" class="th-sort" data-sort="${key}"${title ? ` title="${esc(title)}"` : ''}>${esc(label)}${arrow(key)}</button></th>`
       : `<th>${esc(label)}</th>`;
     const rows = visible.map((p) => {
       const key = partKeyOf(p);
@@ -523,7 +544,7 @@ function createWorkspace(rootEl, opts) {
       <td>${esc(p.pos ?? '')}</td><td>${esc(p.desig || '')}</td><td>${esc(p.name || '')}</td>
       <td style="text-align:left">${esc(String(p.material || '').split(/[\r\n]/)[0])}</td>
       <td>${esc(p.thickness)}</td>
-      <td>${Math.round(p.size?.w || 0)}</td><td>${Math.round(p.size?.h || 0)}</td>
+      <td>${Math.round(displayDimsOf(p).first)}</td><td>${Math.round(displayDimsOf(p).second)}</td>
       <td><select data-tex="${esc(key)}" aria-label="Направление текстуры">${texOptions(p.tex)}</select></td>
       <td>${esc(p.qty)}</td></tr>`;
     }).join('');
@@ -535,7 +556,7 @@ function createWorkspace(rootEl, opts) {
         <label>Поиск <input type="text" data-filter-text value="${esc(state.filterText)}" placeholder="поз./обозначение/имя/материал"></label>
         <label>Материал <select data-filter-material>
           <option value="">— все —</option>
-          ${matKeys.map((k) => `<option value="${esc(k)}"${state.filterMaterial === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}
+          ${matKeys.map((k) => `<option value="${esc(k)}"${state.filterMaterial === k ? ' selected' : ''}>${esc(matLabel(k))}</option>`).join('')}
         </select></label>
         <span class="stat">Позиций: ${visible.length} из ${state.parts.length}</span>
       </div>
@@ -549,7 +570,7 @@ function createWorkspace(rootEl, opts) {
       <table><thead><tr>
         <th><input type="checkbox" data-selall aria-label="Выбрать все видимые"></th>
         ${th('pos', 'Поз.')}${th('desig', 'Обозначение')}${th('name', 'Имя')}${th('material', 'Материал')}
-        ${th('thickness', 'Толщ., мм')}${th('w', 'Длина, мм')}${th('h', 'Ширина, мм')}
+        ${th('thickness', 'Толщ., мм')}${th('first', 'Высота, мм', 'Первый размер — всегда вдоль текстуры детали')}${th('second', 'Ширина, мм')}
         <th>Текстура</th>${th('qty', 'Кол-во')}
       </tr></thead>
       <tbody>${rows || '<tr><td colspan="10" class="hint">Ничего не найдено — измените фильтр.</td></tr>'}</tbody></table>`;
@@ -692,9 +713,12 @@ function createWorkspace(rootEl, opts) {
         </div>
         ${collapsed ? '' : `
         <div class="row">
-          <label>Постпроцессор <select data-grp-post="${esc(g.id)}">
-            ${POSTPROCESSORS.map((pp) => `<option value="${pp.id}"${pp.id === (g.postprocessor || 'dxf') ? ' selected' : ''}>${esc(pp.label)}</option>`).join('')}
-          </select></label>
+          <span class="stat">Постпроцессоры:</span>
+          ${POSTPROCESSORS.map((pp) => `<label><input type="checkbox" data-grp-posts="${esc(g.id)}:${esc(pp.id)}"${(g.postprocessors || []).includes(pp.id) ? ' checked' : ''}> ${esc(pp.label)}</label>`).join('')}
+        </div>
+        <div class="row">
+          <span class="stat">Стратегии раскроя:</span>
+          ${NESTING_STRATEGIES.map((st) => `<label><input type="checkbox" data-grp-strats="${esc(g.id)}:${esc(st.id)}"${(g.strategies || []).includes(st.id) ? ' checked' : ''}> ${esc(st.label)}</label>`).join('')}
         </div>
         <div class="row">
           <label>Пропил kerf, мм <input type="number" class="num-s" min="0" step="0.5" value="${g.kerf ?? ''}" data-grp-kerf="${esc(g.id)}" placeholder="по материалу"></label>
@@ -858,7 +882,16 @@ function createWorkspace(rootEl, opts) {
       recomputeMaterialsLight();
       render();
     }));
-    body.querySelectorAll('[data-grp-post]').forEach((sel) => sel.addEventListener('change', () => upd(sel.dataset.grpPost, { postprocessor: sel.value })));
+    body.querySelectorAll('[data-grp-posts]').forEach((cb) => cb.addEventListener('change', () => {
+      const [gid] = cb.dataset.grpPosts.split(':');
+      const vals = [...body.querySelectorAll(`[data-grp-posts^="${gid}:"]`)].filter((x) => x.checked).map((x) => x.dataset.grpPosts.split(':')[1]);
+      upd(gid, { postprocessors: vals });
+    }));
+    body.querySelectorAll('[data-grp-strats]').forEach((cb) => cb.addEventListener('change', () => {
+      const [gid] = cb.dataset.grpStrats.split(':');
+      const vals = [...body.querySelectorAll(`[data-grp-strats^="${gid}:"]`)].filter((x) => x.checked).map((x) => x.dataset.grpStrats.split(':')[1]);
+      upd(gid, { strategies: vals });
+    }));
     body.querySelectorAll('[data-grp-rot]').forEach((sel) => sel.addEventListener('change', () => upd(sel.dataset.grpRot, { rotation: sel.value || null })));
     body.querySelectorAll('[data-add-sheet]').forEach((b) => b.addEventListener('click', () => {
       const g = state.groupsStore.groups().find((x) => x.id === b.dataset.addSheet);
@@ -890,11 +923,11 @@ function createWorkspace(rootEl, opts) {
       const mats = ng.materials;
       const sheetsText = [...new Map(mats.flatMap((m) => (m.params.sheets || []).map((s) => [`${s.w}x${s.h}`, s]))).values()]
         .map((s) => `${s.w}×${s.h}`).join(', ');
-      const post = POSTPROCESSORS.find((p) => p.id === (mats[0]?.params.postprocessor || 'dxf'));
+      const post = (mats[0]?.params.postprocessors || []).map((id) => (POSTPROCESSORS.find((p) => p.id === id) || {}).label).filter(Boolean).join(', ');
       const configured = mats.length > 0 && (mats[0].params.sheets || []).length > 0;
       return `<label style="display:flex;gap:var(--bv-sp-2);align-items:center">
         <input type="checkbox" data-group-check="${esc(ng.id)}" ${state.checkedGroups.has(ng.id) ? 'checked' : ''} ${configured ? '' : 'disabled'}>
-        <span><strong>${esc(ng.group?.name || ng.id)}</strong> — материалов: ${mats.length}, листы: ${esc(sheetsText || '—')}, пост: ${esc(post?.label || 'DXF')}</span>
+        <span><strong>${esc(ng.group?.name || ng.id)}</strong> — материалов: ${mats.length}, листы: ${esc(sheetsText || '—')}, пост: ${esc(post || 'DXF')}</span>
         ${configured ? '' : '<span class="warn">не настроена</span>'}
       </label>`;
     }).join('');

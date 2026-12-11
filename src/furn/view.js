@@ -65,6 +65,14 @@ function frameMaterial() {
   return m;
 }
 
+/** Материал тела сверления: торцы 100% прозрачные — отверстие показывается только ГРАНЯМИ (как в Базисе). */
+function holeBodyMaterial() {
+  if (matCache.has('hole-body')) return matCache.get('hole-body');
+  const m = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+  matCache.set('hole-body', m);
+  return m;
+}
+
 /** Выделение фурнитуры — обычная заливка, без проволочной сетки. */
 export function frameSelectionMaterial() {
   if (matCache.has('frame-sel')) return matCache.get('frame-sel');
@@ -115,10 +123,12 @@ function issueEdgeMaterial(status) {
  * Условное ТЕЛО параметрической фурнитуры.
  *
  * В .b3d у крепежа нет меша (геометрия лежит в библиотеке .fr3d), зато есть
- * записи fast.drill: ось/радиус/глубина каждой детали. Рисуем по ним
- * сплошные цилиндры с рёбрами — видны ГРАНИ, а не сетка из треугольников.
- * Фурнитура остаётся выбираемой и двигаемой, но не дублирует отверстия:
- * отверстия — вычитания в BREP панели.
+ * записи fast.drill: ось/радиус/глубина каждой детали. Тело сверления —
+ * НЕ тело фурнитуры, а вычитание в панели: показываем его только гранями
+ * (торцы 100% прозрачные), рёбра — цветом здоровья присадки. Скрывается
+ * отдельно (`fast.showHoles=false`) и не зависит от видимости крепежа:
+ * само отверстие в панели (BREP-вычитание) принадлежит панели и остаётся,
+ * даже когда крепёж скрыт. Меша у фурнитуры нет — маркер в точке установки.
  * Если деталей сверления нет (крышечка, кронштейн), показываем небольшой
  * маркер в точке установки.
  */
@@ -132,12 +142,15 @@ export function buildFastenerFrame(node) {
   const health = node._fastHealth && node._fastHealth.status;
   const edgeMat = (health === 'error' || health === 'warning') ? issueEdgeMaterial(health) : edgeMaterial();
   const drills = (node.fast && Array.isArray(node.fast.drill)) ? node.fast.drill : [];
+  const showHoles = !(node.fast && node.fast.showHoles === false);
   const up = new THREE.Vector3(0, 1, 0);
 
-  const addPart = (geo, position, quaternion) => {
+  const addPart = (geo, position, quaternion, hole = false) => {
     const part = new THREE.Group();
-    const mesh = new THREE.Mesh(geo, mat);
+    if (hole) { part.userData.holeBody = true; part.visible = showHoles; }
+    const mesh = new THREE.Mesh(geo, hole ? holeBodyMaterial() : mat);
     mesh.userData.furnitureFrame = true;
+    if (hole) mesh.userData.holeBody = true;
     mesh.userData.node = node;
     mesh.position.copy(position);
     mesh.quaternion.copy(quaternion);
@@ -161,7 +174,7 @@ export function buildFastenerFrame(node) {
     geo.translate(0, depth / 2, 0);                  // основание — в точке входа
     const dir = new THREE.Vector3(axis === 0 ? sign : 0, axis === 1 ? sign : 0, axis === 2 ? sign : 0);
     const quat = new THREE.Quaternion().setFromUnitVectors(up, dir);
-    addPart(geo, new THREE.Vector3(Number(d.x) || 0, Number(d.y) || 0, Number(d.z) || 0), quat);
+    addPart(geo, new THREE.Vector3(Number(d.x) || 0, Number(d.y) || 0, Number(d.z) || 0), quat, true);
     drew++;
   }
   if (!drew) {

@@ -4273,6 +4273,8 @@ function furnitureHtml(n) {
     const nh = holes.filter(hh => hh.fast != null && uk(hh.fast) === id).length;
     h += '<tr><td class="label">' + esc(x.name || 'Фурнитура') + '</td><td class="value">'
       + esc(x.artPos || '') + (nh ? ' · отв. ' + nh : '')
+      + ' <button class="furnHoles" data-uid="' + escA(id) + '" title="Показать/скрыть тела сверления (грани отверстий). Само отверстие в панели от этого не зависит">'
+      + ((x.fast && x.fast.showHoles === false) ? 'Показать отв.' : 'Скрыть отв.') + '</button>'
       + ' <button class="furnRep" data-uid="' + escA(id) + '" title="Заменить на другую позицию каталога">Заменить…</button>'
       + ' <button class="furnDel" data-uid="' + escA(id) + '" title="Удалить крепёж и его отверстия">Удалить</button>'
       + '</td></tr>';
@@ -4434,6 +4436,25 @@ async function replaceFurniture(uid) {
   };
   const nPanels = panelsOfFastener(node.uid).length;
   histOp('Заменить фурнитуру: ' + (sel.fastenerName || '') + ' · отв. ' + nPanels, apply, revert);
+}
+
+/**
+ * Показать/скрыть тела сверления крепежа (грани его отверстий).
+ * Тело фурнитуры и сами отверстия в панелях этим не трогаются: отверстия —
+ * вычитания панелей, тела сверления — только их контурная обрисовка.
+ */
+function toggleFastenerHoles(uid) {
+  const node = findNode(uid);
+  if (!node || !node.fast) return;
+  node.fast = node.fast || {};
+  const before = node.fast.showHoles !== false;
+  const apply = (v) => {
+    node.fast.showHoles = v;
+    rebuildNodeObject(node);
+    showInfo(node);
+  };
+  histOp((before ? 'Скрыть' : 'Показать') + ' отверстия фурнитуры: ' + (node.name || node.uid),
+    () => apply(!before), () => apply(before));
 }
 
 /**
@@ -4722,6 +4743,7 @@ function showInfo(n) {
     dv.addEventListener('change', applyDim);
     dv.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); applyDim(); } });
   }
+  el.querySelectorAll('button.furnHoles').forEach(b => b.addEventListener('click', () => toggleFastenerHoles(b.dataset.uid)));
   el.querySelectorAll('button.furnRep').forEach(b => b.addEventListener('click', () => replaceFurniture(b.dataset.uid)));
   el.querySelectorAll('button.furnDel').forEach(b => b.addEventListener('click', () => removeFurniture(b.dataset.uid)));
   el.querySelectorAll('button.schemeRep').forEach(b => b.addEventListener('click', () => replaceSchemeRole(n, b.dataset.role)));

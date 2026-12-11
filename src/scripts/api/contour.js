@@ -27,6 +27,7 @@
 // Модуль — чистый ESM без node:-API: работает в браузере и в node-тестах.
 
 import { D2R, arcSweepRad, arcXmlAngles, chainElems, contourArea, isCcw, near } from '../../contour.js';
+import { parseFrw } from '../../geom/frw.js';
 import { pointInPolygon } from '../../b3d/xform.js';
 import polygonClipping from 'polygon-clipping';
 
@@ -655,6 +656,36 @@ export function createContourFactory(host = {}) {
         return raw.elems.indexOf(e);
       },
       MakeCopy() { return wrapList(dupContour(raw), elType); },
+
+      /**
+       * `Contour.Load(path)` — загрузить контур из бинарного `.frw` Базиса
+       * (формат — src/geom/frw.js). Замер: «Двери купе.js»:238
+       * (`BotNap.Contour.Load('Направляющая нижняя.frw')`), «Секция1.js»:2988.
+       * Файл читается из виртуальной ФС хоста (относительный путь — от папки
+       * скрипта, фолбэк по имени — как у `fs`). Нет файла / формат не распознан
+       * ⇒ честная ошибка (не тихий пустой контур: молчание дало бы неверную
+       * геометрию сечения в сохранённом .b3d).
+       * @returns {boolean} true при успешной загрузке
+       */
+      Load(path) {
+        let bytes = null;
+        try {
+          bytes = host.readFileBytes ? host.readFileBytes(path) : null;
+        } catch (e) {
+          if (host.warn) host.warn(`Contour.Load: не удалось прочитать «${path}» — ${e && e.message}`);
+          throw new Error(`Contour.Load: файл «${path}» не найден`);
+        }
+        const parsed = bytes ? parseFrw(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)) : null;
+        if (!parsed) {
+          if (host.warn) host.warn(`Contour.Load: «${path}» не является контуром .frw (формат не распознан)`);
+          throw new Error(`Contour.Load: «${path}» не является контуром .frw Базиса`);
+        }
+        for (const e of parsed.elems) if (e.t === 'arc') refreshArcAngles(e);
+        raw.elems.length = 0;
+        for (const e of parsed.elems) raw.elems.push(e);
+        raw.ccw = parsed.ccw;
+        return true;
+      },
 
       /**
        * Булевы операции с контуром (Базис):

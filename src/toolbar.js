@@ -868,7 +868,8 @@ export function mountFileToolbar() {
           { icon: 'exp', title: 'GLB (мир)', onClick: () => ops().exportDoc('glb') },
           { sep: 1 },
           { icon: 'exp', title: 'Чертежи (PDF/SVG) — листы, спецификация, сверление', onClick: () => ops().drawings() },
-          { icon: 'grid', title: 'Раскрой листовых деталей — по материалам, DXF/JSON', onClick: () => ops().nesting() }
+          { icon: 'grid', title: 'Раскрой листовых деталей — по материалам, DXF/JSON', onClick: () => ops().nesting() },
+          { icon: 'cam', title: 'CAM — траектории и G-code выделенной детали', onClick: () => ops().cam() }
         ]
       },
       { sep: 1 },

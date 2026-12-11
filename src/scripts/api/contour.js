@@ -29,6 +29,7 @@
 import { D2R, arcSweepRad, arcXmlAngles, chainElems, contourArea, isCcw, near } from '../../contour.js';
 import { pointInPolygon } from '../../b3d/xform.js';
 import polygonClipping from 'polygon-clipping';
+import { throwIfCancelled } from './execution.js';
 
 /** Числовые коды ElType — как их видит скрипт (см. шапку). */
 export const ELTYPE = { line: 1, arc: 2, circle: 3, list: 4 };
@@ -402,6 +403,7 @@ export function createContourFactory(host = {}) {
   function wrapList(raw, elType = ELTYPE.list) {
   /** Булева операция с ДРУГИМ контуром: union (Addition) / difference (Subtraction). */
   function booleanOp(other, op) {
+    throwIfCancelled();   // ponytail: сам polygonClipping не прерывается; отмена ловится на входе следующей операции цикла
     const src = unwrap(other);
     const otherRaw = src && src.elems ? src : (src && src.contour && src.contour.elems ? src.contour : null);
     const a = toRing(raw.elems);
@@ -797,6 +799,7 @@ export function createContourFactory(host = {}) {
         if (prop === 'Count') return raw.elems.length;
         if (prop === 'Items' || prop === 'Objects') return proxy;   // идиомы Базиса: .Items[i], .Objects[i], .Items.Clear()
         if (/^\d+$/.test(prop)) {
+          throwIfCancelled();   // внешняя отмена: цикл по элементам контура — точка проверки
           const i = Number(prop);
           return i < raw.elems.length ? wrapElem(raw.elems[i]) : undefined;
         }

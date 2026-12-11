@@ -404,6 +404,7 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     const self = {};
     const list = () => { const a = getItems(); return Array.isArray(a) ? a : []; };
     const at = (i) => {
+      throwIfCancelled();   // внешняя отмена: доступ по индексу (отверстия/пазы/кромки) — точка проверки
       const raw = list()[i];
       if (raw === undefined) return undefined;
       if (cells[i] && cells[i].raw === raw) return cells[i].w;
@@ -1109,6 +1110,7 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
 
   function objectOf(node) {
     if (!node) return null;
+    throwIfCancelled();   // внешняя отмена: цикл по панелям/объектам (Model[i], forEach*) — точка проверки
     const hit = cache.get(node);
     if (hit) return hit;
     const w = node.type === 'panel' ? panelNode(node)
@@ -1246,6 +1248,7 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
 
   function walk(node, visit) {
     if (!node) return;
+    throwIfCancelled();   // внешняя отмена: обход дерева (allNodes/Model.Count) — точка проверки
     visit(node);
     for (const c of (node.children || [])) walk(c, visit);
   }

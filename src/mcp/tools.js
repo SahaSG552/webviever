@@ -99,12 +99,21 @@ export function createMcpTools(opts = {}) {
       const name = rawName.replace(/[\\/]/g, '_');
       if (!/\.(?:js|mjs)$/i.test(name)) throw new Error('run_script: имя должно оканчиваться на .js или .mjs');
       runtime.addScriptFile(name, code);
-      const result = runtime.run(name);
-      if (result && result.ok) {
+      const result = runtime.run(name) || {};
+      if (result.ok) {
         await rebuildScene();
         await buildAllBrep(true);
       }
-      return result;
+      // Ответ уходит по JSON, а `result.value` — значение последнего выражения
+      // скрипта: обёртка модели с геттерами и циклами, на которой `JSON.stringify`
+      // падает, и агент не видит ни журнала, ни ошибки. Отдаём плоское и полезное.
+      return {
+        ok: !!result.ok,
+        cancelled: !!result.cancelled,
+        suspended: !!result.suspended,
+        error: result.error || null,
+        log: Array.isArray(result.logs) ? result.logs : [],
+      };
     },
 
     async list_fasteners(args = {}) {

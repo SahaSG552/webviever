@@ -76,6 +76,25 @@ test('workspace: parts -> materials without group -> group -> state kept', async
     .find((c) => c.dataset.mat === materialKeyOf(parts[1]));
   assert.ok(oakCard.className.includes('unconfigured'), 'material without group stays unconfigured');
 
+  // stage 3: server fields gone, race button builds per-material cards in browser
+  ws.state.stage = 2;
+  ws.render();
+  assert.equal(root.querySelector('[data-server-url]'), null, 'no server URL field');
+  assert.equal(root.querySelector('[data-time-limit]'), null, 'no server budget field');
+  assert.equal(root.querySelector('[data-calc-server]'), null, 'no server calculate button');
+  ws.state.checkedGroups.add(g.id); // tick the group checkbox like a user would
+  const calcBtn = root.querySelector('[data-calc-race]');
+  assert.ok(calcBtn, 'single browser race button');
+  calcBtn.click();
+  text = root.textContent;
+  assert.match(text, /листов: \d+/, 'material section shows sheet count');
+  assert.ok(root.querySelector('[data-mat-section]'), 'per-material section rendered');
+  assert.ok(root.querySelector('[data-sheet-svg]'), 'cut card canvas rendered');
+  assert.ok(ws.state.result && ws.state.result.sheets.length >= 1, 'browser result sheets');
+  assert.equal(ws.state.result.source, 'browser');
+  ws.state.stage = 1;
+  ws.render();
+
   // close + reopen: stage and assignments survive (module state, not storage)
   closeNestingWorkspace();
   assert.equal(root.hidden, true);

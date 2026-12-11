@@ -28,9 +28,41 @@ export const POSTPROCESSORS = [
 ];
 const POST_IDS = POSTPROCESSORS.map((p) => p.id);
 
-// Стратегии раскроя (wm-nesting params.STRATEGIES, id совпадают с сервером).
+/**
+ * Приватные настройки постов группы (порт полей nzPostBody оригинала
+ * wm-nesting templates/index.html:1649 — машина пишет файл по-своему).
+ * В WV существенны для файлового экспорта: fileNameTemplate (шаблон имени
+ * файла, конвертируется из %O-%M… оригинала) и material (имя материала
+ * в файле поста). enabled храним для совместимости схемы оригинала;
+ * фактическое включение поста в группе — сам выбор чекбоксом.
+ * output_dir/create_*_folder оригинала не переносим: WV отдаёт файлы
+ * браузерной загрузкой/пикером папки, серверной ФС нет.
+ * Общие числа пилы оригинала (NZ_COMMON_FIELDS: kerf/edge/limits) в WV —
+ * kerf/spacing/trimMm группы выше; лимиты bazis-стратегии появятся с ней.
+ */
+export function normalizePostSettings(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  const out = {};
+  for (const pid of POST_IDS) {
+    const p = raw[pid];
+    if (!p || typeof p !== 'object') continue;
+    const entry = {};
+    if (p.fileNameTemplate != null || p.file_name_template != null) {
+      entry.fileNameTemplate = String(p.fileNameTemplate ?? p.file_name_template).trim();
+    }
+    if (p.material != null) entry.material = String(p.material).trim();
+    if ('enabled' in p) entry.enabled = !(p.enabled === false || p.enabled === 0 || p.enabled === '0');
+    if (entry.fileNameTemplate || entry.material || entry.enabled === false) out[pid] = entry;
+  }
+  return out;
+}
+
+// Стратегии раскроя (id совпадают с wm-nesting params.STRATEGIES и
+// браузерными BROWSER_STRATEGIES). 'sparrow' в браузере — sparrow-lite:
+// локальный поиск перестановок в духе sparrow, НЕ порт jagua-rs, поэтому
+// подписи «(jagua-rs)» в UI нет.
 export const NESTING_STRATEGIES = [
-  { id: 'sparrow', label: 'Sparrow (jagua-rs)' },
+  { id: 'sparrow', label: 'Sparrow (локальный поиск)' },
   { id: 'extreme', label: 'Extreme Point' },
   { id: 'blf', label: 'BLF (NFP)' },
   { id: 'guillotine', label: 'Гильотина (2-stage saw)' },
@@ -77,6 +109,9 @@ export function normalizeGroup(raw, fallbackId) {
     spacing: numOr(raw.spacing, null),
     trimMm: numOr(raw.trimMm ?? raw.trim_mm, null),
     rotation: ROTATIONS.includes(raw.rotation) ? raw.rotation : null,
+    // Приватные настройки выбранных постов (шаблон имени файла/материал),
+    // см. normalizePostSettings; пустой объект — дефолты экспорта.
+    postSettings: normalizePostSettings(raw.postSettings),
     // Тип кроя группы: null — по кромкам детали (Базис clip/allow, как раньше),
     // 'finish' — чистовой (деталь в точный размер), 'rough' — черновой (минус кромка).
     cutType: raw.cutType === 'finish' || raw.cutType === 'rough' ? raw.cutType : null,
@@ -219,7 +254,7 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
   const gid = st.assignment[base.key] || null;
   const group = gid ? st.groups.find((g) => g.id === gid) || null : null;
   if (!group) {
-    return { ...base, configured: false, groupId: null, groupName: null, postprocessor: 'dxf', postprocessors: [], strategies: [...DEFAULT_STRATEGIES], spacing: 0, cutType: null, packAxis: 'optimal' };
+    return { ...base, configured: false, groupId: null, groupName: null, postprocessor: 'dxf', postprocessors: [], postSettings: {}, strategies: [...DEFAULT_STRATEGIES], spacing: 0, cutType: null, packAxis: 'optimal' };
   }
   const sheets = normalizeSheets(group.sheets);
   return {
@@ -232,6 +267,7 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
     rotation: group.rotation || base.rotation,
     postprocessor: (group.postprocessors && group.postprocessors[0]) || 'dxf',
     postprocessors: [...(group.postprocessors || [])],
+    postSettings: JSON.parse(JSON.stringify(group.postSettings || {})),
     strategies: (group.strategies && group.strategies.length) ? [...group.strategies] : [...DEFAULT_STRATEGIES],
     packAxis: group.packAxis || 'optimal',
     cutType: group.cutType || null,

@@ -12,19 +12,13 @@
 // trimMm со всех сторон); сдвиг на trim — полем offset листа, применяют его
 // экспорт/рендер.
 //
-// Повороты: материал 'free' разрешает 90°, 'grain'/'fixed' — только 0°;
-// зерно детали (tex 1|2, rotation_allow=180) запрещает 90° всегда,
-// даже при material.rotation='free' (пересечение ограничений).
+// Повороты: allowedRotations(part, params) — пересечение rotation_allow
+// детали, режима материала ('free'|'grain'|'fixed') и выравнивания осей
+// зерна детали×листа (params.tex). Общая функция для всех стратегий
+// (strategies.js); MaxRects ниже — фолбэк той же логики на прямоугольниках.
 
 const EPS = 1e-6;
 const r3 = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
-
-/** Разрешён ли поворот на 90° этому экземпляру при параметрах материала. */
-export function rotation90Allowed(part, params) {
-  if (!params || params.rotation !== 'free') return false;
-  if (part && Number(part.rotation_allow) === 180) return false; // зерно tex 1|2
-  return true;
-}
 
 // Ось текстуры: 2 — вдоль Y (первый размер детали), 1 — вдоль X, иначе нет.
 const grainAxisOf = (tex) => {
@@ -32,24 +26,55 @@ const grainAxisOf = (tex) => {
   return t === 2 ? 'y' : t === 1 ? 'x' : null;
 };
 
-function orientations(inst, params) {
-  const partAxis = grainAxisOf(inst.part && inst.part.tex);
-  const sheetAxis = grainAxisOf(params && params.tex);
-  const fixed = params && params.rotation === 'fixed';
-  const axisOk = (rot) => {
-    if (!partAxis || !sheetAxis) return true;
-    const a = rot === 90 ? (partAxis === 'x' ? 'y' : 'x') : partAxis;
-    return a === sheetAxis;
-  };
-  const out = [];
-  if (axisOk(0)) out.push({ rot: 0, w: inst.w, h: inst.h });
-  // Зерно детали и листа обязаны совпасть: если оси перпендикулярны, деталь
-  // обязана лечь повёрнутой на 90° — даже если rotation_allow=180 (зерно).
-  const need90 = partAxis && sheetAxis && partAxis !== sheetAxis;
-  if (inst.w !== inst.h && !fixed && axisOk(90) && (rotation90Allowed(inst.part, params) || need90)) {
-    out.push({ rot: 90, w: inst.h, h: inst.w });
+const CARDINAL = [0, 90, 180, 270];
+
+function partAllowedSet(part) {
+  let allow = part && part.rotation_allow != null ? Number(part.rotation_allow) : null;
+  if (allow == null || !Number.isFinite(allow)) {
+    const tex = Number(part && part.tex) || 0;
+    allow = tex === 1 || tex === 2 ? 180 : 90;
   }
-  return out;
+  if (allow === 0) return [0];
+  if (allow === 180) return [0, 180];
+  return [...CARDINAL]; // 90 и -1 (свободный): в браузере — кардинальная сетка
+}
+
+/**
+ * Допустимые повороты детали (градусы 0/90/180/270): пересечение
+ * rotation_allow детали, режима материала params.rotation
+ * ('free' — все, 'grain' — 0/180, 'fixed' — только 0) и выравнивания осей
+ * зерна детали (part.tex) × зерна листа (params.tex).
+ * Если оси зерна перпендикулярны, пересечение пусто: деталь обязана лечь
+ * повёрнутой на 90°/270° (зерно совпадает с листом важнее rotation_allow,
+ * выведенного из tex детали) — кроме режима 'fixed', где остаётся пустой
+ * набор (деталь честно уходит в unplaced по зерну).
+ */
+export function allowedRotations(part, params) {
+  const rotMode = params && params.rotation;
+  const matSet = rotMode === 'fixed' ? [0] : rotMode === 'grain' ? [0, 180] : CARDINAL;
+  const partSet = partAllowedSet(part);
+  const inter = CARDINAL.filter((r) => partSet.includes(r) && matSet.includes(r));
+  const partAxis = grainAxisOf(part && part.tex);
+  const sheetAxis = grainAxisOf(params && params.tex);
+  if (!partAxis || !sheetAxis) return inter;
+  const aligned = inter.filter((r) => {
+    const keep = r % 180 === 0;
+    const axis = keep ? partAxis : partAxis === 'x' ? 'y' : 'x';
+    return axis === sheetAxis;
+  });
+  if (aligned.length) return aligned;
+  return rotMode === 'fixed' ? [] : [90, 270];
+}
+
+/** Разрешён ли поворот на ±90° этому экземпляру при параметрах материала. */
+export function rotation90Allowed(part, params) {
+  return allowedRotations(part, params).some((r) => r === 90 || r === 270);
+}
+
+function orientations(inst, params) {
+  return allowedRotations(inst.part, params).map((rot) => (rot === 90 || rot === 270
+    ? { rot, w: inst.h, h: inst.w }
+    : { rot, w: inst.w, h: inst.h }));
 }
 
 const usableOf = (format, trimMm) => ({

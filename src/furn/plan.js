@@ -72,6 +72,9 @@ export function planScheme(scheme, joint = {}, opts = {}) {
 
   const notes = [];
   if (!applies.ok) notes.push('схема неприменима к стыку: ' + applies.reasons.join('; '));
+  if (Number.isFinite(layout.startIndent) && layout.startIndent > 0 && !(layout.endIndent > 0)) {
+    notes.push('EndIndent не задан (0) — отступ конца принят равным отступу начала');
+  }
   if (length != null && row == null) notes.push('в таблице нет строки для длины ' + length + ' мм');
   if (count == null && applies.ok && length == null) notes.push('не задана длина стыка — количество неизвестно');
   if (composition.length === 0) notes.push('состав схемы неизвестен (позиции не разрешены в каталоге)');
@@ -109,7 +112,10 @@ export function layoutScheme(plan, joint) {
   if (!(length > 1e-6)) return [];
   const lay = plan.layout || {};
   const start = Number.isFinite(lay.startIndent) ? Math.max(0, lay.startIndent) : 0;
-  const end = Number.isFinite(lay.endIndent) ? Math.max(0, lay.endIndent) : start;
+  // EndIndent = 0 в схемах Базиса — «не задано», а не нулевой отступ: по боевому
+  // корпусу в 134 из 134 схем с EndIndent=0 и StartIndent>0 отступ конца равен
+  // отступу начала (иначе последний крепёж встаёт ровно на торец стыка).
+  const end = Number.isFinite(lay.endIndent) && lay.endIndent > 0 ? lay.endIndent : start;
   const rawSpan = length - start - end;
   const span = rawSpan > 1e-6 ? rawSpan : length;
   const from = rawSpan > 1e-6 ? start : 0;

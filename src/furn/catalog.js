@@ -89,6 +89,9 @@ function normalize(j) {
         class: f && f.class != null ? f.class : null,
         type: f && f.type != null ? f.type : null,
         params: f && f.params && typeof f.params === 'object' ? f.params : {},
+        // Собственная форма сверления позиции (d1/d2/h/h1/h2/x/y) — без неё
+        // buildInfo в браузере не видит отверстия простых позиций (конфирмат и т.п.).
+        drill: f && f.drill && typeof f.drill === 'object' ? f.drill : null,
         dims: f && f.dims && typeof f.dims === 'object' ? f.dims : {},
         table: Array.isArray(f && f.table) ? f.table : [],
         furniture: Array.isArray(f && f.furniture) ? f.furniture : [],

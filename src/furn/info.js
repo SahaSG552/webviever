@@ -215,6 +215,9 @@ export function formOf(param) {
     h2: num(param.h2 ?? param.H2),
     x: num(param.x),
     y: num(param.y),
+    // Межцентровое расстояние (у петли — X2 планки, у стяжек — x2). Не теряем:
+    // координат отверстий в паспорте может не быть, а межцентровое есть.
+    x2: num(param.x2 ?? param.X2),
   };
   if (Object.values(out).every((v) => v == null)) return null;
   return out;
@@ -380,6 +383,28 @@ export function buildInfo(fastener, opts = {}) {
     confidence: 'derived',
   };
   return info;
+}
+
+/**
+ * Свежий паспорт позиции — ЕДИНЫЙ путь для установки и MCP.
+ *
+ * `buildInfo` пересчитывает числа (формы сверления, петля из `dims`), а ручные
+ * уточнения из `--info` (tools/furn-export.mjs) уже слиты в замороженный
+ * `fastener.info` и правят только тексты: `meaning`/`install`/`checks`.
+ * Их и переносим поверх свежего паспорта — иначе установка и агент видели бы
+ * устаревшие формы, а тексты потеряли бы ручные правки.
+ */
+export function freshInfo(fastener, opts = {}) {
+  let base = null;
+  try { base = buildInfo(fastener, opts); } catch { base = null; }
+  const frozen = fastener && fastener.info;
+  if (!base) return frozen || null;
+  if (!frozen) return base;
+  const manual = {};
+  for (const k of ['meaning', 'install', 'checks']) {
+    if (frozen[k] != null) manual[k] = frozen[k];
+  }
+  return mergeInfo(base, manual);
 }
 
 function fastenersRole(fastener, groupName) {

@@ -1480,6 +1480,9 @@ async function installPickedFurniture(picks, placement) {
   // Форм сверления нет — значит присадки нет. Раньше подставлялась «дыра-заглушка»
   // Ø3×1 мм: она уходила в .b3d как настоящее сверление и в цех.
   const noDrill = !node.fast.drill.length;
+  // Формы, которые паспорт не даёт разметить (нет координат / оси ответной
+  // детали) — их не выдумываем, а говорим о них прямо.
+  const unplaced = node.fast.drill.filter(d => d && d.unplaced).length;
   const panels = picks.map(p => p && p.node).filter(n => n && n.type === 'panel');
   const removeHoles = () => {
     const id = String(node.uid);
@@ -1498,7 +1501,8 @@ async function installPickedFurniture(picks, placement) {
     selectByUids([String(node.uid)]);
     setStats('Установлено: ' + node.name + (noDrill
       ? ' — ⚠ в каталоге нет форм сверления, присадка не выполнена'
-      : (panels.length ? ' (панелей просверлено: ' + panels.length + ')' : '')));
+      : (panels.length ? ' (панелей просверлено: ' + panels.length + ')' : ''))
+      + (unplaced ? ' — ⚠ форм без разметки в паспорте: ' + unplaced : ''));
   }, async () => {
     root.children = root.children.filter(c => c !== node);
     removeHoles();

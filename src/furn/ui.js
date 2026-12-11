@@ -13,7 +13,7 @@ import {
   tableFor, schemesFor, schemeByName, groupNameOf, schemePositions, roleOf, roleTitle,
   fastenerByKey, resetFurnitureCache, groupSections,
 } from './catalog.js';
-import { buildInfo } from './info.js';
+import { buildInfo, freshInfo } from './info.js';
 import { loadFurnitureMeshes, meshForFurnitureName } from './meshes.js';
 import { FurniturePreview, previewSource, previewModel } from './preview.js';
 import { saveFurniture, deleteFurniture, newFurniture } from '../catalog/local.js';
@@ -421,7 +421,7 @@ export function openFurnitureModal(opts = {}) {
       // Паспорт пересобираем из актуальных данных: в опубликованном JSON он
       // мог быть сгенерирован старой версией (например, у петли ещё не было
       // форм из dims). Ошибка генерации не должна ломать карточку.
-      try { info = buildInfo(src, { groupName: groupNameOf(cat, src.id) }) || info; } catch { /* старый info */ }
+      try { info = freshInfo(src, { groupName: groupNameOf(cat, src.id) }) || info; } catch { /* старый info */ }
       const sec = el('div', 'bv-furn-sec bv-furn-info');
       sec.appendChild(el('h4', null, 'Паспорт фурнитуры'));
       if (!info) {
@@ -981,11 +981,17 @@ export function openFurnitureModal(opts = {}) {
       const src = { ...activeSource(), table: state.table };
       const row = typeof state.length === 'number' ? tableFor(src, state.length) : null;
       const chosen = state.scheme || f;
+      // Свежий паспорт (buildInfo + ручные уточнения): в опубликованном JSON он
+      // мог быть собран старой версией — у петли не было чашки/планки.
+      let info = null;
+      try {
+        info = freshInfo(chosen, { groupName: (chosen && chosen.groupName) || groupNameOf(cat, f.id) });
+      } catch { info = chosen.info || f.info || null; }
       finish({
         fastenerId: f.id,
         fastenerKey: f.key || null,
         fastenerName: f.name,
-        info: chosen.info || f.info || null,
+        info: info || chosen.info || f.info || null,
         groupName: groupNameOf(cat, f.id),
         schemeName: state.scheme ? state.scheme.name : null,
         schemeKey: state.scheme ? state.scheme.key || null : null,

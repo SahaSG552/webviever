@@ -126,6 +126,8 @@ export function createVfs() {
     fs,
     setHooks(h) { hooks = { ...hooks, ...(h || {}) }; },
     put(p, data) { return fs.writeFileSync(p, data); },
+    /** Убрать файл (папка пересчитана, а файл исчез с диска). Не хук записи. */
+    remove(p) { return entries.delete(pathKey(p)); },
     has: (p) => entries.has(pathKey(p)),
     bytes: (p) => { const e = entries.get(pathKey(p)); return e ? e.bytes : null; },
     text: (p) => { const e = entries.get(pathKey(p)); return e ? decodeScriptBytes(e.bytes) : null; },

@@ -24,7 +24,7 @@
 // папка выгрузки (`ДАНАТА/DXF`). При совпадении выигрывает самый длинный префикс.
 
 import { normalizePath, pathKey, baseName } from './paths.js';
-import { createFolderSnapshot } from './folder-snapshot.js';
+import { createFolderSnapshot, diffScan } from './folder-snapshot.js';
 import { createFsWatch, createRescanGate } from './fs-watch.js';
 
 /**
@@ -183,7 +183,9 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
   }
 
   /**
-   * Рекурсивно собрать все файлы handle-папки: [{rel, bytes}].
+   * Рекурсивно собрать метаданные всех файлов handle-папки: [{rel, size,
+   * mtime, file}]. Байты НЕ читаются — их читает вызывающий и только для
+   * новых/изменившихся файлов (diff по size+mtime).
    *
    * Обход УСТОЙЧИВ: файл может исчезнуть или оказаться недоступным между
    * выбором папки и чтением (Chromium бросает `NotFoundError`: «A requested file
@@ -209,8 +211,7 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
           await walkHandle(entry, rel, out, skip, false);
         } else {
           const file = await entry.getFile();
-          const bytes = new Uint8Array(await file.arrayBuffer());
-          out.push({ rel, bytes });
+          out.push({ rel, size: file.size, mtime: file.lastModified, file });
         }
       } catch (e) {
         skip.push({ rel, msg: (e && e.message) || String(e) });
@@ -218,6 +219,31 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
     }
     if (top) warnSkipped(host, skip);
     return out;
+  }
+
+  /** Убрать файл из виртуальной ФС (исчез с диска) — без хуков записи. */
+  const removeFile = (p) => { if (vfs && typeof vfs.remove === 'function') vfs.remove(p); };
+
+  /**
+   * Применить результат обхода: удалить из ФС пропавшие с диска файлы и
+   * запомнить новое состояние (`m.index`) — по нему следующий пересчёт
+   * поймёт, что изменилось, без чтения байтов.
+   */
+  function applyScan(m, entries, diff, putRels) {
+    for (const rel of diff.removed) {
+      m.files.delete(pathKey(rel));
+      removeFile(normalizePath(`${m.prefix}/${rel}`));
+    }
+    const fresh = new Set();
+    for (const e of diff.added) fresh.add(e.rel);
+    for (const e of diff.changed) fresh.add(e.rel);
+    const next = new Map();
+    for (const e of entries) {
+      if (!m.files.has(pathKey(e.rel))) continue;              // не прочитался — перечитаем потом
+      if (fresh.has(e.rel) && !putRels.has(e.rel)) continue;   // чтение упало
+      next.set(e.rel, { size: e.size, mtime: e.mtime });
+    }
+    m.index = next;
   }
 
   /** Часы замера (в браузере — performance, в node-тестах — Date). */
@@ -235,56 +261,72 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
     const readBytes = m.kind === 'fsa'
       ? async (e) => new Uint8Array(await (await e.handle.getFile()).arrayBuffer())
       : async (e) => new Uint8Array(await e.file.arrayBuffer());
-    // Новая карта файлов собирается рядом и подменяет старую в конце: на время
-    // (фонового) обхода список папки и поиск по имени остаются целыми.
-    const files = new Map();
+    // Инкрементальный пересчёт: что уже лежит в виртуальной ФС с теми же
+    // size+mtime — не трогаем (ни чтения байтов, ни повторной выкладки).
+    const diff = diffScan(m.index, entries);
+    const putRels = new Set();
     const res = await snap.refresh({
       prefix: m.prefix,
       entries,
       readBytes,
       force,
+      known: force ? null : m.index,
       putFile: (rel, bytes) => {
         const full = normalizePath(`${m.prefix}/${rel}`);
-        files.set(pathKey(rel), { rel, bytes, path: full });
+        m.files.set(pathKey(rel), { rel, bytes, path: full });
         putFile(full, bytes);
+        putRels.add(rel);
       },
     });
-    if (files.size) m.files = files;
+    applyScan(m, entries, diff, putRels);
     m.snapshot = { hits: res.hits, misses: res.misses, mode: res.mode, cached: res.cached, at: Date.now() };
     if (host) {
       // Обход метаданных идёт ПЕРЕД каждым запуском скрипта — его время видно
       // отдельно от чтения байтов (кэш/диск), иначе непонятно, где тормозит.
-      host.log(`${m.prefix}: файлов ${res.count}, из кэша ${res.hits}, с диска ${res.misses}`
-        + (res.removed ? `, исчезло ${res.removed}` : '')
+      host.log(`${m.prefix}: файлов ${res.count}, без изменений ${diff.unchanged.length}, из кэша ${res.hits}, с диска ${res.misses}`
+        + (diff.removed.length ? `, исчезло ${diff.removed.length}` : '')
         + ` [${res.mode}] обход ${scanMs} мс, чтение ${res.readMs} мс, укладка ${res.fillMs} мс`
         + (res.readFail ? `, кэш не прочитан: ${res.readFail} файлов с диска` : ''));
     }
-    return { prefix: m.prefix, count: res.count, cached: res.cached, mode: res.mode, hits: res.hits, misses: res.misses, removed: res.removed };
+    return {
+      prefix: m.prefix, count: res.count, cached: res.cached, mode: res.mode,
+      hits: res.hits, misses: res.misses,
+      added: diff.added.length, changed: diff.changed.length,
+      removed: diff.removed.length, unchanged: diff.unchanged.length,
+    };
   }
 
-  /** Фолбэк (снапшот не поднялся): полный обход и чтение, как было. */
+  /** Фолбэк (снапшот не поднялся): обход метаданных + чтение ТОЛЬКО изменений. */
   async function refreshPlain(m) {
-    let files = [];
+    let entries = [];
     if (m.kind === 'fsa') {
-      files = await walkHandle(m.handle, '', []);
+      entries = await walkHandle(m.handle, '', []);
     } else {
-      const skipped = [];
       for (const s of m.sources) {
-        try {
-          files.push({ rel: s.rel, bytes: new Uint8Array(await s.file.arrayBuffer()) });
-        } catch (e) {
-          skipped.push({ rel: s.rel, msg: (e && e.message) || String(e) });
-        }
+        entries.push({ rel: s.rel, size: s.file.size, mtime: s.file.lastModified, file: s.file });
       }
-      warnSkipped(host, skipped);
     }
-    m.files.clear();
-    for (const f of files) {
-      const full = normalizePath(`${m.prefix}/${f.rel}`);
-      m.files.set(pathKey(f.rel), { rel: f.rel, bytes: f.bytes, path: full });
-      putFile(full, f.bytes);
+    const diff = diffScan(m.index, entries);
+    const putRels = new Set();
+    const failed = [];
+    for (const e of [...diff.added, ...diff.changed]) {
+      try {
+        const bytes = new Uint8Array(await e.file.arrayBuffer());
+        const full = normalizePath(`${m.prefix}/${e.rel}`);
+        m.files.set(pathKey(e.rel), { rel: e.rel, bytes, path: full });
+        putFile(full, bytes);
+        putRels.add(e.rel);
+      } catch (err) {
+        failed.push({ rel: e.rel, msg: (err && err.message) || String(err) });
+      }
     }
-    return { prefix: m.prefix, count: files.length, cached: false, mode: 'plain' };
+    warnSkipped(host, failed);
+    applyScan(m, entries, diff, putRels);
+    return {
+      prefix: m.prefix, count: m.files.size, cached: false, mode: 'plain',
+      added: diff.added.length, changed: diff.changed.length,
+      removed: diff.removed.length, unchanged: diff.unchanged.length,
+    };
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -312,7 +354,7 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
     async addFsa(prefix, handle, options = {}) {
       const p = normPrefix(prefix);
       if (!handle) throw new Error('не передан handle папки');
-      const mount = { prefix: p, kind: 'fsa', handle, writable: options.writable !== false, files: new Map() };
+      const mount = { prefix: p, kind: 'fsa', handle, writable: options.writable !== false, files: new Map(), index: new Map() };
       mounts.set(pathKey(p), mount);
       await manager.refresh(p);
       // диск изменился → папка перечитается сама (см. fs-watch)
@@ -327,7 +369,7 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
      */
     async addFiles(prefix, files) {
       const p = normPrefix(prefix);
-      const mount = { prefix: p, kind: 'files', handle: null, files: new Map(), sources: [] };
+      const mount = { prefix: p, kind: 'files', handle: null, files: new Map(), index: new Map(), sources: [] };
       for (const f of files || []) {
         const rel = String(f.webkitRelativePath || f.name || '').replace(/\\/g, '/');
         const parts = rel.split('/');
@@ -420,6 +462,11 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
         else report.push({ prefix: m.prefix, background: true, count: (m.lastReport && m.lastReport.count) || 0 });
       }
       return report;
+    },
+
+    /** Покрывает ли подключённая папка путь (сам префикс или его предок). */
+    covers(prefix) {
+      return partialTargets(prefix).length > 0;
     },
 
     /** Покрывает ли подключённая (writable) папка путь — flush попадёт на диск. */

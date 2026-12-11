@@ -115,22 +115,6 @@ function ensureStyle(doc) {
 export const SCRIPTS_PANEL_ID = 'scripts';
 
 /**
- * Сколько ждать перечитывания подключённых папок перед запуском скрипта, мс.
- * Обход большой папки (12 000 файлов) занимает секунды; ждать его на каждом
- * запуске нельзя — запуск идёт по прошлому снимку, обход доигрывает в фоне.
- * Кнопка ⟳ в панели папок перечитывает принудительно и полностью.
- */
-const MOUNT_WAIT_MS = 400;
-
-/**
- * Сколько мс считать снимок папок свежим и не обходить их заново. Скрипты
- * часто запускают цепочкой (мастер → выгрузка → CNC), и каждый обход — это
- * N обращений к диску; 1.5 с покрывают такие цепочки без риска увидеть
- * устаревший файл.
- */
-const MOUNT_FRESH_MS = 1500;
-
-/**
  * @param {object} opts
  *   runtime        — движок скриптов (createScriptRuntime);
  *   document       — документ (по умолчанию глобальный);
@@ -262,7 +246,6 @@ export function mountScriptPanel(opts = {}) {
   let selected = null;
   /** Последний запущенный скрипт — к нему привязываем запомненный доступ. */
   let lastRunPath = null;
-let bgLoggedKey = '';   // последнее сообщение о фоновом обходе папок (не повторять)
   /** Полный путь выполняющегося скрипта (для состояния кнопки «Стоп»). */
   let runningPath = null;
   /** Пользователь нажал «Стоп» до старта/во время preflight. */
@@ -703,6 +686,8 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
           await mountFolder(p, handle, writable);
           return { prefix: p, writable };
         },
+        // Ручной пересчёт папок скрипта — тот же путь, что перед запуском.
+        onRecalc: async () => recalcFolders(scriptFolders(scriptPath)),
       });
       doc.body.appendChild(editor.el);
     }
@@ -762,6 +747,57 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
         logLine('error', `не удалось подключить ${a.prefix}: ${e && e.message}`);
       }
     }
+  }
+
+  // ── пересчёт папок скрипта ────────────────────────────────────────────
+  /** Папки, нужные скрипту: папка самого скрипта + его параметры доступа. */
+  function scriptFolders(scriptPath) {
+    const out = [];
+    const seen = new Set();
+    const add = (p) => {
+      if (!p) return;
+      const k = pathKey(p);
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(p);
+    };
+    add(parentDir(scriptPath));
+    for (const a of settings.paramsOf(scriptPath)) add(a.prefix);
+    return out;
+  }
+
+  /**
+   * Инкрементально пересчитать папки: обход метаданных + чтение ТОЛЬКО
+   * изменившихся/новых файлов (mount.js + folder-snapshot.js). Ждём полностью —
+   * скрипт обязан видеть актуальные данные. Папка без выданного доступа —
+   * понятная строка в журнал, а не падение.
+   */
+  async function recalcFolders(prefixes) {
+    const total = { changed: 0, added: 0, removed: 0, unchanged: 0, folders: 0, missing: 0 };
+    for (const p of prefixes) {
+      if (!rt.mounts.covers(p)) {
+        total.missing++;
+        logLine('warn', `нет доступа к папке ${p} — скрипт не увидит её содержимое (подключите её в параметрах скрипта)`);
+        continue;
+      }
+      try {
+        const rep = await rt.refreshMounts(p, { maxAge: 0 });
+        for (const r of rep || []) {
+          if (!r) continue;
+          total.folders++;
+          total.changed += r.changed || 0;
+          total.added += r.added || 0;
+          total.removed += r.removed || 0;
+          total.unchanged += r.unchanged || 0;
+        }
+      } catch (e) {
+        logLine('warn', `не удалось пересчитать папку ${p}: ${e && e.message}`);
+      }
+    }
+    logLine('log', `папки пересчитаны: изменено ${total.changed}, добавлено ${total.added}, удалено ${total.removed}`
+      + (total.unchanged ? `, без изменений ${total.unchanged}` : '')
+      + (total.missing ? `, без доступа ${total.missing}` : ''));
+    return total;
   }
 
   // ── недостающий доступ (статика по исходнику + alert-ы прогона) ────────
@@ -1034,32 +1070,15 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
     // именно съедает время — перечитывание папок, проверка доступа, сам
     // прогон или запись результатов. Строка `[perf]` в журнале.
     const t0 = now();
-    let pendingMounts = 0;
-    try {
-      // Папку не ждём дольше MOUNT_WAIT_MS: обход большой папки идёт секунды,
-      // и скрипт должен стартовать сразу. Не успели — берём прошлый снимок,
-      // обход доигрывает в фоне (к следующему запуску он уже готов).
-      // Инкремент: перечитываем только папку запускаемого скрипта, не все
-      // монтирования (остальные доиграют при их собственном запуске).
-      const rep = await rt.refreshMounts(parentDir(path), { budget: MOUNT_WAIT_MS, maxAge: MOUNT_FRESH_MS });
-      const bg = (rep || []).filter((x) => x && x.background);
-      if (bg.length) {
-        pendingMounts = bg.reduce((s, x) => s + (x.count || 0), 0);
-        const key = bg.map((x) => `${x.prefix}:${x.count || 0}`).join('|');
-        if (key !== bgLoggedKey) {
-          bgLoggedKey = key;
-          logLine('log', `папки обновляются в фоне (${pendingMounts} файлов) — запуск не ждёт обхода`);
-        }
-      } else {
-        bgLoggedKey = '';
-      }
-    } catch (e) {
-      logLine('warn', `не удалось перечитать подключённые папки: ${e && e.message}`);
-    }
-    const t1 = now();
+    // Сначала доступ (могут подключиться папки параметров), потом пересчёт.
     await ensureAccess(path);
-    const t2 = now();
+    const t1 = now();
     if (stopRequested) return { ok: false, cancelled: true };
+    // Скрипт обязан видеть актуальные данные: пересчитываем ТОЛЬКО нужные ему
+    // папки (папка скрипта + параметры доступа), а не все подключённые, и
+    // ждём полностью — обход метаданных асинхронный, UI не блокируется.
+    await recalcFolders(scriptFolders(path));
+    const t2 = now();
     // Папки, которые скрипт ищет по абсолютным путям в исходнике, показываем
     // ДО прогона. Скрипт всё равно запускаем: часть скриптов сама сообщает
     // точный путь alert-ом, и после прогона список уточняется. Но даже если
@@ -1103,7 +1122,7 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
   /** Строка `[perf]` — куда ушло время запуска скрипта. */
   function logPerf(t0, t1, t2, t3, t4) {
     const ms = (a, b) => Math.round(b - a);
-    logLine('log', `[perf] папки ${ms(t0, t1)} мс · доступ ${ms(t1, t2)} мс · прогон ${ms(t2, t3)} мс · запись ${ms(t3, t4)} мс`);
+    logLine('log', `[perf] доступ ${ms(t0, t1)} мс · папки ${ms(t1, t2)} мс · прогон ${ms(t2, t3)} мс · запись ${ms(t3, t4)} мс`);
   }
 
   async function run() {
@@ -1332,6 +1351,8 @@ let bgLoggedKey = '';   // последнее сообщение о фоново
     loadScriptFolderHost,
     /** Восстановить доступ к сохранённым папкам. */
     restoreDirectories,
+    /** Пересчитать папки скрипта (папка скрипта + параметры доступа). */
+    recalcScriptFolders: (path) => recalcFolders(scriptFolders(path)),
     dispose() { off(); offOutput(); offPick(); offFolder(); root.remove(); },
   };
 }

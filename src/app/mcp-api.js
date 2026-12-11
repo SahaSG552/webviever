@@ -257,9 +257,9 @@ export function createMcpApi(d = {}) {
       }
       return { count: items.length, items };
     },
-    saveB3d: () => {
+    saveB3d: (args) => {
       if (typeof saveB3d !== 'function') throw new Error('save_b3d недоступен');
-      return saveB3d();
+      return saveB3d(args && args.mode);
     },
     // Открыть .b3d в текущей вкладке (base64) — как «Открыть файл».
     openB3d: async args => {

@@ -50,6 +50,8 @@ export function buildCommands(ctx) {
       names: ['сохранить в файл', 'save', 'xml'], params: 'Выгрузка model.xml в файл', run: () => ctx.saveXml() },
     { id: 'save-b3d', label: 'Сохранить в .b3d', tab: 'ФАЙЛ', panel: 'Экспорт',
       names: ['сохранить b3d', 'save b3d', 'b3d'], params: 'Выгрузка модели в бинарный .b3d с проверкой round-trip', run: () => ctx.saveB3d() },
+    { id: 'save-b3d-patch', label: 'Сохранить в .b3d (патч исходного файла)', tab: 'ФАЙЛ', panel: 'Экспорт',
+      names: ['сохранить b3d патч', 'save b3d patch', 'патч b3d'], params: 'Патч исходного .b3d: сохраняет всё, что нативный writer не моделирует (нужен открытый .b3d)', run: () => ctx.saveB3dPatch() },
     { id: 'save-snap', label: 'Сохранить изменения', tab: 'ФАЙЛ', panel: 'Экспорт',
       names: ['сохранить изменения', 'снимок'], params: 'Снимок состояния модели', run: () => ctx.saveChanges() },
     { id: 'export-step', label: 'Экспорт STEP', tab: 'ФАЙЛ', panel: 'Экспорт',

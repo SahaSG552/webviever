@@ -7,7 +7,6 @@
 //
 // Модуль чистый ESM: браузер + node-тесты.
 
-import { writeModelB3d } from './model-writer.js';
 import { writeTemplateB3d } from './template-save.js';
 import { readB3dSync } from './readb3d.js';
 import { writeNativeB3d, nativeToViewerModel, isNativeContainer } from './native-doc.js';
@@ -38,6 +37,55 @@ function fmt(v) {
  *   подменяет превью шаблона, иначе в файле остаётся картинка чужой модели
  * @returns {{bytes: Uint8Array, reused: boolean, panelCount: number|null, fastenerCount: number|null, forms: number|null}}
  */
+/**
+ * Что теряется при записи выбранным путём — посчитать ДО записи и честно
+ * показать пользователю/агенту, а не писать молча (аудит: нативный writer
+ * терял параметры пазов, пластики, привязку кромок к граням).
+ * Патч-путь сохраняет записи шаблона как есть ⇒ потерь из этого списка нет.
+ */
+export function collectSaveLosses(model, mode = 'native') {
+  if (mode !== 'native') return [];
+  const losses = [];
+  const root = model && model.root;
+  if (!root) return losses;
+  const { panels } = flatten(root);
+  const tagOf = (n) => `«${n.artPos || ''} ${n.name || ''}`.trim() + '»';
+  const walkAll = (n) => {
+    if (!n || typeof n !== 'object') return;
+    if (n.notes) losses.push(`узел ${tagOf(n)}: примечания не записаны`);
+    if (Array.isArray(n.props) && n.props.length) losses.push(`узел ${tagOf(n)}: свойства (${n.props.length}) не записаны`);
+    if (Array.isArray(n.addm) && n.addm.length) losses.push(`узел ${tagOf(n)}: доп. материалы (${n.addm.length}) не записаны`);
+    if (n.bend) losses.push(`узел ${tagOf(n)}: загиб не записан`);
+    for (const c of n.children || []) walkAll(c);
+  };
+  walkAll(root);
+  for (const { node } of panels) {
+    const p = node.panel;
+    const tag = `панель ${tagOf(node)}`;
+    if (Array.isArray(p.plastics) && p.plastics.length) {
+      losses.push(`${tag}: пластики (${p.plastics.length}) не записаны`);
+    }
+    if (p.bend) losses.push(`${tag}: загиб панели не записан`);
+    const cutIdx = (p.butts || []).filter((b) => b && num(b.cutIndex, -1) >= 0);
+    if (cutIdx.length) losses.push(`${tag}: кромок с привязкой к грани (контур выреза) — ${cutIdx.length}`);
+    for (const c of p.cuts || []) {
+      if (!c) continue;
+      const fields = [];
+      for (const f of ['pname', 'psign', 'signformula', 'frag']) {
+        if (c[f]) fields.push(f);
+      }
+      for (const f of ['off', 'off2', 'ang', 'r']) {
+        if (num(c[f]) !== 0) fields.push(f);
+      }
+      if (c.ptype != null && num(c.ptype) !== 0) fields.push('ptype');
+      if (fields.length) {
+        losses.push(`${tag}: паз «${c.name || c.sign || '?'}» — параметры не записаны (${fields.join(', ')})`);
+      }
+    }
+  }
+  return losses;
+}
+
 export function saveB3dBytes(model, opts = {}) {
   const template = opts.template || null;
   const dirty = opts.dirty !== false;
@@ -45,10 +93,27 @@ export function saveB3dBytes(model, opts = {}) {
     return {
       bytes: template,
       reused: true,
+      mode: 'patch',
+      losses: [],
       panelCount: null,
       fastenerCount: null,
       forms: null,
     };
+  }
+  // Путь записи: 'patch' — патч исходного payload шаблона (verbatim-сохранение
+  // всего, что writer не моделирует); без шаблона патч недоступен — честно
+  // падаем в нативный путь и говорим об этом в losses.
+  const wantPatch = opts.mode === 'patch';
+  const mode = wantPatch && template ? 'patch' : 'native';
+  const losses = collectSaveLosses(model, mode);
+  if (wantPatch && !template) {
+    losses.push('патч недоступен без исходного .b3d — записан нативным путём');
+  }
+  if (mode === 'patch') {
+    const res = writeTemplateB3d(model, template, { journal: opts.journal || null, thumb: opts.thumb || null });
+    // writeTemplateB3d возвращает исходный контейнер, если payload не изменился
+    // (правки только в полях, которых в .b3d нет) — это и есть reused.
+    return { ...res, forms: res.forms ?? null, reused: res.bytes === template, mode, losses };
   }
   // Нативный документ (контракт InsightBazis, подтверждён живым Базисом):
   // панель Obj/4002 с пазами/кромками, присадка Obj/3001 с отверстиями,
@@ -57,27 +122,17 @@ export function saveB3dBytes(model, opts = {}) {
   // Без шаблона — ВСЕГДА нативный writer: writeModelB3d пишет присадку только
   // формами из библиотеки (совпадение по хешу), теряя drill остального крепежа
   // (эталон AB2: модель из model.xml, 37 присадок → 2 defs).
-  if (dirty || !template) {
-    const nat = writeNativeB3d(model, { name: opts.name || 'model.b3d', thumb: opts.thumb || null });
-    return {
-      bytes: nat.bytes,
-      warnings: nat.warnings || [],
-      reused: false,
-      panelCount: null,
-      fastenerCount: null,
-      forms: null,
-    };
-  }
-  const res = template
-    ? writeTemplateB3d(model, template, { journal: opts.journal || null, thumb: opts.thumb || null })
-    : writeModelB3d(model, {
-      header: { name: opts.name || 'model.b3d' },
-      journal: opts.journal || null,
-      thumb: opts.thumb || null,
-    });
-  // writeTemplateB3d возвращает исходный контейнер, если payload не изменился
-  // (правки только в полях, которых в .b3d нет) — это и есть reused.
-  return { ...res, forms: res.forms ?? null, reused: template ? res.bytes === template : false };
+  const nat = writeNativeB3d(model, { name: opts.name || 'model.b3d', thumb: opts.thumb || null });
+  return {
+    bytes: nat.bytes,
+    warnings: nat.warnings || [],
+    reused: false,
+    mode,
+    losses,
+    panelCount: null,
+    fastenerCount: null,
+    forms: null,
+  };
 }
 
 /** Мировые рамки + плоский список объектов — та же конвенция, что у writer. */

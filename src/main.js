@@ -2071,12 +2071,19 @@ window.__fileops = {
     applySketchEdits();
     writeB3dFile();
   },
+  // Патч исходного payload (verbatim): сохраняет то, что нативный writer не моделирует.
+  saveB3dPatch: () => {
+    if (!st.currentModel) return;
+    if (sketchMode) { saveFromAnyMode(); return; }
+    applySketchEdits();
+    writeB3dFile({ mode: 'patch' });
+  },
   saveChanges: () => saveChanges(false),
   // MCP: байты .b3d без скачивания (тот же buildB3dSave, что у «Сохранить»).
-  b3dBytes: () => {
-    const b = buildB3dSave();
+  b3dBytes: (mode) => {
+    const b = buildB3dSave({ mode });
     if (!b.ok) throw new Error((b.errors || []).slice(0, 10).join('; ') || 'сохранение .b3d отменено');
-    return { name: b.name, bytes: b.bytes, reused: b.reused, check: b.check, warnings: b.warnings || [] };
+    return { name: b.name, bytes: b.bytes, reused: b.reused, mode: b.mode, losses: b.losses || [], check: b.check, warnings: b.warnings || [] };
   },
   exportDoc,
   drawings: () => openDrawingPanel(),
@@ -2153,6 +2160,7 @@ const cmds = buildCommands({
   saveFile: () => window.__fileops.saveFile(),
   saveXml: () => window.__fileops.saveXml(),
   saveB3d: () => window.__fileops.saveB3d(),
+  saveB3dPatch: () => window.__fileops.saveB3dPatch(),
   saveChanges: () => window.__fileops.saveChanges(),
   exportDoc: f => window.__fileops.exportDoc(f),
   undo: () => hist.undo(),
@@ -6886,9 +6894,9 @@ initMcpApi({
   guiSetValue: mcpGuiSet,
   uiClickBid: mcpUiClickBid,
   mountScriptsDirHost: (prefix, entries) => scriptsPanel.loadScriptFolderHost(prefix, entries),
-  saveB3d: () => {
-    const b = window.__fileops.b3dBytes();
-    return { ok: true, name: b.name, bytes: b.bytes.length, b64: bytesB64(b.bytes), reused: !!b.reused, check: b.check };
+  saveB3d: (mode) => {
+    const b = window.__fileops.b3dBytes(mode);
+    return { ok: true, name: b.name, bytes: b.bytes.length, b64: bytesB64(b.bytes), reused: !!b.reused, mode: b.mode, losses: b.losses || [], warnings: b.warnings || [], check: b.check };
   },
   openB3d: async (buf, name) => { await openUploaded(buf, name || 'mcp-open.b3d'); return { ok: true }; },
   // M1/M2: замена материала по MCP (uid/uids, mat — имя; all — во всём изделии)

@@ -159,7 +159,7 @@ function modelPreviewPng(modelObj = null) {
  * Собрать .b3d для сохранения БЕЗ скачивания (общий путь UI и MCP).
  * @returns {{ok:boolean, name?:string, bytes?:Uint8Array, reused?:boolean, errors?:string[], check?:object}}
  */
-function buildB3dSave() {
+function buildB3dSave(opts = {}) {
   if (!st.currentModel) return { ok: false, errors: ['нет открытой модели'] };
   const name = deps.baseName() + '.b3d';
   let res;
@@ -170,6 +170,7 @@ function buildB3dSave() {
       name,
       dirty: deps.hist.isDirty(),
       thumb: modelPreviewPng(),
+      mode: opts.mode,
     });
   } catch (e) {
     console.error('b3d save:', e);
@@ -179,6 +180,9 @@ function buildB3dSave() {
   const warnings = [];
   // Честные предупреждения writer'а (крепёж без отверстий, паз без геометрии…)
   for (const w of res.warnings || []) warnings.push(w);
+  // Потери выбранного пути записи — до записи посчитанные, не молчаливые.
+  const losses = res.losses || [];
+  for (const l of losses) warnings.push('не записано в .b3d: ' + l);
   if (!res.reused) {
     try {
       check = verifyB3dRoundTrip(st.currentModel, res.bytes);
@@ -197,11 +201,11 @@ function buildB3dSave() {
       + ') не записаны в .b3d: в записи блока нет полей плоскостей — сохраните изделие как model.xml');
   }
   deps.saveArticleCache();
-  return { ok: true, name, bytes: res.bytes, reused: res.reused, check, warnings };
+  return { ok: true, name, bytes: res.bytes, reused: res.reused, mode: res.mode || 'native', losses, check, warnings };
 }
 
-function writeB3dFile() {
-  const built = buildB3dSave();
+function writeB3dFile(opts = {}) {
+  const built = buildB3dSave(opts);
   if (!built.ok) {
     const errs = built.errors || ['неизвестная ошибка'];
     deps.setStats('⚠ .b3d: расхождений ' + errs.length + ' — сохранение отменено');

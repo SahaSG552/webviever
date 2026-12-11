@@ -128,7 +128,7 @@ const TOOLS = [
   { name: 'get_node', description: 'Полные данные узла (panel/cuts/holes/contour)', inputSchema: { type: 'object', properties: { uid: { type: 'string' } }, required: ['uid'] } },
   { name: 'edit_panel', description: 'Правка panel-полей узла (cuts/holes/thickness…) с пересборкой BREP', inputSchema: { type: 'object', properties: { uid: { type: 'string' }, patch: { type: 'object' } }, required: ['uid', 'patch'] } },
   { name: 'open_sketch', description: 'Открыть 2D-редактор (скетч) панели', inputSchema: { type: 'object', properties: { uid: { type: 'string' }, face: { type: 'string', enum: ['top', 'bottom', 'side'] } }, required: ['uid'] } },
-  { name: 'save_b3d', description: 'Сохранить текущую модель в .b3d (тот же путь, что «Сохранить»): bytes + verify; path — записать файл на диск хоста', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } },
+  { name: 'save_b3d', description: 'Сохранить текущую модель в .b3d (тот же путь, что «Сохранить»): bytes + verify + warnings + losses (что выбранный путь не записывает); mode=native (по умолчанию) или patch (патч исходного файла, нужен открытый .b3d); path — записать файл на диск хоста', inputSchema: { type: 'object', properties: { path: { type: 'string' }, mode: { type: 'string', enum: ['native', 'patch'] } } } },
   { name: 'open_b3d', description: 'Открыть .b3d в текущей вкладке вьювера (b64 — содержимое файла, name — имя для заголовка)', inputSchema: { type: 'object', properties: { b64: { type: 'string' }, name: { type: 'string' } }, required: ['b64'] } },
   { name: 'get_diagnostics', description: 'Журнал диагностики открытого документа (ошибки/предупреждения brep/import/save/script): counts — сводка по категориям, entries — строки. cat: brep|import|save|script|other; sev: error|warning; limit — сколько строк (по умолчанию 100)', inputSchema: { type: 'object', properties: { cat: { type: 'string', enum: ['brep', 'import', 'save', 'script', 'other'] }, sev: { type: 'string', enum: ['error', 'warning'] }, limit: { type: 'number' } } } },
   { name: 'brep_build', description: 'BREP-самопроверка панелей: volume/valid/cutFails/holeFails по каждой панели (uid — список; пусто — все панели модели). Инструмент самопроверки агента-сборщика: объём ≈ (площадь контура − вырезы) × толщина', inputSchema: { type: 'object', properties: { uids: { type: 'array', items: { type: 'string' } } } } },
@@ -427,7 +427,7 @@ async function runTool(name, args) {
     throw new Error('page_eval отключён: запустите мост с VIEWER_MCP_ALLOW_PAGE_EVAL=1 (см. docs/VIEWER-MCP.md)');
   }
   if (name === 'save_b3d') {
-    const r = await callViewer('save_b3d', {});
+    const r = await callViewer('save_b3d', { mode: args && args.mode });
     const b64 = r && r.b64;
     if (args && args.path && b64) {
       // запись на диск — чувствительнее чтения: гейтим корнями и отдельным флагом
@@ -435,7 +435,7 @@ async function runTool(name, args) {
       if (!ALLOW_WRITES) throw new Error('save_b3d: запись на диск отключена (VIEWER_MCP_WRITES=1) — файл возвращается b64');
       const p = nodePath.resolve(String(args.path));
       writeFileSync(p, Buffer.from(b64, 'base64'));
-      return { ok: true, path: p, bytes: r.bytes, reused: r.reused, check: r.check, warnings: r.warnings || [] };
+      return { ok: true, path: p, bytes: r.bytes, reused: r.reused, mode: r.mode, losses: r.losses || [], warnings: r.warnings || [], check: r.check };
     }
     return r;
   }

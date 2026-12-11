@@ -2072,7 +2072,7 @@ window.__fileops = {
   b3dBytes: () => {
     const b = buildB3dSave();
     if (!b.ok) throw new Error((b.errors || []).slice(0, 10).join('; ') || 'сохранение .b3d отменено');
-    return { name: b.name, bytes: b.bytes, reused: b.reused, check: b.check };
+    return { name: b.name, bytes: b.bytes, reused: b.reused, check: b.check, warnings: b.warnings || [] };
   },
   exportDoc,
   drawings: () => openDrawingPanel(),

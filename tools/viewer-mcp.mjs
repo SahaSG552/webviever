@@ -433,7 +433,7 @@ async function runTool(name, args) {
       if (!ALLOW_WRITES) throw new Error('save_b3d: запись на диск отключена (VIEWER_MCP_WRITES=1) — файл возвращается b64');
       const p = nodePath.resolve(String(args.path));
       writeFileSync(p, Buffer.from(b64, 'base64'));
-      return { ok: true, path: p, bytes: r.bytes, reused: r.reused, check: r.check };
+      return { ok: true, path: p, bytes: r.bytes, reused: r.reused, check: r.check, warnings: r.warnings || [] };
     }
     return r;
   }

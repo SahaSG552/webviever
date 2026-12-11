@@ -5,6 +5,7 @@
 // явно переданных зависимостей; ни DOM, ни three.js в этом файле нет.
 
 import { createMcpTools } from '../mcp/tools.js';
+import { markRenderDirty } from '../render-scheduler.js';
 import { panelsOfModel } from '../furn/joints.js';
 import { worldFrame } from '../geom/world.js';
 import { initMcpBridge } from '../mcpbridge.js';
@@ -117,11 +118,26 @@ export function createMcpApi(d = {}) {
     },
     snapshot: (w, h) => {
       const cam = getActiveCam();
-      const oldW = renderer.domElement.width, oldH = renderer.domElement.height;
-      if (w && h) renderer.setSize(w, h, false);
+      // Размер берём в CSS-пикселях (getSize), а НЕ из domElement.width/height:
+      // там уже размер × pixelRatio, и setSize умножал его ещё раз — холст
+      // становился в pixelRatio² раз больше окна и оставался пустым.
+      const size = { x: 0, y: 0 };
+      renderer.getSize(size);
+      const oldAspect = size.x / size.y;
+      const k = (w && h) ? (w / h) / oldAspect : 1;
+      if (w && h) {
+        renderer.setSize(w, h, false);
+        if (cam.isPerspectiveCamera) { cam.aspect = w / h; cam.updateProjectionMatrix(); }
+        else if (cam.isOrthographicCamera) { cam.right = cam.left + (cam.right - cam.left) * k; cam.updateProjectionMatrix(); }
+      }
       renderer.render(scene, cam);
       const url = renderer.domElement.toDataURL('image/png');
-      if (w && h) renderer.setSize(oldW, oldH, false);
+      if (w && h) {
+        renderer.setSize(size.x, size.y, false);
+        if (cam.isPerspectiveCamera) { cam.aspect = oldAspect; cam.updateProjectionMatrix(); }
+        else if (cam.isOrthographicCamera) { cam.right = cam.left + (cam.right - cam.left) / k; cam.updateProjectionMatrix(); }
+        markRenderDirty();   // setSize очищает холст — без кадра 3D-окно пустое
+      }
       return url; // data:image/png;base64,...
     },
     setDraft,
@@ -136,7 +152,14 @@ export function createMcpApi(d = {}) {
       if (!items.length) throw new Error('Нет BREP-панелей для экспорта');
       if (format === 'step') { const { step } = await exportStepWorld(items); return btoa(unescape(encodeURIComponent(step))); }
       const { data } = await exportMeshWorld(format, items);
-      return typeof data === 'string' ? btoa(unescape(encodeURIComponent(data))) : btoa(String.fromCharCode(...new Uint8Array(data)));
+      // По кускам: spread большого массива в String.fromCharCode роняет стек
+      // («Maximum call stack size exceeded») на любой реальной модели.
+      if (typeof data === 'string') return btoa(unescape(encodeURIComponent(data)));
+      const bytes = new Uint8Array(data);
+      const CH = 0x8000;
+      let s = '';
+      for (let i = 0; i < bytes.length; i += CH) s += String.fromCharCode(...bytes.subarray(i, i + CH));
+      return btoa(s);
     },
     runScript: mcpTools.run_script,
     // GUI скриптов для агента: смонтированный скрипт по имени, журнал, контролы.

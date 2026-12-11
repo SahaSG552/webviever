@@ -19,7 +19,7 @@
  */
 import { buildNode } from './build.js';
 import { markRenderDirty } from './render-scheduler.js';
-import { dropEdgesCacheFor } from './viewstate.js';
+import { dropEdgesCacheFor, disposeSubtreeMaterials } from './viewstate.js';
 
 /**
  * Обновить трансформ группы узла по модели (позиция + кватернион).
@@ -105,6 +105,7 @@ export function rebuildNodeInPlace(node, objByUid) {
   for (const u of subtreeUids(old)) objByUid.delete(u);
   parent.remove(old);
   old.traverse(d => { if (d.geometry) d.geometry.dispose(); });
+  disposeSubtreeMaterials(old); // perf3d(d): per-node клоны старого поддерева
   dropEdgesCacheFor(old); // исходные геометрии умерли — их рёбра из кэша вслед
   const fresh = buildNode(node, parent);
   if (!fresh) return null;                 // узел скрыт — объекта нет
@@ -238,6 +239,7 @@ function dropSubtree(obj, objByUid, removed) {
   const parent = obj.parent;
   if (parent) parent.remove(obj);
   obj.traverse(d => { if (d.geometry) d.geometry.dispose(); });
+  disposeSubtreeMaterials(obj); // perf3d(d): per-node клоны удалённого поддерева
 }
 
 function placeAt(parent, obj, index) {

@@ -15,7 +15,7 @@ import { initSaveB3d, isB3dDoc, writeModelFile, bytesB64, modelPreviewPng, build
 import { SEL_EDGE_COLOR, kindOfNode, NODE_KIND, edgePlan } from './viewmodes.js';
 import {
   applySceneState, applySelectedState, resetSelectionMaterials, refreshMeshEdges,
-  dashedSegsFromEdges, disposeEdgesCache, setFastEdges,
+  dashedSegsFromEdges, disposeEdgesCache, setFastEdges, disposeSubtreeMaterials,
 } from './viewstate.js';
 import { collectSceneNodes, cameraOf, sceneSignature, normalizeNode, occludes } from './xray.js';
 import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, meshOf, syncSceneTree, stampSceneSignatures, refireCsgResults } from './scene-sync.js';
@@ -1823,7 +1823,7 @@ async function exportDoc(format) {
 }
 
 function clearModel(statusMsg) {
-  if (st.modelGroup) { scene.remove(st.modelGroup); st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  if (st.modelGroup) { scene.remove(st.modelGroup); st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); disposeSubtreeMaterials(st.modelGroup); }
   disposeEdgesCache();
   clearHoverObject(); hoverUid = null;
   st.modelGroup = null;
@@ -3107,11 +3107,8 @@ function rebuildScene() {
   // не собиралась вовсе: «панели построены», а канвас пуст.
   if (st.modelGroup) {
     scene.remove(st.modelGroup);
-    st.modelGroup.traverse(o => {
-      if (o.geometry) o.geometry.dispose();
-      // пер-мешевый клон покрытия рентгена уходит вместе со старой сценой
-      if (o.userData && o.userData.selCoverMat) o.userData.selCoverMat.dispose();
-    });
+    st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    disposeSubtreeMaterials(st.modelGroup); // per-node клоны (tex/draft/покрытие/пунктир) — perf3d(d)
   }
   st.modelGroup = buildScene(st.currentModel, scene);
   // Записи objByUid указывали на объекты УДАЛЁННОЙ сцены: выделение, наведение и
@@ -5813,7 +5810,7 @@ function loadModel(model, name, b3dBytes) {
   // а не на эвристику по позициям крепежа.
   markSchemes(model && model.root);
   const tParse = 0; // парсинг уже выполнен вызывающим (XML-путь) либо входит в сборку (.b3d)
-  if (st.modelGroup) { scene.remove(st.modelGroup); st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  if (st.modelGroup) { scene.remove(st.modelGroup); st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); disposeSubtreeMaterials(st.modelGroup); }
   highlight(null); showInfo(null);
   st.loadSeq++; // отмена фонового BREP прошлой модели
   brepByUid.clear();

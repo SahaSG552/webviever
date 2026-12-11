@@ -255,6 +255,39 @@ export function disposeSelCover(o) {
   }
 }
 
+/**
+ * Освободить материалы умирающего поддерева (perf3d(d)): закрытие/переоткрытие
+ * модели и точечные пересборки раньше диспозили только геометрии — per-node
+ * клоны (edgeColor, draft, tex, пунктир, покрытие, hover) текли в GPU.
+ * Каждый материал диспозится ОДИН раз (Set): общие кэшированные материалы
+ * после dispose() переинициализируются three при следующем рендере, поэтому
+ * dispose общего материала соседа безопасен. userData.baseMat НЕ трогаем —
+ * это общий материал из кэша build.js, а не per-node клон. Текстуру-клон
+ * (texMat) диспозим вместе с материалом; исходник в texCache не трогаем.
+ * @returns {number} сколько материалов освобождено
+ */
+export function disposeSubtreeMaterials(root) {
+  if (!root || !root.traverse) return 0;
+  const seen = new Set();
+  let n = 0;
+  const kill = (m) => {
+    if (m && !seen.has(m)) { seen.add(m); if (m.dispose) m.dispose(); n++; }
+  };
+  root.traverse(o => {
+    const ud = o.userData || {};
+    if (ud.selCoverMat) { kill(ud.selCoverMat); ud.selCoverMat = null; }
+    if (ud.selMat) { kill(ud.selMat); ud.selMat = null; }
+    if (ud.hoverMat) { kill(ud.hoverMat); delete ud.hoverMat; delete ud.hoverBase; }
+    if (ud.draftMat) { kill(ud.draftMat); ud.draftMat = null; }
+    const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    for (const m of mats) {
+      kill(m);
+      if (ud.texMat && m && m.map && m.map.dispose) m.map.dispose();
+    }
+  });
+  return n;
+}
+
 /** Каркас фурнитуры в выделении остаётся каркасом (свой материал). */
 function applyFrameSelection(o, ctx) {
   o.material = frameSelectionMaterial();

@@ -16,8 +16,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadModel, runBattle } from './scripts.battle-lib.mjs';
+import { decodeScriptBytes } from '../src/scripts/encoding.js';
 
 const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Строка скрипта по номеру (для колонки «место»): боевые файлы в cp1251. */
+function sourceLine(file, line) {
+  if (!line) return '';
+  try {
+    const text = decodeScriptBytes(fs.readFileSync(file));
+    const s = text.split(/\r\n|\n|\r/)[line - 1] || '';
+    return s.trim().slice(0, 120);
+  } catch (e) { return ''; }
+}
 
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
@@ -65,7 +76,7 @@ for (const s of scripts) {
   try {
     r = await runBattle({ script: s, root, modelFile: MODEL, probe: PROBE });
   } catch (e) {
-    rows.push({ file: s, ok: false, error: `ХОСТ: ${e && e.message}`, stubbed: [], phaseGaps: [], warns: 0, outs: 0 });
+    rows.push({ file: s, ok: false, error: `ХОСТ: ${e && e.message}`, at: '', src: '', stubbed: [], phaseGaps: [], warns: 0, outs: 0 });
     continue;
   }
   const stubbed = [...r.stubbed.keys()];
@@ -82,6 +93,8 @@ for (const s of scripts) {
     file: s,
     ok: r.ok,
     error: r.ok ? '' : `${r.error.name}: ${r.error.message}`,
+    at: r.ok ? '' : (r.error.at || ''),
+    src: r.ok ? '' : sourceLine(s, r.error.line),
     stubbed,
     phaseGaps,
     warns,
@@ -90,6 +103,7 @@ for (const s of scripts) {
   });
   const mark = r.ok ? '✔' : '✖';
   console.log(`${mark} ${path.relative(DIR, s)} — ${r.ok ? 'выполнен' : (r.error.name + ': ' + r.error.message)}`
+    + (r.ok ? '' : ` @ ${r.error.at || '?'}`)
     + (stubbed.length ? ` | глобалы: ${stubbed.join(', ')}` : '')
     + (phaseGaps.length ? ` | namespace: ${phaseGaps.length}` : ''));
 }
@@ -115,14 +129,14 @@ lines.push('');
 
 lines.push('## По скриптам');
 lines.push('');
-lines.push('| Скрипт | Итог | Ошибка | Не хватает глобалов | Заглушек namespace\'ов |');
-lines.push('|---|---|---|---|---|');
+lines.push('| Скрипт | Итог | Ошибка | Место | Строка | Не хватает глобалов | Заглушек namespace\'ов |');
+lines.push('|---|---|---|---|---|---|---|');
 for (const row of rows) {
   const rel = path.relative(DIR, row.file).replace(/\\/g, '/');
-  const err = row.error ? row.error.replace(/\|/g, '\\|').slice(0, 160) : '';
+  const cell = (t) => String(t || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').slice(0, 160);
   const st = row.stubbed.length ? row.stubbed.map((g) => `\`${g}\``).join(', ') : '—';
   const ph = row.phaseGaps.length ? row.phaseGaps.map((g) => `\`${g}\``).join(', ') : '—';
-  lines.push(`| ${rel} | ${row.ok ? '✔' : '✖'} | ${err} | ${st} | ${ph} |`);
+  lines.push(`| ${rel} | ${row.ok ? '✔' : '✖'} | ${cell(row.error)} | ${cell(row.at)} | ${cell(row.src)} | ${st} | ${ph} |`);
 }
 lines.push('');
 

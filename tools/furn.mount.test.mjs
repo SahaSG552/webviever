@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import { buildCatalog, defaultConfigPath } from './furn-export.mjs';
 import { mountDrills, mountName, mountQuat, normalizeMountInfo } from '../src/furn/mount.js';
 import { freshInfo, buildInfo } from '../src/furn/info.js';
+import { loadFurniture, resetFurnitureCache } from '../src/furn/catalog.js';
 
 const CONFIG = process.env.FURN_CONFIG || defaultConfigPath();
 const HAS_CONFIG = fs.existsSync(CONFIG);
@@ -104,6 +105,26 @@ test('freshInfo: петля получает чашку и планку, руч�
   const bare = freshInfo({ ...conf, info: null }, { groupName: 'Евровинты' });
   assert.equal(bare.drilling.panel1[0].d1, 8);
   assert.equal(bare.confidence, buildInfo(conf, { groupName: 'Евровинты' }).confidence);
+});
+
+test('каталог браузера не теряет собственное сверление позиции (drill)', async () => {
+  // normalize() в catalog.js раньше выбрасывал поле drill — buildInfo в браузере
+  // не видел отверстия простых позиций, и установка теряла присадку.
+  resetFurnitureCache();
+  const synth = {
+    groups: [{ id: 'g0', name: 'Евровинты', class: 1, fasteners: [{
+      id: 'g0-f0', key: 'k-conf', name: 'Конфирмат 7х50\rKON', class: 1, type: null,
+      params: {}, dims: {}, table: [], furniture: [], planes: [],
+      drill: { d1: 8, d2: 5, h: 50, h1: 0, h2: null, x: null, y: null },
+      info: null,
+    }] }],
+    schemes: [],
+  };
+  const cat = await loadFurniture('data:application/json,' + encodeURIComponent(JSON.stringify(synth)));
+  const f = cat.groups[0].fasteners[0];
+  assert.equal(f.drill.d1, 8, 'drill пережил normalize');
+  const dr = mountDrills(freshInfo(f, { groupName: 'Евровинты' }));
+  assert.deepEqual(dr.map(d => d.r), [4, 2.5], 'пласть и торец из свежего паспорта');
 });
 
 test('normalizeMountInfo: значение свойства и API-объект не теряются', () => {

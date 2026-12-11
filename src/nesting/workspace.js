@@ -7,7 +7,7 @@
 
 import { collectDrawing } from '../draw/collect.js';
 import { loadMaterials } from '../materials.js';
-import { nestingDocument } from './parts-json.js';
+import { nestingDocument, GRAIN_OF_TEX, rotationAllowOfTex } from './parts-json.js';
 import { createMaterialOverrides, materialKeyOf } from './material-params.js';
 import {
   createGroupsStore, materialsOfParts, effectiveMaterialParams,
@@ -24,6 +24,113 @@ import { mountEditor } from './editor.js';
 export const NESTING_STAGES = ['Детали', 'Материалы и группы', 'Раскрой', 'Сохранение'];
 export const nextStage = (s) => Math.min(NESTING_STAGES.length - 1, (Number(s) || 0) + 1);
 export const prevStage = (s) => Math.max(0, (Number(s) || 0) - 1);
+
+/* ---- этап 1: таблица деталей (сортировка/фильтры/правки) ----------------- */
+
+export const TEX_OPTIONS = [
+  { v: 0, label: 'По умолчанию' },
+  { v: 1, label: 'Горизонтально' },
+  { v: 2, label: 'Вертикально' },
+  { v: 3, label: 'Произвольное' },
+];
+
+/** Поворот текстуры на 90° (обмен длины/ширины): горизонталь ↔ вертикаль. */
+export const flipTex = (tex) => (Number(tex) === 1 ? 2 : Number(tex) === 2 ? 1 : (Number(tex) || 0));
+
+/** Стабильный ключ детали для выделения/переопределений: первый uid, иначе позиция. */
+export const partKeyOf = (p) => String((p && p.uids && p.uids[0]) || (p && (p.pos ?? p.part_id)) || '');
+
+const PART_SORT = {
+  pos: (p) => Number(p.pos) || 0,
+  desig: (p) => p.desig || '',
+  name: (p) => p.name || '',
+  material: (p) => p.material || '',
+  thickness: (p) => Number(p.thickness) || 0,
+  w: (p) => Number(p.size && p.size.w) || 0,
+  h: (p) => Number(p.size && p.size.h) || 0,
+  blankW: (p) => Number(p.blank && p.blank.blankW) || 0,
+  blankH: (p) => Number(p.blank && p.blank.blankH) || 0,
+  qty: (p) => Number(p.qty) || 0,
+};
+
+export function sortPartsList(parts, key, dir = 1) {
+  const f = PART_SORT[key] || PART_SORT.pos;
+  return [...(parts || [])].sort((a, b) => {
+    const x = f(a), y = f(b);
+    const c = typeof x === 'string' || typeof y === 'string'
+      ? String(x).localeCompare(String(y), 'ru')
+      : (x - y || 0);
+    return c * (dir < 0 ? -1 : 1);
+  });
+}
+
+export function filterPartsList(parts, { text = '', materialKey = '' } = {}) {
+  const t = String(text || '').trim().toLowerCase();
+  return (parts || []).filter((p) => {
+    if (materialKey && materialKeyOf(p) !== materialKey) return false;
+    if (!t) return true;
+    const hay = [p.pos, p.desig, p.name, p.material, p.matArt].map((v) => String(v ?? '').toLowerCase()).join(' ');
+    return hay.includes(t);
+  });
+}
+
+const PART_OVERRIDES_KEY = 'bv.nesting.part-overrides.v1';
+
+export function loadPartOverrides(storage) {
+  try {
+    const raw = storage && storage.getItem(PART_OVERRIDES_KEY);
+    const o = raw ? JSON.parse(raw) : null;
+    return o && typeof o === 'object' ? o : {};
+  } catch { return {}; }
+}
+
+export function savePartOverrides(storage, overrides) {
+  try { if (storage) storage.setItem(PART_OVERRIDES_KEY, JSON.stringify(overrides || {})); } catch { /* без persistence */ }
+}
+
+function rot90Pt(x, y, H) { return { x: H - y, y: x }; }
+
+/**
+ * Применить переопределения деталей (текстура/обмен габарита) к списку parts.
+ * swapWH = деталь повёрнута на 90° для раскроя: заготовка и контур
+ * поворачиваются, текстура зеркалится (1↔2). Возвращает новые объекты.
+ */
+export function applyPartOverrides(parts, overrides = {}) {
+  return (parts || []).map((p) => {
+    const ov = overrides[partKeyOf(p)];
+    if (!ov || (!ov.swapWH && ov.tex == null)) return p;
+    const out = { ...p };
+    let tex = ov.tex != null ? Number(ov.tex) || 0 : (Number(p.tex) || 0);
+    if (ov.swapWH) {
+      const outer = (((p.contours || [])[0] || {}).outer) || [];
+      const H = outer.reduce((m, pt) => Math.max(m, Number(pt[1]) || 0), 0);
+      const rotArr = ([x, y]) => { const q = rot90Pt(x, y, H); return [q.x, q.y]; };
+      const rotPt = (pt) => (pt ? rot90Pt(pt.x, pt.y, H) : pt);
+      out.contours = (p.contours || []).map((c) => ({ ...c, outer: (c.outer || []).map(rotArr) }));
+      if (p.contour && p.contour.elems) {
+        out.contour = {
+          ...p.contour,
+          elems: p.contour.elems.map((e) => {
+            if (!e) return e;
+            const n = { ...e };
+            if (n.p1) n.p1 = rotPt(n.p1);
+            if (n.p2) n.p2 = rotPt(n.p2);
+            if (n.c) n.c = rotPt(n.c);
+            return n;
+          }),
+        };
+      }
+      out.holes = (p.holes || []).map((h) => { const q = rot90Pt(h.x || 0, h.y || 0, H); return { ...h, x: q.x, y: q.y }; });
+      out.size = { w: p.size && p.size.h, h: p.size && p.size.w };
+      if (p.blank) out.blank = { blankW: p.blank.blankH, blankH: p.blank.blankW };
+      tex = flipTex(tex);
+    }
+    out.tex = tex;
+    out.grain = GRAIN_OF_TEX[tex] || 'default';
+    out.rotation_allow = rotationAllowOfTex(tex);
+    return out;
+  });
+}
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -74,6 +181,10 @@ const CSS = `
 .bv-nest-ws .sheet-w,.bv-nest-ws .sheet-h{width:64px}
 .bv-nest-ws .num-s{width:56px}
 .bv-nest-ws .unplaced{color:var(--bv-danger);font-size:var(--bv-fs-sm)}
+.bv-nest-ws th button.th-sort{border:0;background:transparent;padding:0;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}
+.bv-nest-ws th button.th-sort:hover{color:var(--bv-accent)}
+.bv-nest-ws tbody tr.sel{background:var(--bv-selected-bg)}
+.bv-nest-ws tbody tr.sel td{color:var(--bv-ink)}
 `;
 
 let styleAdded = false;
@@ -108,6 +219,8 @@ function createWorkspace(rootEl, opts) {
   const state = {
     stage: 0,
     getModel: typeof opts.getModel === 'function' ? opts.getModel : () => null,
+    // Пишет текстуру в модель (main: histOp). Нет у seed/тестов ⇒ локальный override.
+    setPartTex: typeof opts.setPartTex === 'function' ? opts.setPartTex : null,
     seedParts: Array.isArray(opts.parts) ? opts.parts : null,
     db: null,
     dbLoaded: false,
@@ -126,6 +239,13 @@ function createWorkspace(rootEl, opts) {
     dirHandle: null,
     saveFormat: 'dxf',
     refreshSeq: 0,
+    // этап 1: таблица деталей
+    sortKey: 'pos',
+    sortDir: 1,
+    filterText: '',
+    filterMaterial: '',
+    selectedParts: new Set(),
+    partOverrides: loadPartOverrides(storage),
   };
   const { url: initUrl, timeLimitS: initTime } = loadServerSettings(storage);
   state.serverUrl = initUrl;
@@ -143,8 +263,8 @@ function createWorkspace(rootEl, opts) {
     const seq = ++state.refreshSeq;
     const model = state.getModel();
     if (state.seedParts) {
-      state.parts = state.seedParts;
-      state.doc = { version: 1, units: 'mm', params: {}, parts: state.seedParts };
+      state.parts = applyPartOverrides(state.seedParts, state.partOverrides);
+      state.doc = { version: 1, units: 'mm', params: {}, parts: state.parts };
       state.result = null;
       recomputeMaterials();
       render();
@@ -166,7 +286,8 @@ function createWorkspace(rootEl, opts) {
     }
     state.drawingDoc = collectDrawing(model);
     state.doc = nestingDocument(state.drawingDoc);
-    state.parts = state.doc.parts;
+    state.parts = applyPartOverrides(state.doc.parts, state.partOverrides);
+    state.doc = { ...state.doc, parts: state.parts };
     state.result = null;
     state.report = [];
     recomputeMaterials();
@@ -305,6 +426,42 @@ function createWorkspace(rootEl, opts) {
     if (nextBtn) nextBtn.addEventListener('click', () => { state.stage = nextStage(state.stage); render(); });
   }
 
+  // ---- этап 1: правки деталей (текстура в модель, обмен габарита — локально) --
+
+  function persistPartOverrides() {
+    savePartOverrides(storage, state.partOverrides);
+  }
+
+  /** Задать текстуру детали: в модель (если есть писатель), обмен габарита сбросить. */
+  function setTexByKey(key, tex) {
+    const p = state.parts.find((pp) => partKeyOf(pp) === key);
+    const ov = { ...(state.partOverrides[key] || {}) };
+    delete ov.swapWH;
+    if (state.setPartTex && p && p.uids && p.uids.length) {
+      delete ov.tex;
+      state.setPartTex(p.uids, tex);
+    } else {
+      ov.tex = tex;
+    }
+    if (ov.tex == null && !ov.swapWH) delete state.partOverrides[key];
+    else state.partOverrides[key] = ov;
+    persistPartOverrides();
+    refreshParts();
+  }
+
+  /** Обменять длину/ширину выбранных деталей (поворот на 90° для раскроя). */
+  function swapSelectedDims() {
+    if (!state.selectedParts.size) return;
+    for (const key of state.selectedParts) {
+      const ov = { ...(state.partOverrides[key] || {}) };
+      ov.swapWH = !ov.swapWH;
+      if (!ov.swapWH && ov.tex == null) delete state.partOverrides[key];
+      else state.partOverrides[key] = ov;
+    }
+    persistPartOverrides();
+    refreshParts();
+  }
+
   function renderStageParts(body) {
     if (!state.parts.length) {
       const why = !state.seedParts && (!state.getModel() || !state.getModel()?.root)
@@ -317,21 +474,114 @@ function createWorkspace(rootEl, opts) {
       body.querySelector('[data-refresh]').addEventListener('click', () => refreshParts());
       return;
     }
-    const rows = state.parts.map((p) => `<tr>
+    const visible = sortPartsList(
+      filterPartsList(state.parts, { text: state.filterText, materialKey: state.filterMaterial }),
+      state.sortKey, state.sortDir);
+    const matKeys = [...new Set(state.parts.map((p) => materialKeyOf(p)))];
+    const texOptions = (cur) => TEX_OPTIONS.map((o) =>
+      `<option value="${o.v}"${Number(cur) === o.v ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
+    const arrow = (key) => state.sortKey === key ? (state.sortDir > 0 ? ' ↑' : ' ↓') : '';
+    const th = (key, label) => PART_SORT[key]
+      ? `<th><button type="button" class="th-sort" data-sort="${key}" title="Сортировать">${esc(label)}${arrow(key)}</button></th>`
+      : `<th>${esc(label)}</th>`;
+    const rows = visible.map((p) => {
+      const key = partKeyOf(p);
+      const sel = state.selectedParts.has(key);
+      return `<tr${sel ? ' class="sel"' : ''}>
+      <td><input type="checkbox" data-sel="${esc(key)}"${sel ? ' checked' : ''} aria-label="Выбрать деталь"></td>
       <td>${esc(p.pos ?? '')}</td><td>${esc(p.desig || '')}</td><td>${esc(p.name || '')}</td>
       <td style="text-align:left">${esc(String(p.material || '').split(/[\r\n]/)[0])}</td>
       <td>${esc(p.thickness)}</td>
-      <td>${Math.round(p.blank?.blankW || p.size?.w || 0)}×${Math.round(p.blank?.blankH || p.size?.h || 0)}</td>
-      <td>${esc(p.grain || '')}</td><td>${esc(p.qty)}</td></tr>`).join('');
+      <td>${Math.round(p.size?.w || 0)}</td><td>${Math.round(p.size?.h || 0)}</td>
+      <td>${Math.round(p.blank?.blankW || p.size?.w || 0)}</td><td>${Math.round(p.blank?.blankH || p.size?.h || 0)}</td>
+      <td><select data-tex="${esc(key)}" aria-label="Направление текстуры">${texOptions(p.tex)}</select></td>
+      <td>${esc(p.qty)}</td></tr>`;
+    }).join('');
+    const selCount = state.selectedParts.size;
     body.innerHTML = `
       <div class="row">
         <button type="button" data-refresh>Обновить из модели</button>
         <button type="button" disabled title="в следующей фазе: открытие DXF-файла как в оригинале">Файл DXF</button>
-        <span class="stat">Источник: текущая модель WV (collectDrawing → nestingDocument). Позиций: ${state.parts.length}</span>
+        <label>Поиск <input type="text" data-filter-text value="${esc(state.filterText)}" placeholder="поз./обозначение/имя/материал"></label>
+        <label>Материал <select data-filter-material>
+          <option value="">— все —</option>
+          ${matKeys.map((k) => `<option value="${esc(k)}"${state.filterMaterial === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}
+        </select></label>
+        <span class="stat">Позиций: ${visible.length} из ${state.parts.length}</span>
       </div>
-      <table><thead><tr><th>Поз.</th><th>Обозначение</th><th>Имя</th><th>Материал</th><th>Толщ., мм</th><th>Заготовка, мм</th><th>Зерно</th><th>Кол-во</th></tr></thead>
-      <tbody>${rows}</tbody></table>`;
+      <div class="row">
+        <span class="stat">Выбрано: ${selCount}</span>
+        <label>Текстура выбранным
+          <select data-bulk-tex>${texOptions(0)}</select></label>
+        <button type="button" data-bulk-apply ${selCount ? '' : 'disabled'}>Применить</button>
+        <button type="button" data-swap ${selCount ? '' : 'disabled'} title="Поменять длину и ширину выбранных деталей (поворот на 90° для раскроя)">Поменять ширину ↔ высоту</button>
+      </div>
+      <table><thead><tr>
+        <th><input type="checkbox" data-selall aria-label="Выбрать все видимые"></th>
+        ${th('pos', 'Поз.')}${th('desig', 'Обозначение')}${th('name', 'Имя')}${th('material', 'Материал')}
+        ${th('thickness', 'Толщ., мм')}${th('w', 'Длина, мм')}${th('h', 'Ширина, мм')}
+        ${th('blankW', 'Заготовка Д, мм')}${th('blankH', 'Заготовка Ш, мм')}
+        <th>Текстура</th>${th('qty', 'Кол-во')}
+      </tr></thead>
+      <tbody>${rows || '<tr><td colspan="12" class="hint">Ничего не найдено — измените фильтр.</td></tr>'}</tbody></table>`;
     body.querySelector('[data-refresh]').addEventListener('click', () => refreshParts());
+    body.querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => {
+      const key = b.dataset.sort;
+      if (state.sortKey === key) state.sortDir = -state.sortDir;
+      else { state.sortKey = key; state.sortDir = 1; }
+      render();
+    }));
+    const findInput = body.querySelector('[data-filter-text]');
+    findInput.addEventListener('input', () => {
+      state.filterText = findInput.value;
+      render();
+      const again = rootEl.querySelector('[data-filter-text]');
+      if (again) { again.focus(); try { again.setSelectionRange(again.value.length, again.value.length); } catch { /* linkedom */ } }
+    });
+    body.querySelector('[data-filter-material]').addEventListener('change', (e) => {
+      state.filterMaterial = e.target.value;
+      render();
+    });
+    body.querySelectorAll('[data-sel]').forEach((cb) => cb.addEventListener('change', () => {
+      if (cb.checked) state.selectedParts.add(cb.dataset.sel);
+      else state.selectedParts.delete(cb.dataset.sel);
+      render();
+    }));
+    const selAll = body.querySelector('[data-selall]');
+    if (selAll) selAll.addEventListener('change', () => {
+      for (const p of visible) {
+        const k = partKeyOf(p);
+        if (selAll.checked) state.selectedParts.add(k);
+        else state.selectedParts.delete(k);
+      }
+      render();
+    });
+    body.querySelectorAll('[data-tex]').forEach((sel) => sel.addEventListener('change', () => {
+      setTexByKey(sel.dataset.tex, Number(sel.value));
+    }));
+    body.querySelector('[data-bulk-apply]').addEventListener('click', () => {
+      const tex = Number(body.querySelector('[data-bulk-tex]').value);
+      const keys = [...state.selectedParts];
+      if (state.setPartTex) {
+        // Одна запись истории на всё выбранное: собираем uid всех деталей.
+        const uids = [];
+        for (const key of keys) {
+          const p = state.parts.find((pp) => partKeyOf(pp) === key);
+          if (p && p.uids) uids.push(...p.uids);
+          const ov = { ...(state.partOverrides[key] || {}) };
+          delete ov.swapWH; delete ov.tex;
+          if (ov.swapWH || ov.tex != null) state.partOverrides[key] = ov;
+          else delete state.partOverrides[key];
+        }
+        if (uids.length) state.setPartTex(uids, tex);
+      } else {
+        for (const key of keys) setTexByKey(key, tex);
+        return;
+      }
+      persistPartOverrides();
+      refreshParts();
+    });
+    body.querySelector('[data-swap]').addEventListener('click', swapSelectedDims);
   }
 
   function renderStageMaterials(body) {

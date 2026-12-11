@@ -1986,7 +1986,19 @@ function openDrawingPanel() {
 // детали текущей модели -> материалы/группы -> расчёт+редактор -> сохранение.
 function openNestingFromMenu() {
   if (!st.currentModel || !st.currentModel.root) { setStats('Сначала откройте модель'); return null; }
-  return openNestingWorkspace({ getModel: () => st.currentModel });
+  return openNestingWorkspace({ getModel: () => st.currentModel, setPartTex: setPartsTex });
+}
+
+/** Текстура деталей из раскроя: одна запись истории на все uid, панели перестраиваются точечно. */
+function setPartsTex(uids, tex) {
+  const nodes = [...new Set((uids || []).map(String))].map((u) => findNode(u)).filter((n) => n && n.panel);
+  if (!nodes.length) return false;
+  const before = nodes.map((n) => n.panel.tex);
+  const applyVals = (vals) => {
+    nodes.forEach((n, i) => { n.panel.tex = vals[i]; rebuildNodeObject(n); });
+  };
+  histOp('Текстура деталей: ' + tex, () => applyVals(nodes.map(() => tex)), () => applyVals(before));
+  return true;
 }
 
 // Панель CAM (sk-cam, N4): операции выделенной панели -> траектории -> G-code.

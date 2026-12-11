@@ -146,6 +146,11 @@ test('workspace stage 2: group lists its materials with remove button and cut-ty
   assert.equal(item.getAttribute('draggable'), 'true', 'material item is draggable between groups');
   assert.ok(card.querySelector('[data-unassign]'), 'remove-from-group button present');
   assert.ok(card.querySelector('[data-grp-cuttype]'), 'cut type select present');
+  assert.ok(card.querySelector('[data-grp-toggle]'), 'collapsible group header present');
+  assert.ok(card.textContent.includes('Материалов: 1'), 'group header shows material count');
+  const unconfCard = root.querySelector('[data-drop-unconf]');
+  assert.ok(unconfCard.querySelector('[data-create-from-mat]'), 'unconfigured material offers group-from-material');
+  assert.ok(unconfCard.querySelector('[data-clone-for]'), 'unconfigured material offers group-by-clone');
   // unconfigured zone holds the other materials, not the assigned one
   const unconf = root.querySelector('[data-drop-unconf]');
   assert.ok(unconf, 'unconfigured drop zone present');
@@ -166,9 +171,10 @@ test('workspace stage 1: sortable table with separate dimension columns and tex 
   assert.ok(root, 'workspace root element exists');
   assert.equal(root.hidden, false, 'workspace visible');
   const text = root.textContent;
-  for (const col of ['Длина', 'Ширина', 'Заготовка Д', 'Заготовка Ш', 'Текстура']) {
+  for (const col of ['Длина', 'Ширина', 'Текстура']) {
     assert.ok(text.includes(col), `column ${col} present`);
   }
+  assert.ok(!text.includes('Заготовка Д'), 'blank columns removed from the parts table');
   const texSelects = root.querySelectorAll('[data-tex]');
   assert.equal(texSelects.length, 3, 'one tex select per part');
   const sortBtns = root.querySelectorAll('[data-sort]');

@@ -204,12 +204,14 @@ const CSS = `
 .bv-nest-ws th button.th-sort:hover{color:var(--bv-accent)}
 .bv-nest-ws tbody tr.sel{background:var(--bv-selected-bg)}
 .bv-nest-ws tbody tr.sel td{color:var(--bv-ink)}
-.bv-nest-ws tbody tr[data-partkey]{cursor:pointer}
+.bv-nest-ws tbody tr[data-partkey]{cursor:pointer;user-select:none;-webkit-user-select:none}
 .bv-nest-ws .mat-item{display:flex;align-items:center;justify-content:space-between;gap:var(--bv-sp-2);
   border:1px solid var(--bv-line);border-radius:var(--bv-r-sm);background:var(--bv-bg-control);
   padding:var(--bv-sp-1) var(--bv-sp-2);margin-bottom:var(--bv-sp-1);cursor:grab}
 .bv-nest-ws .mat-item button{width:26px;height:26px;padding:0;flex:none}
 .bv-nest-ws fieldset.drop-ok{border-color:var(--bv-ok)}
+.bv-nest-ws .grp-head{display:flex;align-items:center;gap:var(--bv-sp-2);flex-wrap:wrap;margin-bottom:var(--bv-sp-1)}
+.bv-nest-ws .grp-toggle{width:26px;padding:0;flex:none}
 `;
 
 let styleAdded = false;
@@ -271,6 +273,7 @@ function createWorkspace(rootEl, opts) {
     filterMaterial: '',
     selectedParts: new Set(),
     anchorPartKey: null,
+    collapsedGroups: new Set(),
     partOverrides: loadPartOverrides(storage),
   };
   const { url: initUrl, timeLimitS: initTime } = loadServerSettings(storage);
@@ -521,7 +524,6 @@ function createWorkspace(rootEl, opts) {
       <td style="text-align:left">${esc(String(p.material || '').split(/[\r\n]/)[0])}</td>
       <td>${esc(p.thickness)}</td>
       <td>${Math.round(p.size?.w || 0)}</td><td>${Math.round(p.size?.h || 0)}</td>
-      <td>${Math.round(p.blank?.blankW || p.size?.w || 0)}</td><td>${Math.round(p.blank?.blankH || p.size?.h || 0)}</td>
       <td><select data-tex="${esc(key)}" aria-label="Направление текстуры">${texOptions(p.tex)}</select></td>
       <td>${esc(p.qty)}</td></tr>`;
     }).join('');
@@ -548,10 +550,9 @@ function createWorkspace(rootEl, opts) {
         <th><input type="checkbox" data-selall aria-label="Выбрать все видимые"></th>
         ${th('pos', 'Поз.')}${th('desig', 'Обозначение')}${th('name', 'Имя')}${th('material', 'Материал')}
         ${th('thickness', 'Толщ., мм')}${th('w', 'Длина, мм')}${th('h', 'Ширина, мм')}
-        ${th('blankW', 'Заготовка Д, мм')}${th('blankH', 'Заготовка Ш, мм')}
         <th>Текстура</th>${th('qty', 'Кол-во')}
       </tr></thead>
-      <tbody>${rows || '<tr><td colspan="12" class="hint">Ничего не найдено — измените фильтр.</td></tr>'}</tbody></table>`;
+      <tbody>${rows || '<tr><td colspan="10" class="hint">Ничего не найдено — измените фильтр.</td></tr>'}</tbody></table>`;
     body.querySelector('[data-refresh]').addEventListener('click', () => refreshParts());
     body.querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => {
       const key = b.dataset.sort;
@@ -659,6 +660,12 @@ function createWorkspace(rootEl, opts) {
             <option value="">— не настроен —</option>
             ${groups.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}
           </select></label></div>
+        <div class="row">
+          <button type="button" data-create-from-mat="${esc(m.key)}" title="Новая группа с параметрами этого материала (листы/kerf/trim из базы)">+ Группа по параметрам материала</button>
+          ${groups.length ? `<label>на основе <select data-clone-src="${esc(m.key)}" aria-label="Группа-образец">
+            ${groups.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}
+          </select></label><button type="button" data-clone-for="${esc(m.key)}" title="Копия выбранной группы настроек для этого материала">+ Группа-копия</button>` : ''}
+        </div>
       </div>`;
     }).join('');
 
@@ -675,14 +682,19 @@ function createWorkspace(rootEl, opts) {
           <input type="number" class="sheet-h" min="1" step="1" value="${s.h}" data-g="${esc(g.id)}" data-si="${si}" aria-label="Высота листа">
           <button type="button" data-del-sheet="${esc(g.id)}:${si}">×</button>
         </span>`).join('');
+      const collapsed = state.collapsedGroups.has(g.id);
       return `<fieldset class="grp-card" data-group-card="${esc(g.id)}">
-        <legend>Группа настроек</legend>
+        <div class="grp-head">
+          <button type="button" class="grp-toggle" data-grp-toggle="${esc(g.id)}" aria-expanded="${collapsed ? 'false' : 'true'}" title="${collapsed ? 'Развернуть группу' : 'Свернуть группу'}">${collapsed ? '▶' : '▼'}</button>
+          <input type="text" class="num-s grp-name" style="width:160px" value="${esc(g.name)}" data-grp-name="${esc(g.id)}" aria-label="Название группы">
+          <span class="badge">Материалов: ${assigned.length}</span>
+          <button type="button" data-del-group="${esc(g.id)}">Удалить группу</button>
+        </div>
+        ${collapsed ? '' : `
         <div class="row">
-          <label>Название <input type="text" class="num-s" style="width:160px" value="${esc(g.name)}" data-grp-name="${esc(g.id)}"></label>
           <label>Постпроцессор <select data-grp-post="${esc(g.id)}">
             ${POSTPROCESSORS.map((pp) => `<option value="${pp.id}"${pp.id === (g.postprocessor || 'dxf') ? ' selected' : ''}>${esc(pp.label)}</option>`).join('')}
           </select></label>
-          <button type="button" data-del-group="${esc(g.id)}">Удалить группу</button>
         </div>
         <div class="row">
           <label>Пропил kerf, мм <input type="number" class="num-s" min="0" step="0.5" value="${g.kerf ?? ''}" data-grp-kerf="${esc(g.id)}" placeholder="по материалу"></label>
@@ -702,8 +714,8 @@ function createWorkspace(rootEl, opts) {
         ${matItems || '<p class="hint">Пусто — перетащите материал сюда.</p>'}
         <div class="hint">Форматы листов группы (пусто — форматы материала из базы):</div>
         ${sheets}
-        <div class="row"><button type="button" data-add-sheet="${esc(g.id)}">+ Формат</button>
-          <span class="stat">Материалов: ${assigned.length}</span></div>
+        <div class="row"><button type="button" data-add-sheet="${esc(g.id)}">+ Формат</button></div>
+        `}
       </fieldset>`;
     }).join('');
 
@@ -751,6 +763,41 @@ function createWorkspace(rootEl, opts) {
       recomputeMaterialsLight();
       render();
     });
+    body.querySelectorAll('[data-grp-toggle]').forEach((b) => b.addEventListener('click', () => {
+      const id = b.dataset.grpToggle;
+      if (state.collapsedGroups.has(id)) state.collapsedGroups.delete(id);
+      else state.collapsedGroups.add(id);
+      render();
+    }));
+    body.querySelectorAll('[data-create-from-mat]').forEach((b) => b.addEventListener('click', () => {
+      const key = b.dataset.createFromMat;
+      const m = state.materials.find((x) => x.key === key);
+      if (!m) return;
+      const p = m.params;
+      const g = state.groupsStore.createGroup(p.name || 'Группа материала', {
+        sheets: (p.sheets || []).map((s) => ({ ...s })),
+        trimMm: p.trimMm, kerf: p.kerf, spacing: p.spacing,
+        rotation: p.rotation, postprocessor: p.postprocessor || 'dxf',
+      });
+      if (g) state.groupsStore.assign(key, g.id);
+      recomputeMaterialsLight();
+      render();
+    }));
+    body.querySelectorAll('[data-clone-for]').forEach((b) => b.addEventListener('click', () => {
+      const key = b.dataset.cloneFor;
+      const sel = body.querySelector('[data-clone-src="' + key.replace(/"/g, '') + '"]');
+      const srcId = sel ? sel.value : '';
+      const src = state.groupsStore.groups().find((x) => x.id === srcId);
+      if (!src) return;
+      const g = state.groupsStore.createGroup(src.name + ' (копия)', {
+        postprocessor: src.postprocessor, kerf: src.kerf, spacing: src.spacing,
+        trimMm: src.trimMm, rotation: src.rotation, cutType: src.cutType,
+        sheets: (src.sheets || []).map((s) => ({ ...s })),
+      });
+      if (g) state.groupsStore.assign(key, g.id);
+      recomputeMaterialsLight();
+      render();
+    }));
     body.querySelectorAll('[data-unassign]').forEach((b) => b.addEventListener('click', () => {
       state.groupsStore.assign(b.dataset.unassign, null);
       recomputeMaterialsLight();

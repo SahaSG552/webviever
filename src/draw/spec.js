@@ -158,7 +158,7 @@ const PANEL_DEFS = [
   { key: 'holesPlate', title: 'Отверстия в пласть', value: p => panelInfo(p).holesPlate },
   { key: 'holesEnd', title: 'Отверстия торцевые', value: p => panelInfo(p).holesEnd },
   { key: 'edgeMaterials', title: 'Кромка (материал)', align: 'start', value: p => panelInfo(p).edgeMaterials.join('; ') },
-  { key: 'edgeCount', title: 'Кромок', value: p => panelInfo(p).butts.length },
+  { key: 'edgeCount', title: 'Кромок', value: p => panelInfo(p).edgeCount },
   { key: 'edgeLength', title: 'Кромка, длина', value: p => panelInfo(p).edgeLength, display: (v, f) => fmtNum(v, f.locale) },
   { key: 'coatingFace', title: 'Покрытие лицевое', align: 'start', value: p => panelInfo(p).coatingFace.join('; ') },
   { key: 'coatingBack', title: 'Покрытие нелицевое', align: 'start', value: p => panelInfo(p).coatingBack.join('; ') },
@@ -245,6 +245,7 @@ function panelInfo(part) {
   }));
 
   const edgeMaterials = uniq(butts.map(b => clean(b && b.mat)));
+  const qty = Math.max(1, Number(part?.qty) || 1);
   const coatingFace = uniq(plastics.filter(pl => plasticSide(pl) === 'face').map(plasticName));
   const coatingBack = uniq(plastics.filter(pl => plasticSide(pl) === 'back').map(plasticName));
   const allPlastics = uniq(plastics.map(plasticName));
@@ -257,7 +258,8 @@ function panelInfo(part) {
     holes, cuts, butts, plastics: allPlastics,
     holesPlate, holesEnd,
     groovesFace, groovesBack, groovesEnd, grooveNames,
-    edgeMaterials, edgeLength: sum(butts, b => b.length ?? b.len ?? 0),
+    // длина/число кромок — ИТОГО по всем деталям позиции (для закупки кромки)
+    edgeMaterials, edgeCount: butts.length * qty, edgeLength: sum(butts, b => b.length ?? b.len ?? 0) * qty,
     coatingFace, coatingBack
   };
 }

@@ -15,11 +15,29 @@ function walk(node, fn) {
   for (const c of node.children || []) walk(c, fn);
 }
 
-/** Ключ одинаковой детали: обозначение + габарит + толщина + материал. */
+const round1 = (v) => Math.round((Number(v) || 0) * 10) / 10;
+
+/**
+ * Подпись обработки детали для ключа группировки: кромки (элемент/грань,
+ * материал, толщина, ширина) и отверстия (позиция, Ø, глубина, ось, знак).
+ * Без неё зеркальные боковины одного габарита сворачивались в одну позицию,
+ * и в спецификацию попадали кромки и присадка только первой из них.
+ */
+function featuresSig(panel) {
+  const butts = (Array.isArray(panel.butts) ? panel.butts : [])
+    .map((b) => [b.elem, b.cutIndex ?? -1, b.mat || '', b.thick ?? '', b.width ?? ''].join(','))
+    .sort().join(';');
+  const holes = (Array.isArray(panel.holes) ? panel.holes : [])
+    .map((h) => [round1(h.x), round1(h.y), round1(h.r ?? (h.d != null ? Number(h.d) / 2 : 0)), round1(h.depth), h.axis ?? '', h.sign ?? ''].join(','))
+    .sort().join(';');
+  return butts + '#' + holes;
+}
+
+/** Ключ одинаковой детали: обозначение + габарит + толщина + материал + обработка. */
 function partKey(node, panel, size) {
   const desig = node.desig || node.artPos || node.name || '';
   const mat = panel.mat || '';
-  return [desig, size.w.toFixed(1), size.h.toFixed(1), panel.thickness, mat].join('|');
+  return [desig, size.w.toFixed(1), size.h.toFixed(1), panel.thickness, mat, featuresSig(panel)].join('|');
 }
 
 /** Габарит контура панели (X — «длина», Y — «ширина»). */

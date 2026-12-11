@@ -16,7 +16,7 @@ import { transformedOuter } from './export.js';
 
 export const SERVER_URL_KEY = 'bv.nesting.server.url';
 export const TIME_LIMIT_KEY = 'bv.nesting.server.time_limit_s';
-export const DEFAULT_SERVER_URL = 'http://127.0.0.1:8090';
+export const DEFAULT_SERVER_URL = 'http://127.0.0.1:8091';
 // Дефолт wm-nesting (params time_limit_s=30); сервер сам клампит в 0.5..120.
 export const DEFAULT_TIME_LIMIT_S = 30;
 export const SERVER_PATH = '/nesting/api/parts/json';

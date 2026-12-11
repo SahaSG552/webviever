@@ -96,8 +96,8 @@ test('solveOnServer: fake 200 returns groups as-is, posts JSON to endpoint', asy
     seenBody = JSON.parse(init.body);
     return { ok: true, status: 200, json: async () => serverBody };
   };
-  const data = await solveOnServer(payload, { url: 'http://127.0.0.1:8090/', fetchImpl });
-  assert.equal(seenUrl, 'http://127.0.0.1:8090/nesting/api/parts/json');
+  const data = await solveOnServer(payload, { url: 'http://127.0.0.1:8091/', fetchImpl });
+  assert.equal(seenUrl, 'http://127.0.0.1:8091/nesting/api/parts/json');
   assert.equal(seenMethod, 'POST');
   assert.ok(Array.isArray(seenBody.materials) && seenBody.materials.length === 1);
   assert.equal(seenBody.params.time_limit_s, 5);
@@ -124,7 +124,7 @@ test('solveOnServer: network failure hints at the service URL', async () => {
     solveOnServer({}, { url: DEFAULT_SERVER_URL, fetchImpl }),
     (err) => {
       assert.equal(err.code, 'network');
-      assert.match(err.message, /127\.0\.0\.1:8090/);
+      assert.match(err.message, /127\.0\.0\.1:8091/);
       assert.match(err.message, /wm-nesting/);
       return true;
     },

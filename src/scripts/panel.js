@@ -49,6 +49,7 @@ const CSS = `
 .bv-scr-tools button,.bv-scr-mount button,.bv-scr-miss button{background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);
   border-radius:var(--bv-r-sm, 6px);padding:4px 9px;font:inherit;cursor:pointer;white-space:nowrap}
 .bv-scr-tools button:hover,.bv-scr-mount button:hover,.bv-scr-miss button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong, #4a5568)}
+.bv-scr-tools button:disabled{opacity:.45;cursor:default}
 .bv-scr-tools input[type=text]{flex:1 1 160px;min-width:120px;background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);
   border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit}
 .bv-scr-tools input[type=file]{display:none}
@@ -170,11 +171,21 @@ export function mountScriptPanel(opts = {}) {
   const favBtn = el('button', 'bv-scr-favbtn', '');
   favBtn.innerHTML = icon('bookmark') + '<span>Быстрый запуск</span>';
   favBtn.title = 'Панель быстрого запуска';
+  // «Стоп» — отмена идущего прогона (rt.cancel()). Честно: во время синхронного
+  // rt.run главный поток занят и кликнуть нельзя; кнопка работает на await-точках
+  // запуска (доступ/папки, паузы GetEdge/requestFolder — там свои отмены) и ставит
+  // флаг, который движок проверяет на границах API (emit, обходы, доступ Model[i]).
+  const stopBtn = el('button', null, 'Стоп');
+  stopBtn.setAttribute('data-action', 'stop');
+  stopBtn.disabled = true;
+  stopBtn.title = 'Остановить выполняющийся скрипт и откатить его изменения. '
+    + 'Срабатывает на точках проверки движка (журнал, обход панелей/отверстий/контуров); '
+    + 'чистый while(true) без вызовов API не прерывается.';
   // Пути/режим/прямое монтирование — только пока папка скриптов не выбрана
   // (первичная настройка); после подключения панель — просто дерево + ⟳.
   const setupRow = el('div', 'bv-scr-setup');
   setupRow.append(mountPath, mountMode, mountBtn);
-  tools.append(mountScriptsBtn, refreshBtn, favBtn);
+  tools.append(mountScriptsBtn, refreshBtn, favBtn, stopBtn);
 
   const mountList = el('div', 'bv-scr-mount');
 
@@ -1031,11 +1042,24 @@ export function mountScriptPanel(opts = {}) {
   /** Остановка до старта расчёта: снимает запрос на время preflight
    *  (перечитывание папок, диалог доступа). Синхронный `rt.run` уже нельзя
    *  прервать из UI — движок Базиса синхронный. */
+  /** Кнопка «Стоп» активна только во время прогона и до первого запроса. */
+  function refreshStopBtn() {
+    stopBtn.disabled = !runningPath || stopRequested;
+  }
+
+  stopBtn.onclick = () => { stopScript(runningPath); };
+
+  // Флаг для preflight (`stopRequested`, проверки между await-точками запуска)
+  // + `rt.cancel()` для самого движка: прерывает на границах API (emit, обходы
+  // Model/Holes/контуров) с откатом модели. Во время синхронного `rt.run`
+  // кликнуть нельзя (поток занят) — кнопка честна в подсказке, а не терминатор.
   function stopScript(path) {
     if (!runningPath) return false;
     if (path && path !== runningPath) return false;
     stopRequested = true;
     logLine('warn', 'остановка: запрошена');
+    try { rt.cancel(); } catch (e) { logLine('error', `не удалось запросить отмену: ${e && e.message}`); }
+    refreshStopBtn();
     try { browser.refresh(); } catch (e) { /* дерево ещё не смонтировано */ }
     return true;
   }
@@ -1047,6 +1071,7 @@ export function mountScriptPanel(opts = {}) {
     }
     runningPath = path;
     stopRequested = false;
+    refreshStopBtn();
     try { browser.refresh(); } catch (e) { /* дерево ещё не смонтировано */ }
     try { if (typeof opts.onStateChange === 'function') opts.onStateChange(); } catch (e) { /* панель не обязана */ }
     const endProgress = progressBegin('Запуск: ' + baseName(path));
@@ -1057,6 +1082,7 @@ export function mountScriptPanel(opts = {}) {
     } finally {
       runningPath = null;
       stopRequested = false;
+      refreshStopBtn();
       endProgress();
       try { browser.refresh(); } catch (e) { /* панель уже закрыта */ }
       try { if (typeof opts.onStateChange === 'function') opts.onStateChange(); } catch (e) { /* панель не обязана */ }
@@ -1079,6 +1105,7 @@ export function mountScriptPanel(opts = {}) {
     // ждём полностью — обход метаданных асинхронный, UI не блокируется.
     await recalcFolders(scriptFolders(path));
     const t2 = now();
+    if (stopRequested) return { ok: false, cancelled: true };
     // Папки, которые скрипт ищет по абсолютным путям в исходнике, показываем
     // ДО прогона. Скрипт всё равно запускаем: часть скриптов сама сообщает
     // точный путь alert-ом, и после прогона список уточняется. Но даже если
@@ -1336,6 +1363,8 @@ export function mountScriptPanel(opts = {}) {
     runScript,
     /** Полный путь выполняющегося скрипта или null. */
     runningPath: () => runningPath,
+    /** Кнопка «Стоп» панели (для тестов/диагностики состояния прогона). */
+    stopBtn,
     isRunning: (path) => !!runningPath && runningPath === path,
     stopScript,
     run,

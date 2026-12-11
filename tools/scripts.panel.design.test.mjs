@@ -427,3 +427,35 @@ test('панель: если скрипту не хватило папки — �
   assert.ok(miss.textContent.includes('bazis_import'), miss.textContent);
   panel.dispose();
 });
+
+test('панель: кнопка «Стоп» активна во время прогона, зовёт rt.cancel() и гаснет после', async () => {
+  const doc = await makeDom();
+  if (!doc) return;
+  const rt = makeRuntime({ 'Фасады_мастер.js': "system.log('пошли');" });
+  const settings = createScriptSettings({ storage: memStorage() });
+  const panel = mountScriptPanel({ runtime: rt, document: doc, settings });
+  await panel.loadScriptFolder(tree);
+
+  const stopBtn = panel.el.querySelector('button[data-action="stop"]');
+  assert.ok(stopBtn, 'кнопка «Стоп» есть в панели');
+  assert.equal(panel.stopBtn, stopBtn, 'панель отдаёт кнопку в своём API');
+  assert.equal(stopBtn.disabled, true, 'без прогона кнопка отключена');
+
+  let cancels = 0;
+  const origCancel = rt.cancel.bind(rt);
+  rt.cancel = () => { cancels++; return origCancel(); };
+
+  const path = `${SCRIPT_DIR}/Фасады_мастер.js`;
+  const running = panel.runScript(path);   // preflight-await: поток свободен, клик достижим
+  assert.equal(stopBtn.disabled, false, 'во время прогона кнопка активна');
+  assert.equal(panel.stopScript(path), true, 'стоп по текущему прогону принят');
+  assert.equal(cancels, 1, 'stopScript соединён с rt.cancel() движка');
+  assert.equal(stopBtn.disabled, true, 'после запроса отмены кнопка гаснет');
+
+  const res = await running;
+  assert.equal(res.ok, false, 'прогон остановлен до старта расчёта');
+  assert.equal(res.cancelled, true);
+  assert.equal(stopBtn.disabled, true, 'после прогона кнопка снова отключена');
+  assert.equal(panel.stopScript(path), false, 'вне прогона стоп не принимается');
+  panel.dispose();
+});

@@ -915,14 +915,23 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   cursor: pointer;
 }
 #vcube .vface:hover { background: var(--bv-accent); border-color: var(--bv-accent); color: var(--bv-accent-ink); }
-/* углы куба — изометрия по октанту (§render3d-plan R2) */
+/* углы куба — изометрия по октанту (§render3d-plan R2): треугольные фаски на срезах вершин.
+   Размер и положение — inline из views.js (cornerStyle), здесь только вид. */
 #vcube .vcorner {
-  position: absolute; left: 50%; top: 50%; width: 13px; height: 13px; margin: -7px;
-  border: 1px solid var(--bv-border, #444a55); border-radius: 3px;
-  background: color-mix(in srgb, var(--bv-accent) 12%, transparent);
+  position: absolute; left: 50%; top: 50%;
+  background: var(--bv-line-strong);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
   cursor: pointer; backface-visibility: hidden;
 }
-#vcube .vcorner:hover { background: var(--bv-accent); border-color: var(--bv-accent); }
+/* заливка — тот же треугольник, вписанный на 1px внутрь (вершина 60°: −2px сверху, −3px по высоте и −3.46px по основанию) */
+#vcube .vcorner::after {
+  content: ''; position: absolute; left: 50%; top: 2px;
+  width: calc(100% - 3.46px); height: calc(100% - 3px);
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--bv-accent) 14%, var(--bv-bg-raised));
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+#vcube .vcorner:hover, #vcube .vcorner:hover::after { background: var(--bv-accent); }
 #vcube .v-front { transform: translateZ(25px); }
 #vcube .v-back { transform: rotateY(180deg) translateZ(25px); }
 #vcube .v-right { transform: rotateY(90deg) translateZ(25px); }

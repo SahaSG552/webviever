@@ -95,12 +95,37 @@ const CORNER_SIGNS = (() => {
   return out;
 })();
 
+// Геометрия куба, px: полусфера и срез угла по ребру. Грани срезаны восьмиугольником,
+// углы — равносторонние треугольники в плоскости среза (нормаль (sx,sy,sz)/√3),
+// вершина треугольника — на вертикальном ребре, основание — на горизонтальной грани.
+const HALF = 25;
+const CHAMFER = 12;
+const CORNER_W = CHAMFER * Math.SQRT2;         // сторона треугольника
+const CORNER_H = CHAMFER * Math.sqrt(6) / 2;   // высота треугольника
+const CUT = CHAMFER / (2 * HALF) * 100;                            // срез угла грани, % от её стороны
+const CUT_PCT = CUT.toFixed(2) + '%', CUT_REST = (100 - CUT).toFixed(2) + '%';
+const FACE_CLIP = `polygon(${CUT_PCT} 0, ${CUT_REST} 0, 100% ${CUT_PCT}, 100% ${CUT_REST}, ` +
+  `${CUT_REST} 100%, ${CUT_PCT} 100%, 0 ${CUT_REST}, 0 ${CUT_PCT})`;
+
+/** Размер и matrix3d треугольника-фаски на вершине (sx,sy,sz); центр элемента — центр куба. */
+function cornerStyle([sx, sy, sz]) {
+  const n = [sx, sy, sz].map(k => k / Math.sqrt(3));          // нормаль среза (лицевая сторона — наружу)
+  const v = [-sx, 2 * sy, -sz].map(k => k / Math.sqrt(6));    // «вниз» элемента: от вершины к основанию
+  const u = [sz, 0, -sx].map(k => k / Math.SQRT2);            // «вправо»; u × v = n
+  const d = (3 * HALF - CHAMFER) / Math.sqrt(3);              // центр куба → плоскость среза
+  const t = n.map((k, i) => d * k - CORNER_H / 6 * v[i]);     // центр элемента = центроид − H/6·v
+  const m = [u[0], u[1], u[2], 0, v[0], v[1], v[2], 0, n[0], n[1], n[2], 0, t[0], t[1], t[2], 1];
+  return `width:${CORNER_W.toFixed(2)}px;height:${CORNER_H.toFixed(2)}px;` +
+    `margin:${(-CORNER_H / 2).toFixed(2)}px 0 0 ${(-CORNER_W / 2).toFixed(2)}px;` +
+    `transform:matrix3d(${m.map(x => +x.toFixed(5)).join(',')})`;
+}
+
 export function buildCube(container, onFace) {
-  const corners = CORNER_SIGNS.map(([sx, sy, sz]) =>
-    `<div class="vcorner" data-v="iso:${sx},${sy},${sz}" style="transform:translate3d(${sx * 30}px,${sy * 30}px,${sz * 30}px)"></div>`
+  const corners = CORNER_SIGNS.map(s =>
+    `<div class="vcorner" data-v="iso:${s.join(',')}" style="${cornerStyle(s)}"></div>`
   ).join('');
   container.innerHTML = '<div class="vinner">' +
-    Object.keys(FACE_LABEL).map(k => `<div class="vface v-${k}" data-v="${k}">${FACE_LABEL[k]}</div>`).join('') +
+    Object.keys(FACE_LABEL).map(k => `<div class="vface v-${k}" data-v="${k}" style="clip-path:${FACE_CLIP}">${FACE_LABEL[k]}</div>`).join('') +
     corners +
     '</div>';
   container.querySelectorAll('[data-v]').forEach(f => f.addEventListener('click', () => onFace(f.dataset.v)));

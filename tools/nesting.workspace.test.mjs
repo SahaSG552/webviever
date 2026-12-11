@@ -87,8 +87,8 @@ test('workspace: parts -> materials without group -> group -> state kept', async
   assert.ok(calcBtn, 'single browser race button');
   calcBtn.click();
   text = root.textContent;
-  assert.match(text, /листов: \d+/, 'material section shows sheet count');
-  assert.ok(root.querySelector('[data-mat-section]'), 'per-material section rendered');
+  assert.match(text, /листов: \d+/, 'postprocessor section shows sheet count');
+  assert.ok(root.querySelector('[data-post-section]'), 'per-postprocessor section rendered');
   assert.ok(root.querySelector('[data-sheet-svg]'), 'cut card canvas rendered');
   assert.ok(ws.state.result && ws.state.result.sheets.length >= 1, 'browser result sheets');
   assert.equal(ws.state.result.source, 'browser');

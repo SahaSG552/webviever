@@ -374,35 +374,34 @@ function createWorkspace(rootEl, opts) {
     return state.materials.filter((m) => m.configured && m.groupId);
   }
 
-  /** Статистика по материалу для заголовка секции этапа 3. */
-  function matStats(key) {
-    const entry = state.resultByMaterial.get(key);
-    const variants = entry?.variants || (entry?.sheets ? [{ postLabel: '', sheets: entry.sheets }] : []);
-    const sheetsAll = variants.flatMap((v) => v.sheets || []);
-    const avgWaste = sheetsAll.length
-      ? Math.round((sheetsAll.reduce((a, s) => a + (Number(s.wastePct) || 0), 0) / sheetsAll.length) * 10) / 10
-      : 0;
-    const m = state.materials.find((x) => x.key === key);
-    const name = m?.params?.name || sheetsAll[0]?.materialName || key;
-    const perPost = variants.length > 1
-      ? ` (${variants.map((v) => `${v.postLabel}: ${v.sheets.length}`).join(', ')})`
-      : '';
-    return {
-      name,
-      count: sheetsAll.length,
-      avgWaste,
-      text: `${name} — листов: ${sheetsAll.length}${perPost}, средний отход: ${avgWaste}%`,
-    };
+  // Этап 3: главное в иерархии — постпроцессор (сохранение дальше идёт
+  // пакетно по постам в свою папку), внутри — материал → лист → детали.
+  function postsTreeData() {
+    const byPost = new Map();
+    for (const [key, entry] of state.resultByMaterial) {
+      if (!state.materials.some((m) => m.key === key)) continue;
+      for (const v of entry?.variants || []) {
+        const pid = v.postId || '';
+        if (!byPost.has(pid)) byPost.set(pid, { postId: pid, postLabel: v.postLabel || pid || 'Без постпроцессора', mats: [] });
+        byPost.get(pid).mats.push({ key, variant: v });
+      }
+    }
+    return [...byPost.values()];
   }
 
-  function matTreeHtml(key) {
-    const entry = state.resultByMaterial.get(key);
-    const variants = entry?.variants || [];
-    return variants.map((v) => {
-      const postNode = `post:${key}:${v.postId || ''}`;
-      const postOpen = state.treeOpen.has(postNode);
-      const sheetsHtml = postOpen ? v.sheets.map((s, i) => {
-        const sheetNode = `${postNode}:sheet:${i}`;
+  function postSectionInnerHtml(postId) {
+    const post = postsTreeData().find((p) => p.postId === postId);
+    if (!post) return '';
+    const postNode = 'posttop:' + postId;
+    const open = state.treeOpen.has(postNode);
+    const totalSheets = post.mats.reduce((n, e) => n + (e.variant.sheets?.length || 0), 0);
+    const matsHtml = open ? post.mats.map(({ key, variant: v }) => {
+      const matNode = `${postNode}:mat:${key}`;
+      const matOpen = state.treeOpen.has(matNode);
+      const m = state.materials.find((x) => x.key === key);
+      const name = m?.params?.name || v.sheets[0]?.materialName || key;
+      const sheetsHtml = matOpen ? (v.sheets || []).map((s, i) => {
+        const sheetNode = `${matNode}:sheet:${i}`;
         const parts = (s.placements || []).map((pl) => {
           const part = pl.part || {};
           const label = [part.pos ?? pl.part_id, part.name || part.desig || pl.part_id].filter((x) => x !== '' && x != null).join(' · ');
@@ -416,20 +415,15 @@ function createWorkspace(rootEl, opts) {
           ${state.treeOpen.has(sheetNode) ? `<ul class="sheet-parts">${parts || '<li class="hint">Пусто</li>'}</ul>` : ''}
         </div>`;
       }).join('') : '';
-      return `<div class="post-node">
-        <button type="button" class="tree-btn" data-tree-post="${esc(postNode)}">${postOpen ? '▼' : '▶'} ${esc(v.postLabel)} — листов: ${v.sheets.length}</button>
+      return `<div class="mat-node">
+        <button type="button" class="tree-btn mat-tree-btn" data-tree-mat="${esc(matNode)}" data-mat="${esc(key)}" data-post="${esc(v.postId || '')}">${matOpen ? '▼' : '▶'} ${esc(name)} — листов: ${(v.sheets || []).length}</button>
         ${sheetsHtml}
       </div>`;
-    }).join('');
-  }
-
-  function matSectionInnerHtml(key) {
-    const st = matStats(key);
-    const matNode = 'mat:' + key;
-    const open = state.treeOpen.has(matNode);
-    return `<legend data-mat-stats>${esc(st.text)}</legend>
-      <button type="button" class="tree-btn mat-tree-btn" data-tree-mat="${esc(matNode)}">${open ? '▼' : '▶'} ${esc(st.name)}</button>
-      ${open ? `<div data-mat-tree>${matTreeHtml(key)}</div>` : ''}`;
+    }).join('') : '';
+    const text = `${post.postLabel} — материалов: ${post.mats.length}, листов: ${totalSheets}`;
+    return `<legend data-post-stats>${esc(text)}</legend>
+      <button type="button" class="tree-btn post-tree-btn" data-tree-posttop="${esc(postNode)}" data-post="${esc(postId)}">${open ? '▼' : '▶'} ${esc(post.postLabel)}</button>
+      ${matsHtml}`;
   }
 
   /** Глобальный результат (этап 4/экспорт) собирается из per-material записей. */
@@ -445,11 +439,11 @@ function createWorkspace(rootEl, opts) {
     state.result = { source: 'browser', sheets, unplaced, strategies: state.strategyByMaterial };
   }
 
-  /** После правки редактора: обновить дерево секции без перерендера редактора. */
-  function refreshMatSection(key) {
-    const sec = rootEl.querySelector(`[data-mat-section="${String(key).replace(/"/g, '')}"]`);
+  /** После правки редактора: обновить дерево секции поста без перерендера редактора. */
+  function refreshPostSection(postId) {
+    const sec = rootEl.querySelector(`[data-post-section="${String(postId || '').replace(/"/g, '')}"]`);
     if (!sec) return;
-    sec.innerHTML = matSectionInnerHtml(key);
+    sec.innerHTML = postSectionInnerHtml(postId || '');
   }
 
   function setStatus(msg, isErr = false) {
@@ -1111,8 +1105,8 @@ function createWorkspace(rootEl, opts) {
     if (hasResult && !sectionKeys.includes(state.selMaterialKey)) {
       state.selMaterialKey = sectionKeys[0] || null;
     }
-    const sections = sectionKeys.map((key) =>
-      `<fieldset class="mat-section" data-mat-section="${esc(key)}">${matSectionInnerHtml(key)}</fieldset>`).join('');
+    const sections = postsTreeData().map((p) =>
+      `<fieldset class="post-section" data-post-section="${esc(p.postId)}">${postSectionInnerHtml(p.postId)}</fieldset>`).join('');
     body.innerHTML = `
       <fieldset><legend>Группы к расчёту</legend>
         ${groupRows || '<p class="hint">Нет материалов с группой — этап 2.</p>'}
@@ -1125,14 +1119,14 @@ function createWorkspace(rootEl, opts) {
         Побеждает меньшее число неразмещённых, затем листов, затем отхода.</p>
         ${state.report.length ? `<div class="${state.statusErr ? 'err' : 'hint'}">${state.report.map((r) => esc(r)).join('<br>')}</div>` : ''}
       </fieldset>
-      ${sections || '<p class="hint">Рассчитайте раскрой — карты кроя появятся по каждому материалу.</p>'}
+      ${sections || '<p class="hint">Рассчитайте раскрой — карты кроя появятся по каждому постпроцессору.</p>'}
       ${hasResult ? '<div data-mat-editor></div>' : ''}`;
     body.querySelectorAll('[data-group-check]').forEach((cb) => cb.addEventListener('change', () => {
       if (cb.checked) state.checkedGroups.add(cb.dataset.groupCheck);
       else state.checkedGroups.delete(cb.dataset.groupCheck);
     }));
     body.querySelector('[data-calc-race]').addEventListener('click', () => calculateBrowserRace());
-    // Дерево результатов: материал → постпроцессор → лист → детали (делегирование).
+    // Дерево результатов: постпроцессор → материал → лист → детали (делегирование).
     body.addEventListener('click', (e) => {
       const sheetBtn = e.target.closest?.('[data-tree-sheet]');
       if (sheetBtn) {
@@ -1146,22 +1140,22 @@ function createWorkspace(rootEl, opts) {
         render();
         return;
       }
-      const postBtn = e.target.closest?.('[data-tree-post]');
-      if (postBtn) {
-        const n = postBtn.dataset.treePost;
+      const matBtn = e.target.closest?.('[data-tree-mat]');
+      if (matBtn) {
+        const n = matBtn.dataset.treeMat;
         if (state.treeOpen.has(n)) state.treeOpen.delete(n);
         else state.treeOpen.add(n);
-        const key = postBtn.dataset.treePost.split(':')[1];
+        const key = matBtn.dataset.mat;
         if (key) {
           state.selMaterialKey = key;
-          state.selVariantByMaterial[key] = postBtn.dataset.treePost.split(':').slice(2).join(':');
+          state.selVariantByMaterial[key] = matBtn.dataset.post || '';
         }
         render();
         return;
       }
-      const matBtn = e.target.closest?.('[data-tree-mat]');
-      if (matBtn) {
-        const n = matBtn.dataset.treeMat;
+      const postBtn = e.target.closest?.('[data-tree-posttop]');
+      if (postBtn) {
+        const n = postBtn.dataset.treePosttop;
         if (state.treeOpen.has(n)) state.treeOpen.delete(n);
         else state.treeOpen.add(n);
         render();
@@ -1233,7 +1227,7 @@ function createWorkspace(rootEl, opts) {
           },
           onChange: () => {
             syncGlobalResult();
-            refreshMatSection(matKey);
+            refreshPostSection(variant.postId || '');
           },
         });
       }

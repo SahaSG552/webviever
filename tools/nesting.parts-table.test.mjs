@@ -205,7 +205,7 @@ test('workspace stage 1: sortable table with separate dimension columns and tex 
   assert.ok(root.querySelector('[data-bulk-tex]'), 'bulk tex control present');
 });
 
-test('workspace stage 3: material -> postprocessor -> sheet -> parts tree, collapsed by default', async () => {
+test('workspace stage 3: postprocessor -> material -> sheet -> parts tree, collapsed by default', async () => {
   await makeDom();
   const ws = openNestingWorkspace({ parts: parts().map((p) => ({ ...p })), setPartTex: () => {} });
   const key = materialKeyOf(parts()[1]);   // Oak 16
@@ -234,14 +234,15 @@ test('workspace stage 3: material -> postprocessor -> sheet -> parts tree, colla
   ws.render();
   const root = ws.state.rootEl;
   assert.ok(!root.querySelector('[data-mat-sheet]'), 'horizontal sheet chips removed');
-  assert.ok(root.querySelector('[data-tree-mat]'), 'material tree button present');
-  assert.ok(!root.querySelector('[data-tree-post]'), 'posts collapsed by default');
-  root.querySelector('[data-tree-mat]').click();
-  assert.ok(root.querySelector('[data-tree-post]'), 'postprocessors listed after expanding material');
-  const posts = root.querySelectorAll('[data-tree-post]');
-  assert.equal(posts.length, 2, 'one node per postprocessor (Filato + Selco)');
-  assert.ok(!root.querySelector('[data-tree-sheet]'), 'sheets collapsed by default');
+  const posts = root.querySelectorAll('[data-tree-posttop]');
+  assert.equal(posts.length, 2, 'one top node per postprocessor (Filato + Selco)');
+  assert.ok(posts[0].textContent.includes('Filato'), 'Filato is a top node');
+  assert.ok(!root.querySelector('[data-tree-mat]'), 'materials collapsed by default');
   posts[0].click();
+  const matBtn = root.querySelector('[data-tree-mat]');
+  assert.ok(matBtn, 'material listed after expanding postprocessor');
+  assert.ok(!root.querySelector('[data-tree-sheet]'), 'sheets collapsed by default');
+  matBtn.click();
   const sheetBtn = root.querySelector('[data-tree-sheet]');
   assert.ok(sheetBtn, 'sheet listed after expanding postprocessor');
   assert.ok(sheetBtn.textContent.includes('2780×2070'), 'sheet format shown as height×width');

@@ -142,6 +142,8 @@ const PANEL_DEFS = [
   { key: 'qty', title: 'Кол-во', value: p => p.qty },
   { key: 'w', title: 'Длина', value: p => p.size?.w, display: (v, f) => fmtNum(v, f.locale) },
   { key: 'h', title: 'Ширина', value: p => p.size?.h, display: (v, f) => fmtNum(v, f.locale) },
+  { key: 'blankW', title: 'Заготовка Д', value: p => panelInfo(p).blankW, display: (v, f) => fmtNum(v, f.locale) },
+  { key: 'blankH', title: 'Заготовка Ш', value: p => panelInfo(p).blankH, display: (v, f) => fmtNum(v, f.locale) },
   { key: 'area', title: 'Площадь, м²', value: p => panelArea(p), display: (v, f) => fmtNum(v, f.locale) },
   { key: 'thickness', title: 'Толщина', value: p => p.thickness, display: (v, f) => fmtNum(v, f.locale) },
   { key: 'material', title: 'Материал', align: 'start', value: p => p.material || '' },
@@ -217,6 +219,39 @@ function plasticSide(pl) {
 
 const plasticName = pl => clean(pl && (pl.mat || pl.name || ''));
 
+/**
+ * Размер заготовки панели по правилу Базиса (edges-plan §«Подрезка/Припуск»):
+ * по каждой оклеенной стороне габарит уменьшается на толщину кромки
+ * (подрезка, `clip`) и увеличивается на припуск (`allow`; в файлах — флаг 1,
+ * величина припуска тогда равна толщине кромки; число > 1 — миллиметры).
+ * Сторона определяется геометрией ребра: горизонтальное — ширина (H),
+ * вертикальное — длина (W); диагонали/дуги и внутренние контуры (cutIndex ≥ 0)
+ * в габарит заготовки не входят.
+ */
+export function blankDims(panel, size) {
+  const w = Number(size && size.w) || 0;
+  const h = Number(size && size.h) || 0;
+  const elems = (panel && panel.contour && panel.contour.elems) || [];
+  let dW = 0, dH = 0;
+  for (const b of (panel && panel.butts) || []) {
+    if (!b) continue;
+    const cutIndex = Number(b.cutIndex);
+    if (Number.isFinite(cutIndex) && cutIndex >= 0) continue;
+    const e = elems[Number(b.elem)];
+    if (!e || !e.p1 || !e.p2) continue;
+    const dx = Math.abs(e.p2.x - e.p1.x), dy = Math.abs(e.p2.y - e.p1.y);
+    if (dx < 0.01 && dy < 0.01) continue;
+    const thick = Math.abs(Number(b.thick) || 0);
+    const clipOn = b.clip === true || b.clip === 1 || b.clip === '1' || b.clip === 'true';
+    const allowNum = Number(b.allow);
+    const allowVal = b.allow === true ? thick : (allowNum > 1 ? allowNum : (allowNum === 1 ? thick : 0));
+    const delta = (clipOn ? -thick : 0) + allowVal;
+    if (dx >= dy) dH += delta; else dW += delta;
+  }
+  const r2 = (v) => Math.round(v * 100) / 100;
+  return { blankW: r2(w + dW), blankH: r2(h + dH) };
+}
+
 function panelInfo(part) {
   const panel = panelOf(part);
   const thk = Math.abs(Number(part?.thickness || panel.thickness || 0));
@@ -260,6 +295,7 @@ function panelInfo(part) {
     groovesFace, groovesBack, groovesEnd, grooveNames,
     // длина/число кромок — ИТОГО по всем деталям позиции (для закупки кромки)
     edgeMaterials, edgeCount: butts.length * qty, edgeLength: sum(butts, b => b.length ?? b.len ?? 0) * qty,
+    ...blankDims(panel, part?.size),
     coatingFace, coatingBack
   };
 }

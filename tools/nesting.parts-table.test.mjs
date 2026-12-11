@@ -151,6 +151,8 @@ test('workspace stage 2: group lists its materials with remove button and cut-ty
   const item = card.querySelector('[data-mat]');
   assert.ok(item, 'material listed inside the group');
   assert.equal(item.getAttribute('draggable'), 'true', 'material item is draggable between groups');
+  assert.ok(card.querySelector('table.mat-table'), 'group materials rendered as a table');
+  assert.ok(card.querySelector('[data-grp-select]'), 'group select checkbox for bulk editor');
   assert.ok(card.querySelector('[data-unassign]'), 'remove-from-group button present');
   assert.ok(card.querySelector('[data-grp-cuttype]'), 'cut type select present');
   assert.ok(card.querySelector('[data-grp-toggle]'), 'collapsible group header present');
@@ -162,6 +164,12 @@ test('workspace stage 2: group lists its materials with remove button and cut-ty
   const unconf = root.querySelector('[data-drop-unconf]');
   assert.ok(unconf, 'unconfigured drop zone present');
   assert.ok(!unconf.querySelector(`[data-mat="${item.dataset.mat}"]`), 'assigned material not in unconfigured zone');
+  // bulk editor lives on stage 2 and appears after selecting a group
+  assert.ok(!root.querySelector('[data-bulk2-apply]'), 'bulk editor hidden with no groups selected');
+  const grpCb = card.querySelector('[data-grp-select]');
+  grpCb.checked = true;
+  grpCb.dispatchEvent(new globalThis.document.defaultView.Event('change'));
+  assert.ok(root.querySelector('[data-bulk2-apply]'), 'bulk editor appears after group selection');
 });
 
 test('workspace stage 1: sortable table with separate dimension columns and tex selects', async () => {

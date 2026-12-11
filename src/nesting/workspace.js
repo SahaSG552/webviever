@@ -288,6 +288,7 @@ function createWorkspace(rootEl, opts) {
     selectedParts: new Set(),
     anchorPartKey: null,
     collapsedGroups: new Set(),
+    bulkGroups: new Set(),
     partOverrides: loadPartOverrides(storage),
   };
   const { url: initUrl, timeLimitS: initTime } = loadServerSettings(storage);
@@ -697,14 +698,18 @@ function createWorkspace(rootEl, opts) {
 
     const groupCards = groups.map((g) => {
       const assigned = state.materials.filter((m) => m.groupId === g.id);
-      const matItems = assigned.map((m) => `<div class="mat-item" draggable="true" data-mat="${esc(m.key)}" title="Перетащите в другую группу или в «Без группы»">
-          <span><strong>${esc(matTitle(m))}</strong>
-          <span class="hint"> · позиций ${m.parts.length} · деталей ${m.qty} · ${fmtArea(m.blankArea)}</span></span>
-          <label class="hint">текстура листа <select data-mat-tex="${esc(m.key)}" aria-label="Направление текстуры материала">
+      const matTable = assigned.length ? `<table class="mat-table"><thead><tr>
+          <th>Материал</th><th>Толщ., мм</th><th>Поз.</th><th>Деталей</th><th>Заготовка</th><th>Текстура листа</th><th></th>
+        </tr></thead><tbody>
+        ${assigned.map((m) => `<tr draggable="true" data-mat="${esc(m.key)}" title="Перетащите в другую группу или в «Без группы»">
+          <td style="text-align:left"><strong>${esc(m.params.name || m.key)}</strong>${m.params.matArt ? ` · ${esc(m.params.matArt)}` : ''}</td>
+          <td>${esc(m.params.thickness)}</td><td>${m.parts.length}</td><td>${m.qty}</td><td>${fmtArea(m.blankArea)}</td>
+          <td><select data-mat-tex="${esc(m.key)}" aria-label="Направление текстуры материала">
             ${TEX_OPTIONS.map((o) => `<option value="${o.v}"${Number(m.params.tex) === o.v ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
-          </select></label>
-          <button type="button" data-unassign="${esc(m.key)}" title="Убрать материал из группы" aria-label="Убрать из группы">×</button>
-        </div>`).join('');
+          </select></td>
+          <td><button type="button" data-unassign="${esc(m.key)}" title="Убрать материал из группы" aria-label="Убрать из группы">×</button></td>
+        </tr>`).join('')}
+        </tbody></table>` : '<p class="hint">Пусто — перетащите материал сюда.</p>';
       const sheets = (g.sheets || []).map((s, si) => `
         <span class="row" data-sheet-row>
           <input type="number" class="sheet-w" min="1" step="1" value="${s.w}" data-g="${esc(g.id)}" data-si="${si}" aria-label="Ширина листа">×
@@ -714,6 +719,7 @@ function createWorkspace(rootEl, opts) {
       const collapsed = state.collapsedGroups.has(g.id);
       return `<fieldset class="grp-card" data-group-card="${esc(g.id)}">
         <div class="grp-head">
+          <input type="checkbox" data-grp-select="${esc(g.id)}"${state.bulkGroups.has(g.id) ? ' checked' : ''} aria-label="Выбрать группу для группового редактирования">
           <button type="button" class="grp-toggle" data-grp-toggle="${esc(g.id)}" aria-expanded="${collapsed ? 'false' : 'true'}" title="${collapsed ? 'Развернуть группу' : 'Свернуть группу'}">${collapsed ? '▶' : '▼'}</button>
           <input type="text" class="num-s grp-name" style="width:160px" value="${esc(g.name)}" data-grp-name="${esc(g.id)}" aria-label="Название группы">
           <span class="badge">Материалов: ${assigned.length}</span>
@@ -748,7 +754,7 @@ function createWorkspace(rootEl, opts) {
           </select></label>
         </div>
         <div class="hint">Материалы группы (перетащите между группами или в «Без группы»; × — убрать из группы):</div>
-        ${matItems || '<p class="hint">Пусто — перетащите материал сюда.</p>'}
+        ${matTable}
         <div class="hint">Форматы листов группы (пусто — форматы материала из базы):</div>
         ${sheets}
         <div class="row"><button type="button" data-add-sheet="${esc(g.id)}">+ Формат</button></div>
@@ -762,6 +768,21 @@ function createWorkspace(rootEl, opts) {
         <button type="button" class="primary" data-create-group>+ Создать группу</button>
         <span class="hint">Приоритет: группа &gt; локальные настройки материала &gt; база. Без группы материал не кроится.</span>
       </div>
+      ${state.bulkGroups.size ? `<fieldset><legend>Групповой редактор (${state.bulkGroups.size} групп)</legend>
+        <div class="row">
+          <label>Пропил, мм <input type="number" class="num-s" min="0" step="0.5" data-bulk2-kerf placeholder="не менять"></label>
+          <label>Зазор, мм <input type="number" class="num-s" min="0" step="0.5" data-bulk2-spacing placeholder="не менять"></label>
+          <label>Обрезка листа, мм <input type="number" class="num-s" min="0" step="0.5" data-bulk2-trim placeholder="не менять"></label>
+          <label>Поворот <select data-bulk2-rot><option value="">не менять</option>
+            ${Object.keys(ROTATION_LABEL).map((r) => `<option value="${r}">${ROTATION_LABEL[r]}</option>`).join('')}</select></label>
+          <label>Крой <select data-bulk2-cut><option value="">не менять</option>
+            <option value="finish">Чистовой (точный размер)</option>
+            <option value="rough">Черновой (минус кромка)</option>
+            <option value="bazis">По кромкам (Базис)</option></select></label>
+          <label>Раскрой <select data-bulk2-pack><option value="">не менять</option>
+            <option value="optimal">Оптимально</option><option value="x">Вдоль X</option><option value="y">Вдоль Y</option></select></label>
+          <button type="button" data-bulk2-apply>Применить к выбранным</button>
+        </div></fieldset>` : ''}
       <div class="cols">
         <div><fieldset data-drop-unconf><legend>Без группы — не кроятся</legend>${matCards || '<p class="hint">Все материалы распределены по группам.</p>'}</fieldset></div>
         <div>${groupCards || '<p class="hint">Групп пока нет — создайте группу и назначьте в неё материалы.</p>'}</div>
@@ -798,6 +819,33 @@ function createWorkspace(rootEl, opts) {
       const seedSheets = state.materials[0]?.params?.sheets || [];
       state.groupsStore.createGroup(name, { sheets: seedSheets.map((s) => ({ ...s })) });
       recomputeMaterialsLight();
+      render();
+    });
+    body.querySelectorAll('[data-grp-select]').forEach((cb) => cb.addEventListener('change', () => {
+      if (cb.checked) state.bulkGroups.add(cb.dataset.grpSelect);
+      else state.bulkGroups.delete(cb.dataset.grpSelect);
+      render();
+    }));
+    const bulk2Apply = body.querySelector('[data-bulk2-apply]');
+    if (bulk2Apply) bulk2Apply.addEventListener('click', () => {
+      const numVal = (sel) => {
+        const inp = body.querySelector(sel);
+        return inp && inp.value !== '' && Number.isFinite(Number(inp.value)) ? Number(inp.value) : undefined;
+      };
+      const patch = {};
+      const kerf = numVal('[data-bulk2-kerf]'); if (kerf !== undefined) patch.kerf = kerf;
+      const spacing = numVal('[data-bulk2-spacing]'); if (spacing !== undefined) patch.spacing = spacing;
+      const trim = numVal('[data-bulk2-trim]'); if (trim !== undefined) patch.trimMm = trim;
+      const rot = body.querySelector('[data-bulk2-rot]').value;
+      if (rot) patch.rotation = rot;
+      const cut = body.querySelector('[data-bulk2-cut]').value;
+      if (cut) patch.cutType = cut === 'bazis' ? null : cut;
+      const pack = body.querySelector('[data-bulk2-pack]').value;
+      if (pack) patch.packAxis = pack;
+      if (!Object.keys(patch).length) { setStatus('Заполните хотя бы один параметр группового редактора.', true); render(); return; }
+      for (const gid of state.bulkGroups) state.groupsStore.updateGroup(gid, patch);
+      recomputeMaterialsLight();
+      setStatus(`Параметры применены к группам: ${state.bulkGroups.size}`);
       render();
     });
     body.querySelectorAll('[data-grp-toggle]').forEach((b) => b.addEventListener('click', () => {
@@ -955,21 +1003,6 @@ function createWorkspace(rootEl, opts) {
       <fieldset><legend>Группы к расчёту</legend>
         ${groupRows || '<p class="hint">Нет материалов с группой — этап 2.</p>'}
         ${unconfigured.length ? `<p class="warn">Без группы (не кроятся): ${unconfigured.map((m) => esc(m.params.name || m.key)).join(', ')}</p>` : ''}
-        ${state.checkedGroups.size ? `<fieldset><legend>Групповой редактор (${state.checkedGroups.size} групп)</legend>
-          <div class="row">
-            <label>Пропил, мм <input type="number" class="num-s" min="0" step="0.5" data-bulk-kerf placeholder="не менять"></label>
-            <label>Зазор, мм <input type="number" class="num-s" min="0" step="0.5" data-bulk-spacing placeholder="не менять"></label>
-            <label>Обрезка листа, мм <input type="number" class="num-s" min="0" step="0.5" data-bulk-trim placeholder="не менять"></label>
-            <label>Поворот <select data-bulk-rot><option value="">не менять</option>
-              ${Object.keys(ROTATION_LABEL).map((r) => `<option value="${r}">${ROTATION_LABEL[r]}</option>`).join('')}</select></label>
-            <label>Крой <select data-bulk-cut"><option value="">не менять</option>
-              <option value="finish">Чистовой (точный размер)</option>
-              <option value="rough">Черновой (минус кромка)</option>
-              <option value="bazis">По кромкам (Базис)</option></select></label>
-            <label>Раскрой <select data-bulk-pack><option value="">не менять</option>
-              <option value="optimal">Оптимально</option><option value="x">Вдоль X</option><option value="y">Вдоль Y</option></select></label>
-            <button type="button" data-bulk-groups-apply>Применить к выбранным</button>
-          </div></fieldset>` : ''}
         <div class="row">
           <label>Сервис <input type="text" style="width:220px" data-server-url value="${esc(state.serverUrl)}" aria-label="URL сервиса раскроя"></label>
           <label>Бюджет, с <input type="number" class="num-s" min="0.5" max="120" step="1" data-time-limit value="${esc(state.timeLimitS)}"></label>
@@ -985,30 +1018,7 @@ function createWorkspace(rootEl, opts) {
     body.querySelectorAll('[data-group-check]').forEach((cb) => cb.addEventListener('change', () => {
       if (cb.checked) state.checkedGroups.add(cb.dataset.groupCheck);
       else state.checkedGroups.delete(cb.dataset.groupCheck);
-      render();
     }));
-    const bulkApply = body.querySelector('[data-bulk-groups-apply]');
-    if (bulkApply) bulkApply.addEventListener('click', () => {
-      const numVal = (sel) => {
-        const inp = body.querySelector(sel);
-        return inp && inp.value !== '' && Number.isFinite(Number(inp.value)) ? Number(inp.value) : undefined;
-      };
-      const patch = {};
-      const kerf = numVal('[data-bulk-kerf]'); if (kerf !== undefined) patch.kerf = kerf;
-      const spacing = numVal('[data-bulk-spacing]'); if (spacing !== undefined) patch.spacing = spacing;
-      const trim = numVal('[data-bulk-trim]'); if (trim !== undefined) patch.trimMm = trim;
-      const rot = body.querySelector('[data-bulk-rot]').value;
-      if (rot) patch.rotation = rot;
-      const cut = body.querySelector('[data-bulk-cut]').value;
-      if (cut) patch.cutType = cut === 'bazis' ? null : cut;
-      const pack = body.querySelector('[data-bulk-pack]').value;
-      if (pack) patch.packAxis = pack;
-      if (!Object.keys(patch).length) { setStatus('Заполните хотя бы один параметр группового редактора.', true); render(); return; }
-      for (const gid of state.checkedGroups) state.groupsStore.updateGroup(gid, patch);
-      recomputeMaterialsLight();
-      setStatus(`Параметры применены к группам: ${state.checkedGroups.size}`);
-      render();
-    });
     body.querySelector('[data-calc-server]').addEventListener('click', () => calculateServer());
     body.querySelector('[data-calc-browser]').addEventListener('click', () => calculateBrowser());
     if (state.result) {

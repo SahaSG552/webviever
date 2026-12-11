@@ -146,8 +146,14 @@ test('workspace stage 2: group lists its materials with remove button and cut-ty
   ws.state.stage = 1;
   ws.render();
   const root = ws.state.rootEl;
-  const card = root.querySelector(`[data-group-card="${g.id}"]`);
+  let card = root.querySelector(`[data-group-card="${g.id}"]`);
   assert.ok(card, 'group card rendered');
+  // groups are collapsed by default: header with count only, body hidden
+  assert.equal(card.querySelector('[data-grp-toggle]').getAttribute('aria-expanded'), 'false', 'group collapsed by default');
+  assert.ok(card.textContent.includes('Материалов: 1'), 'group header shows material count');
+  card.querySelector('[data-grp-toggle]').click();
+  card = root.querySelector(`[data-group-card="${g.id}"]`);
+  assert.ok(card, 'group card after expand');
   const item = card.querySelector('[data-mat]');
   assert.ok(item, 'material listed inside the group');
   assert.equal(item.getAttribute('draggable'), 'true', 'material item is draggable between groups');
@@ -156,7 +162,6 @@ test('workspace stage 2: group lists its materials with remove button and cut-ty
   assert.ok(card.querySelector('[data-unassign]'), 'remove-from-group button present');
   assert.ok(card.querySelector('[data-grp-cuttype]'), 'cut type select present');
   assert.ok(card.querySelector('[data-grp-toggle]'), 'collapsible group header present');
-  assert.ok(card.textContent.includes('Материалов: 1'), 'group header shows material count');
   const unconfCard = root.querySelector('[data-drop-unconf]');
   assert.ok(unconfCard.querySelector('[data-create-from-mat]'), 'unconfigured material offers group-from-material');
   assert.ok(unconfCard.querySelector('[data-clone-for]'), 'unconfigured material offers group-by-clone');
@@ -198,4 +203,54 @@ test('workspace stage 1: sortable table with separate dimension columns and tex 
   assert.ok(root.querySelector('[data-filter-material]'), 'material filter present');
   assert.ok(root.querySelector('[data-swap]'), 'swap button present');
   assert.ok(root.querySelector('[data-bulk-tex]'), 'bulk tex control present');
+});
+
+test('workspace stage 3: material -> postprocessor -> sheet -> parts tree, collapsed by default', async () => {
+  await makeDom();
+  const ws = openNestingWorkspace({ parts: parts().map((p) => ({ ...p })), setPartTex: () => {} });
+  const key = materialKeyOf(parts()[1]);   // Oak 16
+  const mkSheet = (no) => ({
+    sheetNo: no, groupKey: key, format: { w: 2070, h: 2780 }, offset: { x: 10, y: 10 },
+    wastePct: 12, usedArea: 240000,
+    placements: [{ instanceId: 'i1', part_id: 'P1', x: 0, y: 0, w: 600, h: 400, rot: 0, part: { pos: 1, name: 'Shelf', desig: 'D1' } }],
+  });
+  const variant = (postId, postLabel) => ({
+    postId, postLabel, strategy: 'guillotine',
+    sheets: [mkSheet(1)], unplaced: [], unplacedInstances: [],
+    view: { sheets: [mkSheet(1)], unplaced: [], unplacedInstances: [], source: 'browser' },
+  });
+  const vFilato = variant('filato_csv', 'Filato');
+  vFilato.view.sheets = vFilato.sheets;
+  ws.state.resultByMaterial = new Map([[key, {
+    variants: [vFilato, variant('selco_xml', 'Selco')],
+    sheets: vFilato.sheets, unplaced: [], unplacedInstances: [], view: vFilato.view,
+  }]]);
+  ws.state.selMaterialKey = key;
+  ws.state.result = { source: 'browser', sheets: vFilato.sheets, unplaced: [] };
+  ws.state.selVariantByMaterial = { [key]: '' };
+  ws.state.selSheetByMaterial = { [key]: 0 };
+  ws.state.treeOpen = new Set();
+  ws.state.stage = 2;
+  ws.render();
+  const root = ws.state.rootEl;
+  assert.ok(!root.querySelector('[data-mat-sheet]'), 'horizontal sheet chips removed');
+  assert.ok(root.querySelector('[data-tree-mat]'), 'material tree button present');
+  assert.ok(!root.querySelector('[data-tree-post]'), 'posts collapsed by default');
+  root.querySelector('[data-tree-mat]').click();
+  assert.ok(root.querySelector('[data-tree-post]'), 'postprocessors listed after expanding material');
+  const posts = root.querySelectorAll('[data-tree-post]');
+  assert.equal(posts.length, 2, 'one node per postprocessor (Filato + Selco)');
+  assert.ok(!root.querySelector('[data-tree-sheet]'), 'sheets collapsed by default');
+  posts[0].click();
+  const sheetBtn = root.querySelector('[data-tree-sheet]');
+  assert.ok(sheetBtn, 'sheet listed after expanding postprocessor');
+  assert.ok(sheetBtn.textContent.includes('2780×2070'), 'sheet format shown as height×width');
+  assert.ok(!root.querySelector('.sheet-parts'), 'parts list collapsed by default');
+  sheetBtn.click();
+  const partsList = root.querySelector('.sheet-parts');
+  assert.ok(partsList, 'parts list expands under the sheet');
+  assert.ok(partsList.textContent.includes('Shelf'), 'sheet parts listed');
+  assert.ok(root.querySelector('[data-mat-editor]'), 'editor host present for the selected sheet');
+  ws.state.stage = 0;
+  ws.render();
 });

@@ -512,7 +512,7 @@ export function mountEditor(host, opts = {}) {
     const wrap = doc.createElement('div');
     wrap.className = 'bv-nest-ed';
     const sheet = result.sheets[selectedSheet];
-    const sheetBtns = result.sheets.map((s, i) => {
+    const sheetBtns = opts.hideSheetList ? '' : result.sheets.map((s, i) => {
       const g = matGroups.find((x) => x.key === s.groupKey);
       const label = g?.params?.name || s.materialName || s.groupKey;
       const used = Math.round((100 - (Number(s.wastePct) || 0)) * 10) / 10;

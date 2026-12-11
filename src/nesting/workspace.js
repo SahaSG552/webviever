@@ -16,7 +16,7 @@ import {
 } from './groups-store.js';
 import { sheetDxfFiles, nestingResultJson } from './export.js';
 import { raceGroupStrategies, BROWSER_STRATEGY_IDS } from './strategies.js';
-import { mountEditor } from './editor.js';
+import { mountEditor, findSpot, recalcSheet } from './editor.js';
 
 export const NESTING_STAGES = ['Детали', 'Материалы и группы', 'Раскрой', 'Сохранение'];
 export const nextStage = (s) => Math.min(NESTING_STAGES.length - 1, (Number(s) || 0) + 1);
@@ -224,6 +224,13 @@ const CSS = `
 .bv-nest-ws .mat-section legend{font-weight:600}
 .bv-nest-ws .grp-head{display:flex;align-items:center;gap:var(--bv-sp-2);flex-wrap:wrap;margin-bottom:var(--bv-sp-1)}
 .bv-nest-ws .grp-toggle{width:26px;padding:0;flex:none}
+.bv-nest-ws .tree-btn{border:0;background:transparent;padding:var(--bv-sp-1) var(--bv-sp-2);color:var(--bv-ink);cursor:pointer;font:500 var(--bv-fs-sm)/1.3 var(--bv-font-ui);text-align:left}
+.bv-nest-ws .tree-btn:hover{background:var(--bv-bg-hover)}
+.bv-nest-ws .tree-btn.sel{background:var(--bv-selected-bg);color:var(--bv-accent-ink)}
+.bv-nest-ws .post-node{margin-left:var(--bv-sp-4)}
+.bv-nest-ws .sheet-node{margin-left:var(--bv-sp-4)}
+.bv-nest-ws .sheet-parts{margin:var(--bv-sp-1) 0 var(--bv-sp-1) var(--bv-sp-6);color:var(--bv-ink-2);font-size:var(--bv-fs-sm)}
+.bv-nest-ws .tree-btn.drop-ok{outline:2px solid var(--bv-ok)}
 `;
 
 let styleAdded = false;
@@ -293,6 +300,9 @@ function createWorkspace(rootEl, opts) {
     anchorPartKey: null,
     collapsedGroups: new Set(),
     bulkGroups: new Set(),
+    treeOpen: new Set(),
+    selVariantByMaterial: {},
+    seenGroupIds: new Set(),
     partOverrides: loadPartOverrides(storage),
   };
   // Серверный путь (server.js) из UI этапа 3 снят: расчёт — гонка браузерных
@@ -366,25 +376,60 @@ function createWorkspace(rootEl, opts) {
 
   /** Статистика по материалу для заголовка секции этапа 3. */
   function matStats(key) {
-    const sheets = state.resultByMaterial.get(key)?.sheets || [];
-    const avgWaste = sheets.length
-      ? Math.round((sheets.reduce((a, s) => a + (Number(s.wastePct) || 0), 0) / sheets.length) * 10) / 10
+    const entry = state.resultByMaterial.get(key);
+    const variants = entry?.variants || (entry?.sheets ? [{ postLabel: '', sheets: entry.sheets }] : []);
+    const sheetsAll = variants.flatMap((v) => v.sheets || []);
+    const avgWaste = sheetsAll.length
+      ? Math.round((sheetsAll.reduce((a, s) => a + (Number(s.wastePct) || 0), 0) / sheetsAll.length) * 10) / 10
       : 0;
     const m = state.materials.find((x) => x.key === key);
-    const name = m?.params?.name || sheets[0]?.materialName || key;
+    const name = m?.params?.name || sheetsAll[0]?.materialName || key;
+    const perPost = variants.length > 1
+      ? ` (${variants.map((v) => `${v.postLabel}: ${v.sheets.length}`).join(', ')})`
+      : '';
     return {
       name,
-      count: sheets.length,
+      count: sheetsAll.length,
       avgWaste,
-      text: `${name} — листов: ${sheets.length}, средний отход: ${avgWaste}%`,
+      text: `${name} — листов: ${sheetsAll.length}${perPost}, средний отход: ${avgWaste}%`,
     };
   }
 
-  function sheetChipsHtml(key) {
-    const sheets = state.resultByMaterial.get(key)?.sheets || [];
-    const sel = state.selSheetByMaterial[key] || 0;
-    return sheets.map((s, i) => `<button type="button" class="sheet-chip${i === sel ? ' sel' : ''}" data-mat-sheet="${esc(key)}" data-sheet-idx="${i}">Лист ${s.sheetNo ?? i + 1} · ${s.format?.w}×${s.format?.h} · отход ${s.wastePct}%</button>`).join('')
-      || '<span class="hint">Нет листов</span>';
+  function matTreeHtml(key) {
+    const entry = state.resultByMaterial.get(key);
+    const variants = entry?.variants || [];
+    return variants.map((v) => {
+      const postNode = `post:${key}:${v.postId || ''}`;
+      const postOpen = state.treeOpen.has(postNode);
+      const sheetsHtml = postOpen ? v.sheets.map((s, i) => {
+        const sheetNode = `${postNode}:sheet:${i}`;
+        const parts = (s.placements || []).map((pl) => {
+          const part = pl.part || {};
+          const label = [part.pos ?? pl.part_id, part.name || part.desig || pl.part_id].filter((x) => x !== '' && x != null).join(' · ');
+          return `<li>${esc(label)} · ${Math.round(pl.w || 0)}×${Math.round(pl.h || 0)}</li>`;
+        }).join('');
+        const selected = state.selMaterialKey === key
+          && (state.selVariantByMaterial[key] || '') === (v.postId || '')
+          && (state.selSheetByMaterial[key] || 0) === i;
+        return `<div class="sheet-node">
+          <button type="button" class="tree-btn${selected ? ' sel' : ''}" data-tree-sheet="${esc(sheetNode)}" data-mat="${esc(key)}" data-post="${esc(v.postId || '')}" data-idx="${i}">${state.treeOpen.has(sheetNode) ? '▼' : '▶'} Лист ${s.sheetNo ?? i + 1} · ${s.format?.h}×${s.format?.w} · отход ${s.wastePct}%</button>
+          ${state.treeOpen.has(sheetNode) ? `<ul class="sheet-parts">${parts || '<li class="hint">Пусто</li>'}</ul>` : ''}
+        </div>`;
+      }).join('') : '';
+      return `<div class="post-node">
+        <button type="button" class="tree-btn" data-tree-post="${esc(postNode)}">${postOpen ? '▼' : '▶'} ${esc(v.postLabel)} — листов: ${v.sheets.length}</button>
+        ${sheetsHtml}
+      </div>`;
+    }).join('');
+  }
+
+  function matSectionInnerHtml(key) {
+    const st = matStats(key);
+    const matNode = 'mat:' + key;
+    const open = state.treeOpen.has(matNode);
+    return `<legend data-mat-stats>${esc(st.text)}</legend>
+      <button type="button" class="tree-btn mat-tree-btn" data-tree-mat="${esc(matNode)}">${open ? '▼' : '▶'} ${esc(st.name)}</button>
+      ${open ? `<div data-mat-tree>${matTreeHtml(key)}</div>` : ''}`;
   }
 
   /** Глобальный результат (этап 4/экспорт) собирается из per-material записей. */
@@ -392,28 +437,19 @@ function createWorkspace(rootEl, opts) {
     const sheets = [];
     const unplaced = [];
     for (const entry of state.resultByMaterial.values()) {
-      sheets.push(...entry.sheets);
-      unplaced.push(...entry.unplaced);
+      const variants = entry.variants || [{ sheets: entry.sheets || [], unplaced: entry.unplaced || [] }];
+      for (const v of variants) sheets.push(...(v.sheets || []));
+      unplaced.push(...(variants[0]?.unplaced || entry.unplaced || []));
     }
     sheets.forEach((s, i) => { s.sheetNo = i + 1; });
     state.result = { source: 'browser', sheets, unplaced, strategies: state.strategyByMaterial };
   }
 
-  function refreshChipClasses(key) {
-    const els = matSectionEls.get(key);
-    if (!els?.chipsEl) return;
-    const sel = state.selSheetByMaterial[key] || 0;
-    els.chipsEl.querySelectorAll('[data-mat-sheet]').forEach((b) => {
-      b.classList.toggle('sel', Number(b.dataset.sheetIdx) === sel);
-    });
-  }
-
-  /** После правки редактора: обновить заголовок/чипсы секции без перерендера. */
+  /** После правки редактора: обновить дерево секции без перерендера редактора. */
   function refreshMatSection(key) {
-    const els = matSectionEls.get(key);
-    if (!els) return;
-    if (els.statsEl) els.statsEl.textContent = matStats(key).text;
-    if (els.chipsEl) els.chipsEl.innerHTML = sheetChipsHtml(key);
+    const sec = rootEl.querySelector(`[data-mat-section="${String(key).replace(/"/g, '')}"]`);
+    if (!sec) return;
+    sec.innerHTML = matSectionInnerHtml(key);
   }
 
   function setStatus(msg, isErr = false) {
@@ -434,32 +470,54 @@ function createWorkspace(rootEl, opts) {
     const report = [];
     for (const m of mats) {
       const ids = (m.params.strategies || []).filter((id) => BROWSER_STRATEGY_IDS.includes(id));
-      const res = raceGroupStrategies(m, ids);
-      strategyByMaterial[m.key] = res.strategy;
-      const unplaced = res.unplaced.map((u) => ({ ...u, groupKey: m.key }));
-      // метаданные для кнопки «На лист» редактора, выровнены по индексам unplaced
-      const unplacedInstances = unplaced.map((u) => {
-        const inst = (m.instances || []).find((i) => i.instanceId === u.instanceId);
-        return inst ? {
-          placement: { instanceId: inst.instanceId, part_id: inst.part_id, x: 0, y: 0, w: inst.w, h: inst.h, rot: 0 },
-          groupKey: m.key,
-          part: inst.part,
-        } : null;
+      // Каждый выбранный постпроцессор — отдельный раскрой: параметры постов
+      // разные, варианты независимы (редактирование одного не трогает другой).
+      const postIds = (m.params.postprocessors || []).length ? m.params.postprocessors : [null];
+      const variants = postIds.map((postId) => {
+        const res = raceGroupStrategies(m, ids);
+        const unplaced = res.unplaced.map((u) => ({ ...u, groupKey: m.key }));
+        const unplacedInstances = unplaced.map((u) => {
+          const inst = (m.instances || []).find((i) => i.instanceId === u.instanceId);
+          return inst ? {
+            placement: { instanceId: inst.instanceId, part_id: inst.part_id, x: 0, y: 0, w: inst.w, h: inst.h, rot: 0 },
+            groupKey: m.key,
+            part: inst.part,
+          } : null;
+        });
+        const sheets = res.sheets.map((s) => ({ ...s, postId: postId || null, materialName: m.params.name || m.key }));
+        return {
+          postId: postId || null,
+          postLabel: postId ? ((POSTPROCESSORS.find((p) => p.id === postId) || {}).label || postId) : 'Без постпроцессора',
+          strategy: res.strategy,
+          sheets,
+          unplaced,
+          unplacedInstances,
+          view: { sheets, unplaced, unplacedInstances, source: 'browser' },
+        };
       });
-      const entry = { sheets: res.sheets, unplaced, unplacedInstances };
-      entry.view = {
-        sheets: entry.sheets,
-        unplaced: entry.unplaced,
-        unplacedInstances: entry.unplacedInstances,
-        source: 'browser',
+      strategyByMaterial[m.key] = variants[0].strategy;
+      const entry = {
+        variants,
+        sheets: variants[0].sheets,
+        unplaced: variants[0].unplaced,
+        unplacedInstances: variants[0].unplacedInstances,
+        view: variants[0].view,
       };
       byMat.set(m.key, entry);
-      report.push(`${m.params.name || m.key}: стратегия ${res.strategy} — листов ${res.sheets.length}, не размещено ${unplaced.length}`);
+      for (const v of variants) {
+        report.push(`${m.params.name || m.key} · ${v.postLabel}: стратегия ${v.strategy} — листов ${v.sheets.length}, не размещено ${v.unplaced.length}`);
+      }
     }
     state.resultByMaterial = byMat;
     state.strategyByMaterial = strategyByMaterial;
     state.selMaterialKey = mats.find((m) => byMat.get(m.key)?.sheets.length)?.key || mats[0].key;
     state.selSheetByMaterial = {};
+    state.selVariantByMaterial = {};
+    for (const m of mats) {
+      const first = (byMat.get(m.key)?.variants || [])[0];
+      state.selVariantByMaterial[m.key] = first ? (first.postId || '') : '';
+    }
+    state.treeOpen = new Set();
     state.report = report;
     syncGlobalResult();
     setStatus(`Листов: ${state.result.sheets.length} · не размещено: ${state.result.unplaced.length}`);
@@ -689,6 +747,13 @@ function createWorkspace(rootEl, opts) {
   function renderStageMaterials(body) {
     recomputeMaterialsLight();
     const groups = state.groupsStore.groups();
+    // Все группы по умолчанию свёрнуты (при первом появлении в списке).
+    for (const g of groups) {
+      if (!state.seenGroupIds.has(g.id)) {
+        state.seenGroupIds.add(g.id);
+        state.collapsedGroups.add(g.id);
+      }
+    }
     // Материалы без группы — слева отдельной зоной (drop сюда снимает из группы).
     const matTitle = (m) => `${m.params.name || m.params.key}${m.params.matArt ? ` · ${m.params.matArt}` : ''} · ${m.params.thickness} мм`;
     const unconfigured = state.materials.filter((m) => !m.groupId);
@@ -1046,15 +1111,8 @@ function createWorkspace(rootEl, opts) {
     if (hasResult && !sectionKeys.includes(state.selMaterialKey)) {
       state.selMaterialKey = sectionKeys[0] || null;
     }
-    const sections = sectionKeys.map((key) => {
-      const st = matStats(key);
-      const sel = key === state.selMaterialKey;
-      return `<fieldset class="mat-section" data-mat-section="${esc(key)}">
-        <legend data-mat-stats>${esc(st.text)}</legend>
-        <div class="row" data-mat-chips>${sheetChipsHtml(key)}</div>
-        ${sel ? '<div data-mat-editor></div>' : ''}
-      </fieldset>`;
-    }).join('');
+    const sections = sectionKeys.map((key) =>
+      `<fieldset class="mat-section" data-mat-section="${esc(key)}">${matSectionInnerHtml(key)}</fieldset>`).join('');
     body.innerHTML = `
       <fieldset><legend>Группы к расчёту</legend>
         ${groupRows || '<p class="hint">Нет материалов с группой — этап 2.</p>'}
@@ -1067,47 +1125,111 @@ function createWorkspace(rootEl, opts) {
         Побеждает меньшее число неразмещённых, затем листов, затем отхода.</p>
         ${state.report.length ? `<div class="${state.statusErr ? 'err' : 'hint'}">${state.report.map((r) => esc(r)).join('<br>')}</div>` : ''}
       </fieldset>
-      ${sections || '<p class="hint">Рассчитайте раскрой — карты кроя появятся по каждому материалу.</p>'}`;
+      ${sections || '<p class="hint">Рассчитайте раскрой — карты кроя появятся по каждому материалу.</p>'}
+      ${hasResult ? '<div data-mat-editor></div>' : ''}`;
     body.querySelectorAll('[data-group-check]').forEach((cb) => cb.addEventListener('change', () => {
       if (cb.checked) state.checkedGroups.add(cb.dataset.groupCheck);
       else state.checkedGroups.delete(cb.dataset.groupCheck);
     }));
     body.querySelector('[data-calc-race]').addEventListener('click', () => calculateBrowserRace());
-    // чипсы листов: выбор материала/листа без пересчёта (делегирование на body)
+    // Дерево результатов: материал → постпроцессор → лист → детали (делегирование).
     body.addEventListener('click', (e) => {
-      const btn = e.target.closest?.('[data-mat-sheet]');
-      if (!btn) return;
-      const key = btn.dataset.matSheet;
-      const idx = Number(btn.dataset.sheetIdx) || 0;
-      state.selSheetByMaterial[key] = idx;
-      if (key !== state.selMaterialKey) {
+      const sheetBtn = e.target.closest?.('[data-tree-sheet]');
+      if (sheetBtn) {
+        const key = sheetBtn.dataset.mat;
+        const node = sheetBtn.dataset.treeSheet;
+        if (state.treeOpen.has(node)) state.treeOpen.delete(node);
+        else state.treeOpen.add(node);
         state.selMaterialKey = key;
+        state.selVariantByMaterial[key] = sheetBtn.dataset.post || '';
+        state.selSheetByMaterial[key] = Number(sheetBtn.dataset.idx) || 0;
         render();
-      } else {
-        refreshChipClasses(key);
-        editorApi?.selectSheet(idx);
+        return;
+      }
+      const postBtn = e.target.closest?.('[data-tree-post]');
+      if (postBtn) {
+        const n = postBtn.dataset.treePost;
+        if (state.treeOpen.has(n)) state.treeOpen.delete(n);
+        else state.treeOpen.add(n);
+        const key = postBtn.dataset.treePost.split(':')[1];
+        if (key) {
+          state.selMaterialKey = key;
+          state.selVariantByMaterial[key] = postBtn.dataset.treePost.split(':').slice(2).join(':');
+        }
+        render();
+        return;
+      }
+      const matBtn = e.target.closest?.('[data-tree-mat]');
+      if (matBtn) {
+        const n = matBtn.dataset.treeMat;
+        if (state.treeOpen.has(n)) state.treeOpen.delete(n);
+        else state.treeOpen.add(n);
+        render();
       }
     });
-    matSectionEls = new Map();
-    for (const key of sectionKeys) {
-      const sec = body.querySelector(`[data-mat-section="${key.replace(/"/g, '')}"]`);
-      if (sec) matSectionEls.set(key, {
-        statsEl: sec.querySelector('[data-mat-stats]'),
-        chipsEl: sec.querySelector('[data-mat-chips]'),
-      });
-    }
+    // Перенос детали drag'ом на кнопку листа дерева (тот же материал+постпроцессор).
+    body.addEventListener('dragover', (e) => {
+      const b = e.target.closest?.('[data-tree-sheet]');
+      if (b) { e.preventDefault(); b.classList.add('drop-ok'); }
+    });
+    body.addEventListener('dragleave', (e) => {
+      const b = e.target.closest?.('[data-tree-sheet]');
+      if (b) b.classList.remove('drop-ok');
+    });
+    body.addEventListener('drop', (e) => {
+      const b = e.target.closest?.('[data-tree-sheet]');
+      if (!b) return;
+      e.preventDefault();
+      b.classList.remove('drop-ok');
+      const ids = String(e.dataTransfer?.getData('text/plain') || '').split(',').filter(Boolean);
+      if (!ids.length) return;
+      const key = b.dataset.mat;
+      const post = b.dataset.post || '';
+      const entry = state.resultByMaterial.get(key);
+      const variant = entry?.variants?.find((v) => (v.postId || '') === post) || entry?.variants?.[0];
+      if (!variant) return;
+      const toSheet = variant.sheets[Number(b.dataset.idx) || 0];
+      const fromSheet = variant.sheets.find((s) => ids.every((id) => (s.placements || []).some((p) => p.instanceId === id)));
+      if (!toSheet || !fromSheet || fromSheet === toSheet) return;
+      const g = state.materials.find((m) => m.key === key);
+      const rotationMode = g?.params?.rotation || null;
+      const moved = [];
+      for (const id of ids) {
+        const pl = (fromSheet.placements || []).find((p) => p.instanceId === id);
+        if (!pl) continue;
+        const spot = findSpot(pl.part || null, pl, toSheet, toSheet.placements, rotationMode);
+        if (!spot) {
+          setStatus(`Деталь ${pl.part_id} не помещается на выбранный лист`, true);
+          render();
+          return;
+        }
+        moved.push({ pl, spot });
+      }
+      for (const { pl, spot } of moved) {
+        fromSheet.placements = fromSheet.placements.filter((p) => p !== pl);
+        pl.x = spot.x; pl.y = spot.y;
+        if (spot.rot != null) pl.rot = spot.rot;
+        toSheet.placements.push(pl);
+      }
+      recalcSheet(fromSheet);
+      recalcSheet(toSheet);
+      syncGlobalResult();
+      render();
+    });
     if (hasResult && state.selMaterialKey) {
       const entry = state.resultByMaterial.get(state.selMaterialKey);
+      const variant = entry?.variants?.find((v) => (v.postId || '') === (state.selVariantByMaterial[state.selMaterialKey] || ''))
+        || entry?.variants?.[0];
       const host = body.querySelector('[data-mat-editor]');
-      if (host && entry) {
+      if (host && variant) {
         const matKey = state.selMaterialKey;
         editorApi = mountEditor(host, {
-          result: entry.view,
+          result: variant.view,
           materialGroups: configuredMaterials(),
           initialSheetIndex: state.selSheetByMaterial[matKey] || 0,
+          hideSheetList: true,
           onSheetSelect: (idx) => {
             state.selSheetByMaterial[matKey] = idx;
-            refreshChipClasses(matKey);
           },
           onChange: () => {
             syncGlobalResult();

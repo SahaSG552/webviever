@@ -164,8 +164,8 @@ function sameNum(errors, tag, a, b, eps = EPS) {
   }
 }
 
-function samePose(errors, tag, a, b) {
-  for (const k of ['x', 'y', 'z']) sameNum(errors, `${tag}.pos.${k}`, a.pos[k], b.pos[k]);
+function samePose(errors, tag, a, b, posEps = EPS) {
+  for (const k of ['x', 'y', 'z']) sameNum(errors, `${tag}.pos.${k}`, a.pos[k], b.pos[k], posEps);
   for (const k of ['x', 'y', 'z', 'w']) sameNum(errors, `${tag}.quat.${k}`, a.quat[k], b.quat[k], 1e-6);
 }
 
@@ -205,7 +205,7 @@ function sameContour(errors, tag, a, b, fillOk = false) {
   }
 }
 
-function samePanels(errors, warnings, a, b, native = false) {
+function samePanels(errors, warnings, a, b, native = false, posEps = EPS) {
   if (!a || !b) {
     errors.push('панель отсутствует после перезаписи');
     return;
@@ -231,7 +231,7 @@ function samePanels(errors, warnings, a, b, native = false) {
   if ((num(na.visible, 1) === 0) !== (num(nb.visible, 1) === 0)) {
     errors.push(`${tag}: видимость ${na.visible} → ${nb.visible}`);
   }
-  samePose(errors, tag, a.world, b.world);
+  samePose(errors, tag, a.world, b.world, posEps);
   sameContour(errors, `${tag}.contour`, na.panel.contour, nb.panel.contour);
 
   // Мета вьюера (viewer-meta.js): suppression обработок и эскиз панели
@@ -295,7 +295,7 @@ function holeWorld(world, h) {
   return { p, d: quatRot(q, dir) };
 }
 
-function sameFasteners(errors, warnings, a, b) {
+function sameFasteners(errors, warnings, a, b, posEps = EPS) {
   if (!a || !b) {
     errors.push('крепёж отсутствует после перезаписи');
     return;
@@ -340,7 +340,7 @@ function sameFasteners(errors, warnings, a, b) {
   if (da.length !== db.length) holesWorldOk = false;
   // Позу сверяем, только если сверления в мире не совпали «сами» — иначе это
   // наш перепривязанный якорь (ригидный донор), а не расхождение.
-  if (!holesWorldOk) samePose(errors, tag, a.world, b.world);
+  if (!holesWorldOk) samePose(errors, tag, a.world, b.world, posEps);
 }
 
 /**
@@ -385,9 +385,13 @@ export function verifyB3dRoundTrip(model, bytes, opts = {}) {
     errors.push(`крепежа ${A.fasteners.length} → ${B.fasteners.length}`);
   }
   const n = Math.min(A.panels.length, B.panels.length);
-  for (let i = 0; i < n; i++) samePanels(errors, warnings, A.panels[i], B.panels[i], native);
+  // Шаблонный writer квантует позиции до 0.001 мм (round3) — для патч-пути
+  // вызывающий передаёт posEps=1e-3, иначе сравнение 1e-4 блокировало бы
+  // каждое патч-сохранение на микронном шуме.
+  const posEps = Number(opts.posEps) > 0 ? Number(opts.posEps) : EPS;
+  for (let i = 0; i < n; i++) samePanels(errors, warnings, A.panels[i], B.panels[i], native, posEps);
   const m = Math.min(A.fasteners.length, B.fasteners.length);
-  for (let i = 0; i < m; i++) sameFasteners(errors, warnings, A.fasteners[i], B.fasteners[i]);
+  for (let i = 0; i < m; i++) sameFasteners(errors, warnings, A.fasteners[i], B.fasteners[i], posEps);
   // importmesh (10000): TriData/Edges — сырые блобы, обязаны переживать
   // round-trip байт-в-байт (§b3d/tridata.js)
   if (A.meshes.length !== B.meshes.length) {

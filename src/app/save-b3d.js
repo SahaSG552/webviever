@@ -185,7 +185,7 @@ function buildB3dSave(opts = {}) {
   for (const l of losses) warnings.push('не записано в .b3d: ' + l);
   if (!res.reused) {
     try {
-      check = verifyB3dRoundTrip(st.currentModel, res.bytes);
+      check = verifyB3dRoundTrip(st.currentModel, res.bytes, res.mode === 'patch' ? { posEps: 1e-3 } : {});
     } catch (e) {
       check = { ok: false, errors: [e && e.message ? e.message : String(e)], warnings: [] };
     }

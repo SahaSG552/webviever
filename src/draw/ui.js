@@ -5,6 +5,9 @@
 
 import { icon } from '../ui/design/icons.js';
 import { buildDrawing, drawingFileName, renderSvg, DEFAULT_FORMAT, mergeFormat, PAPER } from './index.js';
+import { buildEstimate, fmtMoney } from './estimate.js';
+import { loadMaterials } from '../materials.js';
+import { loadFurniture } from '../furn/catalog.js';
 // pdf.js (pdf-lib + fontkit) грузится лениво — не тянем ~600 КБ в основной бандл
 
 const LS = 'bv.drawfmt.v1';
@@ -64,6 +67,15 @@ const CSS = `
 .bv-draw .nav [data-a=page]{min-width:0;overflow:hidden;text-align:center;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .bv-draw .nav button{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-sm);background:var(--bv-bg-control);color:var(--bv-ink-2);cursor:pointer}
 .bv-draw .nav button:hover{background:var(--bv-bg-hover);color:var(--bv-ink)}
+.bv-draw .estimate{border:1px solid var(--bv-line);border-radius:var(--bv-r-sm);background:var(--bv-bg-raised);padding:6px;display:flex;flex-direction:column;gap:4px}
+.bv-draw .estimate[hidden]{display:none}
+.bv-draw .estimate .wrap{overflow:auto}
+.bv-draw .estimate table{border-collapse:collapse;width:100%;font-size:var(--bv-fs-sm);font-variant-numeric:tabular-nums}
+.bv-draw .estimate th,.bv-draw .estimate td{padding:2px 4px;border-bottom:1px solid var(--bv-line);text-align:right;white-space:nowrap;color:var(--bv-ink-2)}
+.bv-draw .estimate th:first-child,.bv-draw .estimate td:nth-child(2){text-align:left}
+.bv-draw .estimate td:nth-child(2){white-space:normal;color:var(--bv-ink)}
+.bv-draw .estimate .total td{font-weight:600;color:var(--bv-ink);border-bottom:0}
+.bv-draw .estimate .unpriced{color:var(--bv-ink-3)}
 .bv-draw .nav button .bv-icon{width:14px;height:14px}
 `;
 
@@ -196,10 +208,12 @@ export function openDrawings(opts) {
         <button data-a="pdf" class="primary">${icon('download', { size: 13 })}Сохранить PDF</button>
         <button data-a="svg">${icon('exp', { size: 13 })}Сохранить SVG</button>
         <button data-a="svgall">${icon('exp', { size: 13 })}Все SVG</button>
+        <button data-a="estimate" title="Смета по ценам базы материалов; строки без цены помечаются прочерком">${icon('columns', { size: 13 })}Смета</button>
         <button data-a="editor" title="Визуальный редактор компоновки: контейнеры элементов, таблицы, выноски, ЛСК">${icon('grid', { size: 13 })}Редактор компоновки</button>
         <button data-a="rebuild">${icon('refresh', { size: 13 })}Пересобрать</button>
       </div>
       <div class="stat" data-a="stat"></div>
+      <div class="estimate" data-a="estimate-box" hidden></div>
       <div class="nav"><button data-a="prev" aria-label="Предыдущая страница">${icon('chevronLeft', { size: 14 })}</button><span data-a="page" aria-live="polite"></span><button data-a="next" aria-label="Следующая страница">${icon('chevronRight', { size: 14 })}</button></div>
       <div class="prev" data-a="preview"></div>
     </div>`;
@@ -207,6 +221,8 @@ export function openDrawings(opts) {
   const stat = wrap.querySelector('[data-a=stat]');
   const prevBox = wrap.querySelector('[data-a=preview]');
   const pageLabel = wrap.querySelector('[data-a=page]');
+  const estBox = wrap.querySelector('[data-a=estimate-box]');
+  let estCache = null;
 
   const setPath = (obj, path, val) => {
     const parts = path.split('.');
@@ -252,6 +268,7 @@ export function openDrawings(opts) {
     stat.textContent = `Листов: ${doc.sheets.length} · позиций: ${doc.doc.parts.length} · сборка ${ms} мс`;
     cur = 0;
     show();
+    if (!estBox.hidden) showEstimate();
     if (fmt.title.enabled && fmt.title.perspective && opts.model && opts.buildPanelMesh) {
       stat.textContent = 'Строю точный BREP-вид модели…';
       buildBrepPerspective(seq);
@@ -298,6 +315,45 @@ export function openDrawings(opts) {
     pageLabel.title = pageText;
   }
 
+  // Смета: панель, а не лист — layout-движок спецификации (шаблоны/ячейки
+  // hasContent) новый тип контента не требует, риск для PDF-комплекта нулевой.
+  async function showEstimate() {
+    if (!doc) { stat.textContent = 'Нет загруженной модели'; return; }
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const fmtQty = (v) => Number(v || 0).toLocaleString('ru-RU', { maximumFractionDigits: 3 });
+    const kindTitle = { panel: 'Панель', edge: 'Кромка', profile: 'Профиль', hardware: 'Фурнитура' };
+    estBox.hidden = false;
+    estBox.innerHTML = '<div class="stat">Собираю смету по базе материалов…</div>';
+    try {
+      if (!estCache) {
+        const [materialsDb, furnitureCatalog] = await Promise.all([
+          loadMaterials().catch(() => null),
+          loadFurniture().catch(() => null),
+        ]);
+        estCache = { materialsDb, furnitureCatalog };
+      }
+      const est = buildEstimate(doc.doc, estCache);
+      const rows = est.lines.map(l => `<tr>
+        <td>${esc(kindTitle[l.kind] || l.kind)}</td>
+        <td>${esc(l.name)}${l.note ? `<br><span class="unpriced">${esc(l.note)}</span>` : ''}</td>
+        <td>${esc(l.unit)}</td><td>${fmtQty(l.qty)}</td>
+        <td>${fmtMoney(l.unitPrice)}</td><td>${fmtMoney(l.total)}</td></tr>`).join('');
+      estBox.innerHTML = `
+        <div class="stat">Смета по ценам базы материалов (валюта и НДС в базе не указаны); «—» — цена не задана${estCache.materialsDb ? '' : ' · база материалов не загрузилась'}</div>
+        <div class="wrap"><table>
+          <thead><tr><th>Вид</th><th>Наименование</th><th>Ед.</th><th>Кол-во</th><th>Цена</th><th>Сумма</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="6">Нет позиций</td></tr>'}
+          <tr class="total"><td colspan="5">Итого по строкам с ценой</td><td>${fmtMoney(est.totals.priced)}${est.totals.unpriced ? ` <span class="unpriced">(без цены: ${est.totals.unpriced} строк)</span>` : ''}</td></tr>
+          </tbody></table></div>`;
+    } catch (e) {
+      estBox.innerHTML = `<div class="stat">Смета не собрана: ${esc(e && e.message ? e.message : e)}</div>`;
+    }
+  }
+
+  wrap.querySelector('[data-a=estimate]').onclick = () => {
+    if (estBox.hidden) showEstimate();
+    else estBox.hidden = true;
+  };
   wrap.querySelector('h3 button').onclick = () => wrap.remove();
   wrap.querySelectorAll('[data-k]').forEach(el => el.addEventListener('change', () => { dirtyControls.add(el.dataset.k); readControls(); build(); }));
   wrap.querySelector('[data-a=rebuild]').onclick = () => { readControls(); build(); };

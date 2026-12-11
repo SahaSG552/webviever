@@ -58,7 +58,7 @@ const CSS = `
 .bv-nest svg .trim-frame{fill:none;stroke:var(--bv-ink-3);stroke-width:3;stroke-dasharray:18 10}
 .bv-nest svg .part-bg{fill:var(--bv-accent-weak);stroke:var(--bv-accent-line);stroke-width:2}
 .bv-nest svg .part-line{fill:none;stroke:var(--bv-accent);stroke-width:2}
-.bv-nest svg text{fill:var(--bv-ink-2);font:600 var(--bv-fs-sm) var(--bv-font-mono);text-anchor:middle}
+.bv-nest svg text{fill:var(--bv-paper-ink);font-family:var(--bv-font-mono);font-weight:600;text-anchor:middle}
 `;
 
 let styleAdded = false;
@@ -319,10 +319,9 @@ function createPanel(host, opts) {
       const cy = ry + pl.h / 2;
       return `<rect class="part-bg" x="${rx}" y="${ry}" width="${pl.w}" height="${pl.h}"/>`
         + (pts ? `<polyline class="part-line" points="${pts}"/>` : '')
-        + `<text x="${cx}" y="${cy}">${esc(pl.part_id)}</text>`;
+        + `<text x="${cx}" y="${cy}" font-size="${Math.max(16, Math.round(Math.min(pl.w, pl.h) / 8))}">${esc(pl.part_id)}</text>`;
     }).join('');
-    const fs = Math.max(16, Math.round(W / 45));
-    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Лист раскроя" font-size="${fs}">`
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Лист раскроя">`
       + `<rect class="sheet-frame" x="0" y="0" width="${W}" height="${H}"/>`
       + `<rect class="trim-frame" x="${off.x}" y="${off.y}" width="${W - 2 * off.x}" height="${H - 2 * off.y}"/>`
       + parts

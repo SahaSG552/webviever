@@ -962,7 +962,7 @@ function createWorkspace(rootEl, opts) {
     body.querySelectorAll('[data-grp-rot]').forEach((sel) => sel.addEventListener('change', () => upd(sel.dataset.grpRot, { rotation: sel.value || null })));
     body.querySelectorAll('[data-add-sheet]').forEach((b) => b.addEventListener('click', () => {
       const g = state.groupsStore.groups().find((x) => x.id === b.dataset.addSheet);
-      const base = (g.sheets && g.sheets[0]) || { w: 2440, h: 1220 };
+      const base = (g.sheets && g.sheets[0]) || { w: 1220, h: 2440 };
       upd(g.id, { sheets: [...(g.sheets || []), { ...base }] });
     }));
     body.querySelectorAll('[data-del-sheet]').forEach((b) => b.addEventListener('click', () => {

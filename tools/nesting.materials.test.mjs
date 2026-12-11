@@ -41,12 +41,12 @@ test('key: no article -> normalised name + thickness', () => {
   assert.notEqual(a, materialKeyOf(part({ matArt: '', thickness: 18 })));
 });
 
-test('sheetFormatOfDbRow: LENGTH x WIDTH from a format-2 array row', () => {
+test('sheetFormatOfDbRow: canonical {w: WIDTH, h: LENGTH} from a format-2 array row', () => {
   const row = rowOf({ LENGTH: '2780.00', WIDTH: '2050.00' });
   const db = { F, fields: MATERIAL_FIELDS, rows: [row] };
-  assert.deepEqual(sheetFormatOfDbRow(row, db), { w: 2780, h: 2050 });
+  assert.deepEqual(sheetFormatOfDbRow(row, db), { w: 2050, h: 2780 });
   // object rows read by field name; zero sizes are not a format
-  assert.deepEqual(sheetFormatOfDbRow({ LENGTH: 2440, WIDTH: 1220 }), { w: 2440, h: 1220 });
+  assert.deepEqual(sheetFormatOfDbRow({ LENGTH: 2440, WIDTH: 1220 }), { w: 1220, h: 2440 });
   assert.equal(sheetFormatOfDbRow({ LENGTH: 0, WIDTH: 1220 }), null);
   assert.equal(sheetFormatOfDbRow(row), null, 'array row without field map: no guess');
 });
@@ -60,7 +60,7 @@ test('defaults: sheet format from DB row, trim/kerf, grain from tex', () => {
   const p = resolveMaterialParams(part(), db, null);
   assert.equal(p.key, 'art:u708|t16');
   assert.equal(p.matArt, 'U708');
-  assert.deepEqual(p.sheets, [{ w: 2780, h: 2050 }]);
+  assert.deepEqual(p.sheets, [{ w: 2050, h: 2780 }]);
   assert.equal(p.sheetSource, 'db');
   assert.equal(p.trimMm, 10);
   assert.equal(p.kerf, 4);
@@ -69,11 +69,11 @@ test('defaults: sheet format from DB row, trim/kerf, grain from tex', () => {
   assert.equal(resolveMaterialParams(part({ tex: 0 }), null, null).rotation, 'free');
 });
 
-test('fallback: no DB row / no sizes -> 2440x1220, marked as fallback', () => {
+test('fallback: no DB row / no sizes -> 1220x2440 (w x h), marked as fallback', () => {
   const p = resolveMaterialParams(part({ matArt: 'NOPE' }), { fields: MATERIAL_FIELDS, rows: [] }, null);
-  assert.deepEqual(p.sheets, [{ w: 2440, h: 1220 }]);
+  assert.deepEqual(p.sheets, [{ w: 1220, h: 2440 }]);
   assert.equal(p.sheetSource, 'fallback');
-  assert.deepEqual(resolveMaterialParams(part(), null, null).sheets, [{ w: 2440, h: 1220 }]);
+  assert.deepEqual(resolveMaterialParams(part(), null, null).sheets, [{ w: 1220, h: 2440 }]);
 });
 
 test('overrides: field replaces wholesale, empty sheets fall back to DB', () => {
@@ -104,7 +104,7 @@ test('overrides: field replaces wholesale, empty sheets fall back to DB', () => 
   // clearing sheets -> DB format again; other fields stay
   reloaded.setMaterial(key, { sheets: [] });
   const p2 = resolveMaterialParams(part(), db, reloaded);
-  assert.deepEqual(p2.sheets, [{ w: 2780, h: 2050 }]);
+  assert.deepEqual(p2.sheets, [{ w: 2050, h: 2780 }]);
   assert.equal(p2.sheetSource, 'db');
   assert.equal(p2.trimMm, 5);
 
@@ -129,4 +129,32 @@ test('tex: DB TEXTURE_ORIENTATION wins over none, override wins over DB', () => 
   const noDb = resolveMaterialParams(part(), null, null);
   assert.equal(noDb.tex, 0);
   assert.equal(noDb.texSource, 'none');
+});
+
+test('sheet orientation: horizontal sheet texture (tex=1) swaps DB formats, not override formats', () => {
+  const rowH = rowOf({
+    ID_M: '1', ARTICLE: 'U708', NAME: 'LDSP White U708', GROUP_TYPE: '2',
+    THICKNESS: '16.00', LENGTH: '2780.00', WIDTH: '2050.00', TEXTURE_ORIENTATION: '1',
+  });
+  const dbH = { format: 2, fields: MATERIAL_FIELDS, rows: [rowH] };
+  const fromDb = resolveMaterialParams(part(), dbH, null);
+  assert.equal(fromDb.tex, 1);
+  assert.deepEqual(fromDb.sheets, [{ w: 2780, h: 2050 }], 'DB format swapped: grain now along X');
+  assert.equal(fromDb.sheetSource, 'db');
+
+  // tex=1 from override also swaps the DB format
+  const rowV = rowOf({
+    ID_M: '1', ARTICLE: 'U708', NAME: 'LDSP White U708', GROUP_TYPE: '2',
+    THICKNESS: '16.00', LENGTH: '2780.00', WIDTH: '2050.00', TEXTURE_ORIENTATION: '2',
+  });
+  const dbV = { format: 2, fields: MATERIAL_FIELDS, rows: [rowV] };
+  assert.deepEqual(
+    resolveMaterialParams(part(), dbV, { tex: 1 }).sheets,
+    [{ w: 2780, h: 2050 }],
+    'override tex=1 swaps the DB format',
+  );
+  // manual override formats keep their entered orientation
+  const manual = resolveMaterialParams(part(), dbH, { sheets: [{ w: 2500, h: 1250 }] });
+  assert.deepEqual(manual.sheets, [{ w: 2500, h: 1250 }], 'override sheets are not swapped');
+  assert.equal(manual.sheetSource, 'override');
 });

@@ -6,14 +6,16 @@
 // Резолв строки базы (материал детали -> строка public/db/materials.json) —
 // тот же, что у сметы (src/draw/estimate.js: normalizeDb/buildIndex/matchRow,
 // матч по артикулу/имени + толщина-тайбрейк, только листовой тип '2').
-// Из строки берём формат листа LENGTH x WIDTH; нет строки/размеров —
-// fallback 2440x1220 (sheetSource это честно помечает).
+// Конвенция размеров (владелец): первый размер — высота (Y, вверх),
+// второй — ширина (X, вправо). Формат листа всегда {w: ширина X, h: высота Y}.
+// Из строки базы берём WIDTH x LENGTH (ЛДСП: высота LENGTH=2800, ширина
+// WIDTH=2070); нет строки/размеров — fallback {w:1220, h:2440}.
 
 import { normalizeDb, rowGet, buildIndex, matchRow } from '../draw/estimate.js';
 import { lookupKeys, normalizeName } from '../mattex.js';
 
 export const NESTING_MATERIALS_KEY = 'bv.nesting.materials.v1';
-export const FALLBACK_SHEET = { w: 2440, h: 1220 };
+export const FALLBACK_SHEET = { w: 1220, h: 2440 };
 export const DEFAULT_TRIM_MM = 10;
 export const DEFAULT_KERF_MM = 4;
 export const ROTATIONS = ['free', 'grain', 'fixed'];
@@ -51,7 +53,8 @@ export function materialKeyOf(part) {
 }
 
 /**
- * Формат листа из строки базы: LENGTH x WIDTH (поля формата 2 публикации).
+ * Формат листа из строки базы, канонически {w: WIDTH, h: LENGTH}:
+ * w — ширина вдоль X, h — высота вдоль Y (первый размер — высота).
  * Строка-массив требует db (карту полей) вторым аргументом; строка-объект
  * читается по именам полей. Нет положительных размеров — null.
  */
@@ -68,7 +71,7 @@ export function sheetFormatOfDbRow(row, db) {
     length = num(row.LENGTH ?? row.length);
     width = num(row.WIDTH ?? row.width);
   }
-  return length > 0 && width > 0 ? { w: length, h: width } : null;
+  return length > 0 && width > 0 ? { w: width, h: length } : null;
 }
 
 // Индекс базы строим один раз на её rows (loadMaterials кэширует объект,
@@ -307,6 +310,14 @@ export function resolveMaterialParams(part, db, overrides) {
     sheets = override.sheets.map((s) => ({ ...s }));
     sheetSource = 'override';
   }
+  const tex = override.tex != null ? override.tex : (dbTex != null ? dbTex : 0);
+  // Текстура листа горизонтальная (tex=1): зерно вдоль ширины X, поэтому
+  // автоматические форматы (база/fallback, записанные в вертикальной
+  // ориентации высота×ширина) разворачиваются. Форматы из override —
+  // вручную введённые w×h — НЕ трогаем: их ориентация задана пользователем.
+  if (tex === 1 && sheetSource !== 'override') {
+    sheets = sheets.map((s) => ({ w: s.h, h: s.w }));
+  }
 
   return {
     key,
@@ -318,7 +329,7 @@ export function resolveMaterialParams(part, db, overrides) {
     trimMm: override.trimMm != null ? override.trimMm : DEFAULT_TRIM_MM,
     kerf: override.kerf != null ? override.kerf : DEFAULT_KERF_MM,
     rotation: override.rotation || defaultRotationOfPart(part),
-    tex: override.tex != null ? override.tex : (dbTex != null ? dbTex : 0),
+    tex,
     texSource: override.tex != null ? 'override' : (dbTex != null ? 'db' : 'none'),
   };
 }

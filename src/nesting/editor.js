@@ -430,7 +430,7 @@ export function mountEditor(host, opts = {}) {
   function addSheet() {
     const sheet = result.sheets[selectedSheet];
     const g = matGroups.find((x) => x.key === sheet?.groupKey) || matGroups[0];
-    const fmt = g?.params?.sheets?.[0] || sheet?.format || { w: 2440, h: 1220 };
+    const fmt = g?.params?.sheets?.[0] || sheet?.format || { w: 1220, h: 2440 };
     const fresh = {
       groupKey: g?.key || sheet?.groupKey,
       materialName: g?.params?.name || sheet?.materialName || '',

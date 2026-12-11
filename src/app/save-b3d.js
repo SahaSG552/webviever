@@ -211,6 +211,9 @@ function writeB3dFile() {
   }
   deps.downloadBlob(built.bytes, 'application/octet-stream', built.name);
   deps.hist.checkpoint();
+  // Сохранённые байты — новый шаблон документа. Без этого повторный Ctrl+S
+  // («правок нет») отдавал ИСХОДНЫЙ файл — первое сохранение терялось.
+  st.b3dBuf = built.bytes;
   const kb = (built.bytes.length / 1024).toFixed(0);
   const warn = (built.warnings && built.warnings.length) ? ' · ⚠ ' + built.warnings.join('; ') : '';
   deps.setStats('Сохранено в файл: ' + built.name + ', ' + kb + ' KB'

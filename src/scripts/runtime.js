@@ -1332,9 +1332,21 @@ export function createScriptRuntime(opts = {}) {
       return { ok: true, value: undefined, error: null, cancelled, logs: lines.slice(from) };
     }
     emit('error', `${res.error.name}: ${res.error.message} — ${res.error.at}`);
-    historySession = null;
     if (actionSession) { actionSession = null; emitProperties(); }
-    adoptCreated();
+    // Непойманное исключение — изменения скрипта откатываем к снимку ДО прогона
+    // (как Action.Cancel / CancelExecution). Раньше созданное вливалось в модель
+    // без записи истории: документ оставался «чистым», и «Сохранить» отдавало
+    // исходный файл — тихая потеря работы.
+    const before = historySession && historySession.before;
+    if (before && restoreModelSnapshot(before)) {
+      historySession = null;
+      emit('warn', `${baseName(path)} — изменения скрипта отменены`);
+    } else {
+      // Снимка нет (хост без истории / клон не снят) — фиксируем то, что есть,
+      // записью истории: документ обязан стать «грязным».
+      adoptCreated();
+      commitScriptHistory();
+    }
     return { ok: false, value: res.value, error: res.error || null, logs: lines.slice(from) };
   }
 

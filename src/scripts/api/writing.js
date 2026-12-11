@@ -48,6 +48,8 @@ import { checkPlacement, bodyRadius, conflictNotes } from '../../furn/placement.
 import { markSchemes } from '../../furn/scheme.js';
 import { worldFrame } from '../../geom/world.js';
 import { arcXmlAngles, isCcw } from '../../contour.js';
+import { parseObj, objFromMesh } from '../../geom/objmesh.js';
+import { triExtent } from '../../b3d/tridata.js';
 
 const DEFAULT_THICKNESS = 16;
 
@@ -732,22 +734,121 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
      * НЕ исключение (так проверяет боевой скрипт «Фасады_сохранить.js»:98).
      */
     /**
-     * `ExportModelMeshFormat(obj, filename, textureFolderName)` — экспорт объекта
-     * в полигональный формат (d.ts:11527). В движке скриптов BREP-воркера нет
-     * ⇒ честно сообщаем и возвращаем `false`.
+     * `ExportModelMeshFormat(obj, filename, textureFolderName)` — экспорт
+     * объекта в полигональный формат (d.ts:11527). Реализован для
+     * ПРЯМОУГОЛЬНОЙ панели (габаритный бокс 0…thickness по контуру, в мировых
+     * координатах) — боевой пример «Сторонние форматы.js» экспортирует именно
+     * `NewPanel(1000,1000)` и тут же импортирует обратно. Вырезы/пазы в бокс
+     * не переносятся (предупреждаем); прочая геометрия — честный `false`.
      */
-    ExportModelMeshFormat(obj, filename, textureFolderName) {
-      if (host.warn) host.warn('ExportModelMeshFormat: экспорт меша из скрипта недоступен');
-      return false;
+    ExportModelMeshFormat(obj, filename) {
+      const node = model.nodeOfArg(obj);
+      const warn = (m) => { if (host.warn) host.warn('ExportModelMeshFormat: ' + m); };
+      if (!node || node.type !== 'panel' || !node.panel) { warn('поддерживается только панель'); return false; }
+      const elems = (node.panel.contour && node.panel.contour.elems) || [];
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, rect = elems.length > 0;
+      const corners = new Set();
+      for (const e of elems) {
+        if (!e || e.t !== 'line' || !e.p1 || !e.p2) { rect = false; break; }
+        for (const p of [e.p1, e.p2]) {
+          x0 = Math.min(x0, num(p.x)); x1 = Math.max(x1, num(p.x));
+          y0 = Math.min(y0, num(p.y)); y1 = Math.max(y1, num(p.y));
+          corners.add(`${num(p.x)},${num(p.y)}`);
+        }
+      }
+      if (!rect || corners.size !== 4 || !(x1 > x0) || !(y1 > y0)) {
+        warn('поддерживается только прямоугольная панель');
+        return false;
+      }
+      if ((node.panel.cuts && node.panel.cuts.length) || (node.panel.holes && node.panel.holes.length)) {
+        if (host.log) host.log('ExportModelMeshFormat: вырезы/отверстия панели не переносятся (экспорт по габариту)');
+      }
+      const T = num(node.panel.thickness) > 0 ? num(node.panel.thickness) : 16;
+      const A = { x: x0, y: y0, z: 0 }, B = { x: x1, y: y0, z: 0 }, C = { x: x1, y: y1, z: 0 }, D = { x: x0, y: y1, z: 0 };
+      const E = { ...A, z: T }, F = { ...B, z: T }, G = { ...C, z: T }, H = { ...D, z: T };
+      const faces = [
+        E, F, G, E, G, H,        // верх +Z
+        A, C, B, A, D, C,        // низ −Z
+        A, F, B, A, E, F,        // передняя грань y0 −Y
+        D, H, G, D, G, C,        // задняя грань y1 +Y
+        A, E, D, D, E, H,        // левая грань x0 −X
+        B, C, G, B, G, F,        // правая грань x1 +X
+      ];
+      const tris = new Float32Array(faces.length * 3);
+      const norms = new Float32Array(faces.length * 3);
+      for (let t = 0; t < faces.length; t += 3) {
+        const p = faces.slice(t, t + 3).map((q) => model.toGlobal(node, q));
+        const ux = p[1].x - p[0].x, uy = p[1].y - p[0].y, uz = p[1].z - p[0].z;
+        const vx = p[2].x - p[0].x, vy = p[2].y - p[0].y, vz = p[2].z - p[0].z;
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const l = Math.hypot(nx, ny, nz) || 1;
+        for (let i = 0; i < 3; i++) {
+          tris[(t + i) * 3] = p[i].x; tris[(t + i) * 3 + 1] = p[i].y; tris[(t + i) * 3 + 2] = p[i].z;
+          norms[(t + i) * 3] = nx / l; norms[(t + i) * 3 + 1] = ny / l; norms[(t + i) * 3 + 2] = nz / l;
+        }
+      }
+      const text = objFromMesh(tris, norms);
+      try {
+        if (host.writeTextFile) host.writeTextFile(filename, text);
+        else if (host.writeFileBytes) host.writeFileBytes(filename, new TextEncoder().encode(text));
+        else { warn('хост не умеет писать файлы'); return false; }
+      } catch (e) { warn(String(e && e.message)); return false; }
+      return true;
     },
 
     /**
-     * `ImportModelMeshFormat(filename, owner?)` — импорт меша (d.ts:11529).
-     * Как и экспорт — недоступен из движка скриптов.
+     * `ImportModelMeshFormat(filename, owner?, scale?)` — импорт меша
+     * (d.ts:11529, возвращает TFurnAsm). Читает Wavefront OBJ из виртуальной
+     * ФС (относительный путь — от папки скрипта, как `LoadModelFromFile`) и
+     * создаёт сборку `asm` с единственным importmesh-ребёнком (трисы/нормали
+     * как у TriData, src/b3d/tridata.js) — меш живёт в модели, рендерится
+     * (`build.js`) и сохраняется в .b3d (энкодер TriData в native-doc).
+     * Нет файла / нет граней ⇒ warn + `undefined` (скрипт проверяет возврат).
      */
-    ImportModelMeshFormat(filename) {
-      if (host.warn) host.warn('ImportModelMeshFormat: импорт меша из скрипта недоступен');
-      return undefined;
+    ImportModelMeshFormat(filename, owner, scale) {
+      const p = normalizePath(filename);
+      let bytes = null;
+      try {
+        bytes = host.readFileBytes ? host.readFileBytes(p) : null;
+      } catch (e) {
+        if (host.warn) host.warn('ImportModelMeshFormat: файла нет — ' + (e && e.message));
+        return undefined;
+      }
+      if (!bytes || !bytes.length) {
+        if (host.warn) host.warn('ImportModelMeshFormat: файла нет — ' + p);
+        return undefined;
+      }
+      let text;
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+      catch (e) { text = new TextDecoder('windows-1251').decode(bytes); }
+      const mesh = parseObj(text, scale === undefined ? 1 : scale);
+      if (!mesh) {
+        if (host.warn) host.warn('ImportModelMeshFormat: в «' + p + '» нет граней (не OBJ?)');
+        return undefined;
+      }
+      const base = String(filename).replace(/\\/g, '/').split('/').pop().replace(/\.[^.]*$/, '');
+      const ext = triExtent(mesh.tris);
+      const meshNode = {
+        type: 'importmesh',
+        name: mesh.name || base,
+        uid: ++uidSeq,
+        pos: { x: 0, y: 0, z: 0 },
+        quat: { x: 0, y: 0, z: 0, w: 1 },
+        body: { tris: mesh.tris, norms: mesh.norms, nTri: mesh.nTri },
+        gmin: ext ? ext.gmin : undefined,
+        gsize: ext ? ext.gsize : undefined,
+        children: [],
+      };
+      const asmNode = {
+        type: 'asm',
+        name: base,
+        uid: ++uidSeq,
+        pos: { x: 0, y: 0, z: 0 },
+        quat: { x: 0, y: 0, z: 0, w: 1 },
+        children: [meshNode],
+      };
+      addOwned(asmNode, owner);
+      return model.objectOf(asmNode);
     },
 
     LoadModelFromFile(path) {

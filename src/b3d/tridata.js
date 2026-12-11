@@ -229,6 +229,52 @@ export function parseTriDataTail(blob) {
   return null;
 }
 
+/**
+ * Собрать плоский TriData (один суб-меш) из меш-супа — обратный к parseTriData.
+ * Нужен узлам importmesh, созданным НЕ из файла Базиса (OBJ-импорт скриптов):
+ * без blobRaw писатель native-doc писал пустой TriData, и узел терялся при
+ * перечтении. Раскладка — §L4/L7 unknown-log: [u32 count=1][u32 nameLen]
+ * [UTF-16LE имя][16×f64 identity][u8 0][u32 nTri][nTri × 112]:
+ * 9 f32 позиций + 9 f32 вершинных нормалей + 3 f32 граничная
+ * (нормализованный cross рёбер) + 6 u32 UV (нули) + u32 флаги (0).
+ * @param {Float32Array} tris 9×nTri позиций
+ * @param {Float32Array} [norms] вершинные нормали (нет — граничные)
+ * @param {string} [matName] имя материала суб-меша (Mat узла при записи)
+ * @returns {Uint8Array}
+ */
+export function encodeTriData(tris, norms, matName = '') {
+  const nTri = Math.floor((tris ? tris.length : 0) / 9);
+  const name = String(matName || '');
+  const size = 4 + 4 + name.length * 2 + 128 + 1 + 4 + nTri * 112;
+  const buf = new ArrayBuffer(size);
+  const dv = new DataView(buf);
+  let o = 0;
+  const u32 = (v) => { dv.setUint32(o, v, true); o += 4; };
+  const f32 = (v) => { dv.setFloat32(o, v, true); o += 4; };
+  const f64 = (v) => { dv.setFloat64(o, v, true); o += 8; };
+  u32(1);
+  u32(name.length);
+  for (let i = 0; i < name.length; i++) { dv.setUint16(o, name.charCodeAt(i), true); o += 2; }
+  for (let i = 0; i < 16; i++) f64(i === 0 || i === 5 || i === 10 || i === 15 ? 1 : 0); // identity 4×4
+  dv.setUint8(o, 0); o += 1;
+  u32(nTri);
+  const haveN = norms && norms.length >= nTri * 9;
+  for (let t = 0; t < nTri; t++) {
+    const b = t * 9;
+    const p = [];
+    for (let i = 0; i < 9; i++) { p.push(tris[b + i]); f32(tris[b + i]); }
+    const ux = p[3] - p[0], uy = p[4] - p[1], uz = p[5] - p[2];
+    const vx = p[6] - p[0], vy = p[7] - p[1], vz = p[8] - p[2];
+    const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+    const cl = Math.hypot(cx, cy, cz) || 1;
+    for (let i = 0; i < 9; i++) f32(haveN ? norms[b + i] : [cx / cl, cy / cl, cz / cl][i % 3]);
+    f32(cx / cl); f32(cy / cl); f32(cz / cl);
+    for (let i = 0; i < 6; i++) u32(0);   // UV
+    u32(0);                               // флаги
+  }
+  return new Uint8Array(buf);
+}
+
 /** Габарит меша (локальная СК узла) → { gmin, gsize } для boxFromG/выбора. */
 export function triExtent(tris) {
   const bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];

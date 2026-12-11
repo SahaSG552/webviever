@@ -1,5 +1,6 @@
 // Тесты дублирования узла (§render3d-plan R6, Ctrl-драг): uid клона
-// переозначаются, ссылки hole.fast не трогаются, apply/revert идемпотентны.
+// переозначаются, ссылки внутри копии перепривязываются на клоны, ссылки на
+// крепёж вне копии снимаются, apply/revert идемпотентны.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { duplicateNode, collectUids, findByUid } from '../src/treeops.js';
@@ -29,8 +30,8 @@ test('duplicateNode: копия после оригинала, uid новые и
   const walk = n => { if (n.uid != null) { assert.ok(!seen.has(String(n.uid)), 'дубль uid ' + n.uid); seen.add(String(n.uid)); } (n.children || []).forEach(walk); };
   walk(root);
   assert.equal(op.node.name, 'полка (копия)');
-  // ссылка на крепёж (чужой uid) не переозначается
-  assert.equal(op.node.panel.holes[0].fast, 5, 'fast → исходный крепёж');
+  // ссылка на крепёж ВНЕ копии снимается: копия не должна «владеть» чужим крепежом
+  assert.equal(op.node.panel.holes[0].fast, null, 'fast → свободное отверстие');
   // findByUid находит именно копию
   assert.equal(findByUid(root, 21), op.node);
   assert.equal(findByUid(root, 10), src);

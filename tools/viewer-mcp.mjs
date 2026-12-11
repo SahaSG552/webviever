@@ -121,7 +121,7 @@ function callViewer(op, args) {
 
 // --- инструменты (все уже есть в коде вьювера) ---
 const TOOLS = [
-  { name: 'get_tree', description: 'Дерево модели (top-2 уровня + counts)', inputSchema: { type: 'object', properties: {} } },
+  { name: 'get_tree', description: 'Дерево модели: уровни от корня (depth, по умолчанию 2 — до панелей внутри блоков). У узла uid/type/name/kids (число детей), у вложенных — children', inputSchema: { type: 'object', properties: { depth: { type: 'number', minimum: 1, maximum: 8 } } } },
   { name: 'get_stats', description: 'Статистика модели + article', inputSchema: { type: 'object', properties: {} } },
   { name: 'select', description: 'Выделить узлы по uid', inputSchema: { type: 'object', properties: { uids: { type: 'array', items: { type: 'string' } } }, required: ['uids'] } },
   { name: 'set_visibility', description: 'Показать/скрыть узлы', inputSchema: { type: 'object', properties: { uids: { type: 'array', items: { type: 'string' } }, visible: { type: 'boolean' } }, required: ['uids', 'visible'] } },
@@ -135,6 +135,7 @@ const TOOLS = [
   { name: 'snapshot', description: 'PNG-снимок сцены (base64)', inputSchema: { type: 'object', properties: { w: { type: 'number' }, h: { type: 'number' } } } },
   { name: 'export_step', description: 'Экспорт STEP выделенного/видимого (base64)', inputSchema: { type: 'object', properties: {} } },
   { name: 'export_stl', description: 'Экспорт STL выделенного/видимого (base64)', inputSchema: { type: 'object', properties: {} } },
+  { name: 'history', description: 'История правок документа: action=undo|redo|status (по умолчанию status) → idx/length/dirty (есть несохранённые правки)', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['undo', 'redo', 'status'] } } } },
   {
     name: 'run_script',
     description: 'Выполнить JS агента в синхронном движке Базис и пересобрать сцену',
@@ -434,7 +435,7 @@ async function runTool(name, args) {
       if (!ALLOW_WRITES) throw new Error('save_b3d: запись на диск отключена (VIEWER_MCP_WRITES=1) — файл возвращается b64');
       const p = nodePath.resolve(String(args.path));
       writeFileSync(p, Buffer.from(b64, 'base64'));
-      return { ok: true, path: p, bytes: r.bytes, reused: r.reused, check: r.check };
+      return { ok: true, path: p, bytes: r.bytes, reused: r.reused, check: r.check, warnings: r.warnings || [] };
     }
     return r;
   }

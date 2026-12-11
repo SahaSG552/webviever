@@ -43,8 +43,9 @@ export function initMcpBridge(api) {
 
 export async function dispatch(op, args, api) {
   switch (op) {
-    case 'get_tree': return api.treeCompact();
+    case 'get_tree': return api.treeCompact(args && args.depth);
     case 'get_stats': { const m = api.model(); return { stats: m.stats, article: m.article, file: m.file }; }
+    case 'history': return api.history(args && args.action);
     case 'select': { api.selectByUids(args.uids || []); return { ok: true, uids: args.uids }; }
     case 'set_visibility': { api.setVisByUids(args.uids || [], args.visible !== false); return { ok: true }; }
     case 'get_node': { const n = api.findNode(args.uid); if (!n) throw new Error('uid не найден: ' + args.uid); return api.nodeJson(n); }

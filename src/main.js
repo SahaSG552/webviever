@@ -2072,7 +2072,7 @@ window.__fileops = {
   b3dBytes: () => {
     const b = buildB3dSave();
     if (!b.ok) throw new Error((b.errors || []).slice(0, 10).join('; ') || 'сохранение .b3d отменено');
-    return { name: b.name, bytes: b.bytes, reused: b.reused, check: b.check };
+    return { name: b.name, bytes: b.bytes, reused: b.reused, check: b.check, warnings: b.warnings || [] };
   },
   exportDoc,
   drawings: () => openDrawingPanel(),
@@ -2874,8 +2874,9 @@ function openDimInput(node, x, y) {
  * Копирование узла Ctrl-драгом стрелки манипулятора (§render3d-plan R6):
  * дубликат поддерева со свободными uid (duplicateNode), ставится в родителя
  * сразу после оригинала и сдвигается на дельту переноса (мировой вектор →
- * система родителя — как в handleElasticMove). Отверстия копии сохраняют
- * fast исходной фурнитуры (крепёж не дублируется). История — через histOp.
+ * система родителя — как в handleElasticMove). Отверстия копии перепривязаны
+ * к крепежу ВНУТРИ копии; отверстия с владельцем снаружи стали свободными —
+ * иначе перенос копии уводил бы исходный крепёж. История — через histOp.
  */
 function handleElasticCopy(node, delta) {
   if (!node || !delta) return;
@@ -3107,6 +3108,9 @@ function rebuildScene() {
   objByUid.clear();
   st.modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
   stampSceneSignatures(st.modelGroup);
+  // Новая сцена собрана с базовыми материалами: без этого после скрипта,
+  // установки фурнитуры или отката текстуры пропадали до перезагрузки страницы.
+  applyMaterialTextures(st.modelGroup).catch(() => {});
   clearHoverObject(); hoverUid = null;       // hover ссылался на старую сцену
   applyDraft();
   clearDraftHover();         // маркеры наведения инструмента построений — к старой сцене
@@ -6822,6 +6826,7 @@ for (const [id, name, label] of [['stepOut', 'download', 'STEP'], ['stlOut', 'do
 
 initMcpApi({
   getModel: () => st.currentModel,
+  hist,
   findNode,
   selectByUids,
   setVisByUids: (uids, vis) => setVisOp(uids.map(findNode).filter(Boolean), vis),

@@ -70,6 +70,32 @@ export function applyVertexMove(elems, j, x, y) {
   return elems;
 }
 
+/**
+ * Локальный z передней грани объекта узла — максимум z по углам габаритов
+ * ВСЕХ мешей под ним, пересчитанный в локальную СК самого объекта.
+ * Раньше для группы (objByUid регистрирует группу раньше меша) брался
+ * МИРОВОЙ z из Box3.setFromObject и подставлялся как локальный в vtxLocal —
+ * у любой повёрнутой панели ручки улетали от грани.
+ */
+export function faceZOf(obj) {
+  if (!obj) return 0;
+  obj.updateMatrixWorld(true);
+  let maxZ = -Infinity;
+  const corner = new THREE.Vector3();
+  obj.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    o.geometry.computeBoundingBox();
+    const bb = o.geometry.boundingBox;
+    if (!bb) return;
+    for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) {
+      corner.set(x, y, z).applyMatrix4(o.matrixWorld);
+      obj.worldToLocal(corner);
+      if (corner.z > maxZ) maxZ = corner.z;
+    }
+  });
+  return Number.isFinite(maxZ) ? maxZ : 0;
+}
+
 export class ContourHandles {
   constructor(scene, opts) {
     this.scene = scene;
@@ -126,15 +152,9 @@ export class ContourHandles {
     // клоны: editNode снимает panel до mutate — модель не трогаем до применения
     this.workElems = ch.elems.map(e => JSON.parse(JSON.stringify(e)));
     this.lists = ch.lists.map(e => JSON.parse(JSON.stringify(e)));
-    // грань ручек — внешняя по локальному z (экструзия бывает и в −Z)
-    obj.updateMatrixWorld(true);
-    if (obj.isMesh && obj.geometry) {
-      obj.geometry.computeBoundingBox();
-      this.faceZ = obj.geometry.boundingBox.max.z;
-    } else {
-      const e = new THREE.Box3().setFromObject(obj);
-      this.faceZ = e.max.z; // приблизительно; достаточна видимая грань
-    }
+    // грань ручек — внешняя по локальному z (экструзия бывает и в −Z);
+    // obj — группа узла: z считаем в её локальной СК (faceZOf)
+    this.faceZ = faceZOf(obj);
     for (let j = 0; j < this.workElems.length; j++) {
       const m = new THREE.Mesh(this.markerGeo, this.markerMat);
       m.userData.idx = j;

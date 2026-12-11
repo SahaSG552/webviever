@@ -5,6 +5,7 @@
 // явно переданных зависимостей; ни DOM, ни three.js в этом файле нет.
 
 import { createMcpTools } from '../mcp/tools.js';
+import { markRenderDirty } from '../render-scheduler.js';
 import { panelsOfModel } from '../furn/joints.js';
 import { worldFrame } from '../geom/world.js';
 import { initMcpBridge } from '../mcpbridge.js';
@@ -37,7 +38,7 @@ export function createMcpApi(d = {}) {
     exportStepWorld, exportMeshWorld, loadText, runtime, loadCatalog,
     rebuildScene, buildAllBrep, panelDebug,
     scriptRun, scriptLogs, guiList, guiClick, guiSetValue, uiClickBid,
-    mountScriptsDirHost, saveB3d, openB3d,
+    mountScriptsDirHost, saveB3d, openB3d, hist,
     applyMaterialFn, loadMaterialsDb,
   } = d;
 
@@ -57,16 +58,41 @@ export function createMcpApi(d = {}) {
     findNode,
     selectByUids,
     setVisByUids,
-    treeCompact: () => {
+    // Дерево для агента: уровни от корня (по умолчанию 2 — панели лежат внутри
+    // блоков/ветки модели, и на одном верхнем уровне их не видно). Узлы
+    // сверх MAX_TREE_NODES не разворачиваются — признак truncated.
+    treeCompact: (depth = 2) => {
       const model = getModel();
       const root = model && model.root;
       if (!root) return null;
-      const kids = (root.children || []).map(c => ({ uid: String(c.uid), type: c.type, name: (c.artPos || '') + ' ' + (c.name || ''), kids: (c.children || []).length }));
-      return { kids, totalTop: kids.length, file: model.file, stats: model.stats };
+      const MAX_TREE_NODES = 5000;
+      const maxDepth = Math.max(1, Math.min(8, Number(depth) || 2));
+      let total = 0, truncated = false;
+      const pack = (n, level) => {
+        const kids = n.children || [];
+        const out = { uid: String(n.uid), type: n.type, name: (n.artPos || '') + ' ' + (n.name || ''), kids: kids.length };
+        if (level < maxDepth && kids.length) {
+          out.children = [];
+          for (const c of kids) {
+            if (total >= MAX_TREE_NODES) { truncated = true; break; }
+            total++;
+            out.children.push(pack(c, level + 1));
+          }
+        }
+        return out;
+      };
+      const kids = [];
+      for (const c of root.children || []) {
+        if (total >= MAX_TREE_NODES) { truncated = true; break; }
+        total++;
+        kids.push(pack(c, 1));
+      }
+      return { kids, totalTop: kids.length, total, truncated, depth: maxDepth, file: model.file, stats: model.stats };
     },
     nodeJson: n => ({
       uid: n.uid, type: n.type, name: n.name, artPos: n.artPos, desig: n.desig, pos: n.pos, quat: n.quat,
       gsize: n.gsize, visible: n.visible,
+      children: (n.children || []).map(c => String(c.uid)),
       panel: n.panel ? { thickness: n.panel.thickness, mat: n.panel.mat, matArt: n.panel.matArt, matColor: n.panel.matColor, front: n.panel.front, tex: n.panel.tex, cuts: n.panel.cuts, holes: n.panel.holes, butts: n.panel.butts, contour: n.panel.contour } : null,
       fast: n.fast || null, body: n.body || null
     }),
@@ -92,11 +118,26 @@ export function createMcpApi(d = {}) {
     },
     snapshot: (w, h) => {
       const cam = getActiveCam();
-      const oldW = renderer.domElement.width, oldH = renderer.domElement.height;
-      if (w && h) renderer.setSize(w, h, false);
+      // Размер берём в CSS-пикселях (getSize), а НЕ из domElement.width/height:
+      // там уже размер × pixelRatio, и setSize умножал его ещё раз — холст
+      // становился в pixelRatio² раз больше окна и оставался пустым.
+      const size = { x: 0, y: 0 };
+      renderer.getSize(size);
+      const oldAspect = size.x / size.y;
+      const k = (w && h) ? (w / h) / oldAspect : 1;
+      if (w && h) {
+        renderer.setSize(w, h, false);
+        if (cam.isPerspectiveCamera) { cam.aspect = w / h; cam.updateProjectionMatrix(); }
+        else if (cam.isOrthographicCamera) { cam.right = cam.left + (cam.right - cam.left) * k; cam.updateProjectionMatrix(); }
+      }
       renderer.render(scene, cam);
       const url = renderer.domElement.toDataURL('image/png');
-      if (w && h) renderer.setSize(oldW, oldH, false);
+      if (w && h) {
+        renderer.setSize(size.x, size.y, false);
+        if (cam.isPerspectiveCamera) { cam.aspect = oldAspect; cam.updateProjectionMatrix(); }
+        else if (cam.isOrthographicCamera) { cam.right = cam.left + (cam.right - cam.left) / k; cam.updateProjectionMatrix(); }
+        markRenderDirty();   // setSize очищает холст — без кадра 3D-окно пустое
+      }
       return url; // data:image/png;base64,...
     },
     setDraft,
@@ -111,9 +152,23 @@ export function createMcpApi(d = {}) {
       if (!items.length) throw new Error('Нет BREP-панелей для экспорта');
       if (format === 'step') { const { step } = await exportStepWorld(items); return btoa(unescape(encodeURIComponent(step))); }
       const { data } = await exportMeshWorld(format, items);
-      return typeof data === 'string' ? btoa(unescape(encodeURIComponent(data))) : btoa(String.fromCharCode(...new Uint8Array(data)));
+      // По кускам: spread большого массива в String.fromCharCode роняет стек
+      // («Maximum call stack size exceeded») на любой реальной модели.
+      if (typeof data === 'string') return btoa(unescape(encodeURIComponent(data)));
+      const bytes = new Uint8Array(data);
+      const CH = 0x8000;
+      let s = '';
+      for (let i = 0; i < bytes.length; i += CH) s += String.fromCharCode(...bytes.subarray(i, i + CH));
+      return btoa(s);
     },
     runScript: mcpTools.run_script,
+    // История правок для агента: откат/повтор шага и признак несохранённых правок.
+    history: (action) => {
+      if (!hist) throw new Error('история недоступна');
+      if (action === 'undo') hist.undo();
+      else if (action === 'redo') hist.redo();
+      return { ok: true, idx: hist.idx, length: hist.length, dirty: hist.isDirty() };
+    },
     // GUI скриптов для агента: смонтированный скрипт по имени, журнал, контролы.
     runScriptFile: async args => {
       if (!runtime || typeof runtime.run !== 'function') throw new Error('Движок скриптов недоступен');

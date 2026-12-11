@@ -43,6 +43,7 @@
 import { quatMul, quatRot, quatConj, quatArr } from './xform.js';
 import { elasticPlanesOf, modelBranch } from './elastic.js';
 import { uidOf, classCodeOf } from './roles.js';
+import { edgeLen } from '../sketch/edgeband.js';
 
 export const AXIS_NAME = ['X', 'Y', 'Z'];
 
@@ -1617,6 +1618,11 @@ export function scalePanelFeatures(panel, sc) {
   const isU = sc.u === 'x';
   for (const h of (panel.holes || [])) {
     if (!h) continue;
+    // Отверстия крепежа (h.fast) живут в СК крепежа, а не панели: при ресайзе
+    // их пересчитывает redrillFastener. Масштабировать их — значит на время
+    // развести отверстие с владельцем (при следующем redrill оно «прыгало»
+    // обратно к крепежу).
+    if (h.fast != null) continue;
     if (isU) h.x = round3(mapU(h.x || 0));
     else h.y = round3(mapU(h.y || 0));
   }
@@ -1670,6 +1676,18 @@ export function applyElasticPlanModel(root, plan, opts = {}) {
     panel.contour = scaleModelContour(panel.contour, sc);
     // присадка и пазы едут вместе с контуром (иначе отверстия отваливаются)
     scalePanelFeatures(panel, sc);
+    // Кромки: растяжение сохраняет порядок и число элементов контура, поэтому
+    // кромка остаётся на том же элементе — меняется только длина. Без этого
+    // таблица кромок и «Кромка, длина» в спецификации оставались старыми.
+    // (remapButtsBySource из 2D-редактора здесь не годится: он ищет совпадение
+    // концов и растянутую кромку счёл бы потерянной.)
+    if (panel.butts && panel.butts.length) {
+      const elems = panel.contour.elems || [];
+      for (const b of panel.butts) {
+        const e = elems[Number(b.elem)];
+        if (e) b.len = +edgeLen(e).toFixed(2);
+      }
+    }
     const bb = contourBBox(panel.contour);
     panel.contourBB = { x0: bb.x0, y0: bb.y0, x1: bb.x1, y1: bb.y1 };
     if (n.node.gsize) {

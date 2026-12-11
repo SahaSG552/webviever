@@ -255,6 +255,53 @@ test('snapshot: файл удалён с диска — removed++, из кэша
   assert.equal(r2.hits, 1);
 });
 
+test('snapshot: known — файлы, уже лежащие в виртуальной ФС, не читаются вовсе', async () => {
+  const tree = makeTree({ 'a.js': 'AAA', 'b.js': 'BBB' });
+  const { snap } = await snapTest(tree);
+  const args = () => ({
+    prefix: 'E:/K',
+    entries: null,
+    readBytes: readFromTree(tree),
+    putFile: () => {},
+  });
+  const a1 = args();
+  a1.entries = await snap.scanFsa(tree.rootHandle);
+  await snap.refresh(a1);                       // первый заход: всё с диска
+
+  // Считаем чтения байтов с «диска».
+  let reads = 0;
+  for (const rel of ['a.js', 'b.js']) {
+    const f = tree.fileBy(rel);
+    const orig = f.arrayBuffer.bind(f);
+    f.arrayBuffer = async () => { reads++; return orig(); };
+  }
+  const put = [];
+  const known = new Map([['a.js', { size: 3, mtime: 1000 }], ['b.js', { size: 3, mtime: 1000 }]]);
+  const a2 = args();
+  a2.entries = await snap.scanFsa(tree.rootHandle);
+  a2.known = known;
+  a2.putFile = (rel) => put.push(rel);
+  const r2 = await snap.refresh(a2);
+  assert.equal(reads, 0, 'байты не читались — ни с диска, ни из контейнера');
+  assert.deepEqual(put, [], 'в виртуальную ФС ничего не выкладывалось заново');
+  assert.equal(r2.unchanged, 2);
+  assert.equal(r2.count, 2);
+  assert.equal(r2.mode, 'cache');
+
+  // Изменился один файл — читается только он.
+  tree.fileBy('b.js').content = enc('BBB-2');
+  tree.fileBy('b.js').meta = { size: 5, lastModified: 2000 };
+  const a3 = args();
+  a3.entries = await snap.scanFsa(tree.rootHandle);
+  a3.known = known;
+  a3.putFile = (rel) => put.push(rel);
+  const r3 = await snap.refresh(a3);
+  assert.deepEqual(put, ['b.js'], 'перечитан только изменившийся файл');
+  assert.equal(reads, 1);
+  assert.equal(r3.unchanged, 1);
+  assert.equal(r3.misses, 1);
+});
+
 test('snapshot: нет store — plain-режим, ровно старое поведение', async () => {
   const tree = makeTree({ 'a.js': 'AAA' });
   const logs = []; const warns = [];

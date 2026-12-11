@@ -11,6 +11,23 @@
 <title>bazis-script-realm</title>
 </head>
 <body>
-<script>window.__realmReady = true;</script>
+<script>
+  // Граница доверия. Ифрейм того же origin: без этого скрипт доставал
+  // родительское окно (parent.document, parent.fetch) и хранилища — то есть
+  // выходил из области и обходил гейт page_eval. Выходы наружу закрываем.
+  (function () {
+    var block = function (name) {
+      try {
+        Object.defineProperty(window, name, {
+          get: function () { return undefined; },
+          set: function () {},
+          configurable: false,
+        });
+      } catch (e) { /* браузер не дал переопределить — оставляем как есть */ }
+    };
+    ['parent', 'top', 'frameElement', 'opener', 'localStorage', 'sessionStorage', 'indexedDB', 'caches'].forEach(block);
+  })();
+  window.__realmReady = true;
+</script>
 </body>
 </html>

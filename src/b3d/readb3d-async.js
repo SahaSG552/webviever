@@ -30,11 +30,23 @@ function ensureWorker() {
     else p.reject(new Error(error || 'worker error'));
   };
   worker.onerror = (e) => {
-    const err = new Error('worker: ' + (e && e.message ? e.message : 'ошибка воркера'));
-    pending.forEach((p) => { clearTimeout(p.timer); p.reject(err); });
-    pending.clear();
+    killWorker('сбой воркера: ' + (e && e.message ? e.message : 'ошибка воркера'));
   };
   return worker;
+}
+
+/**
+ * Убить воркер. Зависший разбор отменить нельзя, а следующее открытие файла
+ * иначе вставало в очередь за ним навсегда. Все ожидающие вызовы получают
+ * ошибку, следующий вызов создаст свежего воркера.
+ */
+function killWorker(reason) {
+  const w = worker;
+  worker = null;
+  const err = new Error('чтение .b3d: ' + reason);
+  pending.forEach((p) => { clearTimeout(p.timer); p.reject(err); });
+  pending.clear();
+  if (w) { try { w.terminate(); } catch (e) { /* уже мёртв */ } }
 }
 
 const CALL_TIMEOUT = 180000;   // 3 минуты — крупный файл + BREP может считаться долго
@@ -44,8 +56,7 @@ function callInWorker(buf, opts) {
   return new Promise((resolve, reject) => {
     const id = ++seq;
     const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error('чтение .b3d: таймаут воркера'));
+      killWorker('таймаут воркера');
     }, CALL_TIMEOUT);
     pending.set(id, { resolve, reject, timer });
     // копию отдаём воркеру transfer'ом — исходный буфер остаётся валидным

@@ -189,12 +189,15 @@ export function nextUid(root) {
 
 /**
  * Дублировать узел (§render3d-plan R6, копирование по Ctrl-драге).
- * Глубокий клон поддерева; ВСЕ uid клона переозначаются свободными
- * (поля-ссылки вида hole.fast — uid ЧУЖОГО крепежа — не трогаются: копия
- * панели остаётся привязанной к исходной фурнитуре). Копия вставляется
- * в родителя сразу после оригинала; apply идемпотентен (перед вставкой
- * копия удаляется, позиция ищется заново — после undo/redo индексы плывут).
- * Возвращает { node, apply, revert } или null (узел вне дерева/корень).
+ * Глубокий клон поддерева; ВСЕ uid клона переозначаются свободными.
+ * Ссылки внутри копии перепривязываются на клоны (hole.fast, _schemeMain);
+ * ссылка на крепёж ВНЕ копии снимается (отверстие становится свободным) —
+ * иначе копия «владела» бы чужим крепежом, и перенос копии уводил бы
+ * оригинал вместе с его присадкой.
+ * Копия вставляется в родителя сразу после оригинала; apply идемпотентен
+ * (перед вставкой копия удаляется, позиция ищется заново — после undo/redo
+ * индексы плывут). Возвращает { node, apply, revert } или null (узел вне
+ * дерева/корень).
  */
 export function duplicateNode(root, node, opts = {}) {
   if (!root || !node || node === root) return null;
@@ -207,16 +210,31 @@ export function duplicateNode(root, node, opts = {}) {
     const v = Number(u);
     if (Number.isFinite(v) && v > max) max = Math.floor(v);
   }
+  const remap = new Map();            // uid оригинала → uid клона
   const walk = (n) => {
     if (n.uid != null) {
       max++;
       while (used.has(String(max))) max++;
+      remap.set(String(n.uid), max);
       n.uid = max;
       used.add(String(max));
     }
     for (const c of kids(n)) walk(c);
   };
   walk(copy);
+  const relink = (n) => {
+    for (const h of ((n.panel && n.panel.holes) || [])) {
+      if (!h || h.fast == null) continue;
+      const hit = remap.get(String(h.fast));
+      h.fast = hit != null ? hit : null;
+    }
+    if (n._schemeMain != null) {
+      const hit = remap.get(String(n._schemeMain));
+      n._schemeMain = hit != null ? hit : null;
+    }
+    for (const c of kids(n)) relink(c);
+  };
+  relink(copy);
   if (opts.nameSuffix !== false && copy.name) copy.name = copy.name + ' (копия)';
   return {
     node: copy,

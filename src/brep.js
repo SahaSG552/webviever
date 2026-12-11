@@ -4,6 +4,7 @@ import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import BrepWorker from './brep-worker.js?worker';
 import { createWatchdog } from './brep-watchdog.js';
 import { diagAdd } from './diag.js';
+import { planarUv } from './geom/uv.js';
 
 let worker = null;
 let seq = 0;
@@ -124,7 +125,12 @@ export function partGeometry(verts, tris, tol) {
   g.setIndex(new THREE.BufferAttribute(new Uint32Array(tris), 1));
   // чёткие CAD-грани: рёбра жёстче 30° не сглаживаются (скругления R5/ogee остаются гладкими).
   // Один проход при сборке, на рендер не влияет.
-  return toCreasedNormals(g, Math.PI / 6);
+  const out = toCreasedNormals(g, Math.PI / 6);
+  // UV — ПОСЛЕ toCreasedNormals: он разворачивает геометрию в неиндексированную,
+  // и у каждого треугольника свои вершины (иначе общий узел пласти и торца
+  // получил бы UV последнего записавшего треугольника).
+  out.setAttribute('uv', new THREE.BufferAttribute(planarUv(out.getAttribute('position')), 2));
+  return out;
 }
 
 // мировая матрица three.js -> [16] для воркера

@@ -132,6 +132,16 @@ function dropPoint(sk, pid) {
 }
 
 /**
+ * Убрать конец элемента, если он больше никем не используется.
+ * Точка может быть ОБЩИМ узлом контура (соседнее ребро) — её удаление
+ * оставляло висячую ссылку, и «Применить» падал с TypeError, заклинивая скетч.
+ */
+function dropLooseEnd(sk, e, pid) {
+  if (pid == null || M.isSharedPoint(sk, e, pid)) return;
+  dropPoint(sk, pid);
+}
+
+/**
  * Разбить элемент двумя точками с удалением части между ними (БАЗИС §9.3.7).
  *
  * Первый кусок остаётся в исходном элементе, второй — новый элемент
@@ -190,7 +200,7 @@ export function splitBetween(sk, e, pa, pb) {
     const mid = M.addPoint(sk, a1.x, a1.y);
     const tail = e.p2;
     e.p2 = mid;
-    dropPoint(sk, tail);
+    dropLooseEnd(sk, e, tail);
     if (hadApex) M.setArcApex(sk, e, e.meta.apex);
   } else {
     // обрезан с начала: голова элемента исчезает
@@ -198,7 +208,7 @@ export function splitBetween(sk, e, pa, pb) {
     const mid = M.addPoint(sk, a2.x, a2.y);
     const head = e.p1;
     e.p1 = mid;
-    dropPoint(sk, head);
+    dropLooseEnd(sk, e, head);
     if (hadApex) M.setArcApex(sk, e, e.meta.apex);
   }
   return { ok: true, ids };

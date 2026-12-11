@@ -43,6 +43,42 @@ function now() {
 
 const byRel = (a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0);
 
+/** Метаданные совпали (размер + lastModified). Неизвестные поля → «изменился». */
+const sameMeta = (a, b) => Number.isFinite(a.size) && Number.isFinite(a.mtime)
+  && a.size === b.size && a.mtime === b.mtime;
+
+/**
+ * Чистый diff обхода папки: что появилось, изменилось, исчезло.
+ * Сравниваются ТОЛЬКО метаданные (имя, размер, `lastModified`) — байты не
+ * читаются, поэтому пересчёт большой папки стоит одного обхода каталога.
+ *
+ * @param {Map<string,{size:number,mtime:number}>|Array<{rel:string,size:number,mtime:number}>} oldIndex
+ *   прежнее состояние: что уже лежит в виртуальной ФС
+ * @param {Array<{rel:string,size:number,mtime:number}>} entries новый скан диска
+ * @returns {{added:Array, changed:Array, removed:string[], unchanged:Array}}
+ *   `removed` — относительные пути пропавших файлов
+ */
+export function diffScan(oldIndex, entries) {
+  const old = oldIndex instanceof Map
+    ? oldIndex
+    : new Map((oldIndex || []).map((f) => [f.rel, f]));
+  const added = [];
+  const changed = [];
+  const unchanged = [];
+  const seen = new Set();
+  for (const e of entries || []) {
+    if (!e || !e.rel) continue;
+    seen.add(e.rel);
+    const o = old.get(e.rel);
+    if (!o) added.push(e);
+    else if (sameMeta(o, e)) unchanged.push(e);
+    else changed.push(e);
+  }
+  const removed = [];
+  for (const rel of old.keys()) if (!seen.has(rel)) removed.push(rel);
+  return { added, changed, removed, unchanged };
+}
+
 /** Ограниченный параллелизм; упавший fn делает слот undefined. */
 async function pool(limit, items, fn) {
   const out = new Array(items.length);
@@ -188,8 +224,11 @@ export async function createFolderSnapshot(opts = {}) {
    *   mode: 'cache' — всё из кэша; 'cache+append' — кэш + добавлено с диска;
    *   'full' — новый контейнер с нуля; 'plain' — без локального хранилища;
    *   'no-quota' — кэш не обновлён, не хватило квоты.
+   *   `known` — что уже лежит в виртуальной ФС (rel → {size, mtime}): такие
+   *   файлы не читаются вообще (ни с диска, ни из контейнера) и не выкладываются
+   *   заново — пересчёт трогает только изменения.
    */
-  async function refresh({ prefix, entries, readBytes, putFile, force = false }) {
+  async function refresh({ prefix, entries, readBytes, putFile, force = false, known = null }) {
     const container = containerName(prefix);
     const kvKey = `fsnap-${fnv1a(prefix.toLowerCase())}`;
     const idx = force ? null : await loadIndex(prefix, container);
@@ -258,9 +297,14 @@ export async function createFolderSnapshot(opts = {}) {
 
     const windows = [];
     {
+      // Файлы, уже лежащие в виртуальной ФС с теми же size+mtime: байты не
+      // читаются ни с диска, ни из контейнера, в ФС не выкладываются заново.
+      // Запись индекса при этом остаётся прежней (переносится как есть).
       let cur = [];
       let curBytes = 0;
       for (const it of items) {
+        const k = known && known.get(it.e.rel);
+        it.skip = !!k && sameMeta(k, it.e) && (!store || (!fullWrite && !!it.c && same(it.c, it.e)));
         cur.push(it);
         curBytes += it.e.size || 0;
         if (cur.length >= WINDOW_FILES || curBytes >= WINDOW_BYTES) { windows.push(cur); cur = []; curBytes = 0; }
@@ -272,11 +316,14 @@ export async function createFolderSnapshot(opts = {}) {
     let fillMs = 0;
     let hits = 0;
     let misses = 0;
+    let unchanged = 0;          // уже лежали в виртуальной ФС — не трогали
     const files = [];            // новый индекс (ключ rel; порядок — обход)
     let nextOff = 0;
     let tmpName = null;
     let containerWriter = null;  // appendStream, если бэкенд умеет
-    if (store && !quotaSkip) {
+    // Нечего дописывать — контейнер не открываем вовсе (пересчёт без изменений
+    // не должен трогать OPFS).
+    if (store && !quotaSkip && (fullWrite || freshCount > 0)) {
       if (fullWrite) {
         tmpName = container.replace(/\.bin$/, '.tmp');
         await store.remove(tmpName); // остаток прежней попытки: стрим не обрезает
@@ -313,7 +360,7 @@ export async function createFolderSnapshot(opts = {}) {
         const relBytes = new Map();
         const fallbackRels = new Set();
         {
-          const pending = win.filter((it) => it.c).map((it) => it.c).sort((a, b) => (a.off || 0) - (b.off || 0));
+          const pending = win.filter((it) => it.c && !it.skip).map((it) => it.c).sort((a, b) => (a.off || 0) - (b.off || 0));
           const ranges = [];
           for (const c of pending) {
             const last = ranges[ranges.length - 1];
@@ -336,7 +383,7 @@ export async function createFolderSnapshot(opts = {}) {
           }
         }
         // 2. Свежие (и нечитаемые из кэша) файлы окна — с диска.
-        const diskItems = win.filter((it) => !it.c || !relBytes.has(it.e.rel));
+        const diskItems = win.filter((it) => !it.skip && (!it.c || !relBytes.has(it.e.rel)));
         if (diskItems.length) {
           const skippedDisk = [];
           const res = await pool(concurrency, diskItems, async (it) => {
@@ -358,6 +405,11 @@ export async function createFolderSnapshot(opts = {}) {
         const parts = [];
         const tFill = now();
         for (const it of win) {
+          if (it.skip) {
+            unchanged++;
+            if (store && !quotaSkip) files.push({ ...it.c });
+            continue;
+          }
           const bytes = relBytes.get(it.e.rel);
           if (!bytes) continue;
           putFile(it.e.rel, bytes);
@@ -369,6 +421,8 @@ export async function createFolderSnapshot(opts = {}) {
         }
         await flushWrites(parts);
         fillMs += now() - tFill;
+        // Уступаем кадр: окно — до 24 МБ выкладки в ФС, UI не должен вставать.
+        await new Promise((r) => setTimeout(r, 0));
       }
       if (containerWriter) { await containerWriter.end(); containerWriter = null; }
     } catch (e) {
@@ -388,7 +442,10 @@ export async function createFolderSnapshot(opts = {}) {
         host.warn(`кэш папки не обновлён (${e && e.message}) — данные не затронуты`);
       }
     }
-    if (store && !writeBroken && !quotaSkip && canKv && files.length) {
+    // Индекс не переписываем, когда ничего не изменилось: запись 12k записей
+    // в IndexedDB на каждом пересчёте — лишняя работа.
+    const indexSame = !!idx && !fullWrite && misses === 0 && removed === 0;
+    if (store && !writeBroken && !quotaSkip && canKv && files.length && !indexSame) {
       try {
         await store.kv.put(kvKey, {
           v: IDX_V, prefix, container, rev: ((idx && idx.rev) || 0) + 1, savedAt: Date.now(), files,
@@ -406,9 +463,10 @@ export async function createFolderSnapshot(opts = {}) {
 
     return {
       prefix,
-      count: hits + misses, // файлы, выложенные в виртуальную ФС
+      count: hits + misses + unchanged, // файлы, доступные скрипту
       hits,
       misses,
+      unchanged,    // уже лежали в виртуальной ФС — байты не читались вовсе
       removed,
       mode,
       cached: !!idx, // индекс снапшота использовался для разбиения на hits/misses

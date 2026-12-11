@@ -27,6 +27,7 @@ const CSS = `
 .bv-scr-acc-tools{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
 .bv-scr-acc-empty{color:var(--bv-ink-2);padding:4px 0}
 .bv-scr-acc-err{color:var(--bv-danger);min-height:16px;padding:2px 0}
+.bv-scr-acc-status{color:var(--bv-ink-2);min-height:16px;padding:2px 0}
 .bv-scr-acc-sug{margin-bottom:8px}
 .bv-scr-acc-sug button{display:inline-block;margin:2px 4px 2px 0;background:var(--bv-bg-control);color:var(--bv-accent-quiet);border:1px dashed var(--bv-line-strong);border-radius:var(--bv-r-sm);padding:2px 7px;font:11px ui-monospace,monospace;cursor:pointer;word-break:break-all}
 .bv-scr-acc-sug button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong)}
@@ -126,13 +127,18 @@ export function createAccessEditor(opts = {}) {
   addRow.append(pathInput, modeSel, addBtn);
   const tools = el('div', 'bv-scr-acc-tools');
   const closeBtn = el('button', null, 'Закрыть');
-  tools.append(closeBtn);
+  // Ручной пересчёт папок скрипта (тот же путь, что перед запуском).
+  const recalcBtn = el('button', null, 'Пересчитать папки');
+  recalcBtn.title = 'Обойти папки скрипта и подтянуть изменения с диска';
+  recalcBtn.style.display = typeof opts.onRecalc === 'function' ? '' : 'none';
+  const status = el('div', 'bv-scr-acc-status');
+  tools.append(recalcBtn, closeBtn);
   const errEl = el('div', 'bv-scr-acc-err');
   // Пути, найденные статическим сканом исходника (панель подставляет) —
   // клик по подсказке заполняет поле: путь обязан быть как в CONFIG скрипта.
   const sugRow = el('div', 'bv-scr-acc-sug');
   sugRow.style.display = 'none';
-  box.append(title, hint, sugRow, list, addRow, errEl, tools);
+  box.append(title, hint, sugRow, list, addRow, errEl, status, tools);
   if (content) content.appendChild(box);
   else overlay.appendChild(box);
 
@@ -220,6 +226,24 @@ export function createAccessEditor(opts = {}) {
     }
   };
   closeBtn.onclick = () => close();
+  recalcBtn.onclick = async () => {
+    if (typeof opts.onRecalc !== 'function') return;
+    recalcBtn.disabled = true;
+    status.textContent = 'пересчёт папок…';
+    try {
+      const r = await opts.onRecalc();
+      status.textContent = r
+        ? `изменено ${r.changed}, добавлено ${r.added}, удалено ${r.removed}`
+          + (r.unchanged ? `, без изменений ${r.unchanged}` : '')
+          + (r.missing ? `, без доступа ${r.missing}` : '')
+        : '';
+    } catch (e) {
+      status.textContent = '';
+      showErr(`не удалось пересчитать папки: ${(e && e.message) || e}`);
+    } finally {
+      recalcBtn.disabled = false;
+    }
+  };
   overlay.onclick = (e) => { if (e.target === overlay) close(); };
   overlay.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }

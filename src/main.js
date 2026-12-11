@@ -90,6 +90,7 @@ import { grooveGeom, grooveOutline } from './draw/groove.js';
 import { openSketchMode } from './sketch/ui.js';
 import { faceOfNormal } from './sketch/frames.js';
 import { openDrawings } from './draw/ui.js';
+import { openNestingPanel } from './nesting/ui.js';
 import { buildPanelMesh } from './brep.js';
 // Дерево модели и BREP-конструкции — по одному входу (фасады П4).
 import {
@@ -1978,6 +1979,13 @@ function openDrawingPanel() {
   return openDrawings({ model: st.currentModel, snapshot: sceneSnapshot, buildPanelMesh, panelForBuild });
 }
 
+// Панель раскроя листовых деталей (sk-nesting): детали текущей модели,
+// параметры по материалу, DXF/JSON по листам.
+function openNestingFromMenu() {
+  if (!st.currentModel || !st.currentModel.root) { setStats('Сначала откройте модель'); return null; }
+  return openNestingPanel({ getModel: () => st.currentModel });
+}
+
 // Панель правки модели (тулбар «Редактирование»): материалы, кромки,
 // фурнитура, пазы. Работают по ВЫДЕЛЕНИЮ — как в БАЗИС.
 window.__editops = {
@@ -2088,6 +2096,7 @@ window.__fileops = {
   },
   exportDoc,
   drawings: () => openDrawingPanel(),
+  nesting: () => openNestingFromMenu(),
   recent: e => showRecent((e && e.clientX || 100) + 6, (e && e.clientY || 100) + 6),
   closeDoc: () => { if (hist.isDirty() && !confirm('Закрыть документ? Несохранённые правки будут потеряны.')) return; currentName = ''; clearModel(); },
   saveTemplate: () => saveTemplate(),
@@ -7021,6 +7030,7 @@ function buildViewerApi() {
     render: () => renderFrame(),
     opVis: () => { if (!opOverlay) return null; return opOverlay.children.map(c => { const v = c.userData.vis; return v ? { sol: v.sol.map(o => o.visible), dash: v.dash.map(o => o.visible), through: !!v.through, front: !!v.front } : null; }); },
     openDrawings: () => openDrawingPanel(),
+    openNesting: () => openNestingFromMenu(),
     stats: () => st.currentModel && st.currentModel.stats
   };
 }

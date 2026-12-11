@@ -50,7 +50,7 @@ export function fmtMoney(v) {
  * ({fields, rows} из public/db/materials.json), и загруженную базу
  * из loadMaterials() ({F, rows}), и строки-объекты.
  */
-function normalizeDb(input) {
+export function normalizeDb(input) {
   if (!input) return null;
   if (Array.isArray(input)) return { F: null, rows: input };
   if (!Array.isArray(input.rows)) return null;
@@ -63,14 +63,14 @@ function normalizeDb(input) {
   return { F: null, rows: input.rows };
 }
 
-function rowGet(db, row, name) {
+export function rowGet(db, row, name) {
   if (!row) return '';
   if (Array.isArray(row)) return db.F && db.F[name] != null ? row[db.F[name]] : '';
   return row[name] == null ? '' : row[name];
 }
 
 /** Индексы по ID_M / артикулу / нормализованному имени (ключи lookupKeys). */
-function buildIndex(db) {
+export function buildIndex(db) {
   const byId = new Map();
   const byArticle = new Map();
   const byName = new Map();
@@ -102,7 +102,7 @@ function buildIndex(db) {
  * Равные по силе кандидаты с разными ценами — неоднозначно (row=null),
  * цену гадать нельзя.
  */
-function matchRow(db, idx, { name, article, thick, types }) {
+export function matchRow(db, idx, { name, article, thick, types }) {
   const art = normArt(article);
   const pool = new Map();
   for (const w of idx.byArticle.get(art) || []) if (!types || types.includes(w.type)) pool.set(w.row, w);

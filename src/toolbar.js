@@ -867,7 +867,8 @@ export function mountFileToolbar() {
           { icon: 'exp', title: 'STL (мир)', onClick: () => ops().exportDoc('stl') },
           { icon: 'exp', title: 'GLB (мир)', onClick: () => ops().exportDoc('glb') },
           { sep: 1 },
-          { icon: 'exp', title: 'Чертежи (PDF/SVG) — листы, спецификация, сверление', onClick: () => ops().drawings() }
+          { icon: 'exp', title: 'Чертежи (PDF/SVG) — листы, спецификация, сверление', onClick: () => ops().drawings() },
+          { icon: 'grid', title: 'Раскрой листовых деталей — по материалам, DXF/JSON', onClick: () => ops().nesting() }
         ]
       },
       { sep: 1 },

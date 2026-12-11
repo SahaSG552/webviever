@@ -48,10 +48,40 @@ function num(v, d = 0) {
   return Number.isFinite(n) ? n : d;
 }
 
+/** Число из паспорта; null/undefined — «поля нет», а не ноль. */
+function numOr(v, d) {
+  return typeof v === 'number' && Number.isFinite(v) ? v : d;
+}
+
+/**
+ * Отверстия одной формы паспорта.
+ *
+ * Форма может описывать несколько отверстий: основное (d/depth), d1/h1 и
+ * d2/h2 (по тексту `--info`: «d1 в первой панели и d2/h во второй»). У простой
+ * позиции `d` — это и есть `d1` (formOf: d ← d1), поэтому дубли не размножаем.
+ */
+function holesOf(form) {
+  const out = [];
+  const dia = numOr(form.d, numOr(form.d1, 0));
+  const depth = Math.max(1, numOr(form.depth, Math.max(dia, 1)));
+  if (dia > 0) out.push({ r: dia / 2, depth, panel: 1 });
+  const d1 = numOr(form.d1, 0);
+  if (d1 > 0 && d1 !== dia) out.push({ r: d1 / 2, depth: Math.max(1, numOr(form.h1, depth)), panel: 1 });
+  const d2 = numOr(form.d2, 0);
+  if (d2 > 0) out.push({ r: d2 / 2, depth: Math.max(1, numOr(form.h2, numOr(form.h, depth))), panel: 2 });
+  return out;
+}
+
 /**
  * Формы сверления из info → записи `fast.drill` (r/depth/axis/sign/mode).
- * Ось по умолчанию — Z (нормаль пласти), направление — в материал (+1).
- * Это допущение о постановке; геометрию панелей уточняет drillHoles.
+ *
+ * Координаты — СВОИ у каждой формы (x/y паспорта: плоскости Plane1/Plane2, чашка
+ * и планка петли, собственный Param позиции). Ось по умолчанию — Z (нормаль
+ * грани панели 1, на которую ставится фурнитура), направление — в материал (+1).
+ * Оси ответной детали (панель 2) в паспорте нет — не выдумываем: запись остаётся
+ * без направления (axis = -1, движок определит его геометрически) и помечается
+ * `unplaced`. Тем же признаком помечаются формы без координат: они ставятся в
+ * точку установки. Явный `params.axis` вызывающего важнее этих правил.
  */
 export function mountDrills(info, params = {}) {
   const i = normalizeMountInfo(info);
@@ -65,22 +95,28 @@ export function mountDrills(info, params = {}) {
   if (!forms.length) {
     for (const c of d.components || []) if (c && c.form) forms.push({ panel: 1, form: c.form });
   }
-  const axis = [0, 1, 2].includes(Number(params.axis)) ? Number(params.axis) : 2;
+  const given = [0, 1, 2].includes(Number(params.axis)) ? Number(params.axis) : null;
   const sign = Number(params.sign) < 0 ? -1 : 1;
-  const mode = params.mode === undefined ? 2 : num(params.mode, 2);
+  const mode = params.mode === undefined ? 2 : numOr(params.mode, 2);
   const out = [];
-  for (const { form } of forms) {
-    const dia = num(form.d, num(form.d1, 0));
-    const depth = Math.max(1, num(form.depth, Math.max(dia, 1)));
-    if (!(dia > 0)) continue;
-    out.push({
-      x: 0, y: 0, z: 0,
-      r: dia / 2,
-      depth,
-      axis,
-      sign,
-      mode,
-    });
+  for (const { panel, form } of forms) {
+    const hasXY = Number.isFinite(form.x) || Number.isFinite(form.y);
+    for (const h of holesOf(form)) {
+      // отверстие детали, на которую ставится фурнитура (панель 1)
+      const own = panel === 1 && h.panel === 1;
+      const rec = {
+        x: num(form.x), y: num(form.y), z: 0,
+        r: h.r,
+        depth: h.depth,
+        axis: given != null ? given : (own ? 2 : -1),
+        sign,
+        mode,
+      };
+      const why = !hasXY ? 'в паспорте нет координат'
+        : (!own && given == null ? 'в паспорте нет оси ответной детали' : null);
+      if (why) rec.unplaced = why;
+      out.push(rec);
+    }
   }
   return out;
 }

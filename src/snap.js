@@ -16,6 +16,30 @@
  *   • snapAxisPoint — магнит точки, движущейся по оси, к проекциям снап-точек.
  */
 
+/**
+ * Вершины контура панели {ccw, elems} в локальной СК: концы элементов
+ * (line/arc — p1/p2), у окружности — центр. Дубли соседних элементов
+ * (общая вершина) схлопываются.
+ */
+export function contourVertices(contour) {
+  const seen = new Set();
+  const out = [];
+  const put = (x, y, circle) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const key = Math.round(x * 1000) + ',' + Math.round(y * 1000) + (circle ? ',c' : '');
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(circle ? { x, y, circle: true } : { x, y });
+  };
+  for (const e of (contour && contour.elems) || []) {
+    if (!e) continue;
+    if (e.t === 'circle') { if (e.c) put(e.c.x, e.c.y, true); continue; }
+    if (e.p1) put(e.p1.x, e.p1.y);
+    if (e.p2) put(e.p2.x, e.p2.y);
+  }
+  return out;
+}
+
 /** Ключевые точки узла сцены в мире. Возвращает массив { p:[x,y,z], kind }. */
 export function collectSnapPoints(obj, THREE, opts = {}) {
   const out = [];
@@ -28,17 +52,22 @@ export function collectSnapPoints(obj, THREE, opts = {}) {
     if (o.userData.op || o.userData.issue || o.userData.edge) return;
     const mesh = o.isMesh ? o : (o.children || []).find(c => c.isMesh);
     if (!mesh || !mesh.geometry) return;
-    // вершины контура панели — самые полезные точки (передняя грань)
-    if (n.panel && Array.isArray(n.panel.contour) && n.panel.contour.length) {
-      const thk = n.panel.thickness || 16;
-      for (const c of n.panel.contour) {
-        if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
-        for (const z of [0, thk]) {
-          const w = o.localToWorld(new THREE.Vector3(c.x, c.y, z));
-          out.push({ p: [w.x, w.y, w.z], kind: 'vertex', uid: String(n.uid) });
+    // вершины контура панели — самые полезные точки (передняя грань).
+    // Контур в модели — {ccw, elems} (adapter/parse), НЕ массив точек:
+    // раньше проверялся Array.isArray(contour) — ветка была мертва, и снап
+    // шёл только по углам габарита.
+    if (n.panel && n.panel.contour && Array.isArray(n.panel.contour.elems) && n.panel.contour.elems.length) {
+      const verts = contourVertices(n.panel.contour);
+      if (verts.length) {
+        const thk = Math.abs(n.panel.thickness || 16);
+        for (const c of verts) {
+          for (const z of [0, thk]) {
+            const w = o.localToWorld(new THREE.Vector3(c.x, c.y, z));
+            out.push({ p: [w.x, w.y, w.z], kind: c.circle ? 'center' : 'vertex', uid: String(n.uid) });
+          }
         }
+        return;
       }
-      return;
     }
     // прочие тела: углы + центр габарита
     mesh.geometry.computeBoundingBox();
@@ -89,7 +118,6 @@ export function nearestSnap(worldPoint, pts, camera, w, h, tolPx, THREE) {
 export function trackCursor(worldPoint, pts, camera, w, h, tolPx, dragPlane, THREE, active = []) {
   const c = worldToScreen(worldPoint, camera, w, h, THREE);
   if (!c) return { guides: [], point: null };
-  const rc = new THREE.Raycaster();
   const guides = [];
   let best = null;
   const consider = (sp, s) => {

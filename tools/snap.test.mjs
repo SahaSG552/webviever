@@ -13,10 +13,14 @@ function sceneWithPanels() {
     const geo = new THREE.BoxGeometry(w, h, 16);
     const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial());
     m.position.set(x, y, 0);
-    m.userData.node = { uid, type: 'panel', panel: { thickness: 16, contour: [
-      { x: -w / 2, y: -h / 2 }, { x: w / 2, y: -h / 2 },
-      { x: w / 2, y: h / 2 }, { x: -w / 2, y: h / 2 },
-    ] } };
+    const hw = w / 2, hh = h / 2;
+    // real model shape: contour = {ccw, elems} of line elements (adapter/parse)
+    m.userData.node = { uid, type: 'panel', panel: { thickness: 16, contour: { ccw: true, elems: [
+      { t: 'line', p1: { x: -hw, y: -hh }, p2: { x: hw, y: -hh } },
+      { t: 'line', p1: { x: hw, y: -hh }, p2: { x: hw, y: hh } },
+      { t: 'line', p1: { x: hw, y: hh }, p2: { x: -hw, y: hh } },
+      { t: 'line', p1: { x: -hw, y: hh }, p2: { x: -hw, y: -hh } },
+    ] } } };
     g.add(m);
     return m;
   };

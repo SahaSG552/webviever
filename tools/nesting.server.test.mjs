@@ -124,7 +124,7 @@ test('solveOnServer: network failure hints at the service URL', async () => {
     solveOnServer({}, { url: DEFAULT_SERVER_URL, fetchImpl }),
     (err) => {
       assert.equal(err.code, 'network');
-      assert.match(err.message, /127\.0\.0\.1:8090/);
+      assert.match(err.message, /127\.0\.0\.1:8091/);
       assert.match(err.message, /wm-nesting/);
       return true;
     },

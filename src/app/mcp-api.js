@@ -57,16 +57,41 @@ export function createMcpApi(d = {}) {
     findNode,
     selectByUids,
     setVisByUids,
-    treeCompact: () => {
+    // Дерево для агента: уровни от корня (по умолчанию 2 — панели лежат внутри
+    // блоков/ветки модели, и на одном верхнем уровне их не видно). Узлы
+    // сверх MAX_TREE_NODES не разворачиваются — признак truncated.
+    treeCompact: (depth = 2) => {
       const model = getModel();
       const root = model && model.root;
       if (!root) return null;
-      const kids = (root.children || []).map(c => ({ uid: String(c.uid), type: c.type, name: (c.artPos || '') + ' ' + (c.name || ''), kids: (c.children || []).length }));
-      return { kids, totalTop: kids.length, file: model.file, stats: model.stats };
+      const MAX_TREE_NODES = 5000;
+      const maxDepth = Math.max(1, Math.min(8, Number(depth) || 2));
+      let total = 0, truncated = false;
+      const pack = (n, level) => {
+        const kids = n.children || [];
+        const out = { uid: String(n.uid), type: n.type, name: (n.artPos || '') + ' ' + (n.name || ''), kids: kids.length };
+        if (level < maxDepth && kids.length) {
+          out.children = [];
+          for (const c of kids) {
+            if (total >= MAX_TREE_NODES) { truncated = true; break; }
+            total++;
+            out.children.push(pack(c, level + 1));
+          }
+        }
+        return out;
+      };
+      const kids = [];
+      for (const c of root.children || []) {
+        if (total >= MAX_TREE_NODES) { truncated = true; break; }
+        total++;
+        kids.push(pack(c, 1));
+      }
+      return { kids, totalTop: kids.length, total, truncated, depth: maxDepth, file: model.file, stats: model.stats };
     },
     nodeJson: n => ({
       uid: n.uid, type: n.type, name: n.name, artPos: n.artPos, desig: n.desig, pos: n.pos, quat: n.quat,
       gsize: n.gsize, visible: n.visible,
+      children: (n.children || []).map(c => String(c.uid)),
       panel: n.panel ? { thickness: n.panel.thickness, mat: n.panel.mat, matArt: n.panel.matArt, matColor: n.panel.matColor, front: n.panel.front, tex: n.panel.tex, cuts: n.panel.cuts, holes: n.panel.holes, butts: n.panel.butts, contour: n.panel.contour } : null,
       fast: n.fast || null, body: n.body || null
     }),

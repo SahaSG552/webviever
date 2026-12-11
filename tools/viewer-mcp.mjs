@@ -120,7 +120,7 @@ function callViewer(op, args) {
 
 // --- инструменты (все уже есть в коде вьювера) ---
 const TOOLS = [
-  { name: 'get_tree', description: 'Дерево модели (top-2 уровня + counts)', inputSchema: { type: 'object', properties: {} } },
+  { name: 'get_tree', description: 'Дерево модели: уровни от корня (depth, по умолчанию 2 — до панелей внутри блоков). У узла uid/type/name/kids (число детей), у вложенных — children', inputSchema: { type: 'object', properties: { depth: { type: 'number', minimum: 1, maximum: 8 } } } },
   { name: 'get_stats', description: 'Статистика модели + article', inputSchema: { type: 'object', properties: {} } },
   { name: 'select', description: 'Выделить узлы по uid', inputSchema: { type: 'object', properties: { uids: { type: 'array', items: { type: 'string' } } }, required: ['uids'] } },
   { name: 'set_visibility', description: 'Показать/скрыть узлы', inputSchema: { type: 'object', properties: { uids: { type: 'array', items: { type: 'string' } }, visible: { type: 'boolean' } }, required: ['uids', 'visible'] } },

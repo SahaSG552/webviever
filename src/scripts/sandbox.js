@@ -34,29 +34,35 @@ function shortName(p) {
   return i < 0 ? p : p.slice(i + 1);
 }
 
-const FRAME = /(?:at\s+)?([^\s()]*(?:[/\\][^\s()\\/\\]+)*\.(?:js|mjs)|<anonymous>):(\d+):(\d+)/g;
+/** Хвост кадра стека: `…:строка:колонка`, после чего может стоять `)`. */
+const TAIL = /:(\d+):(\d+)\)?\s*$/;
 
 /**
  * Первая позиция в стеке, принадлежащая исполняемому файлу.
  * Realm может показать путь с `\` или `/`, с sourceURL или `<anonymous>` —
  * сравниваем по окончанию пути; `<anonymous>` считаем этим же файлом (мы
  * исполняем текст файла целиком, поэтому номер строки совпадает со строкой файла).
+ *
+ * Кадр разбираем ПОСТРОЧНО, а не одним regexp'ом: в путях боевых скриптов есть
+ * пробелы («Двери купе.js», «Вниз + 10.js»), и `\S+` их не берёт — позиция
+ * терялась, а с ней и место ошибки в журнале.
  */
 function parsePosition(stack, filename) {
   if (!stack) return null;
   const want = normalizePath(filename || '').toLowerCase();
   const tail = want.replace(/^.*?\//, '');   // базовое имя — на случай «E:\...\x.js» в стеке
-  FRAME.lastIndex = 0;
-  let m;
-  while ((m = FRAME.exec(stack)) !== null) {
-    const frameFile = m[1];
-    const line = Number(m[2]);
-    const column = Number(m[3]);
+  for (const raw of String(stack).split('\n')) {
+    const frame = raw.trim();
+    const m = TAIL.exec(frame);
+    if (!m) continue;
+    const line = Number(m[1]);
     if (!line) continue;
+    // `at Имя (файл:1:2)` → `файл`; `at файл:1:2` → `файл`
+    const frameFile = frame.slice(0, m.index).replace(/^at\s+/, '').replace(/^.*\((?=[^()]*$)/, '');
     const hit = frameFile === '<anonymous>'
       || normalizePath(frameFile).toLowerCase() === want
       || normalizePath(frameFile).toLowerCase().endsWith('/' + tail);
-    if (hit) return { line, column };
+    if (hit) return { line, column: Number(m[2]) };
   }
   return null;   // чужие фреймы (движок вьювера) подменять позицией скрипта не стоит
 }

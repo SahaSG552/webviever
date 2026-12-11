@@ -60,6 +60,7 @@ import { quatConj, quatRot } from '../../b3d/xform.js';
 import { arcSweepRad } from '../../contour.js';
 import { findParentOf, worldFrame } from '../../treeops.js';
 import { createContourFactory } from './contour.js';
+import { throwIfCancelled } from './execution.js';
 
 const TAU = Math.PI * 2;
 const QUADS = [0, Math.PI / 2, Math.PI, 1.5 * Math.PI];
@@ -589,6 +590,35 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     set PositionY(v) { setPos(node, 'y', v); },
     get PositionZ() { return num(node.pos && node.pos.z); },
     set PositionZ(v) { setPos(node, 'z', v); },
+    /**
+     * Габариты для ЛЮБОГО объекта (d.ts: TObject3D.GabMin/GabMax у всех).
+     * До этого их давали только панель и блок — скрипты вида
+     * «Преобразование object TImportedMesh» падали на limits/auxline
+     * («Cannot read properties of undefined (reading 'GabMax')»).
+     * Панель/блок перекрывают своими (merge поверх baseFields).
+     */
+    get GMin() { return localBox(node).min; },
+    get GMax() { return localBox(node).max; },
+    get GabMin() { return worldBox(node).min; },
+    get GabMax() { return worldBox(node).max; },
+    /** `Position` — точка ЛСК объекта (d.ts). «Двери купе.js»:241. */
+    get Position() {
+      const p = node.pos || { x: 0, y: 0, z: 0 };
+      return { x: num(p.x), y: num(p.y), z: num(p.z) };
+    },
+    set Position(v) {
+      if (!node.pos || typeof node.pos !== 'object') node.pos = { x: 0, y: 0, z: 0 };
+      node.pos.x = num(v && v.x);
+      node.pos.y = num(v && v.y);
+      node.pos.z = num(v && v.z);
+    },
+    /**
+     * `Rotate(axis, angleDeg)` и покоординатные формы (d.ts). До этого их не
+     * было ни у одного объекта: «Двери купе.js»:239 зовёт `BotNap.Rotate(AxisY, -90)`.
+     */
+    Rotate(axis, angle) { return rotateNode(node, axis, angle); },
+    RotateX(angle) { return rotateNode(node, { x: 1, y: 0, z: 0 }, angle); },
+    RotateZ(angle) { return rotateNode(node, { x: 0, y: 0, z: 1 }, angle); },
   });
 
   /* Копируются ДЕСКРИПТОРЫ, а не значения: `Object.entries` вызывает каждый
@@ -803,6 +833,15 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
          вне панели (`NewContour()`), иначе терялся бы — обёртка пишет в объект,
          а панель его не видит. */
       get Contour() { if (!p.contour) p.contour = { ccw: true, elems: [] }; return wrap(p.contour); },
+      /**
+       * `Contours` — список контуров панели (d.ts). Во вьювере контур один
+       * (наружный; вырезы — элементами того же контура) ⇒ Count всегда 1.
+       * Замер: «Проверка на вогнутость панелей.js»:74 (`panel.Contours.Count`).
+       */
+      get Contours() {
+        if (!p.contour) p.contour = { ccw: true, elems: [] };
+        return coll(node, 'Contours', () => [p.contour], (c) => wrap(c));
+      },
       get ContourWidth() { const b = localBox(node); return b.max.x - b.min.x; },
       get ContourHeight() { const b = localBox(node); return b.max.y - b.min.y; },
       get GSize() { return { x: this.ContourWidth, y: this.ContourHeight, z: zHigh(node) - zLow(node) }; },
@@ -850,6 +889,18 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
           b.mat = str(md);
         }
         return buttObject(b);
+      },
+      /**
+       * `panel.AddCut(name)` — LEGACY-форма: создать паз-выемку с именем.
+       * Замер: «Кухонная тумба.js»:264 (`LeftPanel.AddCut('Паз 16 (4х6)')`,
+       * дальше `Cut1.Trajectory.AddLine(...)`, `Cut1.Contour.AddRectangle(...)`).
+       * Современная форма — `panelOperations.AddCut(panel, cutType, name, sign)`.
+       */
+      AddCut(name) {
+        const c = addCut();
+        c.name = str(name);
+        c.type = '1';
+        return cutObject(c);
       },
       get Plastics() { return coll(node, 'Plastics', plasticsItems, plasticObject, addPlastic); },
       // Ф2: крепёж, сверлящийся в панель. Вызывается ДВУМЯ способами
@@ -939,6 +990,41 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
 
   function otherNode(node) {
     const base = merge(merge(Object.create(null), baseFields(node)), { get Type() { return str(node.type); } });
+    if (node.type === 'extrusion') {
+      // Тело выдавливания (d.ts: TExtrusionBody): контур сечения + толщина
+      // выдавливания + материал. Замер: «Двери купе.js»:234-243
+      // (`BotNap.MaterialName=…; BotNap.Contour.Load(File); BotNap.Thickness=…`).
+      if (!node.body || typeof node.body !== 'object') node.body = {};
+      const body = node.body;
+      return merge(base, {
+        get Contour() {
+          if (!body.contour) body.contour = { ccw: true, elems: [] };
+          return wrap(body.contour);
+        },
+        get Thickness() { return num(body.thick); },
+        set Thickness(v) { body.thick = num(v); },
+        get MaterialName() { return str(body.mat); },
+        set MaterialName(v) { body.mat = str(v); },
+        get MaterialWidth() { return num(body.matWidth); },
+        set MaterialWidth(v) { body.matWidth = num(v); },
+      });
+    }
+    if (node.type === 'trajbody') {
+      // Тело по траектории (d.ts): сечение Contour2D и траектория Trajectory2D.
+      // Замер: «Создание тела по траектории.js»:11-15 (`contour.Clear()`).
+      if (!node.body || typeof node.body !== 'object') node.body = {};
+      const body = node.body;
+      return merge(base, {
+        get Contour2D() {
+          if (!body.prof) body.prof = { ccw: true, elems: [] };
+          return wrap(body.prof);
+        },
+        get Trajectory2D() {
+          if (!body.traj) body.traj = { ccw: true, elems: [] };
+          return wrap(body.traj);
+        },
+      });
+    }
     if (node.type !== 'block') return base;
 
     // Block-specific fields - use getter for children to always get current array
@@ -1250,7 +1336,41 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
 
   const nodeItems = () => allNodes();
 
+  /**
+   * `Model.DS` — TDesigner3D (d.ts: у каждого объекта есть DS; у модели —
+   * свойства дизайнера пространства). Скрипты поворотов камеры пишут
+   * `Model.DS.AngleX = Model.DS.AngleX + 10` («Повороты модели/Вниз + 10.js»:1).
+   * Камера вьювера углами не вращается (только `SetCamera`-виды) ⇒ значения
+   * ХРАНЯТСЯ (скрипт читает обратно свои же записи), а первая запись честно
+   * предупреждает, что вид не повернулся. Не тихая ложь, не падение.
+   */
+  const designerAngles = { x: 0, y: 0, warned: false };
+  const designerCamera = {
+    get AngleX() { return designerAngles.x; },
+    set AngleX(v) { designerAngles.x = num(v); warnCameraAngle(); },
+    get AngleY() { return designerAngles.y; },
+    set AngleY(v) { designerAngles.y = num(v); warnCameraAngle(); },
+  };
+  function warnCameraAngle() {
+    if (designerAngles.warned) return;
+    designerAngles.warned = true;
+    if (host && host.warn) host.warn('Model.DS.AngleX/AngleY: угол камеры хранится, но вид не поворачивается (SetCamera принимает только p3d*-виды)');
+  }
+  const designer3D = {
+    get AngleX() { return designerAngles.x; },
+    set AngleX(v) { designerAngles.x = num(v); warnCameraAngle(); },
+    get AngleY() { return designerAngles.y; },
+    set AngleY(v) { designerAngles.y = num(v); warnCameraAngle(); },
+    Camera: designerCamera,
+    Repaint() { return true; },
+    ViewAll() { return true; },
+    FindObject(id) { const n = nodeByUid(String(id)); return n ? objectOf(n) : null; },
+    GetObjectByID(id) { const n = nodeByUid(String(id)); return n ? objectOf(n) : null; },
+  };
+
   const Model = merge(Object.create(null), {
+    /** TDesigner3D пространства (d.ts:8499 `DS`). */
+    DS: designer3D,
     get Count() { const c = nodeItems(); indexInstall(c); return c.length; },
     get Objects() { return coll(Model, 'Objects', () => { const c = nodeItems(); indexInstall(c); return c; }, (n) => objectOf(n)); },
     get SelectionCount() { return selectionItems().length; },
@@ -1268,12 +1388,12 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     get HighlightCount() { const c = highlightItems(); return c.length; },
     get HighlightedObj() { const c = highlightItems(); return c.length === 1 ? objectOf(c[0]) : null; },
     get Highlights() { return coll(Model, 'Highlights', highlightItems, (n) => objectOf(n)); },
-    forEachPanel(cb) { for (const n of allNodes()) if (n.type === 'panel') cb(objectOf(n), n); },
+    forEachPanel(cb) { for (const n of allNodes()) if (n.type === 'panel') { throwIfCancelled(); cb(objectOf(n), n); } },
     /** `SelectAll()` — выделить все объекты модели (скрипты зовут глобально). */
     SelectAll() {
       selOverride = new Set(allNodes().map((n) => String(n.uid)));
     },
-    forEach(cb) { for (const n of allNodes()) cb(objectOf(n), n); },
+    forEach(cb) { for (const n of allNodes()) { throwIfCancelled(); cb(objectOf(n), n); } },
     /** Сбросить выделение; `ExceptObj` — не сбрасывать выделение этого объекта (:8691). */
     UnSelectAll(except) {
       const keep = except ? nodeOfArg(except) : null;

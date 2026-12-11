@@ -5,9 +5,11 @@
 // под нормализованным регистронезависимым ключом (см. ./paths.js), а оригинальное
 // написание пути сохраняется — его логируют скрипты и показывает панель.
 //
-// Набор методов — ровно тот, который встречается в скриптах (замер по Sudden):
-// existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync
-// (в т.ч. `{withFileTypes: true}`), renameSync.
+// Набор методов — ровно тот, который встречается в скриптах (замер по
+// `Bazis8\Скрипты`): existsSync, readFileSync, writeFileSync, appendFileSync,
+// mkdirSync, readdirSync (в т.ч. `{withFileTypes: true}`), renameSync,
+// unlinkSync, statSync/lstatSync. `copyFileSync`/`openSync` боевым скриптам
+// не нужны (замер) — не заводим.
 //
 // Файлы, добавленные пользователем, должны быть видны скрипту под тем путём, под
 // которым он их ищет (абсолютный `E:\...\Sudden\bz_lib.js`), поэтому у хранилища
@@ -25,12 +27,28 @@ function fsError(code, message) {
 
 // Байты хранилища → строка/Uint8Array по запрашиваемой кодировке.
 function decode(bytes, enc) {
-  if (!enc) return bytes.slice();
+  if (!enc) return bufferLike(bytes);
   const name = /^(utf-?8|)$/i.test(enc) ? 'utf-8' : enc;
   // UTF-8 — с запасным вариантом: файл НЕ в UTF-8 читаем как системную ANSI
   // (cp1251), как это делает Базис (см. ./encoding.js).
   if (name === 'utf-8') return decodeScriptBytes(bytes);
   return new TextDecoder(name).decode(bytes);
+}
+
+/**
+ * `readFileSync(p)` без кодировки отдаёт БАЙТЫ (как node: `Buffer`), но с
+ * `toString()` → текст: скрипты пишут `fs.readFileSync(p).toString()`, а
+ * `Uint8Array.toString()` даёт «104,116,…». Байты остаются `Uint8Array` —
+ * `crypto.createHash().update(bytes)` работает как в node.
+ */
+function bufferLike(bytes) {
+  const copy = bytes.slice();
+  Object.defineProperty(copy, 'toString', {
+    value: () => decodeScriptBytes(copy),
+    enumerable: false,
+    configurable: true,
+  });
+  return copy;
 }
 
 function toBytes(data) {
@@ -43,7 +61,7 @@ function toBytes(data) {
 export function createVfs() {
   const entries = new Map();   // key → { path: 'E:/Работа/…', bytes: Uint8Array }
   const dirs = new Map();      // key → original написанный путь
-  let hooks = { onWrite: null, onRename: null, resolveMissing: null };
+  let hooks = { onWrite: null, onRename: null, onDelete: null, resolveMissing: null };
 
   function mkdirp(p) {
     const n = normalizePath(p);
@@ -120,7 +138,70 @@ export function createVfs() {
       if (hooks.onRename) hooks.onRename(normalizePath(src), n);
       return true;
     },
+
+    /** Удалить файл (замер: Lite_Check:14082, 17838). Каталоги не удаляет. */
+    unlinkSync(p) {
+      const k = pathKey(p);
+      if (!entries.has(k)) throw fsError('ENOENT', `no such file: ${normalizePath(p)}`);
+      const n = entries.get(k).path;
+      entries.delete(k);
+      if (hooks.onDelete) hooks.onDelete(n);
+      return true;
+    },
+
+    /** Дописать в конец файла (замер: Lite_Check:10857); нет файла — создаёт. */
+    appendFileSync(p, data) {
+      const k = pathKey(p);
+      const old = entries.get(k);
+      const add = toBytes(data);      // строка — как и в writeFileSync, всегда UTF-8
+      const bytes = new Uint8Array((old ? old.bytes.length : 0) + add.length);
+      if (old) bytes.set(old.bytes, 0);
+      bytes.set(add, old ? old.bytes.length : 0);
+      return fs.writeFileSync(p, bytes);
+    },
+
+    /**
+     * `statSync`/`lstatSync` — размер и признаки файла/каталога (замер:
+     * Lite_Check:17768+, bootstrap.template.js:33). Ссылок в виртуальной ФС нет
+     * ⇒ `isSymbolicLink()` всегда false; времени изменения нет ⇒ `mtimeMs` = 0.
+     */
+    statSync(p) { return statOf(p); },
+    lstatSync(p) { return statOf(p); },
   };
+
+  function statOf(p) {
+    const k = pathKey(p);
+    const e = entries.get(k);
+    if (e) {
+      return {
+        size: e.bytes.length,
+        mtimeMs: 0,
+        isFile: () => true,
+        isDirectory: () => false,
+        isSymbolicLink: () => false,
+      };
+    }
+    if (dirs.has(k)) {
+      return {
+        size: 0,
+        mtimeMs: 0,
+        isFile: () => false,
+        isDirectory: () => true,
+        isSymbolicLink: () => false,
+      };
+    }
+    const alt = hooks.resolveMissing && hooks.resolveMissing(p);
+    if (alt) {
+      return {
+        size: alt.length,
+        mtimeMs: 0,
+        isFile: () => true,
+        isDirectory: () => false,
+        isSymbolicLink: () => false,
+      };
+    }
+    throw fsError('ENOENT', `no such file or directory: ${normalizePath(p)}`);
+  }
 
   return {
     fs,

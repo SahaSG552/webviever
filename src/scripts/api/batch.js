@@ -26,6 +26,8 @@
 // скриптах не зовутся, но они описаны в спеке — реализуем их по обёрткам
 // модели, чтобы namespace был не пустой.
 
+import { throwIfCancelled } from './execution.js';
+
 /**
  * @param {object} model API модели (Ф1): узлы, обёртки, типы объектов.
  * @returns {object} namespace `batchProcessing`
@@ -74,6 +76,7 @@ export function createBatchApi(model) {
         const obj = model.objectOf(n);
         if (!obj) return;
         if (!typeOk(obj, types)) return;
+        throwIfCancelled();     // внешняя отмена: обход — точка проверки
         func(obj);
       };
 
@@ -97,7 +100,7 @@ export function createBatchApi(model) {
       if (typeof func !== 'function') return;
       const node = model.nodeOfArg(panel);
       const butts = (node && node.panel && node.panel.butts) || [];
-      for (const b of butts) func(model.buttObject ? model.buttObject(b) : b);
+      for (const b of butts) { throwIfCancelled(); func(model.buttObject ? model.buttObject(b) : b); }
     },
 
     /** Пазы панели. */
@@ -105,7 +108,7 @@ export function createBatchApi(model) {
       if (typeof func !== 'function') return;
       const node = model.nodeOfArg(panel);
       const cuts = (node && node.panel && node.panel.cuts) || [];
-      for (const c of cuts) func(model.cutObject ? model.cutObject(c) : c);
+      for (const c of cuts) { throwIfCancelled(); func(model.cutObject ? model.cutObject(c) : c); }
     },
 
     /** Пласти (облицовки пласти) панели. */
@@ -113,7 +116,7 @@ export function createBatchApi(model) {
       if (typeof func !== 'function') return;
       const node = model.nodeOfArg(panel);
       const plastics = (node && node.panel && node.panel.plastics) || [];
-      for (const p of plastics) func(model.plasticObject ? model.plasticObject(p) : p);
+      for (const p of plastics) { throwIfCancelled(); func(model.plasticObject ? model.plasticObject(p) : p); }
     },
 
     /** Отверстия крепежа. */
@@ -121,14 +124,14 @@ export function createBatchApi(model) {
       if (typeof func !== 'function') return;
       const node = model.nodeOfArg(furn);
       const holes = (node && node.fast && node.fast.holes) || [];
-      for (const h of holes) func(model.holeObject ? model.holeObject(h) : h);
+      for (const h of holes) { throwIfCancelled(); func(model.holeObject ? model.holeObject(h) : h); }
     },
 
     /** Элементы двумерного контура. */
     ForEachElementInList(list, func) {
       if (typeof func !== 'function') return;
       const elems = (list && list.elems) || (Array.isArray(list) ? list : []);
-      for (const e of elems) func(e);
+      for (const e of elems) { throwIfCancelled(); func(e); }
     },
   };
 

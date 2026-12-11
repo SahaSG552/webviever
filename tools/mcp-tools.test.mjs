@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
+import WebSocket from 'ws';
 import { createMcpTools } from '../src/mcp/tools.js';
 import { createMcpApi } from '../src/app/mcp-api.js';
 import { dispatch } from '../src/mcpbridge.js';
@@ -59,6 +62,34 @@ test('run_script: выполняет код через runtime и пересоб
   assert.equal(calls.ran, 'agent_build.js');
   assert.equal(calls.rebuild, 1);
   assert.equal(calls.brep, 1);
+});
+
+test('run_script: в ответе — журнал и ошибка скрипта, а не сырой value', async () => {
+  const calls = { scripts: [], rebuild: 0, brep: 0 };
+  const cyclic = {}; cyclic.self = cyclic;          // значение скрипта, на котором падает JSON.stringify
+  const tools = createMcpTools({
+    runtime: {
+      addScriptFile(name, code) { calls.scripts.push({ name, code }); return name; },
+      run() {
+        return {
+          ok: false, value: cyclic,
+          error: { name: 'TypeError', message: 'нет API', at: 'a.js:1:1' },
+          logs: [{ kind: 'run', text: 'run: a.js' }, { kind: 'error', text: 'TypeError: нет API' }],
+        };
+      },
+    },
+    loadCatalog: async () => ({ groups: [], schemes: [] }),
+    rebuildScene: async () => { calls.rebuild++; },
+    buildAllBrep: async () => { calls.brep++; },
+  });
+  const result = await tools.run_script({ code: 'boom()', name: 'a.js' });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.message, 'нет API');
+  assert.equal(result.log.length, 2);
+  assert.equal(result.log[1].text, 'TypeError: нет API');
+  assert.equal(calls.rebuild, 0, 'упавший скрипт сцену не пересобирает');
+  // ответ обязан переживать JSON.stringify — иначе агент не увидит ни журнала, ни ошибки
+  assert.doesNotThrow(() => JSON.stringify(result));
 });
 
 test('run_script: пустой код и неверное имя отклоняются', async () => {
@@ -436,5 +467,76 @@ test('viewer-mcp: агентский канал — put → next → result_post
     assert.equal(got2.result.status, 'done');
   } finally {
     child.kill();
+  }
+});
+
+// ── run_script_path: боевые скрипты лежат в cp1251 ────────────────────────────
+
+test('viewer-mcp: run_script_path читает файл тем же декодером, что и движок (cp1251)', async () => {
+  const port = 9000 + Math.floor(Math.random() * 90);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'viewer-mcp-cp1251-'));
+  const file = path.join(dir, 'battle.js');
+  // «// привет» в cp1251 (не валидный UTF-8): при чтении как utf8 получилась бы
+  // каша, движок читает такие файлы через decodeScriptBytes.
+  fs.writeFileSync(file, Buffer.from([0x2f, 0x2f, 0x20, 0xef, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, 0x0a]));
+
+  const child = spawn(process.execPath, [path.resolve(import.meta.dirname, 'viewer-mcp.mjs')], {
+    env: { ...process.env, VIEWER_WS_PORT: String(port) },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let client = null;
+  try {
+    // сервер поднимает WS не мгновенно — подключаемся с повтором
+    const connect = () => new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}`, [], { origin: `http://localhost:${port}` });
+      ws.on('open', () => resolve(ws));
+      ws.on('error', reject);
+    });
+    for (let i = 0; ; i++) {
+      try { client = await connect(); break; }
+      catch (e) { if (i > 40) throw e; await new Promise((r) => setTimeout(r, 100)); }
+    }
+    const gotCmd = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('вкладка не получила cmd')), 15000);
+      client.send(JSON.stringify({ t: 'hello', v: 3 }));
+      client.on('message', (raw) => {
+        const m = JSON.parse(raw.toString('utf8'));
+        if (m.t !== 'cmd') return;
+        clearTimeout(timer);
+        client.send(JSON.stringify({ id: m.id, result: { ok: true } }));
+        resolve(m);
+      });
+      client.on('error', reject);
+    });
+
+    const answer = await new Promise((resolve, reject) => {
+      let buf = '';
+      const timer = setTimeout(() => reject(new Error('сервер MCP не ответил')), 15000);
+      child.stdout.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        for (;;) {
+          const m = /Content-Length:\s*(\d+)\r\n\r\n/.exec(buf);
+          if (!m) return;
+          const start = m.index + m[0].length;
+          const len = +m[1];
+          if (Buffer.byteLength(buf.slice(start), 'utf8') < len) return;
+          const body = buf.slice(start, start + len);
+          buf = buf.slice(start + len);
+          const msg = JSON.parse(body);
+          if (msg.id === 7) { clearTimeout(timer); resolve(msg); return; }
+        }
+      });
+      child.stdin.write(frame({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'run_script_path', arguments: { path: file } } }));
+    });
+
+    const cmd = await gotCmd;
+    assert.equal(cmd.op, 'run_script');
+    assert.equal(cmd.args.name, 'battle.js');
+    assert.ok(cmd.args.code.includes('привет'), `код должен быть декодирован из cp1251: ${JSON.stringify(cmd.args.code)}`);
+    assert.ok(!answer.result.isError, JSON.stringify(answer.result));
+  } finally {
+    if (client) client.close();
+    child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -252,6 +252,8 @@ class PropertyItem {
   }
 
   get Options() { return this._options.slice(); }
+  /** `ComboItems` — то же, что `Options` («НОВ/Позиции по иерархии.js»:57). */
+  get ComboItems() { return this._options.slice(); }
   get Visible() { return this._visible; }
   set Visible(v) { this._setFlag('_visible', v); }
   get Enabled() { return this._enabled; }

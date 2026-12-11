@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import nodePath from 'node:path';
+import { decodeScriptBytes } from '../src/scripts/encoding.js';
 
 const PORT = +(process.env.VIEWER_WS_PORT || 8765);
 const HTTP_PORT = +(process.env.VIEWER_HTTP_PORT || PORT + 1);
@@ -444,7 +445,9 @@ async function runTool(name, args) {
     const p = String(args.path || '').trim();
     if (!p) throw new Error('run_script_path: нужен path');
     assertRoot(p, 'run_script_path');
-    const code = readFileSync(p, 'utf8');
+    // Боевые скрипты — в cp1251: читать как utf8 нельзя (26 из 183 не парсятся,
+    // у 63 искажены строковые литералы). Декодер — тот же, что у движка.
+    const code = decodeScriptBytes(readFileSync(p));
     return callViewer('run_script', { code, name: nodePath.basename(p) });
   }
   if (name === 'preload_dir') {

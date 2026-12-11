@@ -28,9 +28,46 @@
 export class ExecutionStopped extends Error {
   constructor(reason, message) {
     super(message || `выполнение прервано (${reason})`);
-    this.name = reason === 'cancel' ? 'ExecutionCancelled' : 'ExecutionFinished';
-    this.reason = reason;        // 'cancel' | 'finish'
+    this.name = reason === 'finish' ? 'ExecutionFinished' : 'ExecutionCancelled';
+    this.reason = reason;        // 'cancel' | 'finish' | 'external'
   }
+}
+
+// ── Внешняя отмена прогона ───────────────────────────────────────────────────
+// Движок синхронный: во время `run()` главный поток занят целиком, поэтому
+// «кнопку Отмена» в панели нажать нельзя. Флаг ставит тот, кто может это
+// сделать извне (воркер через SharedArrayBuffer, хост, тест), а движок
+// опрашивает его в УЗКИХ местах: `emit()` (любой `system.log`/`sleep`),
+// обходы `forEach*`. Флаг липкий до конца прогона: скрипт, проглотивший
+// исключение в `try/catch`, упрётся в него на следующей точке.
+//
+// Модульное состояние безопасно: прогон синхронен и один за раз, `runtime`
+// сбрасывает флаг в начале и в конце `run()`.
+
+let cancelRequested = false;
+let externalCancel = false;
+
+/** Запросить отмену текущего/следующего прогона (извне движка). */
+export function requestCancel() { cancelRequested = true; externalCancel = false; }
+
+/** Снять запрос (конец прогона): флаг «внешняя отмена» снимает runtime. */
+export function clearCancel() { cancelRequested = false; }
+
+/** Начало прогона: старый запрос и старый признак не действуют. */
+export function resetCancel() { cancelRequested = false; externalCancel = false; }
+
+/** Была ли последняя отмена ВНЕШНЕЙ (не `execution.CancelExecution()`). */
+export function takeExternalCancel() {
+  const was = externalCancel;
+  externalCancel = false;
+  return was;
+}
+
+/** Бросить `ExecutionStopped`, если отмена запрошена. */
+export function throwIfCancelled() {
+  if (!cancelRequested) return;
+  externalCancel = true;
+  throw new ExecutionStopped('external', 'выполнение прервано по внешней отмене');
 }
 
 /**

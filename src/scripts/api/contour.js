@@ -302,6 +302,13 @@ export function createContourFactory(host = {}) {
       IsCircle: () => isCircle,
       IsList: () => false,
 
+      // Типовые проекции (d.ts): AsLine()/AsArc()/AsCircle() возвращают ТОТ ЖЕ
+      // элемент, когда тип совпадает, иначе null. Замер: «Проверка на вогнутость
+      // панелей.js»:88-97 (`elem.AsLine()`, дальше GetAngle читает Pos1/Pos2).
+      AsLine: () => (isLine ? el : null),
+      AsArc: () => (isArc ? el : null),
+      AsCircle: () => (isCircle ? el : null),
+
       ObjLength: () => {
         if (isLine) return Math.hypot(e.p2.x - e.p1.x, e.p2.y - e.p1.y);
         if (isArc) { const { a1, a2, r } = arcSweepRad(e); return Math.abs(a2 - a1) * r; }

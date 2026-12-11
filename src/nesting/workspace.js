@@ -1,0 +1,671 @@
+// workspace.js — полноэкранное окно «Раскрой» (workflow оригинала wm-nesting,
+// адаптированный под источник WV-модель): этапы как у оригинала —
+// детали (там DXF-инжест) -> материалы/листы+настройки поста -> расчёт карт
+// (там jobs/стратегии) -> редактор размещений -> экспорт файлов станка.
+// Старая док-панель sk-nesting (ui.js) удалена: вход только этот воркспейс
+// (Production-кнопка и меню «Экспорт» зовут __fileops.nesting -> сюда).
+
+import { collectDrawing } from '../draw/collect.js';
+import { loadMaterials } from '../materials.js';
+import { nestingDocument } from './parts-json.js';
+import { createMaterialOverrides, materialKeyOf } from './material-params.js';
+import {
+  createGroupsStore, materialsOfParts, effectiveMaterialParams,
+  POSTPROCESSORS, normalizeSheets,
+} from './groups-store.js';
+import { solveNesting } from './solver.js';
+import { sheetDxfFiles, nestingResultJson } from './export.js';
+import {
+  buildServerPayload, solveOnServer, serverResultToSheets,
+  loadServerSettings, saveServerSettings,
+} from './server.js';
+import { mountEditor } from './editor.js';
+
+export const NESTING_STAGES = ['Детали', 'Материалы и группы', 'Раскрой', 'Сохранение'];
+export const nextStage = (s) => Math.min(NESTING_STAGES.length - 1, (Number(s) || 0) + 1);
+export const prevStage = (s) => Math.max(0, (Number(s) || 0) - 1);
+
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}));
+const fmtArea = (mm2) => `${((Number(mm2) || 0) / 1e6).toFixed(2)} м²`;
+const ROTATION_LABEL = { free: 'свободно (0/90)', grain: 'по зерну (0/180)', fixed: 'фиксировано (0)' };
+
+const CSS = `
+.bv-nest-ws{position:fixed;inset:0;z-index:1300;background:var(--bv-bg-app);color:var(--bv-ink);
+  font:var(--bv-fs)/var(--bv-lh) var(--bv-font-ui);display:flex;flex-direction:column}
+.bv-nest-ws[hidden]{display:none}
+.bv-nest-ws .head{display:flex;align-items:center;gap:var(--bv-sp-4);padding:var(--bv-sp-3) var(--bv-sp-5);
+  background:var(--bv-bg-header);border-bottom:1px solid var(--bv-line)}
+.bv-nest-ws .head h1{font-size:var(--bv-fs-lg);font-weight:600;margin:0}
+.bv-nest-ws .stepper{display:flex;gap:var(--bv-sp-1);flex:1;flex-wrap:wrap}
+.bv-nest-ws .step{height:var(--bv-control-h);padding:0 var(--bv-sp-4);background:transparent;color:var(--bv-ink-3);
+  border:1px solid var(--bv-line);border-radius:var(--bv-r-sm);cursor:pointer;font:var(--bv-fs-sm)/1 var(--bv-font-ui)}
+.bv-nest-ws .step.cur{background:var(--bv-selected-bg);color:var(--bv-ink);border-color:var(--bv-accent-line)}
+.bv-nest-ws .body{flex:1;min-height:0;overflow:auto;padding:var(--bv-sp-5);display:flex;flex-direction:column;gap:var(--bv-sp-4)}
+.bv-nest-ws .foot{display:flex;gap:var(--bv-sp-2);justify-content:space-between;align-items:center;
+  padding:var(--bv-sp-3) var(--bv-sp-5);background:var(--bv-bg-header);border-top:1px solid var(--bv-line)}
+.bv-nest-ws button{height:var(--bv-control-h);padding:0 var(--bv-sp-4);background:var(--bv-bg-control);color:var(--bv-ink-2);
+  border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-sm);cursor:pointer;font:var(--bv-fs-sm)/1 var(--bv-font-ui)}
+.bv-nest-ws button:hover{background:var(--bv-bg-hover);color:var(--bv-ink)}
+.bv-nest-ws button.primary{background:var(--bv-accent);border-color:var(--bv-accent);color:var(--bv-accent-ink)}
+.bv-nest-ws button:disabled{opacity:var(--bv-disabled-opacity);cursor:default}
+.bv-nest-ws input[type=number],.bv-nest-ws input[type=text],.bv-nest-ws select{height:26px;background:var(--bv-bg-control);
+  color:var(--bv-ink);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-sm);padding:2px var(--bv-sp-2);font:var(--bv-fs-sm)/1 var(--bv-font-ui)}
+.bv-nest-ws input:focus,.bv-nest-ws select:focus{border-color:var(--bv-accent);outline:none}
+.bv-nest-ws table{border-collapse:collapse;width:100%;font-size:var(--bv-fs-sm);font-variant-numeric:tabular-nums}
+.bv-nest-ws th,.bv-nest-ws td{padding:var(--bv-sp-1) var(--bv-sp-2);border-bottom:1px solid var(--bv-line);text-align:right;color:var(--bv-ink-2);white-space:nowrap}
+.bv-nest-ws th:first-child,.bv-nest-ws td:first-child{text-align:left}
+.bv-nest-ws fieldset{margin:0;padding:var(--bv-sp-3) var(--bv-sp-4);border:1px solid var(--bv-line);border-radius:var(--bv-r-sm);background:var(--bv-bg-raised);min-width:0}
+.bv-nest-ws legend{padding:0 var(--bv-sp-1);color:var(--bv-ink-2);font-size:var(--bv-fs-sm);font-weight:500}
+.bv-nest-ws .row{display:flex;align-items:center;gap:var(--bv-sp-2);flex-wrap:wrap;margin-top:var(--bv-sp-2)}
+.bv-nest-ws label{display:inline-flex;align-items:center;gap:var(--bv-sp-1);color:var(--bv-ink-2);font-size:var(--bv-fs-sm)}
+.bv-nest-ws .hint,.bv-nest-ws .stat{color:var(--bv-ink-3);font-size:var(--bv-fs-sm)}
+.bv-nest-ws .err{color:var(--bv-danger);font-size:var(--bv-fs-sm)}
+.bv-nest-ws .warn{color:var(--bv-warn);font-size:var(--bv-fs-sm)}
+.bv-nest-ws .cols{display:grid;grid-template-columns:1fr 1fr;gap:var(--bv-sp-4);align-items:start}
+.bv-nest-ws .mat-card,.bv-nest-ws .grp-card{border:1px solid var(--bv-line);border-radius:var(--bv-r-sm);background:var(--bv-bg-raised);padding:var(--bv-sp-3);margin-bottom:var(--bv-sp-2)}
+.bv-nest-ws .mat-card{cursor:grab}
+.bv-nest-ws .mat-card.unconfigured{border-color:var(--bv-warn);background:var(--bv-warn-weak)}
+.bv-nest-ws .grp-card.drop-ok{border-color:var(--bv-ok);background:var(--bv-bg-hover)}
+.bv-nest-ws .badge{display:inline-block;padding:1px var(--bv-sp-2);border-radius:var(--bv-r-xs);font-size:var(--bv-fs-xs)}
+.bv-nest-ws .badge.no{color:var(--bv-warn);border:1px solid var(--bv-warn)}
+.bv-nest-ws .badge.yes{color:var(--bv-ok);border:1px solid var(--bv-ok)}
+.bv-nest-ws .sheet-w,.bv-nest-ws .sheet-h{width:64px}
+.bv-nest-ws .num-s{width:56px}
+.bv-nest-ws .unplaced{color:var(--bv-danger);font-size:var(--bv-fs-sm)}
+`;
+
+let styleAdded = false;
+function ensureStyle(doc) {
+  if (styleAdded) return;
+  styleAdded = true;
+  const st = doc.createElement('style');
+  st.textContent = CSS;
+  (doc.head || doc.body).appendChild(st);
+}
+
+function safeStorage(win) {
+  try { return win.localStorage; } catch { return null; }
+}
+
+function downloadFile(win, data, mime, name) {
+  const blob = new win.Blob([data], { type: mime });
+  const a = win.document.createElement('a');
+  a.href = win.URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  win.setTimeout(() => win.URL.revokeObjectURL(a.href), 4000);
+}
+
+// --- состяние модуля: переживает закрытие окна (не localStorage-настройки) --
+let ws = null;
+
+function createWorkspace(rootEl, opts) {
+  const doc = rootEl.ownerDocument || document;
+  const win = doc.defaultView || (typeof window !== 'undefined' ? window : globalThis);
+  const storage = safeStorage(win);
+  const state = {
+    stage: 0,
+    getModel: typeof opts.getModel === 'function' ? opts.getModel : () => null,
+    seedParts: Array.isArray(opts.parts) ? opts.parts : null,
+    db: null,
+    dbLoaded: false,
+    drawingDoc: null,
+    doc: null,
+    parts: [],
+    overrides: createMaterialOverrides({ storage }),
+    groupsStore: createGroupsStore({ storage }),
+    materials: [],
+    checkedGroups: new Set(),
+    result: null,
+    report: [],
+    status: '',
+    statusErr: false,
+    busy: false,
+    dirHandle: null,
+    saveFormat: 'dxf',
+    refreshSeq: 0,
+  };
+  const { url: initUrl, timeLimitS: initTime } = loadServerSettings(storage);
+  state.serverUrl = initUrl;
+  state.timeLimitS = initTime;
+
+  function recomputeMaterials() {
+    state.materials = materialsOfParts(state.parts, state.db, state.overrides, state.groupsStore);
+    // чекбоксы этапа 3 по умолчанию: отмечены присвоенные группы
+    const assigned = new Set(state.materials.filter((m) => m.groupId).map((m) => m.groupId));
+    state.checkedGroups = new Set([...state.checkedGroups].filter((id) => assigned.has(id)));
+    for (const id of assigned) state.checkedGroups.add(id);
+  }
+
+  async function refreshParts() {
+    const seq = ++state.refreshSeq;
+    const model = state.getModel();
+    if (state.seedParts) {
+      state.parts = state.seedParts;
+      state.doc = { version: 1, units: 'mm', params: {}, parts: state.seedParts };
+      state.result = null;
+      recomputeMaterials();
+      render();
+      return;
+    }
+    if (!model || !model.root) {
+      state.parts = [];
+      state.doc = null;
+      state.drawingDoc = null;
+      state.materials = [];
+      state.result = null;
+      render();
+      return;
+    }
+    if (!state.dbLoaded) {
+      state.dbLoaded = true;
+      try { state.db = await loadMaterials(); } catch { state.db = null; }
+      if (seq !== state.refreshSeq) return;
+    }
+    state.drawingDoc = collectDrawing(model);
+    state.doc = nestingDocument(state.drawingDoc);
+    state.parts = state.doc.parts;
+    state.result = null;
+    state.report = [];
+    recomputeMaterials();
+    render();
+  }
+
+  function nestingGroups() {
+    // группы настроек (этап 2) с назначенными материалами (этап 3)
+    const byId = new Map();
+    for (const m of state.materials) {
+      if (!m.groupId) continue;
+      if (!byId.has(m.groupId)) {
+        const g = state.groupsStore.groups().find((x) => x.id === m.groupId);
+        byId.set(m.groupId, { id: m.groupId, group: g, materials: [] });
+      }
+      byId.get(m.groupId).materials.push(m);
+    }
+    return [...byId.values()];
+  }
+
+  /** Все материалы (для solver/export): только настроенные (есть группа). */
+  function configuredMaterials() {
+    return state.materials.filter((m) => m.configured && m.groupId);
+  }
+
+  function enrichPlacements(result, matGroups) {
+    // браузерный солвер кладёт только instanceId — scoped по groupKey-ищу деталь
+    for (const sheet of result.sheets || []) {
+      const g = matGroups.find((x) => x.key === sheet.groupKey);
+      for (const pl of sheet.placements || []) {
+        if (!pl.part && g) {
+          const inst = (g.instances || []).find((i) => i.instanceId === pl.instanceId);
+          if (inst) pl.part = inst.part;
+        }
+      }
+    }
+    result.sheets.forEach((s, i) => { s.sheetNo = i + 1; });
+    return result;
+  }
+
+  function setStatus(msg, isErr = false) {
+    state.status = msg;
+    state.statusErr = isErr;
+  }
+
+  async function calculateServer() {
+    if (state.busy) return;
+    const urlInput = rootEl.querySelector('[data-server-url]');
+    const timeInput = rootEl.querySelector('[data-time-limit]');
+    if (urlInput && urlInput.value.trim()) state.serverUrl = urlInput.value.trim();
+    const t = timeInput ? Number(timeInput.value) : NaN;
+    if (Number.isFinite(t) && t > 0) state.timeLimitS = t;
+    saveServerSettings(storage, { url: state.serverUrl, timeLimitS: state.timeLimitS });
+    const groups = nestingGroups().filter((ng) => state.checkedGroups.has(ng.id));
+    if (!groups.length) { setStatus('Нет отмеченных групп с материалами — назначьте материалы группам на этапе 2.', true); render(); return; }
+    state.busy = true;
+    state.report = [];
+    setStatus('Запросы на сервер по группам…');
+    render();
+    const sheets = [];
+    const unplaced = [];
+    let anyOk = false;
+    for (const ng of groups) {
+      const mats = ng.materials;
+      const effSheets = mats.flatMap((m) => m.params.sheets || []);
+      if (!mats.length || !effSheets.length) {
+        state.report.push(`Группа «${ng.group?.name || ng.id}» не настроена (нет материалов/листов) — в запрос не отправлялась.`);
+        continue;
+      }
+      const keys = new Set(mats.map((m) => m.key));
+      const parts = state.parts.filter((p) => keys.has(materialKeyOf(p)));
+      const docFiltered = { ...(state.doc || state.seedDoc || {}), parts };
+      if (!docFiltered.params) docFiltered.params = {};
+      const spacing = ng.group && ng.group.spacing != null ? ng.group.spacing : (mats[0].params.spacing || 0);
+      try {
+        const payload = buildServerPayload(docFiltered, mats, {
+          timeLimitS: state.timeLimitS, spacing, kerf: mats[0].params.kerf,
+        });
+        const data = await solveOnServer(payload, {
+          url: state.serverUrl,
+          timeoutMs: Math.max(120000, (state.timeLimitS + 30) * 1000),
+        });
+        const res = serverResultToSheets(data, mats);
+        sheets.push(...res.sheets);
+        unplaced.push(...res.unplaced);
+        anyOk = true;
+      } catch (e) {
+        state.report.push(`Группа «${ng.group?.name || ng.id}»: ${e && e.message ? e.message : String(e)}`);
+      }
+    }
+    state.busy = false;
+    if (anyOk) {
+      state.result = enrichPlacements({ source: 'server', sheets, unplaced }, configuredMaterials());
+      setStatus(`Сервер: листов ${state.result.sheets.length} · не размещено: ${unplaced.length}`);
+    } else {
+      setStatus('Серверный расчёт не удался ни по одной группе — см. отчёт; доступен быстрый расчёт в браузере.', true);
+    }
+    render();
+  }
+
+  function calculateBrowser() {
+    const mats = configuredMaterials().filter((m) => state.checkedGroups.has(m.groupId));
+    if (!mats.length) { setStatus('Нет настроенных материалов в отмеченных группах.', true); render(); return; }
+    state.result = enrichPlacements({ source: 'browser', ...solveNesting(mats) }, mats);
+    state.report = ['Быстрый расчёт в браузере: прямоугольный солвер по заготовкам (blank), без контуров.'];
+    setStatus(`Листов: ${state.result.sheets.length} · не размещено: ${state.result.unplaced.length}`);
+    render();
+  }
+
+  // ---- рендер стадий -------------------------------------------------------
+
+  function render() {
+    rootEl.innerHTML = `
+      <div class="head">
+        <h1>Раскрой</h1>
+        <nav class="stepper" aria-label="Этапы раскроя">
+          ${NESTING_STAGES.map((name, i) => `<button type="button" class="step${i === state.stage ? ' cur' : ''}" data-goto="${i}">${i + 1}. ${esc(name)}</button>`).join('')}
+        </nav>
+        <button type="button" data-close aria-label="Закрыть">✕</button>
+      </div>
+      <div class="body" data-body></div>
+      <div class="foot">
+        <button type="button" data-back ${state.stage === 0 ? 'disabled' : ''}>← Назад</button>
+        <span class="stat" role="status">${esc(state.status)}</span>
+        <button type="button" data-next class="primary" ${state.stage >= NESTING_STAGES.length - 1 ? 'disabled' : ''}>Далее →</button>
+      </div>`;
+    const body = rootEl.querySelector('[data-body]');
+    if (state.stage === 0) renderStageParts(body);
+    else if (state.stage === 1) renderStageMaterials(body);
+    else if (state.stage === 2) renderStageNesting(body);
+    else renderStageSave(body);
+    rootEl.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => { state.stage = Number(b.dataset.goto); render(); }));
+    rootEl.querySelector('[data-close]').addEventListener('click', close);
+    rootEl.querySelector('[data-back]').addEventListener('click', () => { state.stage = prevStage(state.stage); render(); });
+    const nextBtn = rootEl.querySelector('[data-next]');
+    if (nextBtn) nextBtn.addEventListener('click', () => { state.stage = nextStage(state.stage); render(); });
+  }
+
+  function renderStageParts(body) {
+    if (!state.parts.length) {
+      const why = !state.seedParts && (!state.getModel() || !state.getModel()?.root)
+        ? 'Нет открытой модели — детали берутся из текущей модели WV.'
+        : 'В текущей модели нет листовых деталей.';
+      body.innerHTML = `<div>
+        <div class="row"><button type="button" data-refresh>Обновить из модели</button>
+        <button type="button" disabled title="в следующей фазе: открытие DXF-файла как в оригинале">Файл DXF</button></div>
+        <p class="hint">${esc(why)}</p></div>`;
+      body.querySelector('[data-refresh]').addEventListener('click', () => refreshParts());
+      return;
+    }
+    const rows = state.parts.map((p) => `<tr>
+      <td>${esc(p.pos ?? '')}</td><td>${esc(p.desig || '')}</td><td>${esc(p.name || '')}</td>
+      <td style="text-align:left">${esc(String(p.material || '').split(/[\r\n]/)[0])}</td>
+      <td>${esc(p.thickness)}</td>
+      <td>${Math.round(p.blank?.blankW || p.size?.w || 0)}×${Math.round(p.blank?.blankH || p.size?.h || 0)}</td>
+      <td>${esc(p.grain || '')}</td><td>${esc(p.qty)}</td></tr>`).join('');
+    body.innerHTML = `
+      <div class="row">
+        <button type="button" data-refresh>Обновить из модели</button>
+        <button type="button" disabled title="в следующей фазе: открытие DXF-файла как в оригинале">Файл DXF</button>
+        <span class="stat">Источник: текущая модель WV (collectDrawing → nestingDocument). Позиций: ${state.parts.length}</span>
+      </div>
+      <table><thead><tr><th>Поз.</th><th>Обозначение</th><th>Имя</th><th>Материал</th><th>Толщ., мм</th><th>Заготовка, мм</th><th>Зерно</th><th>Кол-во</th></tr></thead>
+      <tbody>${rows}</tbody></table>`;
+    body.querySelector('[data-refresh]').addEventListener('click', () => refreshParts());
+  }
+
+  function renderStageMaterials(body) {
+    recomputeMaterialsLight();
+    const groups = state.groupsStore.groups();
+    const matCards = state.materials.map((m) => {
+      const p = m.params;
+      const title = `${p.name || p.key}${p.matArt ? ` · ${p.matArt}` : ''} · ${p.thickness} мм`;
+      const badge = m.groupId
+        ? `<span class="badge yes">${esc(p.groupName || 'в группе')}</span>`
+        : `<span class="badge no">не настроен</span>`;
+      return `<div class="mat-card${m.groupId ? '' : ' unconfigured'}" draggable="true" data-mat="${esc(m.key)}">
+        <div><strong>${esc(title)}</strong> ${badge}</div>
+        <div class="hint">Позиций: ${m.parts.length} · деталей: ${m.qty} · заготовки: ${fmtArea(m.blankArea)} ·`
+        + ` листы: ${(p.sheets || []).map((s) => `${s.w}×${s.h}`).join(', ') || '—'} (${esc(p.sheetSource)})</div>
+        <div class="row"><label>В группу
+          <select data-assign="${esc(m.key)}" aria-label="Назначить материал в группу">
+            <option value="">— не настроен —</option>
+            ${groups.map((g) => `<option value="${esc(g.id)}"${g.id === m.groupId ? ' selected' : ''}>${esc(g.name)}</option>`).join('')}
+          </select></label></div>
+      </div>`;
+    }).join('');
+
+    const groupCards = groups.map((g) => {
+      const assigned = state.materials.filter((m) => m.groupId === g.id);
+      const sheets = (g.sheets || []).map((s, si) => `
+        <span class="row" data-sheet-row>
+          <input type="number" class="sheet-w" min="1" step="1" value="${s.w}" data-g="${esc(g.id)}" data-si="${si}" aria-label="Ширина листа">×
+          <input type="number" class="sheet-h" min="1" step="1" value="${s.h}" data-g="${esc(g.id)}" data-si="${si}" aria-label="Высота листа">
+          <button type="button" data-del-sheet="${esc(g.id)}:${si}">×</button>
+        </span>`).join('');
+      return `<fieldset class="grp-card" data-group-card="${esc(g.id)}">
+        <legend>Группа настроек</legend>
+        <div class="row">
+          <label>Название <input type="text" class="num-s" style="width:160px" value="${esc(g.name)}" data-grp-name="${esc(g.id)}"></label>
+          <label>Постпроцессор <select data-grp-post="${esc(g.id)}">
+            ${POSTPROCESSORS.map((pp) => `<option value="${pp.id}"${pp.id === (g.postprocessor || 'dxf') ? ' selected' : ''}>${esc(pp.label)}</option>`).join('')}
+          </select></label>
+          <button type="button" data-del-group="${esc(g.id)}">Удалить группу</button>
+        </div>
+        <div class="row">
+          <label>Пропил kerf, мм <input type="number" class="num-s" min="0" step="0.5" value="${g.kerf ?? ''}" data-grp-kerf="${esc(g.id)}" placeholder="по материалу"></label>
+          <label>Зазор, мм <input type="number" class="num-s" min="0" step="0.5" value="${g.spacing ?? ''}" data-grp-spacing="${esc(g.id)}" placeholder="0"></label>
+          <label>Обрезка листа, мм <input type="number" class="num-s" min="0" step="0.5" value="${g.trimMm ?? ''}" data-grp-trim="${esc(g.id)}" placeholder="по материалу"></label>
+          <label>Поворот <select data-grp-rot="${esc(g.id)}">
+            <option value="">по материалу</option>
+            ${Object.keys(ROTATION_LABEL).map((r) => `<option value="${r}"${r === g.rotation ? ' selected' : ''}>${ROTATION_LABEL[r]}</option>`).join('')}
+          </select></label>
+        </div>
+        <div class="hint">Форматы листов группы (пусто — форматы материала из базы):</div>
+        ${sheets}
+        <div class="row"><button type="button" data-add-sheet="${esc(g.id)}">+ Формат</button>
+          <span class="stat">Материалов: ${assigned.length}${assigned.length ? ` (${assigned.map((m) => esc(m.params.name || m.key)).join(', ')})` : ' — перетащите материал сюда'}</span></div>
+      </fieldset>`;
+    }).join('');
+
+    body.innerHTML = `
+      <div class="row">
+        <input type="text" data-new-group-name placeholder="Название группы" aria-label="Название новой группы">
+        <button type="button" class="primary" data-create-group>+ Создать группу</button>
+        <span class="hint">Приоритет: группа &gt; локальные настройки материала &gt; база. Без группы материал не кроится.</span>
+      </div>
+      <div class="cols">
+        <div><fieldset><legend>Материалы деталей</legend>${matCards || '<p class="hint">Нет деталей — обновите модель на этапе 1.</p>'}</fieldset></div>
+        <div>${groupCards || '<p class="hint">Групп пока нет — создайте группу и назначьте в неё материалы.</p>'}</div>
+      </div>`;
+    bindStageMaterials(body);
+  }
+
+  // пересчёт materials без сброса чекбоксов (правки группы на этапе 2)
+  function recomputeMaterialsLight() {
+    state.materials = materialsOfParts(state.parts, state.db, state.overrides, state.groupsStore);
+  }
+
+  function bindStageMaterials(body) {
+    const upd = (id, patch) => { state.groupsStore.updateGroup(id, patch); recomputeMaterialsLight(); render(); };
+    body.querySelector('[data-create-group]').addEventListener('click', () => {
+      const nameInput = body.querySelector('[data-new-group-name]');
+      const name = nameInput && nameInput.value.trim() ? nameInput.value.trim() : 'Новая группа';
+      const seedSheets = state.materials[0]?.params?.sheets || [];
+      state.groupsStore.createGroup(name, { sheets: seedSheets.map((s) => ({ ...s })) });
+      recomputeMaterialsLight();
+      render();
+    });
+    body.querySelectorAll('[data-assign]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        state.groupsStore.assign(sel.dataset.assign, sel.value || null);
+        recomputeMaterialsLight();
+        render();
+      });
+    });
+    body.querySelectorAll('[data-mat]').forEach((card) => {
+      card.addEventListener('dragstart', (e) => {
+        e.dataTransfer?.setData('text/plain', card.dataset.mat);
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+      });
+    });
+    body.querySelectorAll('[data-group-card]').forEach((card) => {
+      const gid = card.dataset.groupCard;
+      card.addEventListener('dragover', (e) => { e.preventDefault(); card.classList.add('drop-ok'); });
+      card.addEventListener('dragleave', () => card.classList.remove('drop-ok'));
+      card.addEventListener('drop', (e) => {
+        e.preventDefault();
+        card.classList.remove('drop-ok');
+        const key = e.dataTransfer?.getData('text/plain');
+        if (key) { state.groupsStore.assign(key, gid); recomputeMaterialsLight(); render(); }
+      });
+    });
+    body.querySelectorAll('[data-del-group]').forEach((b) => b.addEventListener('click', () => {
+      state.groupsStore.removeGroup(b.dataset.delGroup);
+      recomputeMaterialsLight();
+      render();
+    }));
+    const numField = (attr, field) => body.querySelectorAll(`[data-grp-${attr}]`).forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const v = inp.value === '' ? null : Number(inp.value);
+        upd(inp.dataset[`grp${attr[0].toUpperCase()}${attr.slice(1)}`], { [field]: v });
+      });
+    });
+    numField('kerf', 'kerf');
+    numField('spacing', 'spacing');
+    numField('trim', 'trimMm');
+    body.querySelectorAll('[data-grp-name]').forEach((inp) => inp.addEventListener('change', () => {
+      state.groupsStore.renameGroup(inp.dataset.grpName, inp.value);
+      recomputeMaterialsLight();
+      render();
+    }));
+    body.querySelectorAll('[data-grp-post]').forEach((sel) => sel.addEventListener('change', () => upd(sel.dataset.grpPost, { postprocessor: sel.value })));
+    body.querySelectorAll('[data-grp-rot]').forEach((sel) => sel.addEventListener('change', () => upd(sel.dataset.grpRot, { rotation: sel.value || null })));
+    body.querySelectorAll('[data-add-sheet]').forEach((b) => b.addEventListener('click', () => {
+      const g = state.groupsStore.groups().find((x) => x.id === b.dataset.addSheet);
+      const base = (g.sheets && g.sheets[0]) || { w: 2440, h: 1220 };
+      upd(g.id, { sheets: [...(g.sheets || []), { ...base }] });
+    }));
+    body.querySelectorAll('[data-del-sheet]').forEach((b) => b.addEventListener('click', () => {
+      const [gid, si] = b.dataset.delSheet.split(':');
+      const g = state.groupsStore.groups().find((x) => x.id === gid);
+      upd(gid, { sheets: (g.sheets || []).filter((_, i) => i !== Number(si)) });
+    }));
+    body.querySelectorAll('.sheet-w,.sheet-h').forEach((inp) => inp.addEventListener('change', () => {
+      const gid = inp.dataset.g;
+      const fieldset = inp.closest('[data-group-card]');
+      const sheets = [];
+      fieldset.querySelectorAll('[data-sheet-row]').forEach((row) => {
+        const w = Number(row.querySelector('.sheet-w').value);
+        const h = Number(row.querySelector('.sheet-h').value);
+        if (w > 0 && h > 0) sheets.push({ w, h });
+      });
+      upd(gid, { sheets });
+    }));
+  }
+
+  function renderStageNesting(body) {
+    recomputeMaterialsLight();
+    const groups = nestingGroups();
+    const groupRows = groups.map((ng) => {
+      const mats = ng.materials;
+      const sheetsText = [...new Map(mats.flatMap((m) => (m.params.sheets || []).map((s) => [`${s.w}x${s.h}`, s]))).values()]
+        .map((s) => `${s.w}×${s.h}`).join(', ');
+      const post = POSTPROCESSORS.find((p) => p.id === (mats[0]?.params.postprocessor || 'dxf'));
+      const configured = mats.length > 0 && (mats[0].params.sheets || []).length > 0;
+      return `<label style="display:flex;gap:var(--bv-sp-2);align-items:center">
+        <input type="checkbox" data-group-check="${esc(ng.id)}" ${state.checkedGroups.has(ng.id) ? 'checked' : ''} ${configured ? '' : 'disabled'}>
+        <span><strong>${esc(ng.group?.name || ng.id)}</strong> — материалов: ${mats.length}, листы: ${esc(sheetsText || '—')}, пост: ${esc(post?.label || 'DXF')}</span>
+        ${configured ? '' : '<span class="warn">не настроена</span>'}
+      </label>`;
+    }).join('');
+    const unconfigured = state.materials.filter((m) => !m.groupId);
+    body.innerHTML = `
+      <fieldset><legend>Группы к расчёту</legend>
+        ${groupRows || '<p class="hint">Нет материалов с группой — этап 2.</p>'}
+        ${unconfigured.length ? `<p class="warn">Без группы (не кроятся): ${unconfigured.map((m) => esc(m.params.name || m.key)).join(', ')}</p>` : ''}
+        <div class="row">
+          <label>Сервис <input type="text" style="width:220px" data-server-url value="${esc(state.serverUrl)}" aria-label="URL сервиса раскроя"></label>
+          <label>Бюджет, с <input type="number" class="num-s" min="0.5" max="120" step="1" data-time-limit value="${esc(state.timeLimitS)}"></label>
+          <button type="button" class="primary" data-calc-server ${state.busy ? 'disabled' : ''}>${state.busy ? 'Расчёт…' : 'Рассчитать раскрой'}</button>
+          <button type="button" data-calc-browser>Быстрый расчёт в браузере</button>
+        </div>
+        <p class="hint">Сервер: отдельный запрос на каждую отмеченную группу (контурный sparrow, произвольный угол).
+        Браузер: прямоугольный солвер по заготовкам, без контуров.</p>
+        ${state.report.length ? `<div class="err">${state.report.map((r) => esc(r)).join('<br>')}</div>` : ''}
+      </fieldset>
+      <div data-editor></div>
+      ${state.result && state.result.unplaced?.length ? `<div class="unplaced">Не размещены:<br>${state.result.unplaced.map((u) => `${esc(u.part_id)}: ${esc(u.reason)}`).join('<br>')}</div>` : ''}`;
+    body.querySelectorAll('[data-group-check]').forEach((cb) => cb.addEventListener('change', () => {
+      if (cb.checked) state.checkedGroups.add(cb.dataset.groupCheck);
+      else state.checkedGroups.delete(cb.dataset.groupCheck);
+    }));
+    body.querySelector('[data-calc-server]').addEventListener('click', () => calculateServer());
+    body.querySelector('[data-calc-browser]').addEventListener('click', () => calculateBrowser());
+    if (state.result) {
+      mountEditor(body.querySelector('[data-editor]'), {
+        result: state.result,
+        materialGroups: configuredMaterials(),
+        onChange: () => {},
+      });
+    }
+  }
+
+  function saveSummary() {
+    if (!state.result) return null;
+    const byMat = new Map();
+    for (const s of state.result.sheets) {
+      const g = state.materials.find((m) => m.key === s.groupKey);
+      const name = g?.params?.name || s.materialName || s.groupKey;
+      const cur = byMat.get(name) || { name, sheets: 0, wasteSum: 0 };
+      cur.sheets += 1;
+      cur.wasteSum += Number(s.wastePct) || 0;
+      byMat.set(name, cur);
+    }
+    const rows = [...byMat.values()].map((r) => ({ ...r, avgWaste: r.sheets ? Math.round((r.wasteSum / r.sheets) * 10) / 10 : 0 }));
+    const avgWaste = state.result.sheets.length
+      ? Math.round((state.result.sheets.reduce((a, s) => a + (Number(s.wastePct) || 0), 0) / state.result.sheets.length) * 10) / 10
+      : 0;
+    return { rows, avgWaste, totalSheets: state.result.sheets.length };
+  }
+
+  function renderStageSave(body) {
+    const summary = saveSummary();
+    const usedPosts = [...new Set(configuredMaterials().map((m) => m.params.postprocessor).filter(Boolean))];
+    const postOptions = usedPosts.filter((p) => p !== 'dxf').map((pid) => {
+      const pp = POSTPROCESSORS.find((p) => p.id === pid);
+      return `<option value="${esc(pid)}" disabled>${esc(pp?.label || pid)} (на сервере)</option>`;
+    }).join('');
+    if (!summary) {
+      body.innerHTML = `<p class="hint">Нет результата раскроя — рассчитайте карты на этапе 3.</p>`;
+      return;
+    }
+    body.innerHTML = `
+      <fieldset><legend>Сводка</legend>
+        <table><thead><tr><th>Материал</th><th>Листов</th><th>Отход средний, %</th></tr></thead>
+        <tbody>${summary.rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${r.sheets}</td><td>${r.avgWaste}</td></tr>`).join('')}</tbody></table>
+        <p class="stat">Всего листов: ${summary.totalSheets} · средний отход: ${summary.avgWaste}% · не размещено: ${state.result.unplaced.length}</p>
+      </fieldset>
+      <fieldset><legend>Сохранение</legend>
+        <div class="row">
+          <label>Формат <select data-save-format aria-label="Формат сохранения">
+            <option value="dxf"${state.saveFormat === 'dxf' ? ' selected' : ''}>DXF по листам</option>
+            <option value="json"${state.saveFormat === 'json' ? ' selected' : ''}>JSON размещений</option>
+            ${postOptions}
+          </select></label>
+          ${typeof win.showDirectoryPicker === 'function'
+            ? `<button type="button" data-pick-dir>Выбрать папку</button><span class="stat">${state.dirHandle ? esc(state.dirHandle.name || 'папка выбрана') : 'файлы скачает браузер'}</span>`
+            : '<span class="hint">Выбор папки недоступен в этом браузере — файлы скачает браузер.</span>'}
+        </div>
+        <p class="hint">Постпроцессоры групп (Базис/Filato/Selco) генерируются на сервере wm-nesting — stateless-эндпоинт раскроя их не отдаёт,
+        поэтому здесь доступны только DXF и JSON; файл станка не притворяемся готовым.</p>
+        <div class="row"><button type="button" class="primary" data-save>Сохранить</button>
+        <span class="err" data-save-err role="alert"></span></div>
+      </fieldset>`;
+    body.querySelector('[data-save-format]').addEventListener('change', (e) => { state.saveFormat = e.target.value; });
+    const pickBtn = body.querySelector('[data-pick-dir]');
+    if (pickBtn) pickBtn.addEventListener('click', async () => {
+      try {
+        state.dirHandle = await win.showDirectoryPicker({ mode: 'readwrite' });
+        render();
+      } catch { /* отмена — папка не выбрана */ }
+    });
+    body.querySelector('[data-save]').addEventListener('click', () => saveFiles(body));
+  }
+
+  async function saveFiles(body) {
+    const errEl = body.querySelector('[data-save-err]');
+    const files = [];
+    if (state.saveFormat === 'json') {
+      files.push({ name: 'nesting-result.json', mime: 'application/json', data: JSON.stringify(nestingResultJson(state.result, configuredMaterials()), null, 2) });
+    } else {
+      for (const f of sheetDxfFiles(state.result, configuredMaterials())) {
+        files.push({ name: f.name, mime: 'application/dxf', data: f.dxf });
+      }
+    }
+    if (!files.length) { if (errEl) errEl.textContent = 'Нет листов для сохранения.'; return; }
+    try {
+      if (state.dirHandle) {
+        for (const f of files) {
+          const fh = await state.dirHandle.getFileHandle(f.name, { create: true });
+          const w = await fh.createWritable();
+          await w.write(f.data);
+          await w.close();
+        }
+        setStatus(`Сохранено файлов: ${files.length} в папку ${state.dirHandle.name || ''}`);
+      } else {
+        for (const f of files) downloadFile(win, f.data, f.mime, f.name);
+        setStatus(`Скачано файлов: ${files.length}`);
+      }
+    } catch (e) {
+      if (errEl) errEl.textContent = e && e.message ? e.message : String(e);
+      return;
+    }
+    render();
+  }
+
+  function close() {
+    rootEl.hidden = true;
+  }
+
+  // ESC закрывает окно (состояние этапов живёт в state — не теряется)
+  const onKey = (e) => { if (e.key === 'Escape' && !rootEl.hidden) close(); };
+  rootEl.addEventListener('keydown', onKey);
+  if (typeof doc.addEventListener === 'function') doc.addEventListener('keydown', onKey);
+
+  render();
+  refreshParts();
+  return { state, render, refreshParts, close };
+}
+
+/**
+ * Открыть окно раскроя (или показать повторно — состояние этапов сохранено).
+ * @param {object} [opts] {getModel: () => model|null, parts} parts — тестовый сид.
+ */
+export function openNestingWorkspace(opts = {}) {
+  const doc = (typeof document !== 'undefined' ? document : null);
+  if (!doc) return null;
+  ensureStyle(doc);
+  if (!ws) {
+    const el = doc.createElement('div');
+    el.className = 'bv-nest-ws';
+    el.hidden = true;
+    doc.body.appendChild(el);
+    ws = createWorkspace(el, opts);
+    ws.state.rootEl = el;
+  } else if (opts.getModel) {
+    ws.state.getModel = opts.getModel;
+  }
+  if (!ws.state.rootEl) ws.state.rootEl = doc.querySelector('.bv-nest-ws');
+  const rootEl = ws.state.rootEl;
+  rootEl.hidden = false;
+  ws.refreshParts();
+  return ws;
+}
+
+/** Совместимое имя старой панели — вход теперь воркспейс, не док-панель. */
+export const openNestingPanel = openNestingWorkspace;
+
+export function closeNestingWorkspace() {
+  if (ws?.state?.rootEl) ws.state.rootEl.hidden = true;
+}

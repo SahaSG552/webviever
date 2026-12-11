@@ -90,7 +90,7 @@ import { grooveGeom, grooveOutline } from './draw/groove.js';
 import { openSketchMode } from './sketch/ui.js';
 import { faceOfNormal } from './sketch/frames.js';
 import { openDrawings } from './draw/ui.js';
-import { openNestingPanel } from './nesting/ui.js';
+import { openNestingWorkspace } from './nesting/workspace.js';
 import { openCamPanel } from './cam/ui.js';
 import { mountProductionPanel } from './production/ui.js';
 import { buildPanelMesh } from './brep.js';
@@ -1982,11 +1982,11 @@ function openDrawingPanel() {
   return openDrawings({ model: st.currentModel, snapshot: sceneSnapshot, buildPanelMesh, panelForBuild });
 }
 
-// Панель раскроя листовых деталей (sk-nesting): детали текущей модели,
-// параметры по материалу, DXF/JSON по листам.
+// Окно раскроя листовых деталей (full-screen workspace, этапы WV):
+// детали текущей модели -> материалы/группы -> расчёт+редактор -> сохранение.
 function openNestingFromMenu() {
   if (!st.currentModel || !st.currentModel.root) { setStats('Сначала откройте модель'); return null; }
-  return openNestingPanel({ getModel: () => st.currentModel });
+  return openNestingWorkspace({ getModel: () => st.currentModel });
 }
 
 // Панель CAM (sk-cam, N4): операции выделенной панели -> траектории -> G-code.

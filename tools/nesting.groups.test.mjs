@@ -1,0 +1,126 @@
+// tools/nesting.groups.test.mjs — nesting groups store + effective config
+// priority (src/nesting/groups-store.js). ASCII-only on purpose.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  createGroupsStore, effectiveMaterialParams, materialsOfParts,
+  normalizeGroup, NESTING_GROUPS_KEY,
+} from '../src/nesting/groups-store.js';
+import { createMaterialOverrides, materialKeyOf } from '../src/nesting/material-params.js';
+import { buildServerPayload } from '../src/nesting/server.js';
+
+function fakeStorage() {
+  const m = new Map();
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => m.set(k, String(v)),
+    dump: () => m,
+  };
+}
+let seq = 0;
+const idgen = () => `g${(seq += 1)}`;
+const part = (o = {}) => ({
+  part_id: 'P1', pos: 1, name: 'Side', qty: 2, thickness: 16,
+  material: 'LDSP White', matArt: 'U708', tex: 2, ...o,
+});
+
+test('store: create/rename/update/remove group, assignment persisted', () => {
+  seq = 0;
+  const storage = fakeStorage();
+  const store = createGroupsStore({ storage, idgen });
+  const g = store.createGroup('Base 16', { sheets: [{ w: 2440, h: 1220 }], kerf: 4 });
+  assert.equal(g.id, 'g1');
+  assert.equal(g.postprocessor, 'dxf');
+  store.renameGroup(g.id, 'LDSP 16');
+  store.updateGroup(g.id, { postprocessor: 'filato_csv', spacing: 3, rotation: 'grain' });
+  const key = materialKeyOf(part());
+  store.assign(key, g.id);
+  assert.equal(store.groupFor(key).name, 'LDSP 16');
+  assert.ok(storage.dump().has(NESTING_GROUPS_KEY));
+
+  const reloaded = createGroupsStore({ storage, idgen });
+  assert.equal(reloaded.groups().length, 1);
+  assert.equal(reloaded.groupFor(key).postprocessor, 'filato_csv');
+  assert.equal(reloaded.groupFor(key).spacing, 3);
+
+  store.removeGroup(g.id);
+  assert.equal(store.groupFor(key), null, 'removing a group unassigns its materials');
+  assert.deepEqual(store.groups(), []);
+});
+
+test('no group: material is not configured and stays out of the payload', () => {
+  seq = 100;
+  const store = createGroupsStore({ storage: fakeStorage(), idgen });
+  const override = createMaterialOverrides({ storage: fakeStorage() });
+  const p1 = part();
+  const p2 = part({ part_id: 'P2', pos: 2, matArt: 'W1000', material: 'Oak' });
+  const mats = materialsOfParts([p1, p2], null, override, store);
+  assert.equal(mats.length, 2);
+  assert.ok(mats.every((m) => !m.configured && !m.groupId));
+  assert.equal(effectiveMaterialParams(p1, null, override, store).configured, false);
+
+  const g = store.createGroup('Only U708');
+  store.assign(materialKeyOf(p1), g.id);
+  const mats2 = materialsOfParts([p1, p2], null, override, store);
+  const configured = mats2.filter((m) => m.configured);
+  assert.equal(configured.length, 1);
+  assert.equal(configured[0].key, materialKeyOf(p1));
+
+  const payload = buildServerPayload(
+    { version: 1, units: 'mm', params: {}, parts: [p1, p2] },
+    configured,
+    { spacing: 2 },
+  );
+  assert.equal(payload.materials.length, 1, 'unassigned material excluded from server request');
+  assert.equal(payload.materials[0].key, materialKeyOf(p1));
+  assert.equal(payload.params.spacing, 2);
+});
+
+test('priority: group > per-material override > db/fallback', () => {
+  seq = 200;
+  const storage = fakeStorage();
+  const store = createGroupsStore({ storage, idgen });
+  const overrides = createMaterialOverrides({ storage: fakeStorage() });
+  const key = materialKeyOf(part());
+  overrides.setMaterial(key, {
+    sheets: [{ w: 2000, h: 1000 }], trimMm: 7, kerf: 9, rotation: 'fixed',
+  });
+  // baseline: override wins over fallback
+  let eff = effectiveMaterialParams(part(), null, overrides, store);
+  assert.equal(eff.kerf, 9);
+  assert.equal(eff.sheetSource, 'override');
+
+  const g = store.createGroup('G', {
+    postprocessor: 'selco_xml', kerf: 3, spacing: 2, trimMm: 5,
+    rotation: 'grain', sheets: [{ w: 2500, h: 1200 }],
+  });
+  store.assign(key, g.id);
+  eff = effectiveMaterialParams(part(), null, overrides, store);
+  assert.deepEqual(
+    {
+      postprocessor: eff.postprocessor, kerf: eff.kerf, spacing: eff.spacing,
+      trimMm: eff.trimMm, rotation: eff.rotation, sheets: eff.sheets, sheetSource: eff.sheetSource,
+    },
+    {
+      postprocessor: 'selco_xml', kerf: 3, spacing: 2,
+      trimMm: 5, rotation: 'grain', sheets: [{ w: 2500, h: 1200 }], sheetSource: 'group',
+    },
+  );
+
+  // group fields cleared -> fall through to the per-material override
+  store.updateGroup(g.id, { kerf: null, trimMm: null, rotation: null, sheets: [] });
+  eff = effectiveMaterialParams(part(), null, overrides, store);
+  assert.equal(eff.kerf, 9);
+  assert.equal(eff.trimMm, 7);
+  assert.equal(eff.rotation, 'fixed');
+  assert.deepEqual(eff.sheets, [{ w: 2000, h: 1000 }], 'empty group sheets fall back per-material');
+  assert.equal(eff.sheetSource, 'override');
+});
+
+test('empty/invalid group sheets are dropped, never a broken format', () => {
+  assert.deepEqual(normalizeGroup({ id: 'x', sheets: [{ w: 0, h: 5 }, { w: 100, h: 50 }] }).sheets, [{ w: 100, h: 50 }]);
+  assert.deepEqual(normalizeGroup({ id: 'x', sheets: 'junk' }).sheets, []);
+  assert.equal(normalizeGroup(null), null);
+  assert.equal(normalizeGroup({ name: 'no id' }), null);
+});

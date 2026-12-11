@@ -52,6 +52,32 @@ test('showHoles=false hides drill bodies but keeps the frame', () => {
   assert.ok(parts.every((p) => p.visible === false), 'hole bodies hidden');
 });
 
+test('perf3d(a): drill geometries shared by (r,depth); dispose of one frame does not break neighbour', () => {
+  const a = partsOf(buildFastenerFrame(fastener()));
+  const b = partsOf(buildFastenerFrame(fastener()));
+  assert.equal(a[0].mesh.geometry, b[0].mesh.geometry, 'cylinder shared across fasteners');
+  assert.equal(a[0].mesh.geometry, a[1].mesh.geometry, 'cylinder shared within frame');
+  assert.equal(a[0].edges.geometry, b[0].edges.geometry, 'edges shared too');
+  // rebuild-пути ходят traverse+geometry.dispose() по старому поддереву:
+  const posCount = b[0].mesh.geometry.attributes.position.count;
+  a[0].mesh.geometry.dispose();
+  a[0].edges.geometry.dispose();
+  assert.equal(b[0].mesh.geometry.attributes.position.count, posCount, 'neighbour attributes intact after dispose');
+  const other = partsOf(buildFastenerFrame({
+    uid: 6, type: 'fastener', name: 'X',
+    fast: { drill: [{ x: 0, y: 0, z: 0, r: 5, depth: 12, axis: 2, sign: 1 }] }, children: [],
+  }));
+  assert.notEqual(other[0].mesh.geometry, a[0].mesh.geometry, 'different r — different geometry');
+});
+
+test('perf3d(a): no-drill marker boxes shared', () => {
+  const mk = (uid) => ({ uid, type: 'fastener', name: 'Cap', fast: { drill: [] }, children: [] });
+  const p1 = partsOf(buildFastenerFrame(mk(1)));
+  const p2 = partsOf(buildFastenerFrame(mk(2)));
+  assert.equal(p1[0].mesh.geometry, p2[0].mesh.geometry);
+  assert.equal(p1[0].edges.geometry, p2[0].edges.geometry);
+});
+
 test('no drills: marker is a body, not a hole', () => {
   const frame = buildFastenerFrame({
     uid: 9, type: 'fastener', name: 'Cap',

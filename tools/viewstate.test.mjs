@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import {
   applySceneState, applySelectedState, selectionMaterial, resetSelectionMaterials,
   refreshMeshEdges, HIGHLIGHT, disposeEdgesCache, dropEdgesCacheFor, setFastEdges,
-  disposeSubtreeMaterials,
+  disposeSubtreeMaterials, setHoverObject, clearHoverObject,
 } from '../src/viewstate.js';
 import { MODE_STYLE } from '../src/viewmodes.js';
 
@@ -184,6 +184,24 @@ test('perf3d(c): пунктир только в режимах со скрыты
   assert.equal(a.userData.edges, null);
   assert.equal(a.userData.edgesDash, null);
   disposeEdgesCache();
+});
+
+test('perf3d(b): hover клонирует только тело меша — линии и кромки без клонов', () => {
+  resetSelectionMaterials();
+  const g = new THREE.Group();
+  const body = mesh(0x777777, { uid: '80', type: 'panel' });
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x999999 }));
+  edge.userData.edge = true;
+  const ln = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x555555 }));
+  g.add(body, edge, ln);
+  const bodyMat = body.material, edgeMat = edge.material, lineMat = ln.material;
+  assert.equal(setHoverObject(g), true);
+  assert.notEqual(body.material, bodyMat, 'тело получило hover-клон');
+  assert.equal(edge.material, edgeMat, 'кромка не клонируется');
+  assert.equal(ln.material, lineMat, 'линия не клонируется');
+  assert.equal(setHoverObject(g), false, 'повторный set тем же объектом — no-op');
+  clearHoverObject();
+  assert.equal(body.material, bodyMat, 'снятие вернуло базовый материал');
 });
 
 test('perf3d(d): disposeSubtreeMaterials — каждый материал один раз, per-node клоны и tex-клон, baseMat цел', () => {

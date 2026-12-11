@@ -44,7 +44,7 @@ import { isFastenerScheme, schemeInfo, layoutScheme, schemeOffsets } from './fur
 import { furnitureOfNodes, moveFurniture, rotateFurniture, restorePanelFurniture, holePickTarget, unitQuat, quatDelta } from './furn/attach.js';
 import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
 import { VIEWS, VIEW_TITLES, setView, setViewAnimated, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
-import { marqueeRect, selectByMarquee, projectNodeBounds, setMathClasses, hoverAllowed } from './interact.js';
+import { marqueeRect, selectByMarquee, projectNodeBounds, setMathClasses, hoverAllowed, hoverPickKey, hoverPickNeeded } from './interact.js';
 import { collectSnapPoints } from './snap.js';
 import { GpuPicker } from './pickgpu.js';
 import { setHoverObject, clearHoverObject } from './viewstate.js';
@@ -1823,6 +1823,7 @@ async function exportDoc(format) {
 }
 
 function clearModel(statusMsg) {
+  bumpHoverScene();
   if (st.modelGroup) { scene.remove(st.modelGroup); st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); disposeSubtreeMaterials(st.modelGroup); }
   disposeEdgesCache();
   clearHoverObject(); hoverUid = null;
@@ -3099,6 +3100,7 @@ async function handleElasticMove(node, delta) {
  */
 function rebuildScene() {
   if (!st.currentModel) return;
+  bumpHoverScene();
   markRenderDirty();
   validateFurniture(st.currentModel.root);
   disposeEdgesCache(); // геометрии старой сцены умирают — кэш рёбер вслед за ними
@@ -3141,6 +3143,7 @@ function rebuildScene() {
  */
 function syncSceneModel(root) {
   if (!st.currentModel || !root) return false;
+  bumpHoverScene();
   markRenderDirty();
   st.currentModel.root = root;
   validateFurniture(root);
@@ -3400,6 +3403,17 @@ document.addEventListener('contextmenu', e => {
 let lastCanvasClick = null;
 // ── PREHIGHLIGHT (§render3d-plan R2): подсветка объекта под курсором ──
 let hoverUid = null, hoverT = 0;
+// perf3d(b): кэш пика по подписи (пиксель × камера × версия сцены) — при
+// неизменном ключе повторный пик пропускаем вовсе; версию поднимают
+// пересборки сцены (rebuildScene/clearModel/loadModel/syncSceneModel).
+let hoverCacheKey = null, hoverSceneVer = 0;
+function bumpHoverScene() { hoverSceneVer++; hoverCacheKey = null; }
+function hoverCamSig() {
+  const c = st.activeCam;
+  if (!c) return '';
+  const p = c.position, q = c.quaternion;
+  return [p.x, p.y, p.z, q.x, q.y, q.z, q.w, c.zoom || 1, c.fov || 0].map(v => (+v).toFixed(3)).join(',');
+}
 const stHoverEl = document.getElementById('stHover');
 function setHoverObj(obj, uid, name) {
   if (uid !== hoverUid) {
@@ -3423,13 +3437,33 @@ function maybeHover(e) {
     actionOpen: !!(scriptsRt.actionState && scriptsRt.actionState() && scriptsRt.actionState().open),
   });
   if (!ok || !st.modelGroup) { if (hoverUid !== null) setHoverObj(null, null, ''); return; }
-  const hit = pickSolidAt(e.clientX, e.clientY);
-  if (!hit) { if (hoverUid !== null) setHoverObj(null, null, ''); return; }
-  const nd = hit.object.userData.node;
+  const key = hoverPickKey(e.clientX, e.clientY, hoverCamSig(), hoverSceneVer);
+  if (!hoverPickNeeded(hoverCacheKey, key)) return;      // сцена/курсор стоят — пик уже был
+  hoverCacheKey = key;
+  // perf3d(b): сначала GPU-id проход (O отрисовок, без перебора треугольников);
+  // успешный проход по фону (lastOk) — объекта нет, рейкаст не нужен. Полный
+  // рейкаст остаётся только фолбэком на ошибку GPU-прохода.
+  let hitObj = null, nd = null;
+  if (gpuPicker) {
+    const guid = gpuPicker.pickAt(e.clientX, e.clientY, st.activeCam, renderer.domElement);
+    if (guid != null) {
+      const grp = objByUid.get(uk(guid));
+      const gnd = grp && grp.userData && grp.userData.node;
+      if (gnd && kindOfNode(gnd) === NODE_KIND.SOLID && isShown(grp)) { hitObj = grp; nd = gnd; }
+    } else if (gpuPicker.lastOk) {
+      if (hoverUid !== null) setHoverObj(null, null, '');
+      return;
+    }
+  }
+  if (!nd) {
+    const hit = pickSolidAt(e.clientX, e.clientY);
+    if (!hit) { if (hoverUid !== null) setHoverObj(null, null, ''); return; }
+    hitObj = hit.object; nd = hit.object.userData.node;
+  }
   const uid = String(nd.uid);
   if (uid === hoverUid) return;
   const group = objByUid.get(uk(uid));
-  setHoverObj(group || hit.object, uid, (nd.artPos || '') + ' ' + (nd.name || ''));
+  setHoverObj(group || hitObj, uid, (nd.artPos || '') + ' ' + (nd.name || ''));
 }
 renderer.domElement.addEventListener('pointermove', e => {
   if (secDrag) {
@@ -3467,6 +3501,7 @@ renderer.domElement.addEventListener('pointermove', e => {
   }
 });
 renderer.domElement.addEventListener('pointerup', e => {
+  hoverCacheKey = null;   // perf3d(b): после жеста сцена могла сдвинуться — пик заново
   if (secDrag) { secDrag = null; controls.enableRotate = true; return; }
   if (edgeBrush) {
     const moved0 = Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY);
@@ -5810,6 +5845,7 @@ function loadModel(model, name, b3dBytes) {
   // а не на эвристику по позициям крепежа.
   markSchemes(model && model.root);
   const tParse = 0; // парсинг уже выполнен вызывающим (XML-путь) либо входит в сборку (.b3d)
+  bumpHoverScene();
   if (st.modelGroup) { scene.remove(st.modelGroup); st.modelGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); disposeSubtreeMaterials(st.modelGroup); }
   highlight(null); showInfo(null);
   st.loadSeq++; // отмена фонового BREP прошлой модели

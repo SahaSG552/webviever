@@ -85,6 +85,20 @@ export function selectByMarquee(entries, rect, additive, current) {
  * @param {object} s флаги состояния ({ sketchMode, edgeBrush, edgePickerActive,
  *   furnPlacerActive, buttons, marquee, elasticBlockSelect, actionOpen })
  */
+/**
+ * Ключ кэша hover-пикинга (perf3d(b)): пиксель + подпись камеры + версия сцены.
+ * Пока ключ не изменился — повторный пик не нужен (рейкаст/GPU-проход дорог
+ * на сценах в тысячи мешей, а курсор и сцена при этом стоят).
+ */
+export function hoverPickKey(x, y, camSig, sceneVer) {
+  return `${x | 0},${y | 0}|${camSig || ''}|${sceneVer | 0}`;
+}
+
+/** Нужен ли новый пик при данном ключе (vs прошлый). */
+export function hoverPickNeeded(lastKey, key) {
+  return lastKey !== key;
+}
+
 export function hoverAllowed(s) {
   if (!s) return false;
   if (s.sketchMode || s.edgeBrush || s.edgePickerActive || s.furnPlacerActive) return false;

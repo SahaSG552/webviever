@@ -416,6 +416,9 @@ function eachVisual(obj, fn) {
 }
 
 function hoverMesh(m) {
+  // perf3d(b): линии клонировать бессмысленно (emissive у LineBasic нет),
+  // кромочные полосы — не тело узла; клон только на меши тела.
+  if (!m.isMesh || m.userData.edge || m.userData.edgeLayer) return;
   if (m.userData.op || m.userData.issue || m.userData.origMat) return;
   if (m.userData.hoverMat) return;
   const base = m.material;

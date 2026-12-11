@@ -32,4 +32,5 @@ test('GpuPicker: стабильные id по uid и обратное отобр
 test('GpuPicker: без THREE/root — null (фолбэк на рейкаст)', () => {
   const p = new GpuPicker(null, { getRoot: () => null });
   assert.equal(p.pickAt(10, 10, {}, {}), null);
+  assert.equal(p.lastOk, false, 'perf3d(b): неуспешный проход — lastOk=false (вызывающий падает в рейкаст)');
 });

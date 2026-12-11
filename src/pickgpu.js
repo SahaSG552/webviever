@@ -38,6 +38,7 @@ export class GpuPicker {
     this.idToUid = [null];      // id → uid
     this._idMats = new Map();   // uid(string) → MeshBasicMaterial
     this._buf = null;
+    this.lastOk = false;        // проход завершился (даже по фону) — отличать от ошибки
   }
 
   /** Стабильный id узла на сессию (0 — исчерпан пул: фолбэк на рейкаст). */
@@ -101,6 +102,7 @@ export class GpuPicker {
    * clientX/clientY — viewport-координаты, dom — канвас.
    */
   pickAt(clientX, clientY, camera, dom) {
+    this.lastOk = false;
     const root = this.opts.getRoot ? this.opts.getRoot() : null;
     if (!root || !this._THREE) return null;
     try {
@@ -143,6 +145,7 @@ export class GpuPicker {
         this.renderer.render(root, camera);
         if (!this._buf || this._buf.length < 4) this._buf = new Uint8Array(4);
         this.renderer.readRenderTargetPixels(target, px, py, 1, 1, this._buf);
+        this.lastOk = true;
       } finally {
         this.renderer.setRenderTarget(prevTarget);
         this.renderer.setClearColor(prevClear, prevAlpha);

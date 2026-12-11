@@ -163,11 +163,14 @@ export function nestingPart(part, opts = {}) {
  * Документ collectDrawing -> JSON входа раскроя (форма wm-cam /api/nesting/solve
  * плюс поля WV). Профили и фурнитура в раскрой листа не идут — только счётчик.
  * @param {object} doc результат collectDrawing
- * @param {object} [opts] {kerf, spacing, sheet_margin}
+ * @param {object} [opts] {kerf, spacing, sheet_margin, materials}
+ *   materials — готовые параметры групп материала (server.js materialsFromGroups);
+ *   переданы массивом -> поле `materials` в документе (серверный контурный
+ *   солвер группирует по ним), не переданы -> поля нет (обратная совместимость).
  */
 export function nestingDocument(doc, opts = {}) {
   const parts = (doc?.parts || []).map((p) => nestingPart(p, opts));
-  return {
+  const out = {
     version: 1,
     units: 'mm',
     article: doc?.article || {},
@@ -182,4 +185,6 @@ export function nestingDocument(doc, opts = {}) {
       hardware: (doc?.hardware || []).length,
     },
   };
+  if (Array.isArray(opts.materials)) out.materials = opts.materials;
+  return out;
 }

@@ -86,7 +86,9 @@ export function materialsFromGroups(groups) {
           .filter((s) => s.w > 0 && s.h > 0),
         trim_mm: Number(p.trimMm ?? p.trim_mm) || 0,
         kerf: Number(p.kerf) || 0,
+        spacing: Number(p.spacing) || 0,
         rotation: p.rotation || 'free',
+        ...(p.postprocessor ? { postprocessor: p.postprocessor } : {}),
       };
     });
 }
@@ -119,6 +121,12 @@ export function buildServerPayload(doc, groups, opts = {}) {
     });
   document.materials = materials;
   document.params = { ...(document.params || {}), time_limit_s: budget };
+  // per-group (воркспейс): spacing/kerf/margin текущего запроса в params —
+  // сервер читает entry.spacing, fallback — params.spacing (service.py).
+  for (const [k, v] of [['kerf', opts.kerf], ['spacing', opts.spacing], ['sheet_margin', opts.sheet_margin]]) {
+    const n = Number(v);
+    if (v != null && v !== '' && Number.isFinite(n)) document.params[k] = n;
+  }
   return document;
 }
 

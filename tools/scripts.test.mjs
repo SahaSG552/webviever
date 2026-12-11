@@ -69,7 +69,37 @@ test('пути Windows: `\` и `/` — одно и то же; регистр н�
 test('вFS: набор методов ровно тот, что зовут скрипты', () => {
   assert.deepEqual(
     Object.keys(createVfs().fs).sort(),
-    ['existsSync', 'mkdirSync', 'readdirSync', 'readFileSync', 'renameSync', 'writeFileSync'].sort());
+    ['appendFileSync', 'existsSync', 'lstatSync', 'mkdirSync', 'readdirSync', 'readFileSync',
+      'renameSync', 'statSync', 'unlinkSync', 'writeFileSync'].sort());
+});
+
+test('вFS: unlinkSync/appendFileSync/statSync/lstatSync — замер по боевым скриптам', () => {
+  const { fs } = createVfs();
+  fs.writeFileSync('E:/a/b.txt', 'привет');
+  // stat: файл и каталог, ссылки в виртуальной ФС нет
+  assert.equal(fs.statSync('e:/A/B.TXT').size, 12);       // «привет» в UTF-8 — 12 байт
+  assert.equal(fs.statSync('E:/a/b.txt').isFile(), true);
+  assert.equal(fs.statSync('E:/a/b.txt').isSymbolicLink(), false);
+  assert.equal(fs.lstatSync('E:/a').isDirectory(), true);
+  assert.throws(() => fs.statSync('E:/a/нет.txt'), /ENOENT/);
+  // append: дописывает к существующему, создаёт новый
+  fs.appendFileSync('E:/a/b.txt', ' мир');
+  assert.equal(fs.readFileSync('E:/a/b.txt', 'utf-8'), 'привет мир');
+  fs.appendFileSync('E:/a/c.txt', 'x');
+  assert.equal(fs.readFileSync('E:/a/c.txt', 'utf-8'), 'x');
+  // unlink: файла больше нет, каталог не трогает
+  fs.unlinkSync('E:/a/b.txt');
+  assert.equal(fs.existsSync('E:/a/b.txt'), false);
+  assert.throws(() => fs.unlinkSync('E:/a/b.txt'), /ENOENT/);
+});
+
+test('вFS: readFileSync без кодировки — байты, но toString() даёт текст (как Buffer)', () => {
+  const { fs } = createVfs();
+  fs.writeFileSync('E:/a/b.txt', 'привет');
+  const bytes = fs.readFileSync('E:/a/b.txt');
+  assert.ok(bytes instanceof Uint8Array);
+  assert.equal(bytes.length, 12);
+  assert.equal(bytes.toString(), 'привет');
 });
 
 test('вFS: чтение/запись, исходный регистр пути сохраняется', () => {

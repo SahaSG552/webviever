@@ -1,9 +1,9 @@
 // export.js — экспорт размещений солвера: DXF по листам и JSON (фаза N3).
 //
 // DXF листа собирается синтетической панелью: контуры деталей трансформируются
-// (правильные повороты 0/90/180/270 вокруг (0,0) нормализованной детали,
-// bbox повёрнутого контура — в левый нижний угол размещения, + trim offset
-// листа) и отдаются существующему panelToDxf (src/draw/dxf.js, слои CUT/HOLES).
+// (произвольный угол вокруг (0,0) нормализованной детали, mirror — отражение
+// о вертикальную ось bbox детали; привязка размещения — см. placementTransform)
+// и отдаются существующему panelToDxf (src/draw/dxf.js, слои CUT/HOLES).
 // Отверстия — центры кругов тем же преобразованием; только лицевые (axis
 // 'face'): торцевые на плоском листе не нарисовать.
 
@@ -12,13 +12,23 @@ import { instancePartMap } from './group.js';
 
 const r3 = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
 
-/** Поворот точки вокруг (0,0): 0/90/180/270 градусов против часовой. */
+/**
+ * Поворот точки вокруг (0,0), градусы против часовой — произвольный угол
+ * (серверный sparrow). Кратные 90° сохранены точными целочисленными ветками,
+ * чтобы браузерный экспорт не получил float-шум (cos(90°) ≈ 6e-17).
+ */
 export function rotatePoint(x, y, rot) {
   const r = ((Number(rot) || 0) % 360 + 360) % 360;
-  if (r === 90) return { x: -y, y: x };
-  if (r === 180) return { x: -x, y: -y };
-  if (r === 270) return { x: y, y: -x };
-  return { x: Number(x) || 0, y: Number(y) || 0 };
+  const px = Number(x) || 0;
+  const py = Number(y) || 0;
+  if (r === 0) return { x: px, y: py };
+  if (r === 90) return { x: -py, y: px };
+  if (r === 180) return { x: -px, y: -py };
+  if (r === 270) return { x: py, y: -px };
+  const rad = (r * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  return { x: px * c - py * s, y: px * s + py * c };
 }
 
 function outerOf(part) {
@@ -33,29 +43,54 @@ function outerOf(part) {
   return pts;
 }
 
-// Сдвиг повёрнутого контура: его bbox-min уходит в (placement + offset).
-function shiftOf(part, placement, offset) {
-  const rot = placement.rot || 0;
+// Placement: браузерный солвер — {x,y,w,h,rot}, (x,y) = bbox-min повёрнутого
+// контура в usable-СК (сдвиг на trim — offset листа). Серверный sparrow —
+// {x,y,rotation,mirror,anchor:'origin'}: поворот/CCW вокруг origin детали
+// ((0,0) нормализованной СК), затем сдвиг на (x,y) как есть, offset листа 0
+// (trim уже внутри серверных координат). Семантику выбирает placement.anchor.
+function placementTransform(part, placement, offset) {
+  const rot = Number(placement?.rot ?? placement?.rotation ?? 0) || 0;
+  const mirror = placement?.mirror === true || placement?.mirror === 1 || placement?.mirror === '1';
+  const pts = outerOf(part);
   let minX = Infinity;
-  let minY = Infinity;
-  for (const [x, y] of outerOf(part)) {
-    const p = rotatePoint(x, y, rot);
-    if (p.x < minX) minX = p.x;
-    if (p.y < minY) minY = p.y;
+  let maxX = -Infinity;
+  for (const [x] of pts) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
   }
-  if (!Number.isFinite(minX)) { minX = 0; minY = 0; }
+  if (!Number.isFinite(minX)) { minX = 0; maxX = 0; }
+  // mirror — отражение о вертикальную ось bbox детали (как mirror_points
+  // в wm-nesting): x' = minX+maxX-x, bbox детали не меняется.
+  const mx = minX + maxX;
+  const raw = (x, y) => rotatePoint(mirror ? mx - x : x, y, rot);
+  let rMinX = Infinity;
+  let rMinY = Infinity;
+  for (const [x, y] of pts) {
+    const p = raw(x, y);
+    if (p.x < rMinX) rMinX = p.x;
+    if (p.y < rMinY) rMinY = p.y;
+  }
+  if (!Number.isFinite(rMinX)) { rMinX = 0; rMinY = 0; }
+  const anchorOrigin = placement?.anchor === 'origin';
+  const dx = (Number(placement?.x) || 0) + (Number(offset?.x) || 0) - (anchorOrigin ? 0 : rMinX);
+  const dy = (Number(placement?.y) || 0) + (Number(offset?.y) || 0) - (anchorOrigin ? 0 : rMinY);
   return {
     rot,
-    dx: (Number(placement.x) || 0) + (Number(offset?.x) || 0) - minX,
-    dy: (Number(placement.y) || 0) + (Number(offset?.y) || 0) - minY,
+    mirror,
+    dx,
+    dy,
+    apply: (x, y) => {
+      const p = raw(x, y);
+      return { x: p.x + dx, y: p.y + dy };
+    },
   };
 }
 
 /** Точка детали (нормализованная СК) -> координаты листа. */
 export function transformPoint(part, placement, offset, x, y) {
-  const { rot, dx, dy } = shiftOf(part, placement, offset || { x: 0, y: 0 });
-  const p = rotatePoint(x, y, rot);
-  return { x: r3(p.x + dx), y: r3(p.y + dy) };
+  const tr = placementTransform(part, placement, offset || { x: 0, y: 0 });
+  const p = tr.apply(x, y);
+  return { x: r3(p.x), y: r3(p.y) };
 }
 
 /** Плоский outer детали на листе (для превью). */
@@ -66,13 +101,14 @@ export function transformedOuter(part, placement, offset) {
   });
 }
 
-function transformElem(e, rot, dx, dy) {
+function transformElem(e, tr) {
   const t = (p) => {
-    const q = rotatePoint(p.x, p.y, rot);
-    return { x: r3(q.x + dx), y: r3(q.y + dy) };
+    const q = tr.apply(p.x, p.y);
+    return { x: r3(q.x), y: r3(q.y) };
   };
   if (e.t === 'line' && e.p1 && e.p2) return { t: 'line', p1: t(e.p1), p2: t(e.p2) };
-  // поворот — собственное преобразование (det +1): направление дуги не меняется
+  // Собственный поворот (det +1, mirror=false) направление дуги не меняет.
+  // При mirror (отражение, det -1) ниже elems не используются — см. placementPanel.
   if (e.t === 'arc' && e.c && e.p1 && e.p2) return { t: 'arc', c: t(e.c), p1: t(e.p1), p2: t(e.p2), r: e.r, dir: e.dir };
   if (e.t === 'circle' && e.c) return { t: 'circle', c: t(e.c), r: e.r };
   return null;
@@ -83,15 +119,31 @@ function transformElem(e, rot, dx, dy) {
  * поворота/размещения/trim. offset по умолчанию — ноль листа.
  */
 export function placementPanel(part, placement, offset) {
-  const { rot, dx, dy } = shiftOf(part, placement, offset || { x: 0, y: 0 });
-  const elems = ((part.contour && part.contour.elems) || [])
-    .map((e) => transformElem(e, rot, dx, dy))
-    .filter(Boolean);
+  const tr = placementTransform(part, placement, offset || { x: 0, y: 0 });
+  let elems;
+  if (tr.mirror) {
+    // mirror=true — отражение (det -1): порядок обхода контура обратный,
+    // направление дуг инвертируется. DXF по elems потребовал бы перестройки
+    // порядка и dir каждой дуги; честно строим контур по flat outer
+    // полилинии детали (дуги в outer уже расплющены, parts-json flatten
+    // с допуском 0.1 мм) — замкнутая цепочка линий по точкам outer.
+    const pts = outerOf(part).map(([x, y]) => {
+      const q = tr.apply(x, y);
+      return { x: r3(q.x), y: r3(q.y) };
+    });
+    elems = pts.length > 1
+      ? pts.map((p, i) => ({ t: 'line', p1: p, p2: pts[(i + 1) % pts.length] }))
+      : [];
+  } else {
+    elems = ((part.contour && part.contour.elems) || [])
+      .map((e) => transformElem(e, tr))
+      .filter(Boolean);
+  }
   const holes = (part.holes || [])
     .filter((h) => !h.axis || h.axis === 'face')
     .map((h) => {
-      const q = rotatePoint(h.x, h.y, rot);
-      return { x: r3(q.x + dx), y: r3(q.y + dy), r: Number(h.r) > 0 ? Number(h.r) : (Number(h.d) || 0) / 2 };
+      const q = tr.apply(h.x, h.y);
+      return { x: r3(q.x), y: r3(q.y), r: Number(h.r) > 0 ? Number(h.r) : (Number(h.d) || 0) / 2 };
     })
     .filter((h) => h.r > 0);
   return { contour: { elems }, holes };
@@ -106,9 +158,11 @@ export function sheetToDxf(sheet, partByInstanceId) {
   const elems = [];
   const holes = [];
   for (const pl of sheet.placements || []) {
-    const part = partByInstanceId instanceof Map
+    // pl.part — прямая ссылка на деталь (серверные размещения: instanceId из
+    // чужой группы может коллидировать с браузерным); карта — фолбэк.
+    const part = pl.part || (partByInstanceId instanceof Map
       ? partByInstanceId.get(pl.instanceId)
-      : partByInstanceId?.[pl.instanceId];
+      : partByInstanceId?.[pl.instanceId]);
     if (!part) continue;
     const panel = placementPanel(part, pl, offset);
     elems.push(...panel.contour.elems);
@@ -141,7 +195,13 @@ export function nestingResultJson(result, groups) {
         part_id: p.part_id, pos: p.pos ?? null, name: p.name || '', qty: p.qty,
       })),
     })),
-    sheets: result?.sheets || [],
+    // part в placement (серверные листы) — служебная ссылка, в JSON не идёт
+    sheets: (result?.sheets || []).map((s) => ({
+      ...s,
+      placements: (s.placements || []).map(({ part, ...rest }) => rest),
+    })),
     unplaced: result?.unplaced || [],
+    ...(result?.source ? { source: result.source } : {}),
+    ...(result?.server ? { server: result.server } : {}),
   };
 }

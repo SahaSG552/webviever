@@ -37,7 +37,7 @@ import { createGeometry3dApi } from './api/geometry3d.js';
 import { createElasticApi } from './api/elastic.js';
 import { createArrangeApi } from './api/arrange.js';
 import { createCameraApi } from './api/camera.js';
-import { createExecutionApi, ExecutionStopped } from './api/execution.js';
+import { createExecutionApi, ExecutionStopped, requestCancel, resetCancel, clearCancel, throwIfCancelled, takeExternalCancel } from './api/execution.js';
 import { createApiStubs, makePartialNamespace } from './stubs.js';
 import { createUiApi } from './ui/index.js';
 import { normalizePath, isAbsolute, joinPath, parentDir, baseName } from './paths.js';
@@ -111,7 +111,11 @@ export function createScriptRuntime(opts = {}) {
 
     /** Есть ли файл в виртуальной ФС (`system.fileExists`). */
     fileExists(path) {
-      try { return !!vfs.fs.existsSync(normalizePath(path)); } catch (e) { return false; }
+      // Относительный путь — от папки исполняемого скрипта, как у
+      // `readTextFile`/`writeTextFile`/`include`. Без resolvePath «ADODB.ini»
+      // искался от корня и давал false при живом файле рядом со скриптом
+      // («РедактПарКрепежа.js»:34).
+      try { return !!vfs.fs.existsSync(resolvePath(path)); } catch (e) { return false; }
     },
 
     /**
@@ -202,6 +206,14 @@ export function createScriptRuntime(opts = {}) {
         mounts.markRename(src, dst);
         if (!dirStack.length) queueOutputNotice();
       }
+    },
+    // Удаление скриптом. У менеджера монтирований отдельного «удалить» нет —
+    // регистрируем переименование в себя: flush сначала пишет «грязное», потом
+    // удаляет, и файл с диска исчезает. Побочно удалённый путь попадает в
+    // zip-выгрузку пустым файлом (mounts.outputs) — mount.js не трогаем.
+    onDelete: (p) => {
+      if (!quiet) mounts.markRename(p, p);
+      if (dirStack.length) emit('log', `→ файл удалён: ${p}`);
     },
     resolveMissing: (p) => mounts.resolveMissing(p),
   });
@@ -888,6 +900,7 @@ export function createScriptRuntime(opts = {}) {
   }
 
   function emit(kind, text) {
+    throwIfCancelled();     // внешняя отмена: любая запись в журнал — точка проверки
     const ev = { kind, text: String(text) };
     lines.push(ev);
     if (opts.maxLogs && lines.length > opts.maxLogs) lines.splice(0, lines.length - opts.maxLogs);
@@ -1123,10 +1136,21 @@ export function createScriptRuntime(opts = {}) {
       // `CreateFurnitureInfo(filename?)` — объект с информацией о фурнитуре
       // (d.ts:11298-11299, `TFurnitureInfo`: `FileName`/`Params`/`FindDatumMode`).
       CreateFurnitureInfo(filename) {
+        const file = filename == null ? '' : String(filename);
         return {
-          FileName: filename == null ? '' : String(filename),
+          FileName: file,
           Params: {},
-          FindDatumMode() { return 0; },
+          /**
+           * Способ базирования фурнитуры (`datumMode`) лежит В ФАЙЛЕ фурнитуры
+           * (.fr3d/.f3d), а движок файлы фурнитуры не читает. Возвращать 0 —
+           * тихая ложь: скрипт решит, что фурнитура базируется по «коробке».
+           * Поэтому — честный отказ.
+           */
+          FindDatumMode() {
+            throw new Error(
+              `FindDatumMode: способ базирования фурнитуры${file ? ` «${file}»` : ''} не читается — `
+              + 'движок не открывает файлы фурнитуры');
+          },
         };
       },
       // `ChooseFurnitureInfo(...)` — выбор фурнитуры из базы (ДИАЛОГ). В
@@ -1243,6 +1267,7 @@ export function createScriptRuntime(opts = {}) {
     let path;
     let text;
     const from = lines.length;   // строки ДО запуска — чтобы в logs попал и отказ «нет файла»
+    resetCancel();               // прошлый запрос отмены на новый прогон не действует
     try {
       const src = sourceOf(target);
       path = src.path;
@@ -1287,6 +1312,7 @@ export function createScriptRuntime(opts = {}) {
         // Исключение realm не должно оставлять чужой каталог в стеке:
         // следующий скрипт разрешал бы относительные пути не от своей папки.
         dirStack.pop();
+        clearCancel();
       }
     })();
     if (res.ok) {
@@ -1327,8 +1353,18 @@ export function createScriptRuntime(opts = {}) {
       const cancelled = res.error.name === 'ExecutionCancelled';
       emit(cancelled ? 'warn' : 'done',
         `${cancelled ? 'error' : 'ok'}: ${baseName(path)} — выполнение ${cancelled ? 'отменено' : 'завершено'}`);
-      adoptCreated();
-      commitScriptHistory(cancelled);
+      // Внешняя отмена (не `execution.CancelExecution()`): откат не делал никто —
+      // возвращаем модель к снимку ДО прогона, иначе скрипт оставил бы половину
+      // работы без записи истории.
+      const external = cancelled && takeExternalCancel();
+      const before = external && historySession && historySession.before;
+      if (before && restoreModelSnapshot(before)) {
+        historySession = null;
+        emit('warn', `${baseName(path)} — изменения скрипта отменены (внешняя отмена)`);
+      } else {
+        adoptCreated();
+        commitScriptHistory(cancelled);
+      }
       return { ok: true, value: undefined, error: null, cancelled, logs: lines.slice(from) };
     }
     emit('error', `${res.error.name}: ${res.error.message} — ${res.error.at}`);
@@ -1483,6 +1519,15 @@ export function createScriptRuntime(opts = {}) {
      * Исполнить скрипт. @returns {ok, value, error, suspended, pick, logs}
      */
     run(target) { return runScript(target, true); },
+
+    /**
+     * Запросить ВНЕШНЮЮ отмену идущего прогона. Движок синхронный, поэтому
+     * вызвать это во время `run()` может только тот, кто не ждёт главного
+     * потока (воркер, подписка `on()` на журнал, тест). Проверяется в `emit()`
+     * и в обходах `forEach*`; скрипт прерывается мягко (`ExecutionStopped`),
+     * модель откатывается к снимку ДО прогона.
+     */
+    cancel() { requestCancel(); return true; },
 
     /** Интерактивный `Action`: курсор и клик из main.js (Get3DObject/Pos3). */
     actionPointer,

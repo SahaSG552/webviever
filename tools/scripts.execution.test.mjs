@@ -136,3 +136,33 @@ test('execution: управление окном приложения не ро�
   assert.equal(res.ok, true, JSON.stringify(res.error));
   assert.ok(rt.lines().some((l) => l.text.includes('ЖИВ')));
 });
+
+test('внешняя отмена: флаг, запрошенный на первой записи журнала, прерывает прогон', () => {
+  const { rt, restored } = makeRuntime([
+    "system.log('первая строка');",
+    "system.log('вторая строка');",
+    "system.log('третья строка');",
+  ].join('\n'), { onScriptHistory: () => {} });
+  // Отмену запрашивает подписка на журнал — как внешний наблюдатель (движок
+  // синхронный, кнопку в панели во время прогона нажать нельзя).
+  let asked = false;
+  rt.on((ev) => { if (!asked && ev.kind === 'log') { asked = true; rt.cancel(); } });
+
+  const res = rt.run('e.js');
+  assert.equal(res.ok, true, 'внешняя отмена — мягкое прерывание, не ошибка');
+  assert.equal(res.cancelled, true);
+  assert.ok(!rt.lines().some((l) => l.text.includes('третья строка')), 'код после отмены не выполняется');
+  assert.equal(restored.length, 1, 'модель откатилась к снимку ДО прогона');
+});
+
+test('внешняя отмена: бесконечный цикл со sleep() прерывается', () => {
+  const { rt } = makeRuntime([
+    'var n = 0;',
+    'while (!system.fileExists("E:/нет/файла.txt")) { system.sleep(100); n++; }',
+  ].join('\n'));
+  let asked = false;
+  rt.on(() => { if (!asked) { asked = true; rt.cancel(); } });
+
+  const res = rt.run('e.js');
+  assert.equal(res.cancelled, true, 'цикл ожидания прерван, а не висит вечно');
+});

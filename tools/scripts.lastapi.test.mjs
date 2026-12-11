@@ -113,6 +113,20 @@ test('fastenerOperations.CreateFurnitureInfo: объект с информаци
   assert.ok(logsOf(rt).some((l) => l.includes('T=да')), logsOf(rt).join(' | '));
 });
 
+test('fastenerOperations.CreateFurnitureInfo: FindDatumMode — честный отказ, а не 0', () => {
+  const rt = makeRuntime({
+    'f.js': [
+      "var info = fastenerOperations.CreateFurnitureInfo('Шкаф.fr3d');",
+      'try { info.FindDatumMode(); system.log("ТИХАЯ ЛОЖЬ"); } catch (e) { system.log("ОТКАЗ: " + e.message); }',
+    ].join('\n'),
+  });
+  const res = rt.run('f.js');
+  assert.equal(res.ok, true, JSON.stringify(res.error));
+  const logs = logsOf(rt).join(' | ');
+  assert.ok(logs.includes('ОТКАЗ'), logs);
+  assert.ok(!logs.includes('ТИХАЯ ЛОЖЬ'), logs);
+});
+
 test('interaction.events: клавиатурные обработчики регистрируются', () => {
   const rt = makeRuntime({
     'k.js': [

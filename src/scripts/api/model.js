@@ -60,6 +60,7 @@ import { quatConj, quatRot } from '../../b3d/xform.js';
 import { arcSweepRad } from '../../contour.js';
 import { findParentOf, worldFrame } from '../../treeops.js';
 import { createContourFactory } from './contour.js';
+import { throwIfCancelled } from './execution.js';
 
 const TAU = Math.PI * 2;
 const QUADS = [0, Math.PI / 2, Math.PI, 1.5 * Math.PI];
@@ -1268,12 +1269,12 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     get HighlightCount() { const c = highlightItems(); return c.length; },
     get HighlightedObj() { const c = highlightItems(); return c.length === 1 ? objectOf(c[0]) : null; },
     get Highlights() { return coll(Model, 'Highlights', highlightItems, (n) => objectOf(n)); },
-    forEachPanel(cb) { for (const n of allNodes()) if (n.type === 'panel') cb(objectOf(n), n); },
+    forEachPanel(cb) { for (const n of allNodes()) if (n.type === 'panel') { throwIfCancelled(); cb(objectOf(n), n); } },
     /** `SelectAll()` — выделить все объекты модели (скрипты зовут глобально). */
     SelectAll() {
       selOverride = new Set(allNodes().map((n) => String(n.uid)));
     },
-    forEach(cb) { for (const n of allNodes()) cb(objectOf(n), n); },
+    forEach(cb) { for (const n of allNodes()) { throwIfCancelled(); cb(objectOf(n), n); } },
     /** Сбросить выделение; `ExceptObj` — не сбрасывать выделение этого объекта (:8691). */
     UnSelectAll(except) {
       const keep = except ? nodeOfArg(except) : null;

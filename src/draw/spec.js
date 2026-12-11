@@ -121,7 +121,8 @@ const uniq = list => [...new Set(list.filter(Boolean))];
 const sum = (list, fn) => list.reduce((acc, item) => acc + (Number(fn(item)) || 0), 0);
 
 const SIDE_LABEL = { 0: 'обратная', 1: 'лицевая', 2: 'по умолчанию' };
-const TEX_LABEL = { 0: 'по умолчанию', 1: 'вертикально', 2: 'горизонтально', 3: 'произвольное' };
+// Домен Базиса: вертикальная = 2, горизонтальная = 1 (AGENTS.md §«Ориентация текстуры»).
+const TEX_LABEL = { 0: 'по умолчанию', 1: 'горизонтально', 2: 'вертикально', 3: 'произвольное' };
 
 const CUT_LABEL = {
   groove: 'Паз',

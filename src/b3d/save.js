@@ -114,6 +114,12 @@ function samePose(errors, tag, a, b) {
   for (const k of ['x', 'y', 'z', 'w']) sameNum(errors, `${tag}.quat.${k}`, a.quat[k], b.quat[k], 1e-6);
 }
 
+function samePt(errors, tag, a, b) {
+  if (!a || !b) { errors.push(`${tag}: нет точки`); return; }
+  sameNum(errors, `${tag}.x`, a.x, b.x);
+  sameNum(errors, `${tag}.y`, a.y, b.y);
+}
+
 function sameContour(errors, tag, a, b, fillOk = false) {
   const ea = (a && a.elems) || [];
   const eb = (b && b.elems) || [];
@@ -126,7 +132,21 @@ function sameContour(errors, tag, a, b, fillOk = false) {
     return;
   }
   for (let i = 0; i < ea.length; i++) {
-    if (ea[i].t !== eb[i].t) errors.push(`${tag}[${i}]: тип ${ea[i].t} → ${eb[i].t}`);
+    const x = ea[i], y = eb[i];
+    const et = `${tag}[${i}]`;
+    if (x.t !== y.t) { errors.push(`${et}: тип ${x.t} → ${y.t}`); continue; }
+    // КООРДИНАТЫ сверяем всегда. Раньше проверялись только тип и число
+    // элементов — сдвиг контура на 5 мм проходил как «ok», и потеря геометрии
+    // при сохранении оставалась незамеченной.
+    // Радиус и углы дуги НЕ сверяем: ридер выводит их из центра и концов
+    // (r = |p1 − c|, a1/a2 — строкой с 3 знаками), это производные величины.
+    if (x.t === 'line' || x.t === 'arc') {
+      samePt(errors, `${et}.p1`, x.p1, y.p1);
+      samePt(errors, `${et}.p2`, x.p2, y.p2);
+    }
+    if (x.t === 'arc' || x.t === 'circle') samePt(errors, `${et}.c`, x.c, y.c);
+    if (x.t === 'circle') sameNum(errors, `${et}.r`, x.r, y.r);
+    if (x.t === 'arc' && !!x.dir !== !!y.dir) errors.push(`${et}: направление дуги`);
   }
 }
 

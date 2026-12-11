@@ -77,6 +77,11 @@ test('collision helpers: touching is not overlap, identical/contained is', () =>
   assert.equal(polygonsOverlap(a, a.map((p) => [...p])), true);
   assert.equal(polygonsOverlap(a, [[2, 2], [5, 2], [5, 5], [2, 5]]), true);
   assert.deepEqual(offsetPolygon(a, 2), [[-2, -2], [12, -2], [12, 12], [-2, 12]]);
+  // regression (live MEBCOM1169): near-coincident cut-corner shapes at the
+  // same spot must overlap — vertex-average centroid missed this
+  const cut = [[0, 0], [400, 0], [570, 800], [570, 2379], [0, 2379]];
+  assert.equal(polygonsOverlap(cut, cut.map(([x, y]) => [x + 0.5, y])), true);
+  assert.equal(polygonsOverlap(cut, cut.map(([x, y]) => [x + 570, y])), false, 'touching at a corner edge is not overlap');
 });
 
 test('every strategy places rectangles with no polygon overlaps', () => {

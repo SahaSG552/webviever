@@ -9,6 +9,9 @@
 
 import { transformedOuter } from './export.js';
 import { instancePartMap } from './group.js';
+import { polygonsOverlap } from './strategies.js';
+
+export { polygonsOverlap };
 
 const EPS = 1e-6;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
@@ -58,50 +61,9 @@ function trimOf(sheet) {
   return Number(sheet.offset?.x) || 0;
 }
 
-// --- полигональное пересечение (контуры, не bbox: серверный произвольный
-// угол легально кладёт bbox'ы друг на друга) --------------------------------
-
-function bboxOf(pts) {
-  const xs = pts.map(([x]) => x);
-  const ys = pts.map(([, y]) => y);
-  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-}
-function bboxOverlap(a, b) {
-  return a.x0 < b.x1 - EPS && a.x1 > b.x0 + EPS && a.y0 < b.y1 - EPS && a.y1 > b.y0 + EPS;
-}
-function pointInPoly(x, y, poly) {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i];
-    const [xj, yj] = poly[j];
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-function orient(ax, ay, bx, by, cx, cy) {
-  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-}
-function segIntersect(p1, p2, p3, p4) {
-  const d1 = orient(p3[0], p3[1], p4[0], p4[1], p1[0], p1[1]);
-  const d2 = orient(p3[0], p3[1], p4[0], p4[1], p2[0], p2[1]);
-  const d3 = orient(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]);
-  const d4 = orient(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]);
-  return ((d1 > EPS && d2 < -EPS) || (d1 < -EPS && d2 > EPS))
-    && ((d3 > EPS && d4 < -EPS) || (d3 < -EPS && d4 > EPS));
-}
-export function polygonsOverlap(a, b) {
-  if (!a?.length || !b?.length) return false;
-  if (!bboxOverlap(bboxOf(a), bboxOf(b))) return false;
-  for (let i = 0; i < a.length; i++) {
-    const p1 = a[i];
-    const p2 = a[(i + 1) % a.length];
-    for (let j = 0; j < b.length; j++) {
-      if (segIntersect(p1, p2, b[j], b[(j + 1) % b.length])) return true;
-    }
-  }
-  return pointInPoly(a[0][0], a[0][1], b) || pointInPoly(b[0][0], b[0][1], a);
-}
-
+// --- полигональное пересечение: единая реализация в strategies.js
+// (segment intersection + point-in-polygon с гарантированной внутренней
+// точкой); здесь только реэкспорт для потребителей редактора. --------------
 /**
  * Валидация установки размещения на лист.
  * @param {object} a {part, placement, sheet, placements, rotationMode}

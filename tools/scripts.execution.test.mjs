@@ -45,7 +45,7 @@ function rootWithPanel(name = 'Панель') {
 /** Движок с моделью и перехватом восстановления дерева. */
 function makeRuntime(script, opts = {}) {
   const restored = [];
-  const root = rootWithPanel();
+  const root = opts.root || rootWithPanel();
   const rt = createScriptRuntime({
     realm: createRealm(),
     scriptDir: 'E:/scripts/Sudden',
@@ -165,4 +165,72 @@ test('внешняя отмена: бесконечный цикл со sleep() 
 
   const res = rt.run('e.js');
   assert.equal(res.cancelled, true, 'цикл ожидания прерван, а не висит вечно');
+});
+
+// Тяжёлые штатные циклы (НЕ while(true){} без API) обязаны прерываться по
+// rt.cancel() из хоста на границах API: Model[i]/objectOf, Holes[i]/at(),
+// элементы контура по индексу. Отмена эмулируется подпиской на журнал.
+
+function rootWithPanels(n) {
+  const root = rootWithPanel();
+  root.children = Array.from({ length: n }, (_, i) => ({
+    type: 'panel', name: 'Панель ' + i, uid: 100 + i,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    panel: { thickness: 16, mat: 'ЛДСП', contour: { elems: [] } },
+  }));
+  return root;
+}
+
+function rootWithHoles(n) {
+  const root = rootWithPanel();
+  root.children[0].panel.holes = Array.from({ length: n }, () => ({ x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 1, d: 5, depth: 10 }));
+  return root;
+}
+
+function cancelOnLog(rt, marker) {
+  let asked = false;
+  rt.on((ev) => { if (!asked && ev.kind === 'log' && String(ev.text).includes(marker)) { asked = true; rt.cancel(); } });
+}
+
+test('внешняя отмена: цикл по панелям Model[i] прерывается и откатывает модель', () => {
+  const { rt, restored } = makeRuntime([
+    'var n = 0;',
+    'for (var i = 0; i < Model.Count; i++) { var p = Model[i]; n++; if (i === 3) system.log("стоп-панели"); }',
+    "system.log('ЦИКЛ ПРОЙДЕН ' + n);",
+  ].join('\n'), { root: rootWithPanels(300), onScriptHistory: () => {} });
+  cancelOnLog(rt, 'стоп-панели');
+
+  const res = rt.run('e.js');
+  assert.equal(res.cancelled, true, 'цикл по панелям прерван');
+  assert.ok(!rt.lines().some((l) => l.text.includes('ЦИКЛ ПРОЙДЕН')), 'цикл не дошёл до конца');
+  assert.equal(restored.length, 1, 'модель откатилась к снимку ДО прогона');
+});
+
+test('внешняя отмена: цикл по отверстиям панели Holes[i] прерывается', () => {
+  const { rt } = makeRuntime([
+    'var p = Model[0];',
+    'var s = 0;',
+    'for (var i = 0; i < p.Holes.Count; i++) { s += p.Holes[i].Diameter; if (i === 3) system.log("стоп-отверстия"); }',
+    "system.log('ОТВЕРСТИЯ ПРОЙДЕНЫ ' + s);",
+  ].join('\n'), { root: rootWithHoles(300), onScriptHistory: () => {} });
+  cancelOnLog(rt, 'стоп-отверстия');
+
+  const res = rt.run('e.js');
+  assert.equal(res.cancelled, true, 'цикл по отверстиям прерван');
+  assert.ok(!rt.lines().some((l) => l.text.includes('ОТВЕРСТИЯ ПРОЙДЕНЫ')), 'цикл не дошёл до конца');
+});
+
+test('внешняя отмена: цикл по элементам контура c[i] прерывается', () => {
+  const { rt } = makeRuntime([
+    'var c = NewContour();',
+    'for (var i = 0; i < 300; i++) c.AddLine(i, 0, i + 1, 1);',
+    'var s = 0;',
+    'for (var j = 0; j < c.Count; j++) { s += c[j].ElType; if (j === 3) system.log("стоп-контур"); }',
+    "system.log('КОНТУР ПРОЙДЕН ' + s);",
+  ].join('\n'), { onScriptHistory: () => {} });
+  cancelOnLog(rt, 'стоп-контур');
+
+  const res = rt.run('e.js');
+  assert.equal(res.cancelled, true, 'цикл по элементам контура прерван');
+  assert.ok(!rt.lines().some((l) => l.text.includes('КОНТУР ПРОЙДЕН')), 'цикл не дошёл до конца');
 });

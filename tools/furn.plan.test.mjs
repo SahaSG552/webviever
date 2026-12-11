@@ -55,3 +55,18 @@ test('layoutScheme: одна единица — по центру, без сты
   assert.deepEqual(layoutScheme(p, joint).map(x => Math.round(x.t)), [500]);
   assert.deepEqual(layoutScheme(p, null), []);
 });
+
+test('layoutScheme: EndIndent=0 — «не задано», отступ конца равен отступу начала', () => {
+  const s = scheme({ params: { ...scheme().params, StartIndent: 50, EndIndent: 0 } });
+  const p = planScheme(s, joint);
+  // последний крепёж не должен вставать ровно на торец стыка
+  assert.deepEqual(layoutScheme(p, joint).map(x => Math.round(x.t)), [50, 500, 950]);
+  assert.ok(p.notes.some(n => /EndIndent/.test(n)), 'в плане видно, что отступ конца взят с начала');
+});
+
+test('layoutScheme: заданный EndIndent>0 остаётся своим', () => {
+  const s = scheme({ params: { ...scheme().params, StartIndent: 50, EndIndent: 80 } });
+  const p = planScheme(s, joint);
+  assert.deepEqual(layoutScheme(p, joint).map(x => Math.round(x.t)), [50, 485, 920]);
+  assert.ok(!p.notes.some(n => /EndIndent/.test(n)));
+});

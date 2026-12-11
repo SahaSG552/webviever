@@ -163,6 +163,28 @@ test('R4: кэш рёбер — одна EdgesGeometry на исходную г�
   assert.ok(true, 'disposeEdgesCache не падает');
 });
 
+test('perf3d(c): пунктир только в режимах со скрытыми рёбрами (xray), кэш переиспользуется', () => {
+  resetSelectionMaterials();
+  const a = mesh(0x444444, { uid: '60', type: 'panel' });
+  refreshMeshEdges(a, 'edges');
+  assert.ok(a.userData.edges, 'в «Гранях» сплошные рёбра есть');
+  assert.equal(a.userData.edgesDash, null, 'в «Гранях» пунктира нет');
+  refreshMeshEdges(a, 'xray');
+  assert.ok(a.userData.edgesDash, 'в xray пунктир скрытых рёбер есть');
+  const solid1 = a.userData.edges.geometry, dash1 = a.userData.edgesDash.geometry;
+  refreshMeshEdges(a, 'edges');
+  assert.equal(a.userData.edgesDash, null, 'возврат в «Грани» снимает пунктир');
+  assert.equal(a.userData.edges.geometry, solid1, 'solid из кэша по uuid');
+  refreshMeshEdges(a, 'xray');
+  assert.equal(a.userData.edgesDash.geometry, dash1, 'dash из кэша по uuid, не пересчитан');
+  refreshMeshEdges(a, 'tech');
+  assert.ok(a.userData.edgesDash, 'в tech скрытые — пунктиром');
+  refreshMeshEdges(a, 'shade');
+  assert.equal(a.userData.edges, null);
+  assert.equal(a.userData.edgesDash, null);
+  disposeEdgesCache();
+});
+
 test('R4: dropEdgesCacheFor выбрасывает записи умерших геометрий', () => {
   resetSelectionMaterials();
   const a = mesh(0x444444, { uid: '30', type: 'panel' });

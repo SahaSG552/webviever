@@ -182,7 +182,8 @@ export function dropEdgesCacheFor(obj) {
 export function refreshMeshEdges(mesh, mode) {
   for (const k of ['edges', 'edgesDash']) {
     const e = mesh.userData[k];
-    if (e) { mesh.remove(e); if (k === 'edgesDash') e.material.dispose(); mesh.userData[k] = null; }
+    if (e) { mesh.remove(e); if (k === 'edgesDash') e.material.dispose(); }
+    mesh.userData[k] = null;
   }
   // геометрию снятых слоёв НЕ dispose-им: она в кэше (см. выше)
   const n = mesh.userData.node;
@@ -194,10 +195,11 @@ export function refreshMeshEdges(mesh, mode) {
   if (!plan.solid) return;
   let cached = edgesGeoCache.get(mesh.geometry.uuid);
   if (!cached) {
-    const solid = new THREE.EdgesGeometry(mesh.geometry, 25);
-    cached = { solid, dash: dashedSegsFromEdges(solid, 10, 7) };
+    cached = { solid: new THREE.EdgesGeometry(mesh.geometry, 25), dash: null };
     edgesGeoCache.set(mesh.geometry.uuid, cached);
   }
+  // perf3d(c): пунктир считаем ЛЕНИВО — только когда план реально скрытый
+  // (xray/tech). В 'edges'/'wire' dashedSegs — чистая трата на каждый меш.
   const eGeo = cached.solid;
   const mat = (mode === 'xray')
     ? xEdgeMat(plan.color)
@@ -206,6 +208,7 @@ export function refreshMeshEdges(mesh, mode) {
   mesh.add(eg);
   mesh.userData.edges = eg;
   if (plan.hidden) {
+    if (!cached.dash) cached.dash = dashedSegsFromEdges(cached.solid, 10, 7);
     const dg = new THREE.LineSegments(cached.dash, new THREE.LineBasicMaterial({
       color: plan.hiddenColor, transparent: true, opacity: 0.9,
       depthTest: true, depthFunc: THREE.GreaterDepth, depthWrite: false,

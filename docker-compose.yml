@@ -14,7 +14,8 @@ services:
       - ./draw-editor.html:/app/draw-editor.html
       - ./spike.html:/app/spike.html
       - ./vite.config.js:/app/vite.config.js
-      - ./public:/app/public
+      - "E:/Работа/YandexDisk/Bazis8/Текстура:/tex-roots/Текстура:ro"
+      - "E:/Работа/YandexDisk/Bazis8/Кабанизм/#_Текстуры Материалов:/tex-roots/Кабанизм:ro"
       - /app/node_modules
     environment:
       - CHOKIDAR_USEPOLLING=true

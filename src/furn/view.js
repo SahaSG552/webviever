@@ -65,10 +65,10 @@ function frameMaterial() {
   return m;
 }
 
-/** Материал тела сверления: торцы 100% прозрачные — отверстие показывается только ГРАНЯМИ (как в Базисе). */
+/** Материал тела сверления: торцы 100% прозрачные — отверстие показывается только ГРАНЯМИ (как в Базисе). colorWrite:false — страховка: даже если какой-то путь переключит opacity, плоскостей не нарисуется. */
 function holeBodyMaterial() {
   if (matCache.has('hole-body')) return matCache.get('hole-body');
-  const m = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+  const m = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
   matCache.set('hole-body', m);
   return m;
 }

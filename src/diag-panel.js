@@ -8,7 +8,8 @@
 // Оформление — только токены design-системы (§ui-design), иконка — из
 // ICON_DRAWINGS (сетка 24, один вес).
 
-import { diagList, diagCounts, diagText, diagSubscribe, DIAG_CATS } from './diag.js';
+import { diagList, diagCounts, diagText, diagSubscribe, diagAdd, DIAG_CATS } from './diag.js';
+import { gpuHealth } from './app/state.js';
 
 const CAT_LABELS = {
   brep: 'BREP',
@@ -32,22 +33,60 @@ export function createDiagPanel() {
   const copyBtn = el('button', 'diag-copy', 'Копировать');
   copyBtn.type = 'button';
   copyBtn.title = 'Скопировать журнал как текст';
-  head.append(summary, copyBtn);
+  // Бэкенд рендера и ручной переключатель: WebGPU роняет кадр молча (невалидный
+  // submit, потеря устройства) — глазами это «сцена статична, куб крутится».
+  const backendBtn = el('button', 'diag-copy');
+  backendBtn.type = 'button';
+  head.append(summary, backendBtn, copyBtn);
 
   const list = el('div', 'diag-list');
   root.append(head, list);
 
+  // Причина авто-отката WebGPU → WebGL2 (пишется в sessionStorage перед перезагрузкой).
+  try {
+    const why = sessionStorage.getItem('bv.gpuFallback');
+    if (why) {
+      sessionStorage.removeItem('bv.gpuFallback');
+      diagAdd('other', 'warning', 'WebGPU', 'рендер переключён на WebGL2: ' + why);
+    }
+  } catch (e) { /* нет sessionStorage — не страшно */ }
+
   let filterCat = '';
 
-  function render() {
-    const counts = diagCounts();
+  function summaryText() {
     const ri = (typeof window !== 'undefined' && window.__renderInfo) || null;
-    summary.textContent = (ri
-      ? `${ri.fps} fps · кадры ${ri.calls} · трис ${ri.tris} · прогр. ${ri.programs} · геом. ${ri.geometries} · `
+    const counts = diagCounts();
+    return (ri
+      ? `${ri.backend || '?'} · ${ri.fps} fps · кадры ${ri.calls} · трис ${ri.tris} · прогр. ${ri.programs} · геом. ${ri.geometries} · `
       : '')
+      + (gpuHealth.errors ? `GPU-ошибок ${gpuHealth.errors} · ` : '')
       + (counts.total
         ? `ошибок ${counts.errors} · предупр. ${counts.warnings}`
         : 'ошибок нет');
+  }
+
+  function syncBackendBtn() {
+    const ri = (typeof window !== 'undefined' && window.__renderInfo) || null;
+    const webgpu = !!(ri && ri.backend === 'webgpu');
+    backendBtn.textContent = webgpu ? 'На WebGL2' : 'На WebGPU';
+    backendBtn.title = webgpu
+      ? 'Переключить рендер на WebGL2 (перезагрузка страницы, модель нужно открыть заново)'
+      : 'Вернуть WebGPU (перезагрузка страницы, модель нужно открыть заново)';
+    backendBtn.onclick = () => {
+      try {
+        if (webgpu) localStorage.setItem('bv.backend', 'webgl');
+        else localStorage.removeItem('bv.backend');
+      } catch (e) { /* приватный режим — переключит ?backend= */ }
+      const u = new URL(location.href);
+      u.searchParams.delete('backend');
+      location.replace(u.toString());
+    };
+  }
+
+  function render() {
+    const counts = diagCounts();
+    summary.textContent = summaryText();
+    syncBackendBtn();
     copyBtn.style.display = counts.total ? '' : 'none';
 
     // фильтр-чипсы по категориям (только те, где есть записи)
@@ -98,13 +137,9 @@ export function createDiagPanel() {
   render();
   // счётчики рендера меняются постоянно — обновляем шапку независимо от журнала
   setInterval(() => {
-    const ri = (typeof window !== 'undefined' && window.__renderInfo) || null;
-    if (!ri) return;
-    const counts = diagCounts();
-    summary.textContent = `${ri.fps} fps · кадры ${ri.calls} · трис ${ri.tris} · прогр. ${ri.programs} · геом. ${ri.geometries} · `
-      + (counts.total
-        ? `ошибок ${counts.errors} · предупр. ${counts.warnings}`
-        : 'ошибок нет');
+    if (!(typeof window !== 'undefined' && window.__renderInfo)) return;
+    summary.textContent = summaryText();
+    syncBackendBtn();
   }, 2000);
   return { el: root, refresh: render };
 }

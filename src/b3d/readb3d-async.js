@@ -71,5 +71,14 @@ function callInWorker(buf, opts) {
  */
 export async function readB3dSmart(buf, opts = {}) {
   if (buf.byteLength <= LARGE_FILE_BYTES) return readB3d(buf, opts);
-  return callInWorker(buf, opts);
+  try {
+    return await callInWorker(buf, opts);
+  } finally {
+    // Освобождаем память парсера сразу после разбора крупного файла,
+    // пока не открыт следующий.
+    if (worker && pending.size === 0) {
+      try { worker.terminate(); } catch (e) {}
+      worker = null;
+    }
+  }
 }

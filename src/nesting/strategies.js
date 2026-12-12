@@ -42,7 +42,7 @@
 
 import { rotatePoint } from './export.js';
 import { allowedRotations, solveNesting } from './solver.js';
-import { normalizeSaw } from './groups-store.js';
+import { normalizeSaw, normalizeEngine } from './groups-store.js';
 
 export { allowedRotations };
 
@@ -530,6 +530,22 @@ const byAreaDesc = (preps) => preps
   .sort((a, b) => (b.p.area - a.p.area) || (a.i - b.i))
   .map((x) => x.p);
 
+/** Варианты порядка деталей (solve_*_variants оригинала): канонический
+ *  big-first + seeded shuffles (seed*1009+i), детерминированно. */
+function variantOrders(preps, count, seed) {
+  const orders = [byAreaDesc(preps)];
+  for (let i = 1; i < count; i++) {
+    const rng = mulberry32(((seed * 1009 + i) >>> 0) || i);
+    const arr = [...preps];
+    for (let k = arr.length - 1; k > 0; k--) {
+      const j = Math.floor(rng() * (k + 1));
+      [arr[k], arr[j]] = [arr[j], arr[k]];
+    }
+    orders.push(arr);
+  }
+  return orders;
+}
+
 // --- BLF ----------------------------------------------------------------------
 
 function blfCandidates(sheet, orient) {
@@ -679,9 +695,10 @@ function packGuillotine(group, ctx, dirX) {
   const stackLim = dirX ? Uh : Uw;
   const alongOf = (o) => (dirX ? o.iw : o.ih);
   const acrossOf = (o) => (dirX ? o.ih : o.iw);
+  const allowRot = normalizeEngine(ctx.params.engine).allowRotation;
   const choicesOf = (prep) => {
     const nat = prep.orients.find((o) => o.rot % 180 === 0);
-    const rot = prep.orients.find((o) => o.rot % 180 !== 0);
+    const rot = allowRot ? prep.orients.find((o) => o.rot % 180 !== 0) : null;
     return [nat, rot].filter(Boolean);
   };
   const sorted = ctx.preps
@@ -711,6 +728,10 @@ function packGuillotine(group, ctx, dirX) {
       continue;
     }
     const choices = choicesOf(prep);
+    if (!choices.length) {
+      unplaced.push({ instanceId: prep.inst.instanceId, part_id: prep.inst.part_id, reason: GRAIN_REASON });
+      continue;
+    }
     if (!choices.some((o) => fitsUsable(o, ctx.usable))) {
       unplaced.push({ instanceId: prep.inst.instanceId, part_id: prep.inst.part_id, reason: oversizeReason(prep, ctx) });
       continue;
@@ -1083,12 +1104,15 @@ function solveSparrowLite(group, ctx) {
   const usableArea = Math.max(1, ctx.usable.w * ctx.usable.h);
   const minSheets = Math.ceil(ctx.preps.reduce((s, p) => s + (p.polyArea ?? p.area), 0) / usableArea);
   if (bestScore.unplaced === 0 && bestScore.sheets <= minSheets) return best;
-  const seed = (Number(group.params?.seed) >>> 0) || 1234567;
+  const eng = normalizeEngine(ctx.params.engine);
+  const seed = (eng.seed >>> 0) || 1234567;
   const rng = mulberry32(seed);
-  const budget = Math.max(3, Math.min(90, Math.round(500 / n))); // итерации, не время; пол — чтобы большая группа не висела минутами
+  const budget = Math.max(3, Math.min(90, Math.round(500 / n))); // итерации; пол — чтобы большая группа не висела минутами
+  const deadline = eng.timeLimitS > 0 ? Date.now() + eng.timeLimitS * 1000 : Infinity; // time_limit_s оригинала
   let curOrder = [...canonical];
   let curScore = bestScore;
   for (let iter = 0; iter < budget; iter++) {
+    if (Date.now() > deadline) break;
     const neighbor = [...curOrder];
     const i = Math.floor(rng() * n);
     let j = Math.floor(rng() * n);
@@ -1131,8 +1155,22 @@ function bestOfAxes(group, run) {
   });
 }
 
-const solveBLF = (group) => bestOfAxes(group, (ctx, axis) => packBLF(group, ctx, byAreaDesc(ctx.preps), axis));
-const solveExtreme = (group) => bestOfAxes(group, (ctx, axis) => packExtreme(group, ctx, byAreaDesc(ctx.preps), axis));
+const solveVarianted = (pack, defaultCount) => (group) => withFormat(group, (ctx) => {
+  const eng = normalizeEngine(ctx.params.engine);
+  const count = eng.variantsCount > 0 ? eng.variantsCount : defaultCount;
+  const orders = variantOrders(ctx.preps, count, eng.seed);
+  let best = null; let bestScore = null;
+  for (const axis of axesFor(group.params)) {
+    for (const order of orders) {
+      const res = pack(group, ctx, order, axis);
+      const sc = scoreResult(res, ctx.trim);
+      if (!best || scoreLess(sc, bestScore)) { best = res; bestScore = sc; }
+    }
+  }
+  return best;
+});
+const solveBLF = solveVarianted(packBLF, 3);
+const solveExtreme = solveVarianted(packExtreme, 4);
 const solveGuillotine = (group) => bestOfAxes(group, (ctx, axis) => packGuillotine(group, ctx, axis === 'y' ? false : true));
 const solveLinear = (group) => bestOfAxes(group, (ctx, axis) => packLinear(group, ctx, axis === 'y' ? false : true));
 

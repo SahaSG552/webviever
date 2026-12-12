@@ -5,6 +5,7 @@ import { serializeModel, cp1251 } from '../modelxml.js';
 import { saveB3dBytes, verifyB3dRoundTrip } from '../b3d/save.js';
 import { buildScene } from '../build.js';
 import { st, renderer, scene } from './state.js';
+import { markRenderDirty } from '../render-scheduler.js';
 
 // Зависимости main.js инжектируются init'ом — вместо круговых импортов:
 // setStats, hist, baseName, currentName() (геттер — let в main.js), saveArticleCache.
@@ -129,6 +130,7 @@ function modelPreviewPng(modelObj = null) {
   cam.lookAt(c);
   cam.updateProjectionMatrix();
   const oldBg = renderScene.background;
+  const prevPixelRatio = renderer.getPixelRatio();
   let url = null;
   try {
     renderScene.background = new THREE.Color(0xffffff);
@@ -141,9 +143,13 @@ function modelPreviewPng(modelObj = null) {
   } finally {
     for (const o of hidden) o.visible = true;
     renderScene.background = oldBg;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    // pixelRatio возвращаем ТЕКУЩИЙ (в «быстром рендере» он 1, а не devicePixelRatio):
+    // на WebGPU смена размера канваса пересоздаёт контекст и реаллоцирует
+    // framebuffer-таргет — лишний раз дёргать нельзя.
+    renderer.setPixelRatio(prevPixelRatio);
     renderer.setSize(w, h, false);
     renderer.render(scene, st.activeCam);
+    markRenderDirty();
   }
   if (target !== st.modelGroup && target.parent) target.parent.remove(target);
   if (!url) return null;

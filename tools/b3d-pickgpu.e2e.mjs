@@ -29,7 +29,10 @@ if (!EXE) { console.error('Нет Chrome/Edge'); process.exit(2); }
 
 const browser = await chromium.launch({
   executablePath: EXE, headless: !process.env.SKETCH_HEADFUL,
-  args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-gpu-sandbox', '--no-sandbox'],
+  // BW_WEBGPU=1: настоящий GPU (async-путь WebGPURenderer); иначе SwiftShader→WebGL2 (sync).
+  args: process.env.BW_WEBGPU
+    ? ['--enable-unsafe-webgpu', '--disable-gpu-sandbox', '--no-sandbox', '--ignore-gpu-blocklist']
+    : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-gpu-sandbox', '--no-sandbox'],
 });
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
 const errors = [];
@@ -38,8 +41,13 @@ const fail = msg => { console.error('✗ ' + msg); process.exitCode = 1; };
 const ok = msg => console.log('✓ ' + msg);
 
 await page.goto(URL0, { waitUntil: 'load' });
+// обработчик #file вешается в конце загрузки модуля: без ожидания setInputFiles
+// может опередить приложение — файл молча не загрузится
+await page.waitForFunction(() => window.__viewer && window.__viewer.renderer, null, { timeout: 60000 });
 await page.setInputFiles('#file', SAMPLE_PATH);
 await page.waitForFunction(() => window.__viewer && window.__viewer.model && window.__viewer.model.root, { timeout: 90000 });
+// modelGroup появляется после (пере)сборки сцены; без него рейкаст падает на null
+await page.waitForFunction(() => window.__viewer.modelGroup, null, { timeout: 120000 });
 await page.waitForTimeout(1200);
 console.log('· модель загружена:', SAMPLE);
 
@@ -49,21 +57,23 @@ await page.evaluate(() => {
 
 // ── 1. согласованность GPU-пика с рейкастом на сетке точек ──
 {
-  const res = await page.evaluate(() => {
+  const res = await page.evaluate(async () => {
     const V = window.__gpuPicker._THREE.Vector3;
     const cam = window.__viewer.activeCam;
     const ray = new (window.__gpuPicker._THREE.Raycaster)();
     const rayUid = (x, y) => {
       const ndc = new V((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
+      const root = window.__viewer.modelGroup || window.__gpuPicker.opts.getRoot();
+      if (!root) return null;
       ray.setFromCamera(ndc, cam);
-      const hit = ray.intersectObject(window.__viewer.modelGroup, true)
+      const hit = ray.intersectObject(root, true)
         .find(h => h.object.userData.node);
       return hit ? String(hit.object.userData.node.uid) : null;
     };
     const out = { both: 0, agree: 0, gpuOnly: 0, rayOnly: 0, samples: [] };
     for (let gx = 200; gx < innerWidth - 100; gx += 130) {
       for (let gy = 150; gy < innerHeight - 100; gy += 130) {
-        const g = window.__gpuPickUid(gx, gy);
+        const g = await window.__gpuPickUid(gx, gy);   // WebGPU — Promise, WebGL2 — значение; await покрывает оба
         const r = rayUid(gx, gy);
         if (g && r) { out.both++; if (String(g) === String(r)) out.agree++; }
         else if (g && !r) out.gpuOnly++;
@@ -82,10 +92,10 @@ await page.evaluate(() => {
 
 // ── 2. клик по точке с известным uid выбирает узел ──
 {
-  const target = await page.evaluate(() => {
+  const target = await page.evaluate(async () => {
     for (let gx = 250; gx < innerWidth - 100; gx += 90) {
       for (let gy = 160; gy < innerHeight - 100; gy += 90) {
-        const g = window.__gpuPickUid(gx, gy);
+        const g = await window.__gpuPickUid(gx, gy);
         if (g) return { x: gx, y: gy, uid: String(g) };
       }
     }
@@ -110,10 +120,10 @@ await page.evaluate(() => {
 
 // ── 3. pickPointAt: узел + точка (интеграция) ──
 {
-  const hit = await page.evaluate(() => {
+  const hit = await page.evaluate(async () => {
     for (let gx = 250; gx < innerWidth - 100; gx += 60) {
       for (let gy = 160; gy < innerHeight - 100; gy += 60) {
-        if (!window.__gpuPickUid(gx, gy)) continue;
+        if (!await window.__gpuPickUid(gx, gy)) continue;
         return window.__viewer.pickPoint(gx, gy)
           ? { hasNode: !!window.__viewer.pickPoint(gx, gy).node, hasPoint: !!window.__viewer.pickPoint(gx, gy).point }
           : null;

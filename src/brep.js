@@ -6,76 +6,149 @@ import { createWatchdog } from './brep-watchdog.js';
 import { diagAdd } from './diag.js';
 import { planarUv } from './geom/uv.js';
 
-let worker = null;
+const POOL_SIZE = 1;
+const slots = Array.from({ length: POOL_SIZE }, (_, idx) => ({
+  idx,
+  worker: null,
+  pending: new Map(),
+  warmed: false,
+  disabled: false,
+  uids: new Set(),
+  watchdog: null,
+}));
 let seq = 0;
-const pending = new Map();
+const lastPanelByUid = new Map();
 
 const CALL_TIMEOUT = 120000;
+const PING_TIMEOUT = 15000;
 
-/** Убить воркер: все ожидающие вызовы получают ошибку, следующий
- *  ensureWorker() создаст свежего (warmWorker разогреет заново). */
-function killWorker(reason) {
-  const w = worker;
-  worker = null;
-  warmed = false;
-  pending.forEach((p) => p.reject(new Error('BREP-воркер уничтожен: ' + reason)));
-  pending.clear();
-  watchdog.clear();
+function activeSlots() {
+  const ok = slots.filter(s => !s.disabled);
+  return ok.length ? ok : [slots[0]];
+}
+
+function slotForUid(uid) {
+  const pool = activeSlots();
+  if (uid == null || pool.length === 1) return pool[0];
+  const s = String(uid);
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return pool[(h >>> 0) % pool.length];
+}
+
+/** Убить воркер слота: все ожидающие вызовы получают ошибку, следующий
+ *  ensureSlotWorker() создаст свежего. */
+function killSlot(slot, reason) {
+  const w = slot.worker;
+  slot.worker = null;
+  slot.warmed = false;
+  slot.uids.clear();
+  slot.pending.forEach((p) => p.reject(new Error('BREP-воркер уничтожен: ' + reason)));
+  slot.pending.clear();
+  if (slot.watchdog) slot.watchdog.clear();
   if (w) { try { w.terminate(); } catch (e) { /* уже мёртв */ } }
   // гибель/перезапуск движка — в журнал диагностики (раньше только статус-бар:
   // агент по get_diagnostics не видел, почему BREP не построился)
   diagAdd('brep', 'error', 'BREP воркер', reason);
 }
 
-// Сторож: зависшая операция воркера не должна оставлять мёртвый воркер
-// постоянным источником вечных таймаутов (см. аудит).
-const watchdog = createWatchdog({
-  timeoutMs: CALL_TIMEOUT,
-  onExpire: ({ label }) => killWorker(`операция «${label}» не отвечала ${CALL_TIMEOUT / 1000} с — перезапуск`),
-});
-
-export function ensureWorker() {
-  if (!worker) {
-    worker = new BrepWorker();
-    worker.onmessage = ev => {
+function ensureSlotWorker(slot) {
+  if (!slot.watchdog) {
+    slot.watchdog = createWatchdog({
+      timeoutMs: CALL_TIMEOUT,
+      onExpire: ({ label }) => killSlot(slot, `операция «${label}» не отвечала ${CALL_TIMEOUT / 1000} с — перезапуск`),
+    });
+  }
+  if (!slot.worker) {
+    const w = new BrepWorker();
+    slot.worker = w;
+    w.onmessage = ev => {
       const { id, ok, result, error } = ev.data;
-      watchdog.settle(id);
-      const p = pending.get(id);
+      slot.watchdog.settle(id);
+      const p = slot.pending.get(id);
       if (!p) return;
-      pending.delete(id);
+      slot.pending.delete(id);
       if (ok) p.resolve(result);
       else p.reject(new Error(error || 'worker error'));
     };
-    worker.onerror = e => {
+    w.onerror = e => {
       // воркер умер (ошибка загрузки/wasm): не копим вечные таймауты —
       // reject всех ожидающих + пересоздание при следующем вызове
-      killWorker('сбой воркера: ' + (e && e.message));
+      killSlot(slot, 'сбой воркера: ' + (e && e.message));
     };
   }
-  return worker;
+  return slot.worker;
 }
 
-function call(op, payload, transfer) {
-  ensureWorker();
+export function ensureWorker() {
+  return ensureSlotWorker(slots[0]);
+}
+
+function callSlot(slot, op, payload, transfer) {
+  const w = ensureSlotWorker(slot);
   const id = ++seq;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    watchdog.arm(id, op);
-    worker.postMessage({ id, op, payload }, transfer || []);
+    slot.pending.set(id, { resolve, reject });
+    slot.watchdog.arm(id, op);
+    w.postMessage({ id, op, payload }, transfer || []);
   });
 }
 
-// прогрев воркера: ждём готовность движка до первого buildPanel
-let warmed = false;
-export async function warmWorker() {
-  if (warmed) return;
-  await call('ping', {});
-  warmed = true;
+function call(op, payload, transfer) {
+  return callSlot(slots[0], op, payload, transfer);
 }
+
+// прогрев воркеров: основной слот 0 обязателен; дополнительные прогреваются
+// последовательно и при сбое не блокируют сборку (работа уйдёт в слот 0)
+export async function warmWorker() {
+  if (!slots[0].warmed) {
+    // Без отдельного рейса: ping отвечает только после конца инициализации
+    // воркера (onmessage назначается после загрузки smlibwasm) — на холодном
+    // кэше это легко >15 с, а killSlot по таймауту убивал живой воркер и
+    // вторая попытка грузила движок с нуля. Страж — общий watchdog 120 с.
+    try {
+      await callSlot(slots[0], 'ping', {});
+      slots[0].warmed = true;
+    } catch (e) {
+      killSlot(slots[0], e.message || 'сбой прогрева');
+      throw e;
+    }
+  }
+  for (let i = 1; i < slots.length; i++) {
+    const slot = slots[i];
+    if (slot.warmed || slot.disabled) continue;
+    let timer = null;
+    try {
+      await Promise.race([
+        callSlot(slot, 'ping', {}),
+        new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('таймаут доп. воркера')), PING_TIMEOUT); }),
+      ]);
+      slot.warmed = true;
+    } catch (e) {
+      slot.disabled = true;
+      killSlot(slot, 'доп. воркер отключён: ' + (e.message || e));
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+}
+
+export function brepPoolSize() { return activeSlots().length; }
+
+// Старт прогрева сразу при загрузке приложения: загрузка smlibwasm идёт
+// параллельно с инициализацией рендерера и загрузкой модели, а не ждёт
+// buildAllBrep в самом конце loadModel. Ошибка здесь не фатальна —
+// buildAllBrep повторит warmWorker() перед сборкой.
+warmWorker().catch(() => {});
 
 // panel -> {verts: Float64Array, tris: Uint32Array, volume} (панельная ЛСК)
 export async function buildPanelPart(uid, panel) {
-  return call('buildPanel', { uid, panel });
+  const slot = slotForUid(uid);
+  if (uid != null) {
+    lastPanelByUid.set(String(uid), panel);
+    slot.uids.add(String(uid));
+  }
+  return callSlot(slot, 'buildPanel', { uid, panel });
 }
 
 // Тесселлировать панель после реального BREP-вычитания, не сохраняя OCCT solid в worker.
@@ -95,22 +168,40 @@ export async function loftDebug(cut, thick) {
   return call('loftDebug', { cut, thick });
 }
 
+function attachMissingPanels(items) {
+  const s0 = slots[0].uids;
+  return items.map(it => s0.has(String(it.uid)) ? it : { ...it, panel: lastPanelByUid.get(String(it.uid)) });
+}
+
 export async function exportStepWorld(items) {
   // items: [{uid, matrix: [16] column-major}] -> {step, count}
-  return call('exportStep', { items });
+  return call('exportStep', { items: attachMissingPanels(items) });
 }
 
 export async function exportMeshWorld(format, items) {
   // format: 'stl'|'glb' -> {data: Uint8Array, mime, count}
-  return call('exportMesh', { format, items });
+  return call('exportMesh', { format, items: attachMissingPanels(items) });
 }
 
 export async function brepDispose(uid) {
-  try { await call('dispose', { uid }); } catch (e) {}
+  const k = String(uid);
+  lastPanelByUid.delete(k);
+  const slot = slotForUid(uid);
+  slot.uids.delete(k);
+  slots[0].uids.delete(k);
+  try { await callSlot(slot, 'dispose', { uid }); } catch (e) {}
+  if (slot !== slots[0] && slots[0].worker) {
+    try { await callSlot(slots[0], 'dispose', { uid }); } catch (e) {}
+  }
 }
 
 export async function brepClear() {
-  try { await call('clear', {}); } catch (e) {}
+  lastPanelByUid.clear();
+  await Promise.all(slots.map(async (slot) => {
+    slot.uids.clear();
+    if (!slot.worker) return;
+    try { await callSlot(slot, 'clear', {}); } catch (e) {}
+  }));
 }
 
 // CSG-булева операция (1004): csgType=1 — объединение, иначе вычитание;

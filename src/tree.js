@@ -233,7 +233,7 @@ export function renderTree(root, container, api, keepOpen) {
     }));
   }
   syncTreeAria(body);
-  tools.querySelector('#texpand').addEventListener('click', () => { body.querySelectorAll('li.closed').forEach(li => li.classList.remove('closed')); syncTreeAria(body); });
+  tools.querySelector('#texpand').addEventListener('click', () => { body.querySelectorAll('li.closed').forEach(li => { li.classList.remove('closed'); if (li._ensureBuilt) li._ensureBuilt(); }); syncTreeAria(body); });
   tools.querySelector('#tcollapse').addEventListener('click', () => { body.querySelectorAll('li:has(ul)').forEach(li => li.classList.add('closed')); syncTreeAria(body); });
   tools.querySelector('#tsearch').addEventListener('input', e => {
     const q = e.target.value.trim().toLowerCase();
@@ -431,7 +431,8 @@ function appendFeatureGroups(node, ul, api, keepOpen, depth) {
     grp.className = 'tfeat-group';
     grp.dataset.featOwner = owner;
     grp.dataset.featCat = cat.key;
-    if (!keepOpen.has(featKey(owner, cat.key))) grp.classList.add('closed');
+    const isOpen = keepOpen.has(featKey(owner, cat.key));
+    if (!isOpen) grp.classList.add('closed');
 
     const head = document.createElement('div');
     head.className = 'trow tfeat-head';
@@ -440,73 +441,83 @@ function appendFeatureGroups(node, ul, api, keepOpen, depth) {
       '<span class="tc c-label"><span class="tlabel"></span></span>';
     head.querySelector('.c-label').style.setProperty('--d', depth);
     head.querySelector('.tlabel').textContent = cat.title + ' (' + cat.items.length + ')';
-    head.querySelector('.ttoggle').addEventListener('click', ev => {
-      ev.stopPropagation();
-      grp.classList.toggle('closed');
-    });
-    grp.appendChild(head);
 
     const fl = document.createElement('ul');
     fl.className = 'tfeat';
-    for (const f of cat.items) {
-      const fli = document.createElement('li');
-      fli.className = 'tfeat-item' + (f.suppressed ? ' suppressed' : '');
-      fli.dataset.owner = owner;
-      fli.dataset.fid = f.id;
-      fli.draggable = true;
-      const row = document.createElement('div');
-      row.className = 'trow';
-      row.tabIndex = 0;
-      // подпись строки: у отверстия имя уже содержит Ø и глубину, у паза —
-      // название операции и её размеры; «· профиль» — нестандартное сечение;
-      // имя профиля (pname) — если оно отличается от названия операции
-      const pn = f.source === 'hole' || !f.params.profileName || f.params.profileName === f.name
-        ? '' : ' · ' + f.params.profileName;
-      const params = f.source === 'hole'
-        ? ''
-        : `${f.params.w}×${f.params.d}${f.params.ang ? ' ∠' + f.params.ang : ''}`
-          + (f.params.profile ? ' · ' + (f.params.profileLib || 'профиль') : '') + pn;
-      row.innerHTML =
-        '<span class="ttoggle"></span>' +
-        '<span class="tc c-label"><button class="teye" title="Подавить/восстановить">' + icon(f.suppressed ? 'eyeOff' : 'eye') + '</button>' +
-        '<span class="tlabel"></span></span>';
-      row.querySelector('.c-label').style.setProperty('--d', depth + 1);
-      row.querySelector('.tlabel').textContent = f.name + (params ? ' (' + params + ')' : '');
-      row.querySelector('.teye').addEventListener('click', ev => {
-        ev.stopPropagation();
-        if (api.onToggleFeature) api.onToggleFeature(node, f.id);
-      });
-      // ВЫДЕЛЕНИЕ ОБРАБОТКИ: двусторонняя связь с таблицей обработок в «Свойствах».
-      // Ctrl/Shift — мультивыделение строк-обработок (как в БАЗИС-структуре).
-      row.addEventListener('click', ev => {
-        if (ev.target.closest('.teye')) return;
-        ev.stopPropagation();
-        const mode = (ev.ctrlKey || ev.metaKey) ? 'ctrl' : ev.shiftKey ? 'shift' : null;
-        selectedFeature = { owner, fids: [String(f.id)] };
-        paintFeatureSel();
-        if (api.onSelectFeature) api.onSelectFeature(node, f.id, mode);
-      });
-      row.addEventListener('contextmenu', ev => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        showFeatureMenu(ev.clientX, ev.clientY, node, f, api);
-      });
-      // ПЕРЕТАСКИВАНИЕ ОБРАБОТКИ в другой узел структуры
-      fli.addEventListener('dragstart', ev => {
-        ev.stopPropagation();                 // узел-владелец не должен перехватывать перетаскивание
-        dragPayload = { kind: 'feature', node, fid: String(f.id) };
-        ev.dataTransfer.effectAllowed = 'move';
-        try { ev.dataTransfer.setData('text/plain', 'feature:' + owner + ':' + f.id); } catch (e) {}
-        fli.classList.add('dragging');
-      });
-      fli.addEventListener('dragend', () => {
-        dragPayload = null;
-        fli.classList.remove('dragging');
-        clearDropMarks();
-      });
-      fli.appendChild(row);
-      fl.appendChild(fli);
-    }
+
+    const ensureBuilt = () => {
+      if (fl.dataset.built) return;
+      fl.dataset.built = '1';
+      for (const f of cat.items) {
+        const fli = document.createElement('li');
+        fli.className = 'tfeat-item' + (f.suppressed ? ' suppressed' : '');
+        fli.dataset.owner = owner;
+        fli.dataset.fid = f.id;
+        fli.draggable = true;
+        const row = document.createElement('div');
+        row.className = 'trow';
+        row.tabIndex = 0;
+        // подпись строки: у отверстия имя уже содержит Ø и глубину, у паза —
+        // название операции и её размеры; «· профиль» — нестандартное сечение;
+        // имя профиля (pname) — если оно отличается от названия операции
+        const pn = f.source === 'hole' || !f.params.profileName || f.params.profileName === f.name
+          ? '' : ' · ' + f.params.profileName;
+        const params = f.source === 'hole'
+          ? ''
+          : `${f.params.w}×${f.params.d}${f.params.ang ? ' ∠' + f.params.ang : ''}`
+            + (f.params.profile ? ' · ' + (f.params.profileLib || 'профиль') : '') + pn;
+        row.innerHTML =
+          '<span class="ttoggle"></span>' +
+          '<span class="tc c-label"><button class="teye" title="Подавить/восстановить">' + icon(f.suppressed ? 'eyeOff' : 'eye') + '</button>' +
+          '<span class="tlabel"></span></span>';
+        row.querySelector('.c-label').style.setProperty('--d', depth + 1);
+        row.querySelector('.tlabel').textContent = f.name + (params ? ' (' + params + ')' : '');
+        row.querySelector('.teye').addEventListener('click', ev => {
+          ev.stopPropagation();
+          if (api.onToggleFeature) api.onToggleFeature(node, f.id);
+        });
+        // ВЫДЕЛЕНИЕ ОБРАБОТКИ: двусторонняя связь с таблицей обработок в «Свойствах».
+        // Ctrl/Shift — мультивыделение строк-обработок (как в БАЗИС-структуре).
+        row.addEventListener('click', ev => {
+          if (ev.target.closest('.teye')) return;
+          ev.stopPropagation();
+          const mode = (ev.ctrlKey || ev.metaKey) ? 'ctrl' : ev.shiftKey ? 'shift' : null;
+          selectedFeature = { owner, fids: [String(f.id)] };
+          paintFeatureSel();
+          if (api.onSelectFeature) api.onSelectFeature(node, f.id, mode);
+        });
+        row.addEventListener('contextmenu', ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          showFeatureMenu(ev.clientX, ev.clientY, node, f, api);
+        });
+        // ПЕРЕТАСКИВАНИЕ ОБРАБОТКИ в другой узел структуры
+        fli.addEventListener('dragstart', ev => {
+          ev.stopPropagation();                 // узел-владелец не должен перехватывать перетаскивание
+          dragPayload = { kind: 'feature', node, fid: String(f.id) };
+          ev.dataTransfer.effectAllowed = 'move';
+          try { ev.dataTransfer.setData('text/plain', 'feature:' + owner + ':' + f.id); } catch (e) {}
+          fli.classList.add('dragging');
+        });
+        fli.addEventListener('dragend', () => {
+          dragPayload = null;
+          fli.classList.remove('dragging');
+          clearDropMarks();
+        });
+        fli.appendChild(row);
+        fl.appendChild(fli);
+      }
+      paintFeatureSel(fl);
+    };
+
+    grp._ensureBuilt = ensureBuilt;
+    head.querySelector('.ttoggle').addEventListener('click', ev => {
+      ev.stopPropagation();
+      grp.classList.toggle('closed');
+      if (!grp.classList.contains('closed')) ensureBuilt();
+    });
+    grp.appendChild(head);
+    if (isOpen) ensureBuilt();
     grp.appendChild(fl);
     ul.appendChild(grp);
   }

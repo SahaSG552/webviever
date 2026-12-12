@@ -171,14 +171,40 @@ export function sheetToDxf(sheet, partByInstanceId) {
   return panelToDxf({ contour: { elems }, holes });
 }
 
-/** DXF всех листов: [{name, sheet, dxf}]. */
+const sanitizeFilePart = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'nesting';
+
+/** Шаблон имени файла поста (nzPostBody оригинала): {order}/{material}/{sheet},
+ *  легаси %O/%M/%S тоже понимаем. Пустой шаблон — дефолтное имя листа. */
+export function applyFileNameTemplate(template, { order = 'nesting', material = '', sheetNo = 1 } = {}) {
+  const tpl = String(template || '').trim();
+  if (!tpl) return `nesting-sheet-${sheetNo}.dxf`;
+  const filled = tpl
+    .replaceAll('%O', '{order}').replaceAll('%M', '{material}').replaceAll('%S', '{sheet}')
+    .replaceAll('{order}', sanitizeFilePart(order))
+    .replaceAll('{material}', sanitizeFilePart(material))
+    .replaceAll('{sheet}', String(sheetNo));
+  return filled.toLowerCase().endsWith('.dxf') ? filled : `${filled}.dxf`;
+}
+
+/** DXF всех листов: [{name, sheet, dxf, postId, materialName}]. */
 export function sheetDxfFiles(result, groups) {
   const index = instancePartMap(groups);
-  return (result?.sheets || []).map((sheet, i) => ({
-    name: `nesting-sheet-${sheet.sheetNo || i + 1}.dxf`,
-    sheet,
-    dxf: sheetToDxf(sheet, index),
-  }));
+  return (result?.sheets || []).map((sheet, i) => {
+    const g = (groups || []).find((x) => x.key === sheet.groupKey);
+    const ps = sheet.postId ? (g?.params?.postSettings || {})[sheet.postId] : null;
+    const materialName = ps?.material || g?.params?.name || sheet.materialName || '';
+    return {
+      name: applyFileNameTemplate(ps?.fileNameTemplate, {
+        order: result?.orderName || 'nesting',
+        material: materialName,
+        sheetNo: sheet.sheetNo || i + 1,
+      }),
+      sheet,
+      dxf: sheetToDxf(sheet, index),
+      postId: sheet.postId || null,
+      materialName,
+    };
+  });
 }
 
 /** JSON размещений: солвер как есть + группы с параметрами материала. */

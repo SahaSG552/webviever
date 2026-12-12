@@ -101,35 +101,67 @@ export class GpuPicker {
    * uid узла под курсором | null (ошибка/фон — фолбэк на рейкаст).
    * clientX/clientY — viewport-координаты, dom — канвас.
    */
+  /** Подготовка id-прохода: пикаемые меши получают id-материал, прочее прячется. */
+  _collectPass(root) {
+    const swapped = this._swapped = [];
+    const hidden = this._hidden = [];
+    root.updateMatrixWorld(true);
+    root.traverse(o => {
+      if (o.isMesh && this.opts.filter && this.opts.filter(o) && o.material) {
+        const node = o.userData.node;
+        const uid = node && node.uid !== undefined && node.uid !== null ? String(node.uid) : null;
+        if (!uid) { hidden.push([o, o.visible]); o.visible = false; return; }
+        swapped.push([o, o.material]);
+        o.material = this._materialFor(uid);
+      } else if (o !== root && (o.isMesh || o.isLine || o.isPoints || o.isSprite)) {
+        hidden.push([o, o.visible]);
+        o.visible = false;
+      }
+    });
+    return { swapped, hidden };
+  }
+
+  _restorePass(swapped, hidden) {
+    for (const [o, mat] of swapped) o.material = mat;
+    for (const [o, vis] of hidden) o.visible = vis;
+    this._swapped = null;
+    this._hidden = null;
+  }
+
+  _pickPixel(clientX, clientY, dom) {
+    const size = new this._THREE.Vector2();
+    this.renderer.getDrawingBufferSize(size);
+    if (size.x < 1 || size.y < 1) return null;
+    const rect = dom.getBoundingClientRect();
+    const px = Math.min(size.x - 1, Math.max(0, Math.floor((clientX - rect.left) / rect.width * size.x)));
+    const pyTop = Math.min(size.y - 1, Math.max(0, Math.floor((clientY - rect.top) / rect.height * size.y)));
+    return { size, px, pyTop, py: size.y - 1 - pyTop };
+  }
+
+  _ensurePxTarget() {
+    if (!this._pxTarget) {
+      this._pxTarget = new this._THREE.WebGLRenderTarget(1, 1, {
+        depthBuffer: true, stencilBuffer: false,
+        minFilter: this._THREE.NearestFilter, magFilter: this._THREE.NearestFilter,
+        generateMipmaps: false,
+      });
+      this._pxTarget.texture.colorSpace = this._THREE.NoColorSpace;
+    }
+    return this._pxTarget;
+  }
+
   pickAt(clientX, clientY, camera, dom) {
     this.lastOk = false;
     const root = this.opts.getRoot ? this.opts.getRoot() : null;
     if (!root || !this._THREE) return null;
+    // WebGPURenderer: синхронного readRenderTargetPixels нет — синхронный пик
+    // недоступен, вызывающий код должен звать pickAtAsync (см. hover в main.js).
+    if (!this.renderer || typeof this.renderer.readRenderTargetPixels !== 'function') return null;
     try {
-      const size = new this._THREE.Vector2();
-      this.renderer.getDrawingBufferSize(size);
-      if (size.x < 1 || size.y < 1) return null;
-      const rect = dom.getBoundingClientRect();
-      const px = Math.min(size.x - 1, Math.max(0, Math.floor((clientX - rect.left) / rect.width * size.x)));
-      const pyTop = Math.min(size.y - 1, Math.max(0, Math.floor((clientY - rect.top) / rect.height * size.y)));
-      const py = size.y - 1 - pyTop; // GL: начало снизу
-
-      // сбор: пикаемые меши получают id-материал, прочее прячется
-      const swapped = this._swapped = [];
-      const hidden = this._hidden = [];
-      root.updateMatrixWorld(true);
-      root.traverse(o => {
-        if (o.isMesh && this.opts.filter && this.opts.filter(o) && o.material) {
-          const node = o.userData.node;
-          const uid = node && node.uid !== undefined && node.uid !== null ? String(node.uid) : null;
-          if (!uid) { hidden.push([o, o.visible]); o.visible = false; return; }
-          swapped.push([o, o.material]);
-          o.material = this._materialFor(uid);
-        } else if (o !== root && (o.isMesh || o.isLine || o.isPoints || o.isSprite)) {
-          hidden.push([o, o.visible]);
-          o.visible = false;
-        }
-      });
+      const pp = this._pickPixel(clientX, clientY, dom);
+      if (!pp) return null;
+      const { size, px, py } = pp;
+      const { swapped, hidden } = this._collectPass(root);
 
       const target = this._ensureTarget(size.x, size.y);
       const prevTarget = this.renderer.getRenderTarget();
@@ -150,20 +182,70 @@ export class GpuPicker {
         this.renderer.setRenderTarget(prevTarget);
         this.renderer.setClearColor(prevClear, prevAlpha);
         this.renderer.autoClear = prevAutoClear;
-        for (const [o, mat] of swapped) o.material = mat;
-        for (const [o, vis] of hidden) o.visible = vis;
-        this._swapped = null;
-        this._hidden = null;
+        this._restorePass(swapped, hidden);
       }
       const id = colorToId(this._buf[0], this._buf[1], this._buf[2]);
       return this.uidFor(id);
     } catch (e) {
       // восстановить состояние любой ценой — фолбэк на рейкаст
-      try { for (const [o, mat] of (this._swapped || [])) o.material = mat; } catch (e2) {}
-      try { for (const [o, vis] of (this._hidden || [])) o.visible = vis; } catch (e2) {}
-      this._swapped = null;
-      this._hidden = null;
+      try { this._restorePass(this._swapped || [], this._hidden || []); } catch (e2) {}
       return null;
+    }
+  }
+
+  /**
+   * Async-вариант для WebGPURenderer (паттерн three.js manual GPUPickHelper /
+   * webgpu_multiple_rendertargets_readback): сцена рендерится в 1×1 RT через
+   * camera.setViewOffset на пиксель под курсором, пиксель читается
+   * readRenderTargetPixelsAsync (~1 кадр латентности, без stall главного цикла).
+   * На WebGL2 делегирует синхронному pickAt.
+   * Параллельный вызов во время выполняющегося прохода → null (фолбэк на рейкаст).
+   */
+  async pickAtAsync(clientX, clientY, camera, dom) {
+    this.lastOk = false;
+    const root = this.opts.getRoot ? this.opts.getRoot() : null;
+    if (!root || !this._THREE || !this.renderer) return null;
+    if (typeof this.renderer.readRenderTargetPixelsAsync !== 'function') return this.pickAt(clientX, clientY, camera, dom);
+    if (this._pickBusy) return null;
+    this._pickBusy = true;
+    let swapped = null, hidden = null;
+    try {
+      const pp = this._pickPixel(clientX, clientY, dom);
+      if (!pp) return null;
+      const { size, px, pyTop } = pp;
+      ({ swapped, hidden } = this._collectPass(root));
+      const target = this._ensurePxTarget();
+      const prevTarget = this.renderer.getRenderTarget();
+      const prevClear = new this._THREE.Color();
+      this.renderer.getClearColor(prevClear);
+      const prevAlpha = this.renderer.getClearAlpha();
+      const prevAutoClear = this.renderer.autoClear;
+      try {
+        this.renderer.setClearColor(0x000000, 0);
+        this.renderer.autoClear = true;
+        camera.setViewOffset(size.x, size.y, px, pyTop, 1, 1);
+        this.renderer.setRenderTarget(target);
+        this.renderer.clear();
+        this.renderer.render(root, camera);
+      } finally {
+        try { camera.clearViewOffset(); } catch (e) { /* камера без viewOffset — ок */ }
+        this.renderer.setRenderTarget(prevTarget);
+        this.renderer.setClearColor(prevClear, prevAlpha);
+        this.renderer.autoClear = prevAutoClear;
+        this._restorePass(swapped, hidden);
+        swapped = hidden = null;
+      }
+      const buf = await this.renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1);
+      this.lastOk = true;
+      // Формат RT на WebGPU может быть BGRA — пробуем прямую раскладку, затем
+      // зеркальную (неверная даст id вне пула → uidFor вернёт null).
+      const uid = this.uidFor(colorToId(buf[0], buf[1], buf[2]));
+      return uid != null ? uid : this.uidFor(colorToId(buf[2], buf[1], buf[0]));
+    } catch (e) {
+      try { if (swapped) this._restorePass(swapped, hidden); } catch (e2) {}
+      return null;
+    } finally {
+      this._pickBusy = false;
     }
   }
 }

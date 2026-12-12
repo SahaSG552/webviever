@@ -52,7 +52,18 @@ export function normalizePostSettings(raw) {
     }
     if (p.material != null) entry.material = String(p.material).trim();
     if ('enabled' in p) entry.enabled = !(p.enabled === false || p.enabled === 0 || p.enabled === '0');
-    if (entry.fileNameTemplate || entry.material || entry.enabled === false) out[pid] = entry;
+    // nzPostBody оригинала: output_dir + папки заказа/материала (в WV — подпапки
+    // выбранной папки сохранения; без пикера папки браузер качает плоско).
+    if (p.outputDir != null || p.output_dir != null) {
+      entry.outputDir = String(p.outputDir ?? p.output_dir).trim();
+    }
+    if ('createOrderFolder' in p || 'create_order_folder' in p) {
+      entry.createOrderFolder = !!((p.createOrderFolder ?? p.create_order_folder) && String(p.createOrderFolder ?? p.create_order_folder) !== '0');
+    }
+    if ('createMaterialFolder' in p || 'create_material_folder' in p) {
+      entry.createMaterialFolder = !!((p.createMaterialFolder ?? p.create_material_folder) && String(p.createMaterialFolder ?? p.create_material_folder) !== '0');
+    }
+    if (entry.fileNameTemplate || entry.material || entry.enabled === false || entry.outputDir || entry.createOrderFolder || entry.createMaterialFolder) out[pid] = entry;
   }
   return out;
 }
@@ -70,6 +81,22 @@ export const NESTING_STRATEGIES = [
 ];
 const STRATEGY_IDS = NESTING_STRATEGIES.map((s) => s.id);
 export const DEFAULT_STRATEGIES = ['sparrow', 'extreme', 'blf'];
+
+// Движковые числа стратегий (порт params.py оригинала: seed — всем, variants
+// для blf/extreme, time_limit_s — sparrow, allow_rotation — guillotine).
+// jagua-специфика оригинала (workers/quadtree/free_rotation/exploration/
+// compression) в sparrow-lite аналога не имеет — мёртвые поля не вешаем.
+export const ENGINE_DEFAULTS = { seed: 0, variantsCount: 0, timeLimitS: 30, allowRotation: true };
+export function normalizeEngine(raw) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  const num = (v, d) => (v == null || v === '' ? d : (Number.isFinite(Number(v)) ? Number(v) : d));
+  return {
+    seed: Math.max(0, Math.floor(num(s.seed, ENGINE_DEFAULTS.seed)) || 0),
+    variantsCount: Math.max(0, Math.floor(num(s.variantsCount, 0)) || 0),
+    timeLimitS: Math.max(0, num(s.timeLimitS, ENGINE_DEFAULTS.timeLimitS)),
+    allowRotation: s.allowRotation === false ? false : true,
+  };
+}
 
 // Общие числа пилы поста БАЗИСА (порт postsettings.py оригинала: COMMON_FIELDS
 // + DEFAULTS из .cutconfig владельца). Filato/Selco — экспортёры БАЗИС-раскроя:
@@ -178,6 +205,7 @@ export function normalizeGroup(raw, fallbackId) {
     // 'optimal' — перебрать обе и взять лучшую; null — оптимально (дефолт).
     packAxis: raw.packAxis === 'x' || raw.packAxis === 'y' || raw.packAxis === 'optimal' ? raw.packAxis : null,
     saw: normalizeSaw(raw.saw),
+    engine: normalizeEngine(raw.engine),
     sheets: normalizeSheets(raw.sheets),
   };
 }
@@ -215,8 +243,23 @@ export function createGroupsStore(opts = {}) {
   function load() {
     if (!storage || typeof storage.getItem !== 'function') return { groups: [], assignment: {} };
     try {
-      const raw = storage.getItem(NESTING_GROUPS_KEY);
-      return raw ? normalizeGroupsState(JSON.parse(raw)) : { groups: [], assignment: {} };
+      const txt = storage.getItem(NESTING_GROUPS_KEY);
+      if (!txt) return { groups: [], assignment: {} };
+      const raw = JSON.parse(txt);
+      // v1→v2: форматы листов в старых группах писались полями «ширина×высота» —
+      // лист 2800×2070 (высота×ширина у владельца) лёг ландшафтом {w:2800,h:2070}.
+      // Канонический формат {w: ширина X, h: высота Y}: ландшафтные записи
+      // переворачиваем один раз (портретные из базы/fallback не трогаем).
+      if ((Number(raw.version) || 0) < 2) {
+        for (const g of raw.groups || []) {
+          if (!Array.isArray(g.sheets)) continue;
+          g.sheets = g.sheets.map((s) => {
+            const w = Number(s && s.w); const h = Number(s && s.h);
+            return w > 0 && h > 0 && h < w && !(w === 2440 && h === 1220) ? { w: h, h: w } : s;
+          });
+        }
+      }
+      return normalizeGroupsState(raw);
     } catch {
       return { groups: [], assignment: {} };
     }
@@ -224,7 +267,7 @@ export function createGroupsStore(opts = {}) {
   function persist() {
     if (!storage || typeof storage.setItem !== 'function') return false;
     try {
-      storage.setItem(NESTING_GROUPS_KEY, JSON.stringify({ version: 1, ...state }));
+      storage.setItem(NESTING_GROUPS_KEY, JSON.stringify({ version: 2, ...state }));
       return true;
     } catch { return false; }
   }
@@ -314,7 +357,7 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
   const gid = st.assignment[base.key] || null;
   const group = gid ? st.groups.find((g) => g.id === gid) || null : null;
   if (!group) {
-    return { ...base, configured: false, groupId: null, groupName: null, postprocessor: 'dxf', postprocessors: [], postSettings: {}, strategies: [...DEFAULT_STRATEGIES], spacing: 0, cutType: null, packAxis: 'optimal', saw: normalizeSaw(null) };
+    return { ...base, configured: false, groupId: null, groupName: null, postprocessor: 'dxf', postprocessors: [], postSettings: {}, strategies: [...DEFAULT_STRATEGIES], spacing: 0, cutType: null, packAxis: 'optimal', saw: normalizeSaw(null), engine: normalizeEngine(null) };
   }
   const sheets = normalizeSheets(group.sheets);
   return {
@@ -331,6 +374,7 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
     strategies: (group.strategies && group.strategies.length) ? [...group.strategies] : [...DEFAULT_STRATEGIES],
     packAxis: group.packAxis || 'optimal',
     saw: normalizeSaw(group.saw),
+    engine: normalizeEngine(group.engine),
     cutType: group.cutType || null,
     configured: (sheets.length ? sheets : base.sheets).length > 0,
     groupId: group.id,

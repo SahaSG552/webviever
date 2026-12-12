@@ -413,6 +413,19 @@ function applyMat4(e, x, y, z) {
  * @param {{visible?:boolean, opaque?:boolean, kind?:string}} [defaults]
  * @returns {Array} дескрипторы для computeVisibleFacets
  */
+// Кэш мировых габаритов по объекту: ключ — геометрия + matrixWorld.
+// Орбита камеры матриц панелей не меняет ⇒ worldBox/worldSphere (8 углов на
+// меш) не пересчитываются; сдвинулась панель — меняется только её ключ.
+const _nodeCache = new WeakMap();
+function _matrixKey(o) {
+  const e = o.matrixWorld && o.matrixWorld.elements;
+  if (!e) return '';
+  let s = '';
+  for (let i = 0; i < 16; i++) s += e[i].toFixed(3) + ',';
+  return s;
+}
+export function clearSceneNodesCache() { /* WeakMap сам чистит мёртвое; функция — для явного сброса в тестах */ }
+
 export function collectSceneNodes(root, defaults = {}) {
   const out = [];
   if (!root || !root.traverse) return out;
@@ -420,12 +433,20 @@ export function collectSceneNodes(root, defaults = {}) {
     if (!o.isMesh && !o.isLine) return;
     const node = o.userData && o.userData.node;
     if (!node) return;
-    const sphere = worldSphere(o);
-    if (!sphere) return;
+    const mk = _matrixKey(o) + '|' + (o.geometry ? o.geometry.uuid : '');
+    let hit = _nodeCache.get(o);
+    if (!hit || hit.key !== mk) {
+      const sphere = worldSphere(o);
+      if (!sphere) return;
+      hit = { key: mk, sphere, box: o.isMesh ? worldBox(o) : null };
+      _nodeCache.set(o, hit);
+    }
+    const sphere = { center: { ...hit.sphere.center }, radius: hit.sphere.radius };
     const id = node.uid === undefined || node.uid === null ? (o.id || '') : String(node.uid);
-    const box = o.isMesh ? worldBox(o) : null;
+    const box = hit.box;
     out.push({
       id,
+      ref: o,
       visible: o.visible !== false,
       // ПЕРЕКРЫВАТЬ могут только ОБЪЁМНЫЕ узлы: линии (габаритные рамки,
       // отрезки, размеры) не пишут глубину и ничего не закрывают (жалоба

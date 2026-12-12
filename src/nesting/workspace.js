@@ -442,7 +442,9 @@ function createWorkspace(rootEl, opts) {
     }
     // Нумерация листов — per материал+пост с единицы (finalizeSheets солвера /
     // renumber редактора), глобально НЕ перенумеровываем.
-    state.result = { source: 'browser', sheets, unplaced, strategies: state.strategyByMaterial };
+    let orderName = '';
+    try { orderName = state.getModel?.()?.root?.name || ''; } catch { orderName = ''; }
+    state.result = { source: 'browser', sheets, unplaced, strategies: state.strategyByMaterial, orderName: orderName || undefined };
   }
 
   /** После правки редактора: обновить дерево секции поста без перерендера редактора. */
@@ -823,8 +825,11 @@ function createWorkspace(rootEl, opts) {
           const pp = POSTPROCESSORS.find((x) => x.id === pid);
           const ps = (g.postSettings || {})[pid] || {};
           return `<div class="row"><span class="stat">${esc(pp?.label || pid)} файл:</span>`
-            + `<input type="text" style="width:190px" data-post-tpl="${esc(g.id)}:${esc(pid)}" value="${esc(ps.fileNameTemplate || '')}" placeholder="{order}-{material}" aria-label="Шаблон имени файла ${esc(pp?.label || pid)}">`
-            + `<input type="text" style="width:150px" data-post-mat="${esc(g.id)}:${esc(pid)}" value="${esc(ps.material || '')}" placeholder="Материал в файле" aria-label="Материал в файле ${esc(pp?.label || pid)}"></div>`;
+            + `<input type="text" style="width:190px" data-post-tpl="${esc(g.id)}:${esc(pid)}" value="${esc(ps.fileNameTemplate || '')}" placeholder="{order}-{material}-{sheet}" aria-label="Шаблон имени файла ${esc(pp?.label || pid)}">`
+            + `<input type="text" style="width:150px" data-post-mat="${esc(g.id)}:${esc(pid)}" value="${esc(ps.material || '')}" placeholder="Материал в файле" aria-label="Материал в файле ${esc(pp?.label || pid)}">`
+            + `<input type="text" style="width:140px" data-post-out="${esc(g.id)}:${esc(pid)}" value="${esc(ps.outputDir || '')}" placeholder="Подпапка в выбранной" aria-label="Подпапка сохранения ${esc(pp?.label || pid)}">`
+            + `<label><input type="checkbox" data-post-ofl="${esc(g.id)}:${esc(pid)}"${ps.createOrderFolder ? ' checked' : ''}> папка заказа</label>`
+            + `<label><input type="checkbox" data-post-mfl="${esc(g.id)}:${esc(pid)}"${ps.createMaterialFolder ? ' checked' : ''}> папка материала</label></div>`;
         }).join('')}
         <div class="row">
           <span class="stat">Стратегии раскроя:</span>
@@ -870,6 +875,13 @@ function createWorkspace(rootEl, opts) {
           ${normalizeSaw(g.saw).criteria.map((key, i) => `<label>${i + 1}. <select data-saw-crit="${esc(g.id)}:${i}" aria-label="Критерий ${i + 1}">
             ${BAZIS_CRITERIA.map((c) => `<option value="${c.id}"${c.id === key ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}
           </select></label>`).join('')}
+        </div>
+        <div class="row">
+          <span class="stat">Движок стратегий:</span>
+          <label>Seed <input type="number" class="num-s" min="0" step="1" value="${esc(g.engine?.seed ?? 0)}" data-eng-num="${esc(g.id)}:seed" title="Зерно генератора: одинаковый seed — воспроизводимый результат"></label>
+          <label>Вариантов BLF/extreme <input type="number" class="num-s" min="0" step="1" value="${esc(g.engine?.variantsCount ?? 0)}" data-eng-num="${esc(g.id)}:variantsCount" title="Сколько раскладок с разным порядком деталей; 0 — по стратегии (BLF 3, Extreme 4)"></label>
+          <label>Sparrow время, с <input type="number" class="num-s" min="0" step="1" value="${esc(g.engine?.timeLimitS ?? 30)}" data-eng-num="${esc(g.id)}:timeLimitS" title="Бюджет локального поиска Sparrow, секунд; 0 — без ограничения"></label>
+          <label><input type="checkbox" data-eng-rot="${esc(g.id)}"${g.engine?.allowRotation === false ? '' : ' checked'}> Гильотина: поворот на 90°</label>
         </div>
         <div class="hint">Материалы группы (перетащите между группами или в «Без группы»; × — убрать из группы):</div>
         ${matTable}
@@ -1107,6 +1119,33 @@ function createWorkspace(rootEl, opts) {
       }
       updSaw(gid, { criteria: vals });
     }));
+    body.querySelectorAll('[data-post-out]').forEach((inp) => inp.addEventListener('change', () => {
+      const [gid, pid] = inp.dataset.postOut.split(':');
+      const g = state.groupsStore.groups().find((x) => x.id === gid);
+      if (!g) return;
+      const cur = (g.postSettings || {})[pid] || {};
+      upd(gid, { postSettings: { ...(g.postSettings || {}), [pid]: { ...cur, outputDir: inp.value } } });
+    }));
+    const postFlag = (attr, field) => body.querySelectorAll(`[data-${attr}]`).forEach((cb) => cb.addEventListener('change', () => {
+      const [gid, pid] = cb.dataset[attr === 'post-ofl' ? 'postOfl' : 'postMfl'].split(':');
+      const g = state.groupsStore.groups().find((x) => x.id === gid);
+      if (!g) return;
+      const cur = (g.postSettings || {})[pid] || {};
+      upd(gid, { postSettings: { ...(g.postSettings || {}), [pid]: { ...cur, [field]: cb.checked } } });
+    }));
+    postFlag('post-ofl', 'createOrderFolder');
+    postFlag('post-mfl', 'createMaterialFolder');
+    body.querySelectorAll('[data-eng-num]').forEach((inp) => inp.addEventListener('change', () => {
+      const [gid, field] = inp.dataset.engNum.split(':');
+      const g = state.groupsStore.groups().find((x) => x.id === gid);
+      if (!g) return;
+      upd(gid, { engine: { ...(g.engine || {}), [field]: inp.value === '' ? 0 : Number(inp.value) } });
+    }));
+    body.querySelectorAll('[data-eng-rot]').forEach((cb) => cb.addEventListener('change', () => {
+      const g = state.groupsStore.groups().find((x) => x.id === cb.dataset.engRot);
+      if (!g) return;
+      upd(g.id, { engine: { ...(g.engine || {}), allowRotation: cb.checked } });
+    }));
     body.querySelectorAll('[data-grp-strats]').forEach((cb) => cb.addEventListener('change', () => {
       const [gid] = cb.dataset.grpStrats.split(':');
       const vals = [...body.querySelectorAll(`[data-grp-strats^="${gid}:"]`)].filter((x) => x.checked).map((x) => x.dataset.grpStrats.split(':')[1]);
@@ -1342,8 +1381,8 @@ function createWorkspace(rootEl, opts) {
             ? `<button type="button" data-pick-dir>Выбрать папку</button><span class="stat">${state.dirHandle ? esc(state.dirHandle.name || 'папка выбрана') : 'файлы скачает браузер'}</span>`
             : '<span class="hint">Выбор папки недоступен в этом браузере — файлы скачает браузер.</span>'}
         </div>
-        <p class="hint">Постпроцессоры групп (Базис/Filato/Selco) генерируются на сервере wm-nesting — stateless-эндпоинт раскроя их не отдаёт,
-        поэтому здесь доступны только DXF и JSON; файл станка не притворяемся готовым.</p>
+        <p class="hint">Имена файлов — по шаблону поста группы (Filato/Selco), подпапки поста (output_dir/заказ/материал)
+        создаются внутри выбранной папки. Сами файлы станка постов — следующий этап; здесь DXF по листам и JSON.</p>
         <div class="row"><button type="button" class="primary" data-save>Сохранить</button>
         <span class="err" data-save-err role="alert"></span></div>
       </fieldset>`;
@@ -1364,15 +1403,25 @@ function createWorkspace(rootEl, opts) {
     if (state.saveFormat === 'json') {
       files.push({ name: 'nesting-result.json', mime: 'application/json', data: JSON.stringify(nestingResultJson(state.result, configuredMaterials()), null, 2) });
     } else {
-      for (const f of sheetDxfFiles(state.result, configuredMaterials())) {
-        files.push({ name: f.name, mime: 'application/dxf', data: f.dxf });
+      const mats = configuredMaterials();
+      for (const f of sheetDxfFiles(state.result, mats)) {
+        const g = mats.find((m) => m.key === f.sheet.groupKey);
+        const ps = f.postId ? (g?.params?.postSettings || {})[f.postId] : null;
+        const relParts = [
+          ...(ps?.outputDir ? String(ps.outputDir).split(/[\\/]+/).filter(Boolean) : []),
+          ...(ps?.createOrderFolder ? [state.result.orderName || 'Заказ'] : []),
+          ...(ps?.createMaterialFolder && f.materialName ? [f.materialName] : []),
+        ].map((p) => String(p).replace(/[\\/:*?"<>|]+/g, '-').trim()).filter(Boolean);
+        files.push({ name: f.name, mime: 'application/dxf', data: f.dxf, relParts });
       }
     }
     if (!files.length) { if (errEl) errEl.textContent = 'Нет листов для сохранения.'; return; }
     try {
       if (state.dirHandle) {
         for (const f of files) {
-          const fh = await state.dirHandle.getFileHandle(f.name, { create: true });
+          let dir = state.dirHandle;
+          for (const part of f.relParts || []) dir = await dir.getDirectoryHandle(part, { create: true });
+          const fh = await dir.getFileHandle(f.name, { create: true });
           const w = await fh.createWritable();
           await w.write(f.data);
           await w.close();

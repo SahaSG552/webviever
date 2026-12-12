@@ -13,6 +13,10 @@ const TEX_ROOTS = [
   'E:\\Работа\\YandexDisk\\Bazis8\\Текстура',
   'E:\\Работа\\YandexDisk\\Bazis8\\Кабанизм\\#_Текстуры Материалов',
 ];
+const DOCKER_TEX_MAP = [
+  ['e:/работа/yandexdisk/bazis8/текстура', '/tex-roots/Текстура'],
+  ['e:/работа/yandexdisk/bazis8/кабанизм/#_текстуры материалов', '/tex-roots/Кабанизм'],
+];
 
 /** Плагин: /tex/<encodeURIComponent(путь)> → файл с диска (только из корней текстур). */
 const DRAW_LAYOUT_FILE = path.resolve(import.meta.dirname, 'draw-layout.json');
@@ -61,12 +65,28 @@ function drawLayoutServer() {
   };
 }
 
+function resolveTexPath(rawUrl) {
+  const rel = decodeURIComponent((rawUrl || '').replace(/^\/+/, ''));
+  const unixRel = rel.replace(/\\/g, '/');
+  const low = unixRel.toLowerCase();
+  if (process.platform !== 'win32') {
+    for (const [winPrefix, linuxPrefix] of DOCKER_TEX_MAP) {
+      if (low.startsWith(winPrefix)) {
+        const mapped = path.posix.join(linuxPrefix, unixRel.slice(winPrefix.length));
+        if (fs.existsSync(mapped) && fs.statSync(mapped).isFile()) return mapped;
+      }
+    }
+  }
+  const abs = path.normalize(rel).replace(/^([A-Za-z]):/, (m, d) => d.toUpperCase() + ':');
+  const ok = TEX_ROOTS.some((root) => abs.toLowerCase().startsWith(path.normalize(root).toLowerCase()));
+  if (!ok || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) return null;
+  return abs;
+}
+
 function texServer() {
   const middleware = (req, res, next) => {
-    let rel = decodeURIComponent((req.url || '').replace(/^\/+/, ''));
-    const abs = path.normalize(rel).replace(/^([A-Za-z]):/, (m, d) => d.toUpperCase() + ':');
-    const ok = TEX_ROOTS.some((root) => abs.toLowerCase().startsWith(path.normalize(root).toLowerCase()));
-    if (!ok || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) return next();
+    const abs = resolveTexPath(req.url);
+    if (!abs) return next();
     const ext = path.extname(abs).toLowerCase();
     const mime = ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg');
     res.setHeader('Content-Type', mime);

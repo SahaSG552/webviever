@@ -553,7 +553,7 @@ export function buildScene(model, scene) {
  *
  * @returns число панелей, которым назначена текстура
  */
-export async function applyMaterialTextures(group) {
+export async function applyMaterialTextures(group, onLoad) {
   if (!group) return 0;
   let map = null;
   try { map = await loadMaterialMap(); } catch { return 0; }
@@ -573,7 +573,6 @@ export async function applyMaterialTextures(group) {
   // miss → fetch → store; сети при повторе нет
   const blobUrl = new Map(); // url → blob: URL (фолбэк — сам url)
   await Promise.all([...urls.keys()].map(async (u) => blobUrl.set(u, await textureUrlSoft(u))));
-  const users = new Map();   // url → [{mesh, material}] этого прохода (для отката при сбое загрузки)
   let n = 0;
   group.traverse((o) => {
     const node = o.userData && o.userData.node;
@@ -583,16 +582,26 @@ export async function applyMaterialTextures(group) {
     let tex = texCache.get(r.url);
     if (tex && tex.userData && tex.userData.failed) return;   // файл текстуры недоступен — панель остаётся в базовом материале
     if (!tex) {
-      tex = loader.load(blobUrl.get(r.url) || r.url, undefined, undefined, () => {
+      tex = loader.load(blobUrl.get(r.url) || r.url, () => {
+        // картинка пришла — только теперь вешаем текстуру на материалы
+        for (const u of tex.userData.waiters) {
+          if (u.material.map) u.material.map.needsUpdate = true;
+          else { u.material.map = u.tex; u.material.needsUpdate = true; }
+        }
+        tex.userData.waiters = [];
+        if (onLoad) onLoad();
+      }, undefined, () => {
         // Текстура не загрузилась: без карты панель чернела (белый color ×
         // пустая текстура). Возвращаем базовый материал.
         tex.userData.failed = true;
-        for (const u of users.get(r.url) || []) {
+        for (const u of tex.userData.waiters) {
           if (u.mesh.userData.baseMat) u.mesh.material = u.mesh.userData.baseMat;
           u.mesh.userData.texMat = false;
           u.material.dispose();
         }
+        tex.userData.waiters = [];
       });
+      tex.userData.waiters = [];   // [{mesh, material, tex}] — ждут картинку (живут на текстуре: вызовов applyMaterialTextures несколько)
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
@@ -610,13 +619,19 @@ export async function applyMaterialTextures(group) {
     // горизонтальная = 1; u текстуры идёт вдоль X панели ⇒ вертикальную
     // разворачиваем на 90° (в мм-UV масштаб от поворота не зависит).
     if (Number(node.panel.tex) === 2) tex2.rotation = Math.PI / 2;
-    const material = new THREE.MeshStandardMaterial({ map: tex2, color: 0xffffff });
+    // Текстуру вешаем ТОЛЬКО когда картинка уже загружена: у TextureLoader
+    // texture.image === null до события load, а WebGPU-рендер на таком image
+    // падает (image.complete у null) — и падение внутри _renderScene оставляет
+    // renderer._renderTarget на внутреннем framebuffer-таргете: канвас замирает
+    // навсегда (куб видов при этом крутится). Клон делим источником с оригиналом,
+    // поэтому image приходит и к нему.
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff });
     applyPreset(material, node.panel.mat);   // M4: стекло/зеркало/металл/дерево
     if (!o.userData.texMat) o.userData.baseMat = o.material;   // базовый материал — для отката
     o.material = material;
     o.userData.texMat = true;
-    if (!users.has(r.url)) users.set(r.url, []);
-    users.get(r.url).push({ mesh: o, material });
+    if (tex.image) { material.map = tex2; material.needsUpdate = true; }
+    else (tex.userData.waiters ||= []).push({ mesh: o, material, tex: tex2 });
     n++;
   });
   return n;
@@ -900,7 +915,10 @@ export function highlight(obj, mode) {
         continue;
       }
       const orig = p.userData.origMat;
-      if (orig) { p.material = orig; if (!orig.userData || !orig.userData.furnitureFrame) applyModeProps(orig, modeName, false); }
+      // Проверка — по ОБЪЕКТУ p, а не по материалу orig: у Material свой
+      // userData={}, условие по нему всегда истинно, и applyModeProps
+      // перекрашивал общий материал тел сверления в непрозрачный белый.
+      if (orig) { p.material = orig; if (!p.userData.furnitureFrame) applyModeProps(orig, modeName, false); }
       // клон покрытия рентгена больше не нужен — освобождаем
       _disposeSelCover(p);
       delete p.userData.origMat;
@@ -909,6 +927,9 @@ export function highlight(obj, mode) {
   window.__picked = arr;
   for (const o of arr) {
     if (o.userData.op || o.userData.issue) continue; // оверлей операции/ошибки не подсвечиваем
+    // Тело сверления (fast.drill) — только рёбра: меш остаётся прозрачным и в
+    // выделении, иначе клик по крепежу превращал его в сплошные белые цилиндры.
+    if (o.userData.holeBody) continue;
     if (o.userData.draft) {
       // свой материал выделения на каждый чертёжный узел
       if (!o.userData.origMat) o.userData.origMat = o.material;

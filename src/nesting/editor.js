@@ -377,9 +377,10 @@ export function sheetSvgMarkup(sheet, { selectedInstanceId = null, selectedIds =
       + `<text x="${r3(cx)}" y="${r3(cy)}" font-size="${labelSize}">${esc(pl.part_id)}</text></g>`;
   }).join('');
   return `<svg viewBox="0 0 ${W} ${H}" style="width:min(100%, calc(72vh * ${W} / ${H}))" role="img" aria-label="Лист раскроя" data-sheet-svg>`
+    + '<g data-view>'
     + `<rect class="sheet-frame" x="0" y="0" width="${W}" height="${H}"/>`
     + (trim > 0 ? `<rect class="trim-frame" x="${trim}" y="${trim}" width="${W - 2 * trim}" height="${H - 2 * trim}"/>` : '')
-    + parts + '</svg>';
+    + parts + '</g></svg>';
 }
 
 const CSS = `
@@ -390,7 +391,7 @@ const CSS = `
 .bv-nest-ed .sheet-btn.sel{background:var(--bv-selected-bg);color:var(--bv-ink);border-color:var(--bv-selected-line)}
 .bv-nest-ed .sheet-btn.drop-ok{border-color:var(--bv-ok)}
 .bv-nest-ed .canvas-wrap{flex:1;min-width:0;background:var(--bv-paper);border:1px solid var(--bv-paper-line);border-radius:var(--bv-r-sm);padding:var(--bv-sp-1);position:relative}
-.bv-nest-ed .canvas-wrap svg{width:100%;height:auto;display:block;touch-action:none}
+.bv-nest-ed .canvas-wrap svg{width:100%;height:auto;display:block;touch-action:none;cursor:grab}
 .bv-nest-ed .marquee{position:absolute;border:1px solid var(--bv-accent);background:var(--bv-accent-weak);pointer-events:none;z-index:2}
 .bv-nest-ed svg .sheet-frame{fill:none;stroke:var(--bv-ink-2);stroke-width:6}
 .bv-nest-ed svg .trim-frame{fill:none;stroke:var(--bv-ink-3);stroke-width:3;stroke-dasharray:18 10}
@@ -455,6 +456,30 @@ export function mountEditor(host, opts = {}) {
   let selectedInst = opts.initialSelectedInstanceId || null;
   const selection = new Set(); // instanceId на текущем листе (группа drag/rotate)
   if (selectedInst) selection.add(selectedInst);
+  // pan/zoom холста (svg-pan-zoom оригинала): transform на <g data-view>,
+  // pointer→лист пересчитывается через обратное преобразование.
+  const view = { k: 1, x: 0, y: 0, sheet: -1 };
+  function applyView(scope) {
+    const g = scope?.querySelector?.('[data-view]');
+    if (g) g.setAttribute('transform', `translate(${r3(view.x)} ${r3(view.y)}) scale(${r3(view.k)})`);
+    const lbl = scope?.querySelector?.('[data-zoom-label]');
+    if (lbl) lbl.textContent = `${Math.round(view.k * 100)}%`;
+  }
+  function zoomAt(svg, clientX, clientY, factor) {
+    const sheet = result.sheets[selectedSheet];
+    if (!sheet || !svg) return;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const W = Number(sheet.format.w) || 1; const H = Number(sheet.format.h) || 1;
+    const cx = (clientX - rect.left) / rect.width * W;
+    const cy = (clientY - rect.top) / rect.height * H;
+    const nk = Math.min(50, Math.max(0.05, view.k * factor));
+    const s = nk / view.k;
+    view.x = cx - (cx - view.x) * s;
+    view.y = cy - (cy - view.y) * s;
+    view.k = nk;
+    applyView(svg.closest?.('.bv-nest-ed') || svg.parentElement || svg);
+  }
   let invalidInst = null;
   let errorText = '';
   const undoStack = [];
@@ -509,6 +534,7 @@ export function mountEditor(host, opts = {}) {
   }
 
   function render() {
+    if (view.sheet !== selectedSheet) { view.k = 1; view.x = 0; view.y = 0; view.sheet = selectedSheet; }
     host.innerHTML = '';
     const wrap = doc.createElement('div');
     wrap.className = 'bv-nest-ed';
@@ -544,17 +570,22 @@ export function mountEditor(host, opts = {}) {
           <div class="canvas-wrap" data-canvas>${sheet ? sheetSvgMarkup(sheet, { selectedInstanceId: selectedInst, selectedIds: selection, invalidInstanceId: invalidInst, partOf: (pl) => partOfInSheet(sheet, pl) }) : '<span>Нет листов</span>'}</div>
           <div class="row" style="display:flex;gap:var(--bv-sp-1);flex-wrap:wrap;margin-top:var(--bv-sp-2)">
             <button type="button" data-add-sheet>＋ Лист формата материала</button>
+            <button type="button" data-zoom-out aria-label="Уменьшить">−</button>
+            <span class="stat" data-zoom-label>100%</span>
+            <button type="button" data-zoom-in aria-label="Увеличить">+</button>
+            <button type="button" data-zoom-fit>Вписать</button>
             <button type="button" data-rotate ${sel && canRot ? '' : 'disabled'} title="${canRot ? 'Повернуть выделенные на 90° вокруг центра группы (или ПКМ по детали)' : 'Поворот на 90° запрещён: зерно или режим группы'}">Повернуть 90°</button>
             <button type="button" data-undo ${undoStack.length ? '' : 'disabled'} title="Отменить последнюю правку (Ctrl+Z)">Отменить</button>
             <button type="button" data-remove ${sel ? '' : 'disabled'}>Снять с листа</button>
             <span class="err" role="alert">${esc(errorText)}</span>
           </div>
-          <div class="hint">Тяните деталь или группу (Ctrl/Shift+клик — группа, Shift+drag по полю — рамка): магнит к рёбрам соседей, при дропе соседи отодвигаются. ПКМ по детали — поворот.</div>
+          <div class="hint">Тяните деталь или группу (Ctrl/Shift+клик — группа, Shift+drag по полю — рамка): магнит к рёбрам соседей, при дропе соседи отодвигаются. ПКМ по детали — поворот. Пустой холст — панорама, колесо — зум к курсору, двойной клик — приблизить.</div>
           ${unplaced ? `<div><div class="hint">Не размещены:</div>${unplaced}</div>` : ''}
         </div>
       </div>`;
     host.appendChild(wrap);
     bind(wrap);
+    applyView(wrap);
   }
 
   function renumber() {
@@ -809,6 +840,15 @@ export function mountEditor(host, opts = {}) {
     if (rotBtn) rotBtn.addEventListener('click', () => rotateGroup90(null));
     const undoBtn = wrap.querySelector('[data-undo]');
     if (undoBtn) undoBtn.addEventListener('click', undo);
+    const zoomCenter = (factor) => {
+      const svg = wrap.querySelector('[data-sheet-svg]');
+      if (!svg) return;
+      const rect = svg.getBoundingClientRect();
+      zoomAt(svg, rect.left + rect.width / 2, rect.top + rect.height / 2, factor);
+    };
+    wrap.querySelector('[data-zoom-in]')?.addEventListener('click', () => zoomCenter(1.3));
+    wrap.querySelector('[data-zoom-out]')?.addEventListener('click', () => zoomCenter(1 / 1.3));
+    wrap.querySelector('[data-zoom-fit]')?.addEventListener('click', () => { view.k = 1; view.x = 0; view.y = 0; applyView(wrap); });
     wrap.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undo(); }
     });
@@ -820,6 +860,7 @@ export function mountEditor(host, opts = {}) {
 
   function drawGuides(svg, sheet, refX, refY) {
     if (!svg) return;
+    const host = svg.querySelector('[data-view]') || svg; // направляющие — в контентных СК (pan/zoom)
     svg.querySelectorAll('[data-guide]').forEach((n) => n.remove());
     const { w: W, h: H } = sheetDims(sheet);
     const mk = (attrs) => {
@@ -827,7 +868,7 @@ export function mountEditor(host, opts = {}) {
       ln.setAttribute('data-guide', '1');
       ln.setAttribute('class', 'guide');
       for (const [k, v] of Object.entries(attrs)) ln.setAttribute(k, String(r3(v)));
-      svg.appendChild(ln);
+      host.appendChild(ln);
     };
     if (refX != null) mk({ x1: refX, y1: 0, x2: refX, y2: H });
     if (refY != null) mk({ x1: 0, y1: H - refY, x2: W, y2: H - refY });
@@ -848,14 +889,31 @@ export function mountEditor(host, opts = {}) {
     if (!svg) return;
     let drag = null;
     let marquee = null;
+    let pan = null;
+
+    svg.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      zoomAt(svg, e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015));
+    }, { passive: false });
+    svg.addEventListener('dblclick', (e) => {
+      if (!e.target.closest?.('[data-inst]')) zoomAt(svg, e.clientX, e.clientY, 1.6);
+    });
 
     svg.addEventListener('pointerdown', (e) => {
       const sheet = result.sheets[selectedSheet];
       if (!sheet) return;
       const rect = svg.getBoundingClientRect();
       const W = Number(sheet.format.w) || 1;
-      const scale = rect.width > 0 ? W / rect.width : 1;
+      const H = Number(sheet.format.h) || 1;
+      const scale = (rect.width > 0 ? W / rect.width : 1) / view.k;
       const target = e.target.closest?.('[data-inst]');
+      if (e.button === 1 || (!target && e.button === 0 && !e.shiftKey)) {
+        // панорама: средний клик где угодно / левый клик по пустому холсту (svg-pan-zoom)
+        e.preventDefault();
+        pan = { cx: e.clientX, cy: e.clientY, vx: view.x, vy: view.y, rectW: rect.width || 1, rectH: rect.height || 1, W, H };
+        try { svg.setPointerCapture(e.pointerId); } catch { /* noop */ }
+        return;
+      }
       if (!target) {
         // marquee: Shift+drag по пустому холсту (edMarquee оригинала)
         if (!(e.shiftKey && e.button === 0)) return;
@@ -896,6 +954,12 @@ export function mountEditor(host, opts = {}) {
     });
 
     svg.addEventListener('pointermove', (e) => {
+      if (pan) {
+        view.x = pan.vx + (e.clientX - pan.cx) * pan.W / pan.rectW;
+        view.y = pan.vy + (e.clientY - pan.cy) * pan.H / pan.rectH;
+        applyView(wrap);
+        return;
+      }
       if (marquee) {
         const wr = marquee.wrapEl.getBoundingClientRect();
         const x = Math.min(e.clientX, marquee.x0) - wr.left;
@@ -995,12 +1059,13 @@ export function mountEditor(host, opts = {}) {
       const rect = svg.getBoundingClientRect();
       const W = Number(sheet.format?.w) || 0;
       const H = Number(sheet.format?.h) || 0;
-      const sx = rect.width > 0 ? W / rect.width : m.scale;
-      const sy = rect.height > 0 ? H / rect.height : m.scale;
-      const x1 = (Math.min(e.clientX, m.x0) - rect.left) * sx;
-      const x2 = (Math.max(e.clientX, m.x0) - rect.left) * sx;
-      const y1 = H - (Math.max(e.clientY, m.y0) - rect.top) * sy;
-      const y2 = H - (Math.min(e.clientY, m.y0) - rect.top) * sy;
+      // клиент → viewBox → контент (обратный pan/zoom), Y листа вверх
+      const toCx = (cx) => (((cx - rect.left) / (rect.width || 1) * W) - view.x) / view.k;
+      const toCy = (cy) => (((cy - rect.top) / (rect.height || 1) * H) - view.y) / view.k;
+      const x1 = Math.min(toCx(e.clientX), toCx(m.x0));
+      const x2 = Math.max(toCx(e.clientX), toCx(m.x0));
+      const y1 = H - Math.max(toCy(e.clientY), toCy(m.y0));
+      const y2 = H - Math.min(toCy(e.clientY), toCy(m.y0));
       if (!e.shiftKey && !e.ctrlKey && !e.metaKey) selection.clear();
       for (const pl of sheet.placements || []) {
         const bb = placementBBox(partOfInSheet(sheet, pl), pl, sheet);
@@ -1010,6 +1075,7 @@ export function mountEditor(host, opts = {}) {
     };
 
     const finish = (e) => {
+      if (pan) { pan = null; return; }
       if (marquee) { finishMarquee(e || { clientX: marquee.x0, clientY: marquee.y0 }); return; }
       if (!drag) return;
       const d = drag;

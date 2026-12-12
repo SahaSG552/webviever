@@ -252,6 +252,9 @@ test('workspace stage 3: postprocessor -> sheets -> parts chips, collapsed by de
   assert.ok(!root.querySelector('.bv-nest-ed .part-item'), 'editor part list hidden (single hierarchy)');
   const svg = root.querySelector('[data-sheet-svg]');
   assert.ok(svg.getAttribute('viewBox').startsWith('0 0 2070 2780'), 'sheet rendered portrait: width X, height Y');
+  assert.ok(svg.querySelector('[data-view]'), 'pan/zoom view group present');
+  assert.ok(root.querySelector('[data-zoom-label]'), 'zoom controls present');
+  assert.ok(root.querySelector('[data-zoom-fit]'), 'zoom fit button present');
   ws.state.stage = 0;
   ws.render();
 });

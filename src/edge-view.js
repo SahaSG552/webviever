@@ -9,6 +9,7 @@ import { edgeRibbons, unEdgeRibbons } from './ops/edge-geometry.js';
 import { edgeMaterialByName } from './materials.js';
 import { loadMaterialMap, resolveMaterial } from './mattex.js';
 import { applyPreset } from './ops/render-presets.js';
+import { textureUrlSoft } from './store/tex-cache.js';
 
 const DEFAULT_EDGE = '#b98a5a';
 const DEFAULT_MISSING = '#ff6b6b';   // --bv-danger (тёмная тема); ниже — токен
@@ -138,7 +139,7 @@ const edgeTexCache = new Map();
  * (applyEdgeColors), missing-маркеры не трогаются. Асинхронно, fire-and-forget.
  * @returns число полос, получивших текстуру
  */
-export async function applyEdgeTextures(group) {
+export async function applyEdgeTextures(group, onLoad) {
   if (!group) return 0;
   let map;
   try { map = await loadMaterialMap(); } catch { return 0; }
@@ -153,15 +154,35 @@ export async function applyEdgeTextures(group) {
     try { r = resolveMaterial(map, e.mat); } catch { /* фолбэк — цвет */ }
     urlOf.set(e.mat, r);
   }
+  const uniqueUrls = new Set();
+  for (const r of urlOf.values()) if (r && r.url) uniqueUrls.add(r.url);
+  const blobUrl = new Map();
+  await Promise.all([...uniqueUrls].map(async (u) => blobUrl.set(u, await textureUrlSoft(u))));
   let n = 0;
   for (const mesh of meshes) {
     const r = urlOf.get(mesh.userData.edge.mat);
     if (!r || !r.url) continue;
     let tex = edgeTexCache.get(r.url);
+    if (tex && tex.userData && tex.userData.failed) continue;
     if (!tex) {
-      tex = loader.load(r.url, undefined, undefined, () => {
-        edgeTexCache.delete(r.url);
+      tex = loader.load(blobUrl.get(r.url) || r.url, () => {
+        // картинка пришла — только теперь вешаем текстуру на материалы
+        for (const u of tex.userData.waiters) {
+          if (u.material.map) u.material.map.needsUpdate = true;
+          else { u.material.map = u.tex; u.material.needsUpdate = true; }
+        }
+        tex.userData.waiters = [];
+        if (onLoad) onLoad();
+      }, undefined, () => {
+        tex.userData.failed = true;
+        for (const u of tex.userData.waiters) {
+          if (u.baseMat) u.mesh.material = u.baseMat;
+          u.mesh.userData.edgeTex = false;
+          u.material.dispose();
+        }
+        tex.userData.waiters = [];
       });
+      tex.userData.waiters = [];   // [{mesh, material, baseMat, tex}] — ждут картинку (живут на текстуре: вызовов applyEdgeTextures несколько)
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
@@ -171,8 +192,9 @@ export async function applyEdgeTextures(group) {
     const tex2 = tex.clone();
     tex2.needsUpdate = true;
     tex2.repeat.set(1000 / (r.texW || 1000), 1000 / (r.texH || 1000));
+    // Текстуру вешаем ТОЛЬКО когда картинка уже загружена (см. build.js:
+    // image === null до load роняет WebGPU-кадр и замораживает канвас).
     const material = new THREE.MeshStandardMaterial({
-      map: tex2,
       color: 0xffffff,
       side: THREE.DoubleSide,
       polygonOffset: true,
@@ -180,8 +202,11 @@ export async function applyEdgeTextures(group) {
       polygonOffsetUnits: -2,
     });
     applyPreset(material, mesh.userData.edge.mat);   // M4
+    const baseMat = mesh.material;
     mesh.material = material;
     mesh.userData.edgeTex = true;
+    if (tex.image) { material.map = tex2; material.needsUpdate = true; }
+    else (tex.userData.waiters ||= []).push({ mesh, material, baseMat, tex: tex2 });
     n++;
   }
   return n;

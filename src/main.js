@@ -10,7 +10,7 @@ import { readB3dSmart } from './b3d/readb3d-async.js';
 import { markSchemes } from './furn/scheme.js';
 import { saveB3dBytes, verifyB3dRoundTrip } from './b3d/save.js';
 import { buildScene, buildNode, highlight, shapeFromContour, setDraftVisible, setDraftBaseVisible, applyMaterialTextures } from './build.js';
-import { st, objByUid, brepByUid, renderer, scene, camera, controls } from './app/state.js';
+import { st, objByUid, brepByUid, renderer, scene, camera, controls, gpuDevice, gpuNote, fallbackToWebgl, threeWebgpuModule } from './app/state.js';
 import { initSaveB3d, isB3dDoc, writeModelFile, bytesB64, modelPreviewPng, buildB3dSave, writeB3dFile } from './app/save-b3d.js';
 import { SEL_EDGE_COLOR, kindOfNode, NODE_KIND, edgePlan } from './viewmodes.js';
 import {
@@ -103,7 +103,7 @@ import {
 } from './app/tree.js';
 import {
   buildPanelPart, partGeometry, worldMatrixArray, exportStepWorld, exportMeshWorld,
-  brepDispose, brepClear, warmWorker, cutDebug, panelDebug,
+  brepDispose, brepClear, warmWorker, brepPoolSize, cutDebug, panelDebug,
   planElasticResizeModel, planElasticMinResizeModel, applyElasticPlanModel,
   modelElasticPlanes, modelWorldBBox, modelWorldFrame, planDrivingDimensionResize,
   drivingDimensionOwner, planNodeRotate, axisIndex, planeWeight, AUTO_PLANE_GAP,
@@ -253,7 +253,10 @@ function applyRenderEnv() {
   renderer.toneMappingExposure = 1.0;
   if (envOn) {
     if (!scene.environment) {
-      pmrem = pmrem || new THREE.PMREMGenerator(renderer);
+      // PMREMGenerator из 'three' — WebGL-версия (GLSL); на WebGPU нужен свой
+      // (NodeMaterial), иначе генератор падает.
+      const PM = (renderer.isWebGPURenderer && threeWebgpuModule && threeWebgpuModule.PMREMGenerator) || THREE.PMREMGenerator;
+      pmrem = pmrem || new PM(renderer);
       scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     }
   } else {
@@ -1359,26 +1362,32 @@ async function buildAllBrep(auto) {
   const endProgress = progressBegin('BREP: построение');
   const t0 = performance.now();
   try {
-  let done = 0, failed = 0;
-  for (const m of meshes) {
-    while (userInteracting && myLoad === st.loadSeq) await new Promise(r => setTimeout(r, 300)); // не строим пока крутят сцену
-    if (myLoad !== st.loadSeq) return; // загрузили новую модель — стоп
-    const errorsBefore = st.brepErrors.length;
-    try {
-      await brepMesh(m, m.userData.node);
-      done++;
-      // Сюда входят и ошибки отдельных операций, которые не валят сборку всей панели.
-      failed += st.brepErrors.length - errorsBefore;
+  let done = 0, failed = 0, cursor = 0;
+  const workers = Math.min(brepPoolSize(), meshes.length);
+  const runOne = async () => {
+    while (cursor < meshes.length) {
+      while (userInteracting && myLoad === st.loadSeq) await new Promise(r => setTimeout(r, 300)); // не строим пока крутят сцену
+      if (myLoad !== st.loadSeq) return; // загрузили новую модель — стоп
+      const m = meshes[cursor++];
+      if (!m) break;
+      const errorsBefore = st.brepErrors.length;
+      try {
+        await brepMesh(m, m.userData.node);
+        done++;
+        // Сюда входят и ошибки отдельных операций, которые не валят сборку всей панели.
+        failed += st.brepErrors.length - errorsBefore;
+      }
+      catch (e) {
+        failed++;
+        const n = m.userData.node;
+        st.brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message });
+      }
+      progressSet(done, meshes.length, `BREP ${done}/${meshes.length}`);
+      if (done % 10 === 0 || done === meshes.length) setStats(`BREP ${done}/${meshes.length}...`);
+      await new Promise(r => setTimeout(r, 0)); // дать отрисоваться
     }
-    catch (e) {
-      failed++;
-      const n = m.userData.node;
-      st.brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message });
-    }
-    progressSet(done, meshes.length, `BREP ${done}/${meshes.length}`);
-    if (done % 10 === 0) setStats(`BREP ${done}/${meshes.length}...`);
-    await new Promise(r => setTimeout(r, 0)); // дать отрисоваться
-  }
+  };
+  await Promise.all(Array.from({ length: workers }, runOne));
   if (myLoad !== st.loadSeq) return;
   setStats(`BREP готово: ${done} панелей, ошибок ${failed}, ${(performance.now() - t0).toFixed(0)} мс`);
   if (st.brepErrors.length) console.warn('BREP ошибки:', st.brepErrors);
@@ -3322,6 +3331,18 @@ let downX = 0, downY = 0, downBtn = 0;
 // Камера (орбита/зум/панорама/flyTo), любое движение/нажатие над канвасом
 // (hover, рамка, манипулятор, режимы инструментов).
 controls.addEventListener('change', markRenderDirty);
+// pixelRatio 1 на время орбиты/зума: число пикселей ×(dpr²) — главный расход
+// fill-rate; по окончании жеста возвращаем обычный (если не включён fast).
+// На WebGPU setPixelRatio — реаллокация канвас-текстуры посреди жеста, а на
+// WebGL2 та же смена размера очищает холст: без markRenderDirty после неё
+// съеденный флагом dirty кадр не перерисуется (пустой экран после отпускания).
+if (!renderer.isWebGPURenderer) {
+  controls.addEventListener('start', () => { if (!fastOn) renderer.setPixelRatio(1); });
+  controls.addEventListener('end', () => {
+    if (!fastOn) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    markRenderDirty();
+  });
+}
 renderer.domElement.addEventListener('pointerdown', () => markRenderDirty());
 renderer.domElement.addEventListener('pointermove', () => markRenderDirty());
 renderer.domElement.addEventListener('wheel', () => markRenderDirty(), { passive: true });
@@ -3336,8 +3357,30 @@ marqueeEl.className = 'marquee';
 marqueeEl.style.display = 'none';
 document.body.appendChild(marqueeEl);
 
+/**
+ * Экранные пороги рейкаста для линий/точек: three берёт params.Line.threshold
+ * в МИРОВЫХ единицах (дефолт 1мм) — на отдалении линию/мелкий элемент вообще
+ * невозможно кликнуть. Порог = ~6px на глубине цели камеры.
+ */
+function syncPickThresholds() {
+  const cam = st.activeCam;
+  if (!cam) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  const hPx = Math.max(1, r.height);
+  let wpp;
+  if (cam.isOrthographicCamera) wpp = (cam.top - cam.bottom) / (cam.zoom || 1) / hPx;
+  else {
+    const d = controls.target ? cam.position.distanceTo(controls.target) : 1000;
+    wpp = 2 * d * Math.tan(((cam.fov || 50) * Math.PI / 180) / 2) / hPx;
+  }
+  const t = Math.max(0.25, 6 * wpp);
+  raycaster.params.Line.threshold = t;
+  raycaster.params.Points.threshold = t;
+}
+
 function pickSolidAt(clientX, clientY) {
   if (!st.modelGroup) return null;
+  syncPickThresholds();
   const r = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, st.activeCam);
@@ -3347,6 +3390,48 @@ function pickSolidAt(clientX, clientY) {
       && !h.object.userData.edge && !h.object.userData.edgeLayer
       && kindOfNode(nd) === NODE_KIND.SOLID && isShown(h.object);
   }) || null;
+}
+
+/**
+ * Клик-допуск для мелких элементов: точный рейкаст промахнулся — берём объект,
+ * чья экранная рамка (проекция bbox) ближе всего к курсору (в пределах ~10px).
+ * При равенстве — меньшая площадь рамки (тонкая линия/мелкий крепёж важнее
+ * большой панели позади), затем ближайшая глубина. Только клик, не hover.
+ */
+function pickNearAt(clientX, clientY) {
+  if (!st.modelGroup) return null;
+  const cam = st.activeCam;
+  const r = renderer.domElement.getBoundingClientRect();
+  const pt = new THREE.Vector3();
+  const box = new THREE.Box3();
+  let best = null, bestScore = Infinity, bestArea = Infinity, bestDepth = Infinity;
+  st.modelGroup.traverse(o => {
+    const ud = o.userData;
+    if (!ud || !ud.node || ud.op || ud.issue || ud.edgeLayer) return;
+    if (!(o.isMesh || o.isLine || o.isPoints) || !isShown(o)) return;
+    box.setFromObject(o);
+    if (box.isEmpty()) return;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, behind = false, depth = Infinity;
+    for (let i = 0; i < 8; i++) {
+      pt.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).project(cam);
+      if (pt.z > 1) { behind = true; break; }
+      const sx = r.left + (pt.x * 0.5 + 0.5) * r.width;
+      const sy = r.top + (-pt.y * 0.5 + 0.5) * r.height;
+      if (sx < minX) minX = sx; if (sx > maxX) maxX = sx;
+      if (sy < minY) minY = sy; if (sy > maxY) maxY = sy;
+      if (pt.z < depth) depth = pt.z;
+    }
+    if (behind) return;
+    const dx = clientX < minX ? minX - clientX : clientX > maxX ? clientX - maxX : 0;
+    const dy = clientY < minY ? minY - clientY : clientY > maxY ? clientY - maxY : 0;
+    const score = Math.hypot(dx, dy);
+    const area = (maxX - minX) * (maxY - minY);
+    if (score < bestScore - 0.001
+      || (Math.abs(score - bestScore) <= 0.001 && (area < bestArea - 1 || (Math.abs(area - bestArea) <= 1 && depth < bestDepth)))) {
+      best = o; bestScore = score; bestArea = area; bestDepth = depth;
+    }
+  });
+  return bestScore <= 10 ? best : null;
 }
 
 // ── СЕЧЕНИЕ: drag ручки плоскости (§render3d-plan R3) ──
@@ -3456,7 +3541,8 @@ function setHoverObj(obj, uid, name) {
   }
   if (stHoverEl) stHoverEl.textContent = name ? '· ' + name : '';
 }
-function maybeHover(e) {
+let hoverSeq = 0;
+async function maybeHover(e) {
   if (fastOn) return; // «Быстрый»: рейкаст наведения отключён (§render3d-plan R4)
   const now = performance.now();
   if (now - hoverT < 60) return;                      // троттлинг рейкаста
@@ -3473,10 +3559,13 @@ function maybeHover(e) {
   hoverCacheKey = key;
   // perf3d(b): сначала GPU-id проход (O отрисовок, без перебора треугольников);
   // успешный проход по фону (lastOk) — объекта нет, рейкаст не нужен. Полный
-  // рейкаст остаётся только фолбэком на ошибку GPU-прохода.
+  // рейкаст остаётся только фолбэком на ошибку GPU-прохода. На WebGPU проход
+  // асинхронный (pickAtAsync, ~1 кадр): seq-токен отсекает устаревшие ответы.
+  const seq = ++hoverSeq;
   let hitObj = null, nd = null;
   if (gpuPicker) {
-    const guid = gpuPicker.pickAt(e.clientX, e.clientY, st.activeCam, renderer.domElement);
+    const guid = await gpuPicker.pickAtAsync(e.clientX, e.clientY, st.activeCam, renderer.domElement);
+    if (seq !== hoverSeq) return;   // мышь/камера успели уйти — ответ устарел
     if (guid != null) {
       const grp = objByUid.get(uk(guid));
       const gnd = grp && grp.userData && grp.userData.node;
@@ -3600,6 +3689,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (e.button !== 0 || moved > 4) return; // drag = орбита, не выбор
   if (!st.modelGroup) return;
   const ndc = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  syncPickThresholds();
   raycaster.setFromCamera(ndc, st.activeCam);
   const hits = raycaster.intersectObject(st.modelGroup, true);
   // клик по маркеру обработки → подсветить строку в таблице (двусторонняя связь)
@@ -3628,7 +3718,12 @@ renderer.domElement.addEventListener('pointerup', e => {
     openDimInput(dimHit.object.userData.node, e.clientX, e.clientY);
     return;
   }
-  const hit = hits.find(h => h.object.userData.node && isShown(h.object));
+  let hit = hits.find(h => h.object.userData.node && isShown(h.object));
+  if (!hit) {
+    // точный рейкаст промахнулся по мелкому элементу/линии — экранный допуск
+    const near = pickNearAt(e.clientX, e.clientY);
+    if (near) hit = { object: near };
+  }
   lastCanvasClick = { x: e.clientX, y: e.clientY, hit: hit ? String(hit.object.userData.node.uid) : null };
   if (!hit) {
     // клик в пустоту — снять всё (как в БАЗИС); clearSelOp вызовет showInfo(null) ниже сам
@@ -5180,7 +5275,11 @@ function buildOpObj(n, kind, idx, mesh) {
   const grp = new THREE.Group();
   const sol = [], dash = [];
   const fillMat = new THREE.MeshBasicMaterial({ color: 0xff5a1f, side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false });
-  const dashMat = new THREE.LineDashedMaterial({ color: 0xffb347, dashSize: 12, gapSize: 8, transparent: true, opacity: 0.95, depthTest: false });
+  // Пунктир: геометрия уже нарезана на штрихи (dashedSegsFromEdges), поэтому
+  // материал — обычный LineBasic. LineDashedMaterial требует атрибут lineDistance,
+  // которого здесь нет: на WebGPU three ругается «Vertex attribute "lineDistance"
+  // not found», на WebGL пунктир вырождался в сплошную линию.
+  const dashMat = new THREE.LineBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.95, depthTest: false });
   let geo, center = new THREE.Vector3(), quat = null, p0, through = false;
 
   const traj = c.traj && c.traj.elems;
@@ -5926,7 +6025,7 @@ function loadModel(model, name, b3dBytes) {
     materialsDb = db;
     if (st.currentModel === model && st.modelGroup) {
       applyEdgeColors(st.modelGroup, db);
-      applyEdgeTextures(st.modelGroup).catch(() => {});
+      applyEdgeTextures(st.modelGroup, markRenderDirty).catch(() => {});
     }
   }).catch(() => {});
   attachFurnitureMeshes(model, st.modelGroup);
@@ -5936,9 +6035,10 @@ function loadModel(model, name, b3dBytes) {
   fitView();
   // текстуры материалов (БД материалов → карта public/materials-tex.json):
   // подмена заливки панелей; фолбэк — цвет материала
-  applyMaterialTextures(st.modelGroup).then(n => {
+  applyMaterialTextures(st.modelGroup, markRenderDirty).then(n => {
     if (n) setStats(`текстур материалов: ${n}`);
     syncSketchGhost();
+    markRenderDirty();
   }).catch(() => {});
   const dispName = (name || model.file || '').split('\\').pop();
   const modelEl = document.getElementById('modelname');
@@ -6404,6 +6504,7 @@ function applyEdgeBrushAt(mesh, remove) {
  */
 function pickPointAt(clientX, clientY) {
   if (!st.modelGroup) return null;
+  syncPickThresholds();
   const r = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(
     ((clientX - r.left) / r.width) * 2 - 1,
@@ -6440,7 +6541,11 @@ const gpuPicker = new GpuPicker(renderer, {
 });
 gpuPicker.setTHREE(THREE);
 window.__gpuPickUid = (x, y) => (st.modelGroup
-  ? gpuPicker.pickAt(x, y, st.activeCam, renderer.domElement) : null);
+  // WebGPU: Promise (async readback); WebGL2: синхронный uid. Оба — await-safe.
+  ? (renderer.isWebGPURenderer
+    ? gpuPicker.pickAtAsync(x, y, st.activeCam, renderer.domElement)
+    : gpuPicker.pickAt(x, y, st.activeCam, renderer.domElement))
+  : null);
 window.__gpuPicker = gpuPicker;   // отладка/e2e
 
 // ── ПОДСВЕТКА НАВЕДЕНИЯ (инструмент построений в 3D) ───────────────────────────
@@ -6601,6 +6706,15 @@ function updateSection() {
   const n = new THREE.Vector3(secAxis === 'x' ? 1 : 0, secAxis === 'y' ? 1 : 0, secAxis === 'z' ? 1 : 0);
   if (secFlip) { n.negate(); clipPlane.set(n, -base); } else clipPlane.set(n, base);
   clipPlane.normal.negate();
+  // WebGPU: глобальных renderer.clippingPlanes у three нет (нужен ClippingGroup
+  // в графе сцены) — сечение там не режется. Говорим об этом прямо, а не
+  // молча показываем целую модель.
+  if (renderer.isWebGPURenderer) {
+    setStats('Сечение недоступно на WebGPU — переключитесь на WebGL2 (кнопка в «Диагностике»)');
+    layoutSectionHelpers(base, secAxis, c, s);
+    markRenderDirty();
+    return;
+  }
   renderer.clippingPlanes = [clipPlane];
   layoutSectionHelpers(base, secAxis, c, s);
   markRenderDirty();
@@ -6647,30 +6761,28 @@ const xrayFacets = {
     this.key = key;
     // перекрытие: выделенный узел перекрыт ВИДИМЫМ непрозрачным узлом
     const list = nodes.map(normalizeNode).filter(Boolean);
+    const byId = new Map(list.map(x => [x.id, x]));
     const selIds = new Set(sel.map(n => String(n.uid)));
     const blockers = list.filter(x => x.visible && x.opaque && !selIds.has(x.id));
     // МЕШИ выделения берём из ТЕКУЩЕЙ сцены: у узла карта objByUid может
     // указывать на ГРУППУ (без материала), а window.__picked после
     // перестроения сцены содержит уже удалённые объекты.
     const covered = new Set();
-    st.modelGroup.traverse(o => {
-      if (!o.isMesh || !o.material) return;
-      const nd = o.userData && o.userData.node;
-      if (!nd) return;
-      const id = String(nd.uid);
-      if (!selIds.has(id)) return;
-      const a = list.find(x => x.id === id);
-      if (!a) return;
+    // ref из collectSceneNodes — второго обхода сцены не нужно.
+    for (const n of list) {
+      if (!selIds.has(n.id) || !n.ref || !n.ref.isMesh || !n.ref.material) continue;
       for (const b of blockers) {
-        if (occludes(b, a, camInfo)) { covered.add(o); break; }
+        if (occludes(b, n, camInfo)) { covered.add(n.ref); break; }
       }
-    });
+    }
     // покрытие применяется через ЕДИНЫЙ применятель (src/viewstate.js):
     // состояние скрытых мешей живёт в ПЕР-МЕШЕВЫХ клонах, общие материалы
     // выделения никогда не мутируются (причина «залипания» после рентгена)
     applySelectedState(st.modelGroup, { mode: viewMode, covered });
   },
 };
+
+const depthPrepassMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true });
 
 function renderFrame() {
   /* В 2D-режиме 3D-сцену рисуем: 2D-слой лежит ПОВЕРХ детали (режим поворота
@@ -6683,24 +6795,30 @@ function renderFrame() {
   // ПЕРЕСЧЁТ видимости граней (до препрохода: он читает z-буфер, а материалы
   // уже должны быть с правильной прозрачностью) — только в рентгене.
   if (viewMode === 'xray') { try { xrayFacets.update(cam, performance.now()); } catch (e) { /* не ломаем рендер */ } }
-  const touched = [];
-  const seenMat = new Set();
+  const hiddenLines = [];
   st.modelGroup.traverse(o => {
-    if ((o.isMesh || o.isLine) && !o.userData.op && o.material && o.material.colorWrite !== undefined) {
-      // общие материалы (edgeMat на 900+ объектов): исходное состояние — один раз, иначе
-      // поздние collect-проходы сохранят уже выключенный colorWrite и «восстановят» false
-      if (!seenMat.has(o.material)) { seenMat.add(o.material); touched.push([o.material, o.material.colorWrite, o.material.depthWrite]); }
-      o.material.colorWrite = false;
-      if (o.isMesh) o.material.depthWrite = true; // объём пишет глубину, линии — нет
-      else o.material.depthWrite = false;
+    if (o.isLine && o.visible && !o.userData.op) {
+      hiddenLines.push(o);
+      o.visible = false;
     }
   });
+  const prevOverride = scene.overrideMaterial;
+  scene.overrideMaterial = depthPrepassMat;
   renderer.autoClear = false;
-  renderer.clear();
-  // ПРЕПРОХОД: глубина с нуля — в неё пишутся объёмы.
+  // renderer.clear() здесь НЕ нужен: scene.background — Color, three принудительно
+  // чистит цвет+глубину в начале КАЖДОГО render() (forceClear). На WebGPU же
+  // clear() вне render() — это лишняя презентация пустого кадра на канвас.
+  // ПРЕПРОХОД: глубина с нуля — только объёмы одним шейдером (линии скрыты).
   renderer.autoClearDepth = true;
-  renderer.render(scene, cam); // препроход: только z-буфер
-  for (const [m, cw, dw] of touched) { m.colorWrite = cw; m.depthWrite = dw; }
+  // Сбой внутри render() (например, текстура с image === null на WebGPU) не
+  // должен оставлять сцену в промежуточном состоянии: overrideMaterial и
+  // скрытые линии восстанавливаем ВСЕГДА.
+  try {
+    renderer.render(scene, cam);
+  } finally {
+    scene.overrideMaterial = prevOverride;
+    for (const o of hiddenLines) o.visible = true;
+  }
   // ОСНОВНОЙ КАДР: глубину очищать НЕЛЬЗЯ — в ней лежит z-буфер препрохода.
   // Причина: у сцены есть scene.background (Color) ⇒ three.js принудительно
   // чистит цвет+глубину в начале КАЖДОГО render() (forceClear) ⇒ без
@@ -6709,16 +6827,60 @@ function renderFrame() {
   //     цветом объекта — «дублирование», жалоба пользователя);
   //   • серый пунктир скрытых (GreaterDepth) не рисовался вовсе.
   renderer.autoClearDepth = false;
-  renderer.render(scene, cam); // рентген: полупрозрачные грани + рёбра по z-буферу
-  renderer.autoClearDepth = true;
-  renderer.autoClear = true;
+  try {
+    renderer.render(scene, cam); // рентген: полупрозрачные грани + рёбра по z-буферу
+  } finally {
+    renderer.autoClearDepth = true;
+    renderer.autoClear = true;
+  }
+}
+let gpuWarmFrames = 0;
+// ── ПРОБА ВАЛИДАЦИИ КАДРА (WebGPU) ────────────────────────────────────────
+// Невалидный command buffer отбрасывается на submit МОЛЧА: render() возвращается,
+// канвас остаётся с прежним кадром. Раз в ~12 кадров (и первые кадры после
+// загрузки) оборачиваем кадр в error scope: три подряд ошибки валидации ⇒
+// кадры не доходят до экрана ⇒ откат на WebGL2.
+let gpuFrames = 0, gpuBad = 0, gpuProbeBusy = false;
+function renderFrameSafe() {
+  try { renderFrame(); } catch (e) {
+    // Исключение внутри three._renderScene оставляет renderer._renderTarget на
+    // внутреннем framebuffer-таргете: выходной проход на канвас больше не
+    // выполняется, и картинка замирает НАВСЕГДА (куб видов при этом крутится).
+    // Сбрасываем таргет, пишем в журнал и заказываем следующий кадр.
+    try { renderer.setRenderTarget(null); } catch (e2) { /* чинить нечего */ }
+    gpuNote('сбой кадра: ' + (e && e.message));
+    markRenderDirty();
+  }
+}
+function renderFrameChecked() {
+  const probe = gpuFrames < 3 || gpuFrames % 12 === 0;
+  gpuFrames++;
+  if (!gpuDevice || gpuProbeBusy || !probe) { renderFrameSafe(); return; }
+  gpuProbeBusy = true;
+  try { gpuDevice.pushErrorScope('validation'); } catch (e) { gpuProbeBusy = false; renderFrameSafe(); return; }
+  try { renderFrameSafe(); } finally {
+    gpuDevice.popErrorScope().then((err) => {
+      gpuProbeBusy = false;
+      if (!err) { gpuBad = 0; return; }
+      gpuBad++;
+      gpuNote(err.message);
+      if (gpuBad >= 3) fallbackToWebgl('кадры не проходят валидацию: ' + err.message);
+    }, () => { gpuProbeBusy = false; });
+  }
 }
 renderer.setAnimationLoop(() => {
   // On-demand рендер (§render3d-plan R4): без изменений сцены/камеры кадр
   // не рисуется — в простое GPU/батарея не расходуются. Все источники
   // изменений (камера, мышь над канвасом, операции, режимы) метят dirty.
-  if (!consumeRenderDirty()) return;
-  renderFrame();
+  if (!consumeRenderDirty()) { gpuWarmFrames = 0; return; }
+  renderFrameChecked();
+  // WebGPU: пайплайны компилируются асинхронно, первый кадр после смены
+  // материалов может пропустить объекты. Пара повторных кадров через 50 мс
+  // доводит картинку до полной; в простое бюджет сбрасывается (см. выше).
+  if (renderer.isWebGPURenderer && gpuWarmFrames < 3) {
+    gpuWarmFrames++;
+    setTimeout(markRenderDirty, 50);
+  }
   updateCube(vcubeEl, st.activeCam);
   fpsFrames++;
   if (fpsFrames >= 60) {
@@ -6727,14 +6889,15 @@ renderer.setAnimationLoop(() => {
     document.getElementById('stFps').textContent = fps + ' FPS';
     // счётчики рендера для diag-панели (§render3d-plan R0): снимаются сразу
     // после кадра — renderer.info сбрасывается в начале следующего рендера
-    const ri = renderer.info;
+    const ri = renderer.info || {};
     window.__renderInfo = {
       fps,
-      calls: ri.render.calls,
-      tris: ri.render.triangles,
+      backend: renderer.isWebGPURenderer ? 'webgpu' : 'webgl2',
+      calls: (ri.render && ri.render.calls) || 0,
+      tris: (ri.render && ri.render.triangles) || 0,
       programs: ri.programs ? ri.programs.length : 0,
-      geometries: ri.memory.geometries,
-      textures: ri.memory.textures,
+      geometries: (ri.memory && ri.memory.geometries) || 0,
+      textures: (ri.memory && ri.memory.textures) || 0,
     };
   }
 });

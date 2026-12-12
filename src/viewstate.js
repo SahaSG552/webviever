@@ -282,7 +282,7 @@ export function disposeSubtreeMaterials(root) {
     const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
     for (const m of mats) {
       kill(m);
-      if (ud.texMat && m && m.map && m.map.dispose) m.map.dispose();
+      if ((ud.texMat || ud.edgeTex) && m && m.map && m.map.dispose) m.map.dispose();
     }
   });
   return n;
@@ -301,6 +301,7 @@ function applyFrameSelection(o, ctx) {
 function applyObjectState(o, ctx) {
   const ud = o.userData;
   if (ud.op || ud.issue) return null;               // оверлеи живут своими материалами
+  if (ud.holeBody) return null;                     // тело сверления — только рёбра, материал не трогаем
   if (ud.furnitureFrame) {
     // каркасы фурнитуры: у выделения — свой материал; прочие не трогаем
     if (ud.origMat) return applyFrameSelection(o, ctx);
@@ -420,6 +421,7 @@ function hoverMesh(m) {
   // кромочные полосы — не тело узла; клон только на меши тела.
   if (!m.isMesh || m.userData.edge || m.userData.edgeLayer) return;
   if (m.userData.op || m.userData.issue || m.userData.origMat) return;
+  if (m.userData.holeBody) return;   // тело сверления не подсвечиваем плоскостью
   if (m.userData.hoverMat) return;
   const base = m.material;
   if (!base) return;

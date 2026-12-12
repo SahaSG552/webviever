@@ -181,6 +181,36 @@ test('saw: bazis common defaults from the original shop config, criteria normali
   assert.equal(g.saw.maxPanelSize, SAW_DEFAULTS.maxPanelSize);
 });
 
+test('postSettings: outputDir and folder flags from the original post body', () => {
+  const ps = normalizePostSettings({
+    filato_csv: { fileNameTemplate: '{order}-{sheet}', outputDir: 'filato/out', createOrderFolder: 1, createMaterialFolder: true },
+    selco_xml: { create_order_folder: 0 },
+  });
+  assert.deepEqual(ps.filato_csv, {
+    fileNameTemplate: '{order}-{sheet}', outputDir: 'filato/out',
+    createOrderFolder: true, createMaterialFolder: true,
+  });
+  assert.equal(ps.selco_xml, undefined, 'empty post settings dropped');
+});
+
+test('migration v1->v2: landscape group sheets flipped to portrait once', () => {
+  const storage = fakeStorage();
+  storage.setItem(NESTING_GROUPS_KEY, JSON.stringify({
+    version: 1,
+    groups: [{
+      id: 'g1', name: 'Old', sheets: [{ w: 2800, h: 2070 }, { w: 2070, h: 2780 }, { w: 2440, h: 1220 }],
+    }],
+    assignment: {},
+  }));
+  const store = createGroupsStore({ storage, idgen });
+  assert.deepEqual(store.groups()[0].sheets, [
+    { w: 2070, h: 2800 }, { w: 2070, h: 2780 }, { w: 2440, h: 1220 },
+  ], 'old width-first entry flipped; portrait and fallback untouched');
+  store.updateGroup('g1', { kerf: 5 });
+  const reloaded = createGroupsStore({ storage, idgen });
+  assert.deepEqual(reloaded.groups()[0].sheets[0], { w: 2070, h: 2800 }, 'v2 not flipped again');
+});
+
 test('empty/invalid group sheets are dropped, never a broken format', () => {
   assert.deepEqual(normalizeGroup({ id: 'x', sheets: [{ w: 0, h: 5 }, { w: 100, h: 50 }] }).sheets, [{ w: 100, h: 50 }]);
   assert.deepEqual(normalizeGroup({ id: 'x', sheets: 'junk' }).sheets, []);

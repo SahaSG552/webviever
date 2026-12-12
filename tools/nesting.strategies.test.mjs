@@ -288,3 +288,26 @@ test('bazis: packs without overlaps on a portrait sheet; glue pairs narrow strip
   assert.equal(a.x, b.x, 'glued pair shares the along position');
   assert.ok(Math.abs(Math.abs(a.y - b.y) - (60 + 10)) < 1e-6, 'glued pair separated by allowance');
 });
+
+// --- engine settings (params.py оригинала): variants/seed/allowRotation ---------
+
+test('engine: blf variants are seeded shuffles, best-of never worse than canonical', () => {
+  const parts = [mkPart('A', 700, 300), mkPart('B', 300, 700), mkPart('C', 500, 500), mkPart('D', 900, 200)];
+  const one = soloGroup(parts); one.params.engine = { seed: 7, variantsCount: 1, timeLimitS: 30, allowRotation: true };
+  const many = soloGroup(parts); many.params.engine = { seed: 7, variantsCount: 6, timeLimitS: 30, allowRotation: true };
+  const r1 = solveGroupWithStrategy(one, 'blf');
+  const rN = solveGroupWithStrategy(many, 'blf');
+  const sN = scoreResult(rN, 0); const s1 = scoreResult(r1, 0);
+  assert.ok(sN.unplaced <= s1.unplaced && (sN.unplaced < s1.unplaced || sN.sheets < s1.sheets || (sN.sheets === s1.sheets && sN.waste <= s1.waste)),
+    `best-of-variants not worse than canonical (${JSON.stringify(sN)} vs ${JSON.stringify(s1)})`);
+  const again = solveGroupWithStrategy(many, 'blf');
+  assert.deepEqual(again.sheets.map((s) => s.placements.map((p) => p.instanceId)), rN.sheets.map((s) => s.placements.map((p) => p.instanceId)), 'same seed, same layouts');
+});
+
+test('engine: guillotine allowRotation=false forbids 90-degree placements', () => {
+  const parts = [mkPart('W', 800, 400), mkPart('T', 400, 800)];
+  const g = soloGroup(parts); g.params.engine = { seed: 0, variantsCount: 0, timeLimitS: 30, allowRotation: false };
+  const res = solveGroupWithStrategy(g, 'guillotine');
+  assert.ok(res.sheets.flatMap((s) => s.placements).every((p) => p.rot % 180 === 0), 'no turned placements');
+  assert.equal(res.unplaced.length, 0, 'both still pack unrotated');
+});

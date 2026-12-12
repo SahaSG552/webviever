@@ -685,36 +685,70 @@ function buildPanel(panel, uid) {
     if (key) cachePlate(uid, key, prism, part, cutTools.slice());
   }
 
-  for (const h of (panel.holes || [])) {
-    let tool = null;
-    try {
-      const c = holeCylinder(h, t);
-      if (!c.r) continue;
-      tool = drillCylinder(c);
-      // Паз уже удалил эту часть панели. Удаляем её из цилиндра ( bbox-гейт:
-      // boolean-ов holes×cuts обычно 0–2, не h×c), чтобы отверстие не
-      // пересекалось с границами ранее вырезанного паза.
-      let tool2 = trimTool(tool, cutTools);
-      if (!tool2) {
-        part = cutHole(part, prism, c, panel.contour?.elems || [], cutTools);
-        continue;
+  const holes = panel.holes || [];
+  if (holes.length) {
+    const contourElems = panel.contour?.elems || [];
+    const prepared = [];
+    for (const h of holes) {
+      let tool = null;
+      try {
+        const c = holeCylinder(h, t);
+        if (!c.r) continue;
+        tool = drillCylinder(c);
+        if (cutTools.length) {
+          const tool2 = trimTool(tool, cutTools);
+          if (!tool2) {
+            part = cutHole(part, prism, c, contourElems, cutTools);
+            continue;
+          }
+          tool = tool2;
+          if (!tool || tool.volume < 1e-5) {
+            try { tool?.dispose && tool.dispose(); } catch (e) {}
+            continue;
+          }
+        }
+        prepared.push({ h, c, tool });
+      } catch (e) {
+        try { tool?.dispose && tool.dispose(); } catch (e2) {}
+        holeFails.push({ x: h.x, y: h.y, d: h.d, err: String(e && e.message || e) });
+        console.error('brep: отверстие не вырезано', h, e);
       }
-      tool = tool2;
-      if (!tool || tool.volume < 1e-5) continue;
-      try { part = saneCut(part, tool); }
-      catch (e) {
-        // обрезанный инструмент копланарен стенке паза — рецепт кернела:
-        // fuse с инструментами пазов и один boolean (замер: LERCOM1053,
-        // «Профиль I» Ø35 у паза — оба прямых пути падали SM_ERR)
-        const rf = fusedWithCuts(part, tool, cutTools);
-        if (rf) part = rf;
-        else part = cutHole(part, prism, c, panel.contour?.elems || [], cutTools);
+    }
+
+    // Батч-вычитание всех подготовленных отверстий одним boolean-проходом.
+    // Если батч падает или даёт невалидный объём — откат на поштучный путь с обходами.
+    let batchedOk = false;
+    if (prepared.length > 1) {
+      try {
+        const v0 = part.volume;
+        const r = part.cut(...prepared.map(p => p.tool));
+        const v1 = r.volume;
+        const tol = Math.max(1e-6, Math.abs(v0) * 1e-9);
+        if (v1 > tol && v1 <= v0 + tol) {
+          part = r;
+          batchedOk = true;
+        } else {
+          try { r.dispose && r.dispose(); } catch (e) {}
+        }
+      } catch (e) { /* фолбэк на поштучный вырез ниже */ }
+    }
+
+    if (!batchedOk) {
+      for (const { h, c, tool } of prepared) {
+        try {
+          try { part = saneCut(part, tool); }
+          catch (e) {
+            const rf = cutTools.length ? fusedWithCuts(part, tool, cutTools) : null;
+            if (rf) part = rf;
+            else part = cutHole(part, prism, c, contourElems, cutTools);
+          }
+        } catch (e) {
+          holeFails.push({ x: h.x, y: h.y, d: h.d, err: String(e && e.message || e) });
+          console.error('brep: отверстие не вырезано', h, e);
+        }
       }
-    } catch (e) {
-      // Ошибку не глотаем — иначе отверстие молча пропадает.
-      holeFails.push({ x: h.x, y: h.y, d: h.d, err: String(e && e.message || e) });
-      console.error('brep: отверстие не вырезано', h, e);
-    } finally {
+    }
+    for (const { tool } of prepared) {
       try { tool?.dispose && tool.dispose(); } catch (e) {}
     }
   }
@@ -950,7 +984,11 @@ if (typeof self !== 'undefined') self.onmessage = async ev => {
     } else if (op === 'exportStep') {
       const worldParts = [];
       for (const it of payload.items) {
-        const part = parts.get(it.uid);
+        let part = parts.get(it.uid);
+        if (!part && it.panel) {
+          part = buildPanel(it.panel, it.uid).part;
+          parts.set(it.uid, part);
+        }
         if (part) worldParts.push(part.moved(locFromMatrix16(it.matrix)));
       }
       const step = S.toStep(worldParts);
@@ -960,7 +998,11 @@ if (typeof self !== 'undefined') self.onmessage = async ev => {
       // STL/GLB в мировом расположении: payload {format:'stl'|'glb', items:[{uid, matrix}]}
       const worldParts = [];
       for (const it of payload.items) {
-        const part = parts.get(it.uid);
+        let part = parts.get(it.uid);
+        if (!part && it.panel) {
+          part = buildPanel(it.panel, it.uid).part;
+          parts.set(it.uid, part);
+        }
         if (part) worldParts.push(part.moved(locFromMatrix16(it.matrix)));
       }
       let data, mime;

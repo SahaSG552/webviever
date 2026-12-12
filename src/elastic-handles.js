@@ -59,8 +59,6 @@ const AXES = [
   { i: 2, dir: new THREE.Vector3(0, 0, 1), color: 0x5f8cff, name: 'Z' },
 ];
 
-const FACE_PICK = 14;      // мм, «хват» грани
-const HANDLE_PICK = 12;    // мм, «хват» манипулятора
 const AXIS_LEN = 0.18;     // доля размера bbox — длина стрелки оси
 const AXIS_MOVE_LEN = 60;  // фикс. длина стрелок у манипулятора операции (мм)
 const RING_TUBE = 3.5;     // мм, толщина видимого кольца поворота
@@ -177,6 +175,22 @@ export class ElasticHandles {
     this._onMove = this.onPointerMove.bind(this);
     this._onUp = this.onPointerUp.bind(this);
     this._onKey = (e) => { if (e.key === 'Escape') this.closeInput(); };
+  }
+
+  /**
+   * Миллиметров на экранный пиксель на глубине мировой точки (камера → точка):
+   * ручки манипулятора масштабируем по ЭКРАНУ (как Rhino/TransformControls),
+   * а не по габариту объекта — иначе у мелкой детали на отдалении ручки
+   * невидимы, а вблизи превращаются в большие кубы.
+   */
+  _worldPerPx(cam, worldPoint) {
+    if (!cam) return 0;
+    const r = this.dom ? this.dom.getBoundingClientRect() : null;
+    const hPx = Math.max(1, r ? r.height : 1);
+    if (cam.isOrthographicCamera) return (cam.top - cam.bottom) / (cam.zoom || 1) / hPx;
+    const dist = worldPoint ? cam.position.distanceTo(worldPoint) : 0;
+    if (!(dist > 0)) return 0;
+    return 2 * dist * Math.tan(((cam.fov || 50) * Math.PI / 180) / 2) / hPx;
   }
 
   attach(dom) {
@@ -307,7 +321,7 @@ export class ElasticHandles {
     const diag = Math.hypot(size[0], size[1], size[2]);
     // Рычаги и ручки масштабируем ВМЕСТЕ с габаритом: у мелкой фурнитуры
     // gumball не должен быть крупнее самого объекта и закрывать его.
-    const k = this.handleScale = Math.max(0.28, Math.min(1, diag / 320));
+    let k = this.handleScale = Math.max(0.28, Math.min(1, diag / 320));
     const isBlock = node.type === 'block';
     const isPanel = !!node.panel;
     const resizable = isBlock || isPanel;
@@ -343,6 +357,14 @@ export class ElasticHandles {
       ? this.toWorld(anchor).toArray()
       : anchor.slice();
     this.anchorLocal = anchor.slice();
+    // Экранный масштаб ручек: 1k ≈ 1 пиксель на глубине якоря (толщины/размеры
+    // ручек ниже читаются в «пикселях»: куб угла 9k — 9px при любом зуме).
+    // Длины стрелок остаются объектными (от габарита) — как в Rhino.
+    {
+      const cam = this.opts.getCamera ? this.opts.getCamera() : null;
+      const u = cam ? this._worldPerPx(cam, new THREE.Vector3(this.anchor[0], this.anchor[1], this.anchor[2])) : 0;
+      if (u > 0 && Number.isFinite(u)) k = this.handleScale = Math.min(12, Math.max(0.05, u));
+    }
 
     // НАПРАВЛЕНИЯ ДЛЯ ПОСТРОЕНИЯ ГЕОМЕТРИИ: в локальной рамке — локальные оси
     // объекта (поворот даёт группа), иначе — их направления в мире.
@@ -372,7 +394,7 @@ export class ElasticHandles {
         const end = start.clone().addScaledVector(dir, len);
         m.position.copy(mid);
         tip.position.copy(end.clone().addScaledVector(dir, tipOff));
-        const hit = new THREE.Mesh(new THREE.CylinderGeometry(Math.max(6, 3 * k), Math.max(6, 3 * k), len, 8), mat(a.color, 0));
+        const hit = new THREE.Mesh(new THREE.CylinderGeometry(Math.max(6 * k, 3 * k), Math.max(6 * k, 3 * k), len, 8), mat(a.color, 0));
         hit.renderOrder = 999;
         hit.quaternion.copy(qq);
         hit.position.copy(mid);
@@ -416,7 +438,7 @@ export class ElasticHandles {
       tip.position.copy(end.clone().addScaledVector(dir, tipOff));
       // Невидимая зона захвата толще видимого стержня: у мелких объектов
       // тонкую ось иначе невозможно поймать мышью, не утолщая сам gumball.
-      const hit = new THREE.Mesh(new THREE.CylinderGeometry(Math.max(6, 3 * k), Math.max(6, 3 * k), len, 8), mat(a.color, 0));
+      const hit = new THREE.Mesh(new THREE.CylinderGeometry(Math.max(6 * k, 3 * k), Math.max(6 * k, 3 * k), len, 8), mat(a.color, 0));
       hit.renderOrder = 999;
       hit.quaternion.copy(qq);
       hit.position.copy(mid);
@@ -440,7 +462,7 @@ export class ElasticHandles {
     for (let i = 0; i < 3; i++) {
       // радиус — в габаритах стрелки своей оси (нижняя граница 18 мм, иначе
       // кольцо вылезало за короткую стрелку)
-      const R = Math.min(axisLen[i] * 0.92, Math.max(18 * k, 8));
+      const R = Math.min(axisLen[i] * 0.92, Math.max(18 * k, 8 * k));
       const ring = this.makeRing(i, anchor, R, this.axisDirs[i]);
       this.group.add(ring.visible);
       this.group.add(ring.grab);
@@ -483,7 +505,7 @@ export class ElasticHandles {
     for (let i = 0; cornerCount > 1 && i < cornerCount; i++) {
       const p = [c[0], c[1], c[2]];
       resizeAxes.forEach((ax, bit) => { p[ax] = ((i >> bit) & 1) ? max[ax] : min[ax]; });
-      const m = new THREE.Mesh(new THREE.BoxGeometry(6 * k, 6 * k, 6 * k), mat(0xffc857));
+      const m = new THREE.Mesh(new THREE.BoxGeometry(9 * k, 9 * k, 9 * k), mat(0xffc857));
       m.position.set(p[0], p[1], p[2]);
       m.renderOrder = 999;
       this.group.add(m);
@@ -511,7 +533,7 @@ export class ElasticHandles {
           const p = [c[0], c[1], c[2]];
           p[a] = sa ? max[a] : min[a];
           p[b] = sb ? max[b] : min[b];
-          const dims = [4 * k, 4 * k, 4 * k];
+          const dims = [6 * k, 6 * k, 6 * k];
           dims[t] = lenT;
           const m = new THREE.Mesh(new THREE.BoxGeometry(dims[0], dims[1], dims[2]), barMat);
           m.position.set(p[0], p[1], p[2]);
@@ -601,17 +623,19 @@ export class ElasticHandles {
     const mesh = new THREE.Mesh(g, mat(color, opacity));
     mesh.renderOrder = 997;
     mesh.position.set(pos[0], pos[1], pos[2]);
-    // манипулятор грани: небольшой квадрат в плоскости грани
-    const s = 12 * (this.handleScale || 1);
+    // манипулятор грани: ЗАЛИТЫЙ квадрат в плоскости грани (как scale-handles
+    // в Rhino) — контур LineLoop луч ловил только по порогу 1мм, а залитый
+    // квад и виден, и цепляется напрямую. Размер — в экранных px (k = мм/пиксель).
+    const s = 8 * (this.handleScale || 1);
     const hv = [];
-    for (const q of [[-s, -s], [s, -s], [s, s], [-s, s]]) {
+    for (const q of [[-s, -s], [s, -s], [s, s], [-s, -s], [s, s], [-s, s]]) {
       const p = [0, 0, 0];
       p[u] = q[0]; p[v] = q[1];
       hv.push(p[0], p[1], p[2]);
     }
     const hg = new THREE.BufferGeometry();
     hg.setAttribute('position', new THREE.Float32BufferAttribute(hv, 3));
-    const handle = new THREE.LineLoop(hg, lineMat(0xffffff, 1));
+    const handle = new THREE.Mesh(hg, mat(0xffffff, 0.85));
     handle.renderOrder = 1000;
     handle.position.set(pos[0], pos[1], pos[2]);
     return { mesh, handle };
@@ -652,7 +676,7 @@ export class ElasticHandles {
     const offset = [0, 0, 0];
     offset[u] = size[u] * 0.12;      // половина квадрата сечения
     offset[v] = size[v] * 0.12;      // угол квадрата — вне оси перемещения
-    const s = 15 * (this.handleScale || 1);
+    const s = 9 * (this.handleScale || 1);
     const hv = [];
     for (const q of [[-s, -s], [s, -s], [s, s], [-s, s]]) {
       const p = [0, 0, 0];
@@ -709,7 +733,7 @@ export class ElasticHandles {
     const k = this.handleScale || 1;
     const vis = new THREE.Mesh(new THREE.TorusGeometry(R, RING_TUBE * k, 6, 72), mat(color, 0.6));
     vis.renderOrder = 999;
-    const grab = new THREE.Mesh(new THREE.TorusGeometry(R, Math.max(6, RING_GRAB * k), 4, 32), mat(color, 0));
+    const grab = new THREE.Mesh(new THREE.TorusGeometry(R, Math.max(6 * k, RING_GRAB * k), 4, 32), mat(color, 0));
     grab.renderOrder = 999;
     // Кольцо по умолчанию лежит в плоскости XY (ось Z) — поворачиваем под нужную ось.
     // ВАЖНО: dir может прийти как THREE.Vector3, а не как массив: Vector3 не
@@ -886,10 +910,12 @@ export class ElasticHandles {
       // у кольца поворота mesh.position — это ЦЕНТР кольца, а не точка захвата:
       // «хват» по расстоянию до центра сработал бы в самом центре блока.
       if (it.kind === 'rotate') continue;
-      // манипулятор живёт в ЛСК объекта ⇒ расстояние считаем в мире
+      // манипулятор живёт в ЛСК объекта ⇒ расстояние считаем в мире;
+      // порог — в ЭКРАННЫХ пикселях на глубине ручки (мировые мм при отдалении
+      // превращались в субпиксельные цели)
       it.mesh.getWorldPosition(tmp);
       const d = this.ray.ray.distanceToPoint(tmp);
-      const lim = it.kind === 'face' ? FACE_PICK : HANDLE_PICK;
+      const lim = (it.kind === 'face' ? 12 : 9) * Math.max(0.001, this._worldPerPx(cam, tmp));
       if (d < lim && d < bestD) { best = it; bestD = d; }
     }
     return best;

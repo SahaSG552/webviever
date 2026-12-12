@@ -13,9 +13,10 @@ import { createMaterialOverrides, materialKeyOf } from './material-params.js';
 import {
   createGroupsStore, materialsOfParts, effectiveMaterialParams,
   POSTPROCESSORS, NESTING_STRATEGIES, normalizeSheets,
+  BAZIS_CRITERIA, BAZIS_SORTS, BAZIS_FIRST_CUTS, normalizeSaw,
 } from './groups-store.js';
 import { sheetDxfFiles, nestingResultJson } from './export.js';
-import { raceGroupStrategies, BROWSER_STRATEGY_IDS } from './strategies.js';
+import { raceGroupStrategies, BROWSER_STRATEGY_IDS, solveBazisGroup } from './strategies.js';
 import { mountEditor, findSpot, recalcSheet } from './editor.js';
 
 export const NESTING_STAGES = ['Детали', 'Материалы и группы', 'Раскрой', 'Сохранение'];
@@ -231,6 +232,12 @@ const CSS = `
 .bv-nest-ws .sheet-node{margin-left:var(--bv-sp-4)}
 .bv-nest-ws .sheet-parts{margin:var(--bv-sp-1) 0 var(--bv-sp-1) var(--bv-sp-6);color:var(--bv-ink-2);font-size:var(--bv-fs-sm)}
 .bv-nest-ws .tree-btn.drop-ok{outline:2px solid var(--bv-ok)}
+.bv-nest-ws .nest3{display:flex;gap:var(--bv-sp-4);flex:1;min-height:0;align-items:stretch}
+.bv-nest-ws .nest3-tree{width:340px;flex:none;overflow:auto}
+.bv-nest-ws .nest3-main{flex:1;min-width:0;overflow:auto}
+.bv-nest-ws .chip-btn{width:100%;font-weight:600}
+.bv-nest-ws .sheet-chip{margin-left:var(--bv-sp-5);width:calc(100% - var(--bv-sp-5))}
+.bv-nest-ws .part-chip{margin-left:calc(var(--bv-sp-4) * 2);width:calc(100% - var(--bv-sp-4) * 2);color:var(--bv-ink-2);font-weight:400;cursor:grab}
 `;
 
 let styleAdded = false;
@@ -301,6 +308,7 @@ function createWorkspace(rootEl, opts) {
     collapsedGroups: new Set(),
     bulkGroups: new Set(),
     treeOpen: new Set(),
+    selInstanceId: null,
     selVariantByMaterial: {},
     seenGroupIds: new Set(),
     partOverrides: loadPartOverrides(storage),
@@ -389,41 +397,38 @@ function createWorkspace(rootEl, opts) {
     return [...byPost.values()];
   }
 
+  // Чипсы: пост → листы (по материалам, нумерация каждого с единицы) → детали.
   function postSectionInnerHtml(postId) {
     const post = postsTreeData().find((p) => p.postId === postId);
     if (!post) return '';
     const postNode = 'posttop:' + postId;
     const open = state.treeOpen.has(postNode);
     const totalSheets = post.mats.reduce((n, e) => n + (e.variant.sheets?.length || 0), 0);
-    const matsHtml = open ? post.mats.map(({ key, variant: v }) => {
-      const matNode = `${postNode}:mat:${key}`;
-      const matOpen = state.treeOpen.has(matNode);
+    const sheetsHtml = open ? post.mats.flatMap(({ key, variant: v }) => {
       const m = state.materials.find((x) => x.key === key);
-      const name = m?.params?.name || v.sheets[0]?.materialName || key;
-      const sheetsHtml = matOpen ? (v.sheets || []).map((s, i) => {
-        const sheetNode = `${matNode}:sheet:${i}`;
-        const parts = (s.placements || []).map((pl) => {
+      const matName = m?.params?.name || v.sheets[0]?.materialName || key;
+      return (v.sheets || []).map((s, i) => {
+        const sheetNode = `${postNode}:sheet:${key}:${i}`;
+        const sheetOpen = state.treeOpen.has(sheetNode);
+        const parts = sheetOpen ? (s.placements || []).map((pl) => {
           const part = pl.part || {};
           const label = [part.pos ?? pl.part_id, part.name || part.desig || pl.part_id].filter((x) => x !== '' && x != null).join(' · ');
-          return `<li>${esc(label)} · ${Math.round(pl.w || 0)}×${Math.round(pl.h || 0)}</li>`;
-        }).join('');
+          const partSel = state.selInstanceId === pl.instanceId
+            && state.selMaterialKey === key
+            && (state.selVariantByMaterial[key] || '') === (v.postId || '')
+            && (state.selSheetByMaterial[key] || 0) === i;
+          return `<button type="button" class="tree-btn part-chip${partSel ? ' sel' : ''}" draggable="true" data-tree-part="${esc(pl.instanceId)}" data-mat="${esc(key)}" data-post="${esc(v.postId || '')}" data-idx="${i}">${esc(label)} · ${Math.round(pl.w || 0)}×${Math.round(pl.h || 0)}</button>`;
+        }).join('') : '';
         const selected = state.selMaterialKey === key
           && (state.selVariantByMaterial[key] || '') === (v.postId || '')
           && (state.selSheetByMaterial[key] || 0) === i;
-        return `<div class="sheet-node">
-          <button type="button" class="tree-btn${selected ? ' sel' : ''}" data-tree-sheet="${esc(sheetNode)}" data-mat="${esc(key)}" data-post="${esc(v.postId || '')}" data-idx="${i}">${state.treeOpen.has(sheetNode) ? '▼' : '▶'} Лист ${s.sheetNo ?? i + 1} · ${s.format?.h}×${s.format?.w} · отход ${s.wastePct}%</button>
-          ${state.treeOpen.has(sheetNode) ? `<ul class="sheet-parts">${parts || '<li class="hint">Пусто</li>'}</ul>` : ''}
-        </div>`;
-      }).join('') : '';
-      return `<div class="mat-node">
-        <button type="button" class="tree-btn mat-tree-btn" data-tree-mat="${esc(matNode)}" data-mat="${esc(key)}" data-post="${esc(v.postId || '')}">${matOpen ? '▼' : '▶'} ${esc(name)} — листов: ${(v.sheets || []).length}</button>
-        ${sheetsHtml}
-      </div>`;
+        return `<button type="button" class="tree-btn sheet-chip${selected ? ' sel' : ''}" data-tree-sheet="${esc(sheetNode)}" data-mat="${esc(key)}" data-post="${esc(v.postId || '')}" data-idx="${i}">${sheetOpen ? '▼' : '▶'} ${esc(matName)} · Лист ${s.sheetNo ?? i + 1} · ${s.format?.h}×${s.format?.w} · отход ${s.wastePct}%</button>${parts}`;
+      });
     }).join('') : '';
     const text = `${post.postLabel} — материалов: ${post.mats.length}, листов: ${totalSheets}`;
     return `<legend data-post-stats>${esc(text)}</legend>
-      <button type="button" class="tree-btn post-tree-btn" data-tree-posttop="${esc(postNode)}" data-post="${esc(postId)}">${open ? '▼' : '▶'} ${esc(post.postLabel)}</button>
-      ${matsHtml}`;
+      <button type="button" class="tree-btn post-tree-btn chip-btn" data-tree-posttop="${esc(postNode)}" data-post="${esc(postId)}">${open ? '▼' : '▶'} ${esc(post.postLabel)}</button>
+      ${sheetsHtml}`;
   }
 
   /** Глобальный результат (этап 4/экспорт) собирается из per-material записей. */
@@ -435,7 +440,8 @@ function createWorkspace(rootEl, opts) {
       for (const v of variants) sheets.push(...(v.sheets || []));
       unplaced.push(...(variants[0]?.unplaced || entry.unplaced || []));
     }
-    sheets.forEach((s, i) => { s.sheetNo = i + 1; });
+    // Нумерация листов — per материал+пост с единицы (finalizeSheets солвера /
+    // renumber редактора), глобально НЕ перенумеровываем.
     state.result = { source: 'browser', sheets, unplaced, strategies: state.strategyByMaterial };
   }
 
@@ -468,7 +474,9 @@ function createWorkspace(rootEl, opts) {
       // разные, варианты независимы (редактирование одного не трогает другой).
       const postIds = (m.params.postprocessors || []).length ? m.params.postprocessors : [null];
       const variants = postIds.map((postId) => {
-        const res = raceGroupStrategies(m, ids);
+        // Пост Filato/Selco — это БАЗИС-раскрой (solvers/bazis.py): полосы пилы,
+        // лимиты и критерии сава группы; гонка стратегий — только без поста.
+        const res = postId ? solveBazisGroup(m) : raceGroupStrategies(m, ids);
         const unplaced = res.unplaced.map((u) => ({ ...u, groupKey: m.key }));
         const unplacedInstances = unplaced.map((u) => {
           const inst = (m.instances || []).find((i) => i.instanceId === u.instanceId);
@@ -482,7 +490,7 @@ function createWorkspace(rootEl, opts) {
         return {
           postId: postId || null,
           postLabel: postId ? ((POSTPROCESSORS.find((p) => p.id === postId) || {}).label || postId) : 'Без постпроцессора',
-          strategy: res.strategy,
+          strategy: postId ? 'bazis' : res.strategy,
           sheets,
           unplaced,
           unplacedInstances,
@@ -505,6 +513,7 @@ function createWorkspace(rootEl, opts) {
     state.resultByMaterial = byMat;
     state.strategyByMaterial = strategyByMaterial;
     state.selMaterialKey = mats.find((m) => byMat.get(m.key)?.sheets.length)?.key || mats[0].key;
+    state.selInstanceId = null;
     state.selSheetByMaterial = {};
     state.selVariantByMaterial = {};
     for (const m of mats) {
@@ -792,8 +801,8 @@ function createWorkspace(rootEl, opts) {
         </tbody></table>` : '<p class="hint">Пусто — перетащите материал сюда.</p>';
       const sheets = (g.sheets || []).map((s, si) => `
         <span class="row" data-sheet-row>
-          <input type="number" class="sheet-w" min="1" step="1" value="${s.w}" data-g="${esc(g.id)}" data-si="${si}" aria-label="Ширина листа">×
-          <input type="number" class="sheet-h" min="1" step="1" value="${s.h}" data-g="${esc(g.id)}" data-si="${si}" aria-label="Высота листа">
+          <input type="number" class="sheet-h" min="1" step="1" value="${s.h}" data-g="${esc(g.id)}" data-si="${si}" aria-label="Высота листа">×
+          <input type="number" class="sheet-w" min="1" step="1" value="${s.w}" data-g="${esc(g.id)}" data-si="${si}" aria-label="Ширина листа">
           <button type="button" data-del-sheet="${esc(g.id)}:${si}">×</button>
         </span>`).join('');
       const collapsed = state.collapsedGroups.has(g.id);
@@ -840,9 +849,31 @@ function createWorkspace(rootEl, opts) {
             <option value="y"${g.packAxis === 'y' ? ' selected' : ''}>Вдоль Y</option>
           </select></label>
         </div>
+        <div class="row">
+          <span class="stat">Пила постов Filato/Selco (БАЗИС-раскрой):</span>
+          <label>Полоса ≤ <input type="number" class="num-s" min="0" step="10" value="${esc(normalizeSaw(g.saw).maxStripLen)}" data-saw-num="${esc(g.id)}:maxStripLen" title="Макс. длина полосы, 0 — без лимита"></label>
+          <label>Деталь ≤ <input type="number" class="num-s" min="0" step="10" value="${esc(normalizeSaw(g.saw).maxPanelSize)}" data-saw-num="${esc(g.id)}:maxPanelSize" title="Макс. размер детали, 0 — без лимита"></label>
+          <label>Рез ≤ <input type="number" class="num-s" min="0" step="10" value="${esc(normalizeSaw(g.saw).maxCutLen)}" data-saw-num="${esc(g.id)}:maxCutLen" title="Макс. длина реза, 0 — без лимита"></label>
+          <label>Повороты ≤ <input type="number" class="num-s" min="0" step="1" value="${esc(normalizeSaw(g.saw).maxTurns ?? '')}" data-saw-num="${esc(g.id)}:maxTurns" placeholder="∞" title="Бюджет поворотов на лист; пусто — без ограничения, 0 — запрещены"></label>
+          <label>Вариантов <input type="number" class="num-s" min="1" step="1" value="${esc(normalizeSaw(g.saw).variantsCount)}" data-saw-num="${esc(g.id)}:variantsCount" title="Сколько сортировок перебрать (авто)"></label>
+          <label>Склейка полос < <input type="number" class="num-s" min="0" step="5" value="${esc(normalizeSaw(g.saw).glueWidth)}" data-saw-num="${esc(g.id)}:glueWidth" title="Полосы уже — склеиваются в одну заготовку; 0 — выкл"></label>
+          <label>Припуск <input type="number" class="num-s" min="0" step="1" value="${esc(normalizeSaw(g.saw).glueAllowance)}" data-saw-num="${esc(g.id)}:glueAllowance" title="Припуск склейки, мм"></label>
+          <label>Сортировка <select data-saw-sel="${esc(g.id)}:bazisSort">
+            ${BAZIS_SORTS.map((o) => `<option value="${o.id}"${normalizeSaw(g.saw).bazisSort === o.id ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
+          </select></label>
+          <label>Первый рез <select data-saw-sel="${esc(g.id)}:firstCut">
+            ${BAZIS_FIRST_CUTS.map((o) => `<option value="${o.id}"${normalizeSaw(g.saw).firstCut === o.id ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
+          </select></label>
+        </div>
+        <div class="row">
+          <span class="stat">Критерии раскроя по порядку:</span>
+          ${normalizeSaw(g.saw).criteria.map((key, i) => `<label>${i + 1}. <select data-saw-crit="${esc(g.id)}:${i}" aria-label="Критерий ${i + 1}">
+            ${BAZIS_CRITERIA.map((c) => `<option value="${c.id}"${c.id === key ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}
+          </select></label>`).join('')}
+        </div>
         <div class="hint">Материалы группы (перетащите между группами или в «Без группы»; × — убрать из группы):</div>
         ${matTable}
-        <div class="hint">Форматы листов группы (пусто — форматы материала из базы):</div>
+        <div class="hint">Форматы листов группы, высота × ширина (пусто — форматы материала из базы):</div>
         ${sheets}
         <div class="row"><button type="button" data-add-sheet="${esc(g.id)}">+ Формат</button></div>
         `}
@@ -1051,6 +1082,31 @@ function createWorkspace(rootEl, opts) {
     }));
     postField('post-tpl', 'fileNameTemplate');
     postField('post-mat', 'material');
+    // saw-числа пилы БАЗИСА (лимиты — пусто = 0/без лимита, maxTurns пусто = null/∞)
+    const updSaw = (gid, patch) => {
+      const g = state.groupsStore.groups().find((x) => x.id === gid);
+      if (!g) return;
+      upd(gid, { saw: { ...normalizeSaw(g.saw), ...patch } });
+    };
+    body.querySelectorAll('[data-saw-num]').forEach((inp) => inp.addEventListener('change', () => {
+      const [gid, field] = inp.dataset.sawNum.split(':');
+      const v = inp.value === '' ? (field === 'maxTurns' ? null : 0) : Number(inp.value);
+      updSaw(gid, { [field]: v });
+    }));
+    body.querySelectorAll('[data-saw-sel]').forEach((sel) => sel.addEventListener('change', () => {
+      const [gid, field] = sel.dataset.sawSel.split(':');
+      updSaw(gid, { [field]: sel.value });
+    }));
+    body.querySelectorAll('[data-saw-crit]').forEach((sel) => sel.addEventListener('change', () => {
+      const [gid] = sel.dataset.sawCrit.split(':');
+      const vals = [...body.querySelectorAll(`[data-saw-crit^="${gid}:"]`)].map((x) => x.value);
+      if (new Set(vals).size !== vals.length) {
+        setStatus('Критерии повторяются — у каждого своё место.', true);
+        render();
+        return;
+      }
+      updSaw(gid, { criteria: vals });
+    }));
     body.querySelectorAll('[data-grp-strats]').forEach((cb) => cb.addEventListener('change', () => {
       const [gid] = cb.dataset.grpStrats.split(':');
       const vals = [...body.querySelectorAll(`[data-grp-strats^="${gid}:"]`)].filter((x) => x.checked).map((x) => x.dataset.grpStrats.split(':')[1]);
@@ -1085,8 +1141,8 @@ function createWorkspace(rootEl, opts) {
     const groups = nestingGroups();
     const groupRows = groups.map((ng) => {
       const mats = ng.materials;
-      const sheetsText = [...new Map(mats.flatMap((m) => (m.params.sheets || []).map((s) => [`${s.w}x${s.h}`, s]))).values()]
-        .map((s) => `${s.w}×${s.h}`).join(', ');
+      const sheetsText = [...new Map(mats.flatMap((m) => (m.params.sheets || []).map((s) => [`${s.h}x${s.w}`, s]))).values()]
+        .map((s) => `${s.h}×${s.w}`).join(', ');
       const post = (mats[0]?.params.postprocessors || []).map((id) => (POSTPROCESSORS.find((p) => p.id === id) || {}).label).filter(Boolean).join(', ');
       const configured = mats.length > 0 && (mats[0].params.sheets || []).length > 0;
       return `<label style="display:flex;gap:var(--bv-sp-2);align-items:center">
@@ -1114,20 +1170,31 @@ function createWorkspace(rootEl, opts) {
         <div class="row">
           <button type="button" class="primary" data-calc-race>Рассчитать раскрой</button>
         </div>
-        <p class="hint">Гонка выбранных стратегий группы в браузере по отмеченным группам: BLF/extreme по контурам,
-        гильотина полосами, линейный полками, sparrow-lite — локальный поиск перестановок (не jagua-rs).
-        Побеждает меньшее число неразмещённых, затем листов, затем отхода.</p>
+        <p class="hint">По отмеченным группам в браузере: пост Filato/Selco — БАЗИС-раскрой (полосы пилы,
+        лимиты и критерии сава группы); без поста — гонка выбранных стратегий (BLF/extreme по контурам,
+        гильотина полосами, линейный полками, sparrow-lite — локальный поиск перестановок, не jagua-rs).</p>
         ${state.report.length ? `<div class="${state.statusErr ? 'err' : 'hint'}">${state.report.map((r) => esc(r)).join('<br>')}</div>` : ''}
       </fieldset>
-      ${sections || '<p class="hint">Рассчитайте раскрой — карты кроя появятся по каждому постпроцессору.</p>'}
-      ${hasResult ? '<div data-mat-editor></div>' : ''}`;
+      ${hasResult
+        ? `<div class="nest3"><div class="nest3-tree" data-nest-tree>${sections}</div><div class="nest3-main" data-mat-editor></div></div>`
+        : '<p class="hint">Рассчитайте раскрой — карты кроя появятся по каждому постпроцессору.</p>'}`;
     body.querySelectorAll('[data-group-check]').forEach((cb) => cb.addEventListener('change', () => {
       if (cb.checked) state.checkedGroups.add(cb.dataset.groupCheck);
       else state.checkedGroups.delete(cb.dataset.groupCheck);
     }));
     body.querySelector('[data-calc-race]').addEventListener('click', () => calculateBrowserRace());
-    // Дерево результатов: постпроцессор → материал → лист → детали (делегирование).
+    // Дерево результатов (чипсы): постпроцессор → листы → детали (делегирование).
     body.addEventListener('click', (e) => {
+      const partBtn = e.target.closest?.('[data-tree-part]');
+      if (partBtn) {
+        const key = partBtn.dataset.mat;
+        state.selMaterialKey = key;
+        state.selVariantByMaterial[key] = partBtn.dataset.post || '';
+        state.selSheetByMaterial[key] = Number(partBtn.dataset.idx) || 0;
+        state.selInstanceId = partBtn.dataset.treePart;
+        render();
+        return;
+      }
       const sheetBtn = e.target.closest?.('[data-tree-sheet]');
       if (sheetBtn) {
         const key = sheetBtn.dataset.mat;
@@ -1137,19 +1204,7 @@ function createWorkspace(rootEl, opts) {
         state.selMaterialKey = key;
         state.selVariantByMaterial[key] = sheetBtn.dataset.post || '';
         state.selSheetByMaterial[key] = Number(sheetBtn.dataset.idx) || 0;
-        render();
-        return;
-      }
-      const matBtn = e.target.closest?.('[data-tree-mat]');
-      if (matBtn) {
-        const n = matBtn.dataset.treeMat;
-        if (state.treeOpen.has(n)) state.treeOpen.delete(n);
-        else state.treeOpen.add(n);
-        const key = matBtn.dataset.mat;
-        if (key) {
-          state.selMaterialKey = key;
-          state.selVariantByMaterial[key] = matBtn.dataset.post || '';
-        }
+        state.selInstanceId = null;
         render();
         return;
       }
@@ -1160,6 +1215,13 @@ function createWorkspace(rootEl, opts) {
         else state.treeOpen.add(n);
         render();
       }
+    });
+    // Drag детали-чипса на чип листа (тот же материал+пост).
+    body.addEventListener('dragstart', (e) => {
+      const chip = e.target.closest?.('[data-tree-part]');
+      if (!chip) return;
+      e.dataTransfer?.setData('text/plain', chip.dataset.treePart);
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
     });
     // Перенос детали drag'ом на кнопку листа дерева (тот же материал+постпроцессор).
     body.addEventListener('dragover', (e) => {
@@ -1221,6 +1283,7 @@ function createWorkspace(rootEl, opts) {
           result: variant.view,
           materialGroups: configuredMaterials(),
           initialSheetIndex: state.selSheetByMaterial[matKey] || 0,
+          initialSelectedInstanceId: state.selInstanceId || null,
           hideSheetList: true,
           onSheetSelect: (idx) => {
             state.selSheetByMaterial[matKey] = idx;

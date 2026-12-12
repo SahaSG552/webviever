@@ -9,7 +9,7 @@ import { resolveMaterialParams } from '../src/nesting/material-params.js';
 import { transformedOuter } from '../src/nesting/export.js';
 import {
   BROWSER_STRATEGY_IDS, solveGroupWithStrategy, raceGroupStrategies,
-  scoreResult, polygonsOverlap, offsetPolygon, allowedRotations,
+  scoreResult, polygonsOverlap, offsetPolygon, allowedRotations, solveBazisGroup,
 } from '../src/nesting/strategies.js';
 
 const mkPart = (id, w, h, o = {}) => ({
@@ -232,4 +232,59 @@ test('oversize part is unplaced, smaller parts still pack (all strategies)', () 
     assert.equal(res.unplaced[0].part_id, 'BIG');
     assert.equal(placedCount(res), 1, `${id} packs the small part`);
   }
+});
+
+// --- bazis (Filato/Selco): критерии и лимиты пилы оригинала ----------------------
+
+function bazisGroup(parts, saw, o = {}) {
+  const g = soloGroup(parts, o);
+  g.params.saw = saw;
+  return g;
+}
+
+test('bazis: criteria order decides the sheet winner (canonical vs turns-first)', () => {
+  const parts = [mkPart('A', 500, 1000), mkPart('B', 1000, 500), mkPart('C', 500, 500)];
+  const canonical = solveBazisGroup(bazisGroup(parts, null));
+  assert.equal(canonical.unplaced.length, 0);
+  // canonical (kim first): full sheet A+B with B rotated is impossible here —
+  // the winner packs A with B turned (kim -1 beats -0.75).
+  assert.equal(canonical.sheets[0].placements.length, 2);
+  assert.ok(canonical.sheets[0].placements.some((p) => p.rot % 180 !== 0), 'canonical winner turns a part');
+  const turnsFirst = solveBazisGroup(bazisGroup(parts, { criteria: ['turns', 'kim', 'size_setups', 'cuts', 'cut_len', 'sheets', 'offcuts'] }));
+  assert.equal(turnsFirst.unplaced.length, 0);
+  assert.equal(turnsFirst.sheets[0].placements.length, 2);
+  assert.ok(turnsFirst.sheets[0].placements.every((p) => p.rot % 180 === 0), 'turns-first winner has no turns');
+});
+
+test('bazis: saw limits honoured (maxTurns=0 forbids rotation, maxStripLen unplaces)', () => {
+  const parts = [mkPart('W', 800, 400), mkPart('T', 400, 800)];
+  const noTurns = solveBazisGroup(bazisGroup(parts, { maxTurns: 0 }));
+  assert.equal(noTurns.unplaced.length, 0);
+  assert.ok(noTurns.sheets.flatMap((s) => s.placements).every((p) => p.rot % 180 === 0), 'no rotated placements');
+  const limited = solveBazisGroup(bazisGroup([mkPart('BIG', 900, 900)], { maxStripLen: 500 }));
+  assert.equal(limited.sheets.length, 0);
+  assert.equal(limited.unplaced.length, 1);
+  assert.match(limited.unplaced[0].reason, /bazis/);
+});
+
+test('bazis: packs without overlaps on a portrait sheet; glue pairs narrow strips', () => {
+  const portraitGroup = bazisGroup(
+    [mkPart('P1', 2000, 2700), mkPart('P2', 600, 900), mkPart('P3', 600, 900)],
+    null, { sheets: [{ w: 2070, h: 2780 }], kerf: 4 },
+  );
+  const portrait = solveBazisGroup(portraitGroup);
+  assert.equal(portrait.unplaced.length, 0);
+  assert.equal(portrait.sheets[0].format.w, 2070, 'sheet width along X');
+  assert.equal(portrait.sheets[0].format.h, 2780, 'sheet height along Y');
+  checkNoPolygonOverlaps(portraitGroup, portrait, 4);
+
+  const glued = solveBazisGroup(bazisGroup(
+    [mkPart('A', 500, 60), mkPart('B', 500, 60), mkPart('C', 900, 300)],
+    { glueWidth: 100, glueAllowance: 10 },
+  ));
+  assert.equal(glued.unplaced.length, 0);
+  assert.equal(placedCount(glued), 3);
+  const [a, b] = glued.sheets[0].placements.filter((p) => p.part_id === 'A' || p.part_id === 'B');
+  assert.equal(a.x, b.x, 'glued pair shares the along position');
+  assert.ok(Math.abs(Math.abs(a.y - b.y) - (60 + 10)) < 1e-6, 'glued pair separated by allowance');
 });

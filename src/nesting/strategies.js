@@ -42,6 +42,7 @@
 
 import { rotatePoint } from './export.js';
 import { allowedRotations, solveNesting } from './solver.js';
+import { normalizeSaw } from './groups-store.js';
 
 export { allowedRotations };
 
@@ -794,6 +795,254 @@ function packLinear(group, ctx, dirX) {
     commitPlacement(sheet, prep, orient, px, py, ctx);
   }
   return finalizeSheets(sheets, ctx, unplaced);
+}
+
+// --- БАЗИС (solvers/bazis.py оригинала: полосы пилы + критерии + лимиты) --------
+// Filato/Selco — НЕ стратегии, а экспортёры БАЗИС-раскроя: для них раскрой
+// делает этот солвер (в UI отдельным пунктом стратегии «базис» нет).
+// Адаптация: полосы/лимиты/варианты/метрики — как в оригинале; габариты —
+// по нашим orients (раздутые на gap), зерно — allowedRotations, склейка (W40)
+// только из natural-ориентаций. CutTree оригинала не строится (нужен экспорту
+// этапа 4; метрики cuts/cut_len считаются по структуре полос).
+
+const BAZIS_SORTS = ['height_desc', 'height_asc', 'area_desc', 'length_desc', 'count_desc', 'wide_last'];
+const bazisChoices = (prep) => ({
+  nat: prep.orients.find((o) => o.rot % 180 === 0) || null,
+  rot: prep.orients.find((o) => o.rot % 180 !== 0) || null,
+});
+const bazisSortKey = (strategy, along, across, id) => {
+  if (strategy === 'height_asc') return [across, along, id];
+  if (strategy === 'area_desc') return [-along * across, -along, id];
+  if (strategy === 'length_desc') return [-along, -across, id];
+  if (strategy === 'count_desc') return [-along * across, along, id];
+  if (strategy === 'wide_last') return [across, -along, id];
+  return [-across, -along, id]; // height_desc
+};
+const keyLess3 = (a, b) => a[0] < b[0] - EPS ? true : a[0] > b[0] + EPS ? false
+  : a[1] < b[1] - EPS ? true : a[1] > b[1] + EPS ? false : String(a[2]) < String(b[2]);
+
+/** Единицы упаковки одного листа: детали или склеенные пары узких полос (W40). */
+function bazisUnits(items, dirX, saw) {
+  const A = (o) => (dirX ? o.iw : o.ih); // along, раздутая
+  const C = (o) => (dirX ? o.ih : o.iw); // across, раздутая
+  if (!(saw.glueWidth > 0)) return items.map((p) => ({ preps: [p] }));
+  const singles = [];
+  const byAlong = new Map();
+  for (const p of items) {
+    const { nat } = bazisChoices(p);
+    const rawAcross = nat ? (dirX ? nat.oh : nat.ow) : Infinity;
+    if (!nat || rawAcross >= saw.glueWidth - EPS) { singles.push({ preps: [p] }); continue; }
+    const along = r3(dirX ? nat.ow : nat.oh);
+    if (!byAlong.has(along)) byAlong.set(along, []);
+    byAlong.get(along).push(p);
+  }
+  const units = [...singles];
+  for (const along of [...byAlong.keys()].sort((a, b) => b - a)) {
+    const g = byAlong.get(along).sort((x, y) => {
+      const cx = bazisChoices(x).nat, cy = bazisChoices(y).nat;
+      return ((dirX ? cy.oh : cy.ow) - (dirX ? cx.oh : cx.ow)) || String(x.part_id).localeCompare(String(y.part_id));
+    });
+    while (g.length >= 2) {
+      const a = g.shift(); const b = g.shift();
+      units.push({ preps: [a, b], glue: true });
+    }
+    if (g.length) units.push({ preps: [g[0]] });
+  }
+  return units;
+}
+
+/** Упаковка ОДНОГО листа вариантами оригинала (_pack): best-fit по полосам. */
+function bazisPackSheet(units, ctx, dirX, saw, strategy) {
+  const span = dirX ? ctx.usable.w : ctx.usable.h;
+  const stackLim = dirX ? ctx.usable.h : ctx.usable.w;
+  const A = (o) => (dirX ? o.iw : o.ih);
+  const C = (o) => (dirX ? o.ih : o.iw);
+  const rawA = (o) => (dirX ? o.ow : o.oh);
+  const rawC = (o) => (dirX ? o.oh : o.ow);
+  const limOk = (ra, rc) => !(saw.maxPanelSize && (ra > saw.maxPanelSize + EPS || rc > saw.maxPanelSize + EPS))
+    && !(saw.maxStripLen && ra > saw.maxStripLen + EPS);
+
+  // измерения единицы в natural-ориентации (для сортировки — как _Instance.size)
+  const measure = (u) => {
+    if (u.glue) {
+      const a = bazisChoices(u.preps[0]).nat; const b = bazisChoices(u.preps[1]).nat;
+      return { along: rawA(a), across: rawC(a) + saw.glueAllowance + rawC(b), id: u.preps[0].part_id };
+    }
+    const nat = bazisChoices(u.preps[0]).nat || bazisChoices(u.preps[0]).rot;
+    return { along: rawA(nat), across: rawC(nat), id: u.preps[0].part_id };
+  };
+  const sorted = units
+    .map((u) => ({ u, m: measure(u) }))
+    .sort((x, y) => (keyLess3(bazisSortKey(strategy, x.m.along, x.m.across, x.m.id), bazisSortKey(strategy, y.m.along, y.m.across, y.m.id)) ? -1 : 1))
+    .map((x) => x.u);
+
+  const strips = []; // {base, height(acrossI), fill, items:[{alongI}]}
+  const placed = []; // {prep, orient, px, py}
+  let nextBase = 0;
+  let turned = 0;
+
+  const unitChoices = (u) => {
+    if (u.glue) {
+      const a = bazisChoices(u.preps[0]).nat; const b = bazisChoices(u.preps[1]).nat;
+      const alongI = Math.max(A(a), A(b));
+      const acrossI = C(a) + saw.glueAllowance + C(b);
+      return [{ orients: [a, b], alongI, acrossI, rawAlong: rawA(a), rawAcross: rawC(a) + saw.glueAllowance + rawC(b), rotated: false, offset2: C(a) + saw.glueAllowance }];
+    }
+    const { nat, rot } = bazisChoices(u.preps[0]);
+    return [nat && { orients: [nat], alongI: A(nat), acrossI: C(nat), rawAlong: rawA(nat), rawAcross: rawC(nat), rotated: false },
+      rot && { orients: [rot], alongI: A(rot), acrossI: C(rot), rawAlong: rawA(rot), rawAcross: rawC(rot), rotated: true }].filter(Boolean);
+  };
+  const coords = (base, alongPos, choice, second) => {
+    const off = second ? choice.offset2 : 0;
+    return dirX ? { px: alongPos, py: base + off } : { px: base + off, py: alongPos };
+  };
+  const commitUnit = (u, choice, base, alongPos, strip) => {
+    strip.items.push({ alongI: choice.alongI });
+    const c0 = coords(base, alongPos, choice, false);
+    placed.push({ prep: u.preps[0], orient: choice.orients[0], px: c0.px, py: c0.py });
+    if (u.glue) {
+      const c1 = coords(base, alongPos, choice, true);
+      placed.push({ prep: u.preps[1], orient: choice.orients[1], px: c1.px, py: c1.py });
+    }
+  };
+
+  for (const u of sorted) {
+    const choices = unitChoices(u);
+    let best = null;
+    strips.forEach((st, si) => {
+      for (const ch of choices) {
+        if (ch.rotated && (saw.maxTurns != null && turned >= saw.maxTurns)) continue;
+        if (!limOk(ch.rawAlong, ch.rawAcross)) continue;
+        if (ch.acrossI > st.height + EPS) continue;
+        const start = st.fill;
+        if (start + ch.alongI > span + EPS) continue;
+        const free = span - (start + ch.alongI);
+        if (!best || free < best.free - EPS) best = { free, si, choice: ch, start };
+        break; // as-drawn выигрывает у повёрнутой в той же полосе (как оригинал)
+      }
+    });
+    if (best) {
+      const st = strips[best.si];
+      if (best.choice.rotated) turned += 1;
+      commitUnit(u, best.choice, st.base, best.start, st);
+      st.fill = best.start + best.choice.alongI;
+      continue;
+    }
+    let opened = false;
+    for (const ch of choices) {
+      if (ch.rotated && (saw.maxTurns != null && turned >= saw.maxTurns)) continue;
+      if (!limOk(ch.rawAlong, ch.rawAcross)) continue;
+      if (saw.maxCutLen && ch.rawAcross > saw.maxCutLen + EPS) continue;
+      if (ch.alongI > span + EPS || nextBase + ch.acrossI > stackLim + EPS) continue;
+      const st = { base: nextBase, height: ch.acrossI, fill: 0, items: [] };
+      strips.push(st);
+      nextBase += ch.acrossI;
+      if (ch.rotated) turned += 1;
+      commitUnit(u, ch, st.base, 0, st);
+      st.fill = ch.alongI;
+      opened = true;
+      break;
+    }
+    if (!opened) u._unplaced = true;
+  }
+  return { strips, placed, span };
+}
+
+/** Семь критериев БАЗИСА (_metrics) по упакованному листу. */
+function bazisMetrics(pack, ctx, saw, sheetsUsed) {
+  let placedArea = 0;
+  const sizes = new Set();
+  let turns = 0;
+  for (const pl of pack.placed) {
+    placedArea += pl.prep.polyArea ?? pl.prep.area;
+    sizes.add(`${r3(pl.orient.ow)}x${r3(pl.orient.oh)}`);
+    if (pl.orient.rot % 180 !== 0) turns += 1;
+  }
+  let cuts = 0; let cutLen = 0;
+  for (const st of pack.strips) {
+    cuts += 1; cutLen += st.height;
+    if (ctx.trim > 0) { cuts += 1; cutLen += ctx.trim; }
+    for (const it of st.items) { cuts += 1; cutLen += it.alongI; }
+    if (st.fill >= pack.span - EPS && st.items.length) { // последняя деталь у края — без своего реза
+      cuts -= 1; cutLen -= st.items[st.items.length - 1].alongI;
+    }
+  }
+  if (ctx.trim > 0) { cuts += 1; cutLen += ctx.trim; }
+  const totalArea = ctx.format.w * ctx.format.h * Math.max(1, sheetsUsed);
+  return {
+    kim: -Math.round((totalArea > 0 ? placedArea / totalArea : 0) * 1e6) / 1e6,
+    size_setups: sizes.size,
+    turns,
+    cuts,
+    cut_len: Math.round(cutLen * 10) / 10,
+    sheets: sheetsUsed,
+    offcuts: Math.round(Math.max(0, totalArea - placedArea) * 10) / 10,
+  };
+}
+
+const rankCmp = (a, b) => {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] < b[i] - EPS) return -1;
+    if (a[i] > b[i] + EPS) return 1;
+  }
+  return 0;
+};
+
+/** БАЗИС-раскрой группы (посты Filato/Selco): листы по одному, вариант листа —
+ *  лучший по критериям сава; остальные детали идут на следующий лист. */
+export function solveBazisGroup(group) {
+  return withFormat(group, (ctx) => {
+    const saw = normalizeSaw(ctx.params.saw);
+    const sheetW = ctx.format.w; const sheetH = ctx.format.h;
+    const fitsSide = (side) => !(saw.maxCutLen && side > saw.maxCutLen + EPS)
+      && !(saw.maxStripLen && side > saw.maxStripLen + EPS);
+    const wanted = saw.firstCut === 'auto' ? [false, true] : [saw.firstCut === 'x'];
+    const swappedList = wanted.filter((sw) => fitsSide(sw ? sheetH : sheetW));
+    const unplaced = [];
+    let items = [];
+    for (const prep of ctx.preps) {
+      if (!prep.orients.length) unplaced.push({ instanceId: prep.inst.instanceId, part_id: prep.inst.part_id, reason: GRAIN_REASON });
+      else if (!prep.orients.some((o) => fitsUsable(o, ctx.usable))) unplaced.push({ instanceId: prep.inst.instanceId, part_id: prep.inst.part_id, reason: oversizeReason(prep, ctx) });
+      else items.push(prep);
+    }
+    if (!swappedList.length) {
+      for (const prep of items) unplaced.push({ instanceId: prep.inst.instanceId, part_id: prep.inst.part_id, reason: 'bazis: лист длиннее лимитов пилы (maxStripLen/maxCutLen)' });
+      return finalizeSheets([], ctx, unplaced);
+    }
+    const strategies = saw.bazisSort !== 'auto' ? [saw.bazisSort] : BAZIS_SORTS.slice(0, saw.variantsCount);
+    const sheets = [];
+    while (items.length) {
+      let best = null;
+      for (const strategy of strategies) {
+        for (const swapped of swappedList) {
+          const dirX = !swapped;
+          const units = bazisUnits(items, dirX, saw);
+          const pack = bazisPackSheet(units, ctx, dirX, saw, strategy);
+          if (!pack.placed.length) continue;
+          const m = bazisMetrics(pack, ctx, saw, sheets.length + 1);
+          const rank = saw.criteria.map((k) => m[k] ?? 0);
+          const cmp = !best ? -1 : rankCmp(rank, best.rank);
+          const better = cmp < 0 || (cmp === 0 && (strategy < best.strategy || (strategy === best.strategy && swapped < best.swapped)));
+          if (better) best = { rank, strategy, swapped, pack };
+        }
+      }
+      if (!best) break;
+      const sheet = makeSheet(group, ctx);
+      sheets.push(sheet);
+      const placedPreps = new Set();
+      for (const pl of best.pack.placed) {
+        commitPlacement(sheet, pl.prep, pl.orient, pl.px, pl.py, ctx);
+        placedPreps.add(pl.prep);
+      }
+      const rest = items.filter((p) => !placedPreps.has(p));
+      if (rest.length >= items.length) break; // нет прогресса — остаток не влезает
+      items = rest;
+    }
+    for (const prep of items) {
+      unplaced.push({ instanceId: prep.inst.instanceId, part_id: prep.inst.part_id, reason: 'bazis: деталь не проходит по лимитам пилы или формату листа' });
+    }
+    return finalizeSheets(sheets, ctx, unplaced);
+  });
 }
 
 // --- Sparrow-lite (локальный поиск в стиле sparrow; НЕ jagua-rs) ------------------

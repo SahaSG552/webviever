@@ -92,6 +92,21 @@ test('workspace: parts -> materials without group -> group -> state kept', async
   assert.ok(root.querySelector('[data-sheet-svg]'), 'cut card canvas rendered');
   assert.ok(ws.state.result && ws.state.result.sheets.length >= 1, 'browser result sheets');
   assert.equal(ws.state.result.source, 'browser');
+
+  // Filato post: saw UI on stage 2 and bazis routing on stage 3 (not the strategy race)
+  ws.state.groupsStore.updateGroup(g.id, { postprocessors: ['filato_csv'] });
+  ws.state.stage = 1;
+  ws.render();
+  root.querySelector(`[data-grp-toggle="${g.id}"]`).click();
+  assert.equal(root.querySelectorAll('[data-saw-crit]').length, 7, 'seven criteria places rendered');
+  assert.ok(root.querySelector('[data-saw-num$=":maxStripLen"]'), 'saw limit inputs rendered');
+  ws.state.stage = 2;
+  ws.render();
+  root.querySelector('[data-calc-race]').click();
+  const entry = [...ws.state.resultByMaterial.values()][0];
+  assert.equal(entry.variants[0].postId, 'filato_csv');
+  assert.equal(entry.variants[0].strategy, 'bazis', 'filato post nests with the bazis saw solver');
+  assert.match(root.textContent, /стратегия bazis/, 'report names the bazis strategy');
   ws.state.stage = 1;
   ws.render();
 

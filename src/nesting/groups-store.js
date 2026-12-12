@@ -71,6 +71,65 @@ export const NESTING_STRATEGIES = [
 const STRATEGY_IDS = NESTING_STRATEGIES.map((s) => s.id);
 export const DEFAULT_STRATEGIES = ['sparrow', 'extreme', 'blf'];
 
+// Общие числа пилы поста БАЗИСА (порт postsettings.py оригинала: COMMON_FIELDS
+// + DEFAULTS из .cutconfig владельца). Filato/Selco — экспортёры БАЗИС-раскроя:
+// критерии влияют на сам раскрой (solvers/bazis.py), а не на имя файла.
+export const BAZIS_CRITERIA = [
+  { id: 'kim', label: 'КИМ' },
+  { id: 'size_setups', label: 'установки размеров' },
+  { id: 'turns', label: 'повороты' },
+  { id: 'cuts', label: 'число резов' },
+  { id: 'cut_len', label: 'длина резов' },
+  { id: 'sheets', label: 'карты' },
+  { id: 'offcuts', label: 'обрезки' },
+];
+export const BAZIS_CRITERIA_IDS = BAZIS_CRITERIA.map((c) => c.id);
+export const BAZIS_SORTS = [
+  { id: 'auto', label: 'Авто — лучший по критериям' },
+  { id: 'height_desc', label: 'Широкие первыми (FFD)' },
+  { id: 'height_asc', label: 'Узкие первыми' },
+  { id: 'area_desc', label: 'По площади детали' },
+  { id: 'length_desc', label: 'По длине вдоль полосы' },
+  { id: 'count_desc', label: 'По количеству одинаковых' },
+  { id: 'wide_last', label: 'Широкая полоса последней' },
+];
+export const BAZIS_FIRST_CUTS = [
+  { id: 'auto', label: 'Авто — как выгоднее' },
+  { id: 'y', label: 'Полосы (первый рез вдоль Y)' },
+  { id: 'x', label: 'Колонки (первый рез вдоль X)' },
+];
+export const SAW_DEFAULTS = {
+  maxStripLen: 3000, maxPanelSize: 3200, maxCutLen: 3200, maxTurns: 99,
+  variantsCount: 6, criteria: [...BAZIS_CRITERIA_IDS], bazisSort: 'auto',
+  firstCut: 'y', glueWidth: 0, glueAllowance: 10, minOffcutLen: 400, minOffcutWidth: 80,
+};
+
+/** Нормализация saw-настроек группы; отсутствующие поля — DEFAULTS оригинала,
+ *  явный null у maxTurns = без ограничения (∞), у лимитов null = 0 (без лимита). */
+export function normalizeSaw(raw) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  const lim = (v, d) => (v === undefined ? d : (v == null ? 0 : (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d)));
+  const crit = [];
+  for (const id of Array.isArray(s.criteria) ? s.criteria : []) {
+    if (BAZIS_CRITERIA_IDS.includes(id) && !crit.includes(id)) crit.push(id);
+  }
+  for (const id of BAZIS_CRITERIA_IDS) if (!crit.includes(id)) crit.push(id);
+  return {
+    maxStripLen: lim(s.maxStripLen, SAW_DEFAULTS.maxStripLen),
+    maxPanelSize: lim(s.maxPanelSize, SAW_DEFAULTS.maxPanelSize),
+    maxCutLen: lim(s.maxCutLen, SAW_DEFAULTS.maxCutLen),
+    maxTurns: s.maxTurns === undefined ? SAW_DEFAULTS.maxTurns : (s.maxTurns == null ? null : (Number.isFinite(Number(s.maxTurns)) && Number(s.maxTurns) >= 0 ? Math.floor(Number(s.maxTurns)) : SAW_DEFAULTS.maxTurns)),
+    variantsCount: Math.max(1, Math.floor(Number(s.variantsCount)) || SAW_DEFAULTS.variantsCount),
+    criteria: crit,
+    bazisSort: BAZIS_SORTS.some((x) => x.id === s.bazisSort) ? s.bazisSort : 'auto',
+    firstCut: BAZIS_FIRST_CUTS.some((x) => x.id === s.firstCut) ? s.firstCut : 'y',
+    glueWidth: lim(s.glueWidth, SAW_DEFAULTS.glueWidth),
+    glueAllowance: lim(s.glueAllowance, SAW_DEFAULTS.glueAllowance),
+    minOffcutLen: lim(s.minOffcutLen, SAW_DEFAULTS.minOffcutLen),
+    minOffcutWidth: lim(s.minOffcutWidth, SAW_DEFAULTS.minOffcutWidth),
+  };
+}
+
 const numOr = (v, fallback) => {
   if (v == null || v === '') return fallback;
   const n = Number(v);
@@ -118,6 +177,7 @@ export function normalizeGroup(raw, fallbackId) {
     // Ось формирования раскроя: 'x'/'y' — укладка преимущественно вдоль оси,
     // 'optimal' — перебрать обе и взять лучшую; null — оптимально (дефолт).
     packAxis: raw.packAxis === 'x' || raw.packAxis === 'y' || raw.packAxis === 'optimal' ? raw.packAxis : null,
+    saw: normalizeSaw(raw.saw),
     sheets: normalizeSheets(raw.sheets),
   };
 }
@@ -254,7 +314,7 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
   const gid = st.assignment[base.key] || null;
   const group = gid ? st.groups.find((g) => g.id === gid) || null : null;
   if (!group) {
-    return { ...base, configured: false, groupId: null, groupName: null, postprocessor: 'dxf', postprocessors: [], postSettings: {}, strategies: [...DEFAULT_STRATEGIES], spacing: 0, cutType: null, packAxis: 'optimal' };
+    return { ...base, configured: false, groupId: null, groupName: null, postprocessor: 'dxf', postprocessors: [], postSettings: {}, strategies: [...DEFAULT_STRATEGIES], spacing: 0, cutType: null, packAxis: 'optimal', saw: normalizeSaw(null) };
   }
   const sheets = normalizeSheets(group.sheets);
   return {
@@ -270,6 +330,7 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
     postSettings: JSON.parse(JSON.stringify(group.postSettings || {})),
     strategies: (group.strategies && group.strategies.length) ? [...group.strategies] : [...DEFAULT_STRATEGIES],
     packAxis: group.packAxis || 'optimal',
+    saw: normalizeSaw(group.saw),
     cutType: group.cutType || null,
     configured: (sheets.length ? sheets : base.sheets).length > 0,
     groupId: group.id,

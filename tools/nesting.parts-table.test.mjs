@@ -205,7 +205,7 @@ test('workspace stage 1: sortable table with separate dimension columns and tex 
   assert.ok(root.querySelector('[data-bulk-tex]'), 'bulk tex control present');
 });
 
-test('workspace stage 3: postprocessor -> material -> sheet -> parts tree, collapsed by default', async () => {
+test('workspace stage 3: postprocessor -> sheets -> parts chips, collapsed by default', async () => {
   await makeDom();
   const ws = openNestingWorkspace({ parts: parts().map((p) => ({ ...p })), setPartTex: () => {} });
   const key = materialKeyOf(parts()[1]);   // Oak 16
@@ -237,21 +237,21 @@ test('workspace stage 3: postprocessor -> material -> sheet -> parts tree, colla
   const posts = root.querySelectorAll('[data-tree-posttop]');
   assert.equal(posts.length, 2, 'one top node per postprocessor (Filato + Selco)');
   assert.ok(posts[0].textContent.includes('Filato'), 'Filato is a top node');
-  assert.ok(!root.querySelector('[data-tree-mat]'), 'materials collapsed by default');
-  posts[0].click();
-  const matBtn = root.querySelector('[data-tree-mat]');
-  assert.ok(matBtn, 'material listed after expanding postprocessor');
   assert.ok(!root.querySelector('[data-tree-sheet]'), 'sheets collapsed by default');
-  matBtn.click();
+  posts[0].click();
   const sheetBtn = root.querySelector('[data-tree-sheet]');
-  assert.ok(sheetBtn, 'sheet listed after expanding postprocessor');
+  assert.ok(sheetBtn, 'sheet chips listed directly after expanding postprocessor');
+  assert.ok(sheetBtn.textContent.includes('Лист 1'), 'sheet numbering starts at 1 per material');
   assert.ok(sheetBtn.textContent.includes('2780×2070'), 'sheet format shown as height×width');
-  assert.ok(!root.querySelector('.sheet-parts'), 'parts list collapsed by default');
+  assert.ok(!root.querySelector('[data-tree-part]'), 'parts collapsed by default');
   sheetBtn.click();
-  const partsList = root.querySelector('.sheet-parts');
-  assert.ok(partsList, 'parts list expands under the sheet');
-  assert.ok(partsList.textContent.includes('Shelf'), 'sheet parts listed');
+  const partsList = root.querySelector('[data-tree-part]');
+  assert.ok(partsList, 'part chips expand under the sheet');
+  assert.ok(partsList.textContent.includes('Shelf'), 'sheet parts listed as chips');
   assert.ok(root.querySelector('[data-mat-editor]'), 'editor host present for the selected sheet');
+  assert.ok(!root.querySelector('.bv-nest-ed .part-item'), 'editor part list hidden (single hierarchy)');
+  const svg = root.querySelector('[data-sheet-svg]');
+  assert.ok(svg.getAttribute('viewBox').startsWith('0 0 2070 2780'), 'sheet rendered portrait: width X, height Y');
   ws.state.stage = 0;
   ws.render();
 });

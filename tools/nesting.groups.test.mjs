@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 
 import {
   createGroupsStore, effectiveMaterialParams, materialsOfParts,
-  normalizeGroup, normalizePostSettings, NESTING_GROUPS_KEY,
+  normalizeGroup, normalizePostSettings, normalizeSaw, SAW_DEFAULTS,
+  NESTING_GROUPS_KEY,
 } from '../src/nesting/groups-store.js';
 import { createMaterialOverrides, materialKeyOf } from '../src/nesting/material-params.js';
 import { buildServerPayload } from '../src/nesting/server.js';
@@ -162,6 +163,22 @@ test('postSettings: private per-post fields normalised, unknown posts dropped', 
   assert.deepEqual(eff.postSettings, {
     filato_csv: { fileNameTemplate: '{order}-{material}', material: 'LDSP 16' },
   });
+});
+
+test('saw: bazis common defaults from the original shop config, criteria normalized', () => {
+  assert.deepEqual(normalizeSaw(null), SAW_DEFAULTS);
+  assert.equal(SAW_DEFAULTS.maxStripLen, 3000);
+  assert.equal(SAW_DEFAULTS.maxTurns, 99);
+  assert.equal(SAW_DEFAULTS.firstCut, 'y');
+  const s = normalizeSaw({ maxTurns: null, maxStripLen: null, criteria: ['turns', 'kim', 'turns', 'junk'], bazisSort: 'nope' });
+  assert.equal(s.maxTurns, null, 'null turns kept as unlimited');
+  assert.equal(s.maxStripLen, 0, 'null limit kept as no-limit');
+  assert.deepEqual(s.criteria.slice(0, 2), ['turns', 'kim']);
+  assert.equal(s.criteria.length, 7, 'missing criteria appended in canonical place');
+  assert.equal(s.bazisSort, 'auto');
+  const g = normalizeGroup({ id: 'x', saw: { maxCutLen: 2500 } });
+  assert.equal(g.saw.maxCutLen, 2500);
+  assert.equal(g.saw.maxPanelSize, SAW_DEFAULTS.maxPanelSize);
 });
 
 test('empty/invalid group sheets are dropped, never a broken format', () => {

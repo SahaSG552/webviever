@@ -376,7 +376,7 @@ export function sheetSvgMarkup(sheet, { selectedInstanceId = null, selectedIds =
       + `<polygon points="${pts}"/>`
       + `<text x="${r3(cx)}" y="${r3(cy)}" font-size="${labelSize}">${esc(pl.part_id)}</text></g>`;
   }).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Лист раскроя" data-sheet-svg>`
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:min(100%, calc(72vh * ${W} / ${H}))" role="img" aria-label="Лист раскроя" data-sheet-svg>`
     + `<rect class="sheet-frame" x="0" y="0" width="${W}" height="${H}"/>`
     + (trim > 0 ? `<rect class="trim-frame" x="${trim}" y="${trim}" width="${W - 2 * trim}" height="${H - 2 * trim}"/>` : '')
     + parts + '</svg>';
@@ -452,8 +452,9 @@ export function mountEditor(host, opts = {}) {
   const placementsChecked = (sheet) => (sheet.placements || []).map((pl) => ({ ...pl, part: partOfInSheet(sheet, pl) }));
 
   let selectedSheet = Math.max(0, Math.min(Number(opts.initialSheetIndex) || 0, Math.max(0, result.sheets.length - 1)));
-  let selectedInst = null;
+  let selectedInst = opts.initialSelectedInstanceId || null;
   const selection = new Set(); // instanceId на текущем листе (группа drag/rotate)
+  if (selectedInst) selection.add(selectedInst);
   let invalidInst = null;
   let errorText = '';
   const undoStack = [];
@@ -517,9 +518,9 @@ export function mountEditor(host, opts = {}) {
       const label = g?.params?.name || s.materialName || s.groupKey;
       const used = Math.round((100 - (Number(s.wastePct) || 0)) * 10) / 10;
       return `<button type="button" class="sheet-btn${i === selectedSheet ? ' sel' : ''}" data-sheet-btn="${i}">`
-        + `Лист ${s.sheetNo ?? i + 1} · ${esc(label)}<br>${s.format?.w}×${s.format?.h} · заполнение ${used}% · отход ${s.wastePct}%</button>`;
+        + `Лист ${s.sheetNo ?? i + 1} · ${esc(label)}<br>${s.format?.h}×${s.format?.w} · заполнение ${used}% · отход ${s.wastePct}%</button>`;
     }).join('');
-    const partItems = sheet ? sheet.placements.map((pl) => {
+    const partItems = sheet && !opts.hideSheetList ? sheet.placements.map((pl) => {
       const part = partOfInSheet(sheet, pl);
       return `<div class="part-item${selection.has(pl.instanceId) ? ' sel' : ''}" draggable="true" data-part-item="${esc(pl.instanceId)}" title="Ctrl/Shift+клик — добавить в группу">`
         + `<span>${esc(pl.part_id)}</span><span>${esc(part?.name || '')}</span>`
@@ -535,14 +536,14 @@ export function mountEditor(host, opts = {}) {
     }).join('');
     wrap.innerHTML = `
       <div class="layout">
-        <div class="sheet-list">
+        ${opts.hideSheetList ? '' : `<div class="sheet-list">
           ${sheetBtns}
-          <button type="button" data-add-sheet>＋ Лист формата материала</button>
           ${partItems ? `<div class="part-list">${partItems}</div>` : ''}
-        </div>
+        </div>`}
         <div style="flex:1;min-width:0">
           <div class="canvas-wrap" data-canvas>${sheet ? sheetSvgMarkup(sheet, { selectedInstanceId: selectedInst, selectedIds: selection, invalidInstanceId: invalidInst, partOf: (pl) => partOfInSheet(sheet, pl) }) : '<span>Нет листов</span>'}</div>
           <div class="row" style="display:flex;gap:var(--bv-sp-1);flex-wrap:wrap;margin-top:var(--bv-sp-2)">
+            <button type="button" data-add-sheet>＋ Лист формата материала</button>
             <button type="button" data-rotate ${sel && canRot ? '' : 'disabled'} title="${canRot ? 'Повернуть выделенные на 90° вокруг центра группы (или ПКМ по детали)' : 'Поворот на 90° запрещён: зерно или режим группы'}">Повернуть 90°</button>
             <button type="button" data-undo ${undoStack.length ? '' : 'disabled'} title="Отменить последнюю правку (Ctrl+Z)">Отменить</button>
             <button type="button" data-remove ${sel ? '' : 'disabled'}>Снять с листа</button>

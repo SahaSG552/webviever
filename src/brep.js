@@ -6,11 +6,12 @@ import { createWatchdog } from './brep-watchdog.js';
 import { diagAdd } from './diag.js';
 import { planarUv } from './geom/uv.js';
 
-// Пул слотов: BREP-ядро (wasm) живёт в каждом воркере, поэтому потолок мал —
-// 2–3 сборки параллельно, дальше память кончается раньше, чем ядра.
-// ponytail: потолок 3; поднимать, только если профиль покажет упор в CPU.
+// Пул слотов: BREP-ядро (wasm) живёт в каждом воркере и это дорого по памяти
+// (десятки МБ на слот × на каждую вкладку). Держим максимум два, второй
+// поднимается по факту первой сборки (см. callSlot) — не при старте страницы.
+// ponytail: потолок 2; поднимать, только если замер покажет упор в CPU.
 const CORES = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
-const POOL_SIZE = Math.max(1, Math.min(3, CORES - 1));
+const POOL_SIZE = Math.max(1, Math.min(2, CORES - 1));
 const slots = Array.from({ length: POOL_SIZE }, (_, idx) => ({
   idx,
   worker: null,
@@ -24,7 +25,6 @@ let seq = 0;
 const lastPanelByUid = new Map();
 
 const CALL_TIMEOUT = 120000;
-const PING_TIMEOUT = 15000;
 
 function activeSlots() {
   const ok = slots.filter(s => !s.disabled);
@@ -102,8 +102,8 @@ function call(op, payload, transfer) {
   return callSlot(slots[0], op, payload, transfer);
 }
 
-// прогрев воркеров: основной слот 0 обязателен; дополнительные прогреваются
-// последовательно и при сбое не блокируют сборку (работа уйдёт в слот 0)
+// прогрев основного слота: без него не работает ни одна операция. Доп. слоты
+// поднимаются лениво, при первом реальном использовании (см. callSlot).
 export async function warmWorker() {
   if (!slots[0].warmed) {
     // Без отдельного рейса: ping отвечает только после конца инициализации
@@ -118,23 +118,9 @@ export async function warmWorker() {
       throw e;
     }
   }
-  for (let i = 1; i < slots.length; i++) {
-    const slot = slots[i];
-    if (slot.warmed || slot.disabled) continue;
-    let timer = null;
-    try {
-      await Promise.race([
-        callSlot(slot, 'ping', {}),
-        new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('таймаут доп. воркера')), PING_TIMEOUT); }),
-      ]);
-      slot.warmed = true;
-    } catch (e) {
-      slot.disabled = true;
-      killSlot(slot, 'доп. воркер отключён: ' + (e.message || e));
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
+  // Доп. слоты НЕ прогреваем на старте: вкладка не должна аллоцировать второе
+  // wasm-ядро, пока ей нечего собирать. callSlot создаст слот при первом use —
+  // сообщение ждёт в порте, пока воркер не назначит onmessage после init.
 }
 
 export function brepPoolSize() { return activeSlots().length; }

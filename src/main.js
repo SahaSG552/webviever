@@ -1369,7 +1369,10 @@ async function buildAllBrep(auto) {
   const t0 = performance.now();
   try {
   let done = 0, failed = 0, cursor = 0;
-  const workers = Math.min(brepPoolSize(), meshes.length);
+  // Второй воркер поднимает своё wasm-ядро (~десятки МБ и секунды прогрева):
+  // на мелкой модели это дороже, чем выигрыш от параллельности.
+  // ponytail: порог 60 панелей; поднимать, если замер покажет упор в CPU.
+  const workers = Math.min(brepPoolSize(), meshes.length >= 60 ? 2 : 1);
   const runOne = async () => {
     while (cursor < meshes.length) {
       while (userInteracting && myLoad === st.loadSeq) await new Promise(r => setTimeout(r, 300)); // не строим пока крутят сцену

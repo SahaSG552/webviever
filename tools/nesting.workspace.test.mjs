@@ -97,9 +97,9 @@ test('workspace: parts -> materials without group -> group -> state kept', async
   ws.state.groupsStore.updateGroup(g.id, { postprocessors: ['filato_csv'] });
   ws.state.stage = 1;
   ws.render();
-  root.querySelector(`[data-grp-toggle="${g.id}"]`).click();
-  assert.equal(root.querySelectorAll('[data-saw-crit]').length, 7, 'seven criteria places rendered');
-  assert.ok(root.querySelector('[data-saw-num$=":maxStripLen"]'), 'saw limit inputs rendered');
+  assert.equal(root.querySelectorAll('[data-shop-crit]').length, 7, 'shop criteria places rendered on stage 2');
+  assert.ok(root.querySelector('[data-shop-saw-num="maxStripLen"]'), 'shop saw limit inputs rendered');
+  assert.ok(root.querySelector('[data-shop-tpl="filato_csv"]'), 'per-post settings rendered in shop section');
   ws.state.stage = 2;
   ws.render();
   root.querySelector('[data-calc-race]').click();

@@ -211,6 +211,32 @@ test('migration v1->v2: landscape group sheets flipped to portrait once', () => 
   assert.deepEqual(reloaded.groups()[0].sheets[0], { w: 2070, h: 2800 }, 'v2 not flipped again');
 });
 
+test('shop: saw/engine/posts priority over group legacy values', () => {
+  seq = 0;
+  const storage = fakeStorage();
+  const store = createGroupsStore({ storage, idgen });
+  const g = store.createGroup('G', {
+    sheets: [{ w: 1000, h: 1000 }], postprocessors: ['filato_csv'],
+    saw: { maxStripLen: 1111 }, engine: { seed: 5 },
+    postSettings: { filato_csv: { material: 'GroupMat' } },
+  });
+  const key = materialKeyOf(part());
+  store.assign(key, g.id);
+  const ov = createMaterialOverrides({ storage: fakeStorage() });
+  let eff = effectiveMaterialParams(part(), null, ov, store);
+  assert.equal(eff.saw.maxStripLen, 1111, 'group saw before shop is touched');
+  store.updateShopSaw({ maxStripLen: 2222 });
+  store.updateShopEngine({ seed: 9 });
+  store.updateShopPost('filato_csv', { material: 'ShopMat', fileNameTemplate: '{order}' });
+  eff = effectiveMaterialParams(part(), null, ov, store);
+  assert.equal(eff.saw.maxStripLen, 2222, 'shop saw wins once set');
+  assert.equal(eff.engine.seed, 9, 'shop engine wins once set');
+  assert.equal(eff.postSettings.filato_csv.material, 'GroupMat', 'group post field wins over shop');
+  assert.equal(eff.postSettings.filato_csv.fileNameTemplate, '{order}', 'shop post field fills the rest');
+  const reloaded = createGroupsStore({ storage, idgen });
+  assert.equal(reloaded.getShop().saw.maxStripLen, 2222, 'shop persisted');
+});
+
 test('empty/invalid group sheets are dropped, never a broken format', () => {
   assert.deepEqual(normalizeGroup({ id: 'x', sheets: [{ w: 0, h: 5 }, { w: 100, h: 50 }] }).sheets, [{ w: 100, h: 50 }]);
   assert.deepEqual(normalizeGroup({ id: 'x', sheets: 'junk' }).sheets, []);

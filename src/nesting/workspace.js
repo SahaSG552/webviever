@@ -234,7 +234,8 @@ const CSS = `
 .bv-nest-ws .tree-btn.drop-ok{outline:2px solid var(--bv-ok)}
 .bv-nest-ws .nest3{display:flex;gap:var(--bv-sp-4);flex:1;min-height:0;align-items:stretch}
 .bv-nest-ws .nest3-tree{width:340px;flex:none;overflow:auto}
-.bv-nest-ws .nest3-main{flex:1;min-width:0;overflow:auto}
+.bv-nest-ws .nest3-main{flex:1;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.bv-nest-ws .nest3-main .bv-nest-ed{flex:1;min-height:0}
 .bv-nest-ws .chip-btn{width:100%;font-weight:600}
 .bv-nest-ws .sheet-chip{margin-left:var(--bv-sp-5);width:calc(100% - var(--bv-sp-5))}
 .bv-nest-ws .part-chip{margin-left:calc(var(--bv-sp-4) * 2);width:calc(100% - var(--bv-sp-4) * 2);color:var(--bv-ink-2);font-weight:400;cursor:grab}
@@ -821,16 +822,7 @@ function createWorkspace(rootEl, opts) {
           <span class="stat">Постпроцессоры:</span>
           ${POSTPROCESSORS.map((pp) => `<label><input type="checkbox" data-grp-posts="${esc(g.id)}:${esc(pp.id)}"${(g.postprocessors || []).includes(pp.id) ? ' checked' : ''}> ${esc(pp.label)}</label>`).join('')}
         </div>
-        ${(g.postprocessors || []).map((pid) => {
-          const pp = POSTPROCESSORS.find((x) => x.id === pid);
-          const ps = (g.postSettings || {})[pid] || {};
-          return `<div class="row"><span class="stat">${esc(pp?.label || pid)} файл:</span>`
-            + `<input type="text" style="width:190px" data-post-tpl="${esc(g.id)}:${esc(pid)}" value="${esc(ps.fileNameTemplate || '')}" placeholder="{order}-{material}-{sheet}" aria-label="Шаблон имени файла ${esc(pp?.label || pid)}">`
-            + `<input type="text" style="width:150px" data-post-mat="${esc(g.id)}:${esc(pid)}" value="${esc(ps.material || '')}" placeholder="Материал в файле" aria-label="Материал в файле ${esc(pp?.label || pid)}">`
-            + `<input type="text" style="width:140px" data-post-out="${esc(g.id)}:${esc(pid)}" value="${esc(ps.outputDir || '')}" placeholder="Подпапка в выбранной" aria-label="Подпапка сохранения ${esc(pp?.label || pid)}">`
-            + `<label><input type="checkbox" data-post-ofl="${esc(g.id)}:${esc(pid)}"${ps.createOrderFolder ? ' checked' : ''}> папка заказа</label>`
-            + `<label><input type="checkbox" data-post-mfl="${esc(g.id)}:${esc(pid)}"${ps.createMaterialFolder ? ' checked' : ''}> папка материала</label></div>`;
-        }).join('')}
+        <div class="hint">Настройки файлов постов — в разделе «Постпроцессоры и параметры цеха» выше.</div>
         <div class="row">
           <span class="stat">Стратегии раскроя:</span>
           ${NESTING_STRATEGIES.map((st) => `<label><input type="checkbox" data-grp-strats="${esc(g.id)}:${esc(st.id)}"${(g.strategies || []).includes(st.id) ? ' checked' : ''}> ${esc(st.label)}</label>`).join('')}
@@ -854,35 +846,6 @@ function createWorkspace(rootEl, opts) {
             <option value="y"${g.packAxis === 'y' ? ' selected' : ''}>Вдоль Y</option>
           </select></label>
         </div>
-        <div class="row">
-          <span class="stat">Пила постов Filato/Selco (БАЗИС-раскрой):</span>
-          <label>Полоса ≤ <input type="number" class="num-s" min="0" step="10" value="${esc(normalizeSaw(g.saw).maxStripLen)}" data-saw-num="${esc(g.id)}:maxStripLen" title="Макс. длина полосы, 0 — без лимита"></label>
-          <label>Деталь ≤ <input type="number" class="num-s" min="0" step="10" value="${esc(normalizeSaw(g.saw).maxPanelSize)}" data-saw-num="${esc(g.id)}:maxPanelSize" title="Макс. размер детали, 0 — без лимита"></label>
-          <label>Рез ≤ <input type="number" class="num-s" min="0" step="10" value="${esc(normalizeSaw(g.saw).maxCutLen)}" data-saw-num="${esc(g.id)}:maxCutLen" title="Макс. длина реза, 0 — без лимита"></label>
-          <label>Повороты ≤ <input type="number" class="num-s" min="0" step="1" value="${esc(normalizeSaw(g.saw).maxTurns ?? '')}" data-saw-num="${esc(g.id)}:maxTurns" placeholder="∞" title="Бюджет поворотов на лист; пусто — без ограничения, 0 — запрещены"></label>
-          <label>Вариантов <input type="number" class="num-s" min="1" step="1" value="${esc(normalizeSaw(g.saw).variantsCount)}" data-saw-num="${esc(g.id)}:variantsCount" title="Сколько сортировок перебрать (авто)"></label>
-          <label>Склейка полос < <input type="number" class="num-s" min="0" step="5" value="${esc(normalizeSaw(g.saw).glueWidth)}" data-saw-num="${esc(g.id)}:glueWidth" title="Полосы уже — склеиваются в одну заготовку; 0 — выкл"></label>
-          <label>Припуск <input type="number" class="num-s" min="0" step="1" value="${esc(normalizeSaw(g.saw).glueAllowance)}" data-saw-num="${esc(g.id)}:glueAllowance" title="Припуск склейки, мм"></label>
-          <label>Сортировка <select data-saw-sel="${esc(g.id)}:bazisSort">
-            ${BAZIS_SORTS.map((o) => `<option value="${o.id}"${normalizeSaw(g.saw).bazisSort === o.id ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
-          </select></label>
-          <label>Первый рез <select data-saw-sel="${esc(g.id)}:firstCut">
-            ${BAZIS_FIRST_CUTS.map((o) => `<option value="${o.id}"${normalizeSaw(g.saw).firstCut === o.id ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
-          </select></label>
-        </div>
-        <div class="row">
-          <span class="stat">Критерии раскроя по порядку:</span>
-          ${normalizeSaw(g.saw).criteria.map((key, i) => `<label>${i + 1}. <select data-saw-crit="${esc(g.id)}:${i}" aria-label="Критерий ${i + 1}">
-            ${BAZIS_CRITERIA.map((c) => `<option value="${c.id}"${c.id === key ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}
-          </select></label>`).join('')}
-        </div>
-        <div class="row">
-          <span class="stat">Движок стратегий:</span>
-          <label>Seed <input type="number" class="num-s" min="0" step="1" value="${esc(g.engine?.seed ?? 0)}" data-eng-num="${esc(g.id)}:seed" title="Зерно генератора: одинаковый seed — воспроизводимый результат"></label>
-          <label>Вариантов BLF/extreme <input type="number" class="num-s" min="0" step="1" value="${esc(g.engine?.variantsCount ?? 0)}" data-eng-num="${esc(g.id)}:variantsCount" title="Сколько раскладок с разным порядком деталей; 0 — по стратегии (BLF 3, Extreme 4)"></label>
-          <label>Sparrow время, с <input type="number" class="num-s" min="0" step="1" value="${esc(g.engine?.timeLimitS ?? 30)}" data-eng-num="${esc(g.id)}:timeLimitS" title="Бюджет локального поиска Sparrow, секунд; 0 — без ограничения"></label>
-          <label><input type="checkbox" data-eng-rot="${esc(g.id)}"${g.engine?.allowRotation === false ? '' : ' checked'}> Гильотина: поворот на 90°</label>
-        </div>
         <div class="hint">Материалы группы (перетащите между группами или в «Без группы»; × — убрать из группы):</div>
         ${matTable}
         <div class="hint">Форматы листов группы, высота × ширина (пусто — форматы материала из базы):</div>
@@ -892,7 +855,52 @@ function createWorkspace(rootEl, opts) {
       </fieldset>`;
     }).join('');
 
+    const shop = state.groupsStore.getShop();
+    const shopSaw = shop.saw; const shopEng = shop.engine;
+    const allGroupsNow = state.groupsStore.groups();
     body.innerHTML = `
+      <fieldset><legend>Постпроцессоры и параметры цеха</legend>
+        <p class="hint">Настройте постпроцессоры и пилу один раз здесь, затем в карточках групп отметьте назначенные посты и стратегии — и на этап 3.</p>
+        ${POSTPROCESSORS.map((pp) => {
+          const ps = shop.posts[pp.id] || {};
+          const assigned = allGroupsNow.filter((g) => (g.postprocessors || []).includes(pp.id)).length;
+          return `<div class="row"><strong>${esc(pp.label)}</strong><span class="badge">назначен группам: ${assigned}</span>`
+            + `<input type="text" style="width:190px" data-shop-tpl="${esc(pp.id)}" value="${esc(ps.fileNameTemplate || '')}" placeholder="{order}-{material}-{sheet}" aria-label="Шаблон имени файла ${esc(pp.label)}">`
+            + `<input type="text" style="width:150px" data-shop-mat="${esc(pp.id)}" value="${esc(ps.material || '')}" placeholder="Материал в файле" aria-label="Материал в файле ${esc(pp.label)}">`
+            + `<input type="text" style="width:140px" data-shop-out="${esc(pp.id)}" value="${esc(ps.outputDir || '')}" placeholder="Подпапка в выбранной" aria-label="Подпапка сохранения ${esc(pp.label)}">`
+            + `<label><input type="checkbox" data-shop-ofl="${esc(pp.id)}"${ps.createOrderFolder ? ' checked' : ''}> папка заказа</label>`
+            + `<label><input type="checkbox" data-shop-mfl="${esc(pp.id)}"${ps.createMaterialFolder ? ' checked' : ''}> папка материала</label></div>`;
+        }).join('')}
+        <div class="row">
+          <span class="stat">Пила постов Filato/Selco (БАЗИС-раскрой):</span>
+          <label>Полоса ≤ <input type="number" class="num-s" min="0" step="10" value="${esc(shopSaw.maxStripLen)}" data-shop-saw-num="maxStripLen" title="Макс. длина полосы, 0 — без лимита"></label>
+          <label>Деталь ≤ <input type="number" class="num-s" min="0" step="10" value="${esc(shopSaw.maxPanelSize)}" data-shop-saw-num="maxPanelSize" title="Макс. размер детали, 0 — без лимита"></label>
+          <label>Рез ≤ <input type="number" class="num-s" min="0" step="10" value="${esc(shopSaw.maxCutLen)}" data-shop-saw-num="maxCutLen" title="Макс. длина реза, 0 — без лимита"></label>
+          <label>Повороты ≤ <input type="number" class="num-s" min="0" step="1" value="${esc(shopSaw.maxTurns ?? '')}" data-shop-saw-num="maxTurns" placeholder="∞" title="Бюджет поворотов на лист; пусто — без ограничения, 0 — запрещены"></label>
+          <label>Вариантов <input type="number" class="num-s" min="1" step="1" value="${esc(shopSaw.variantsCount)}" data-shop-saw-num="variantsCount" title="Сколько сортировок перебрать (авто)"></label>
+          <label>Склейка полос < <input type="number" class="num-s" min="0" step="5" value="${esc(shopSaw.glueWidth)}" data-shop-saw-num="glueWidth" title="Полосы уже — склеиваются в одну заготовку; 0 — выкл"></label>
+          <label>Припуск <input type="number" class="num-s" min="0" step="1" value="${esc(shopSaw.glueAllowance)}" data-shop-saw-num="glueAllowance" title="Припуск склейки, мм"></label>
+          <label>Сортировка <select data-shop-saw-sel="bazisSort">
+            ${BAZIS_SORTS.map((o) => `<option value="${o.id}"${shopSaw.bazisSort === o.id ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
+          </select></label>
+          <label>Первый рез <select data-shop-saw-sel="firstCut">
+            ${BAZIS_FIRST_CUTS.map((o) => `<option value="${o.id}"${shopSaw.firstCut === o.id ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
+          </select></label>
+        </div>
+        <div class="row">
+          <span class="stat">Критерии раскроя по порядку:</span>
+          ${shopSaw.criteria.map((key, i) => `<label>${i + 1}. <select data-shop-crit="${i}" aria-label="Критерий ${i + 1}">
+            ${BAZIS_CRITERIA.map((c) => `<option value="${c.id}"${c.id === key ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}
+          </select></label>`).join('')}
+        </div>
+        <div class="row">
+          <span class="stat">Движок стратегий:</span>
+          <label>Seed <input type="number" class="num-s" min="0" step="1" value="${esc(shopEng.seed ?? 0)}" data-shop-eng-num="seed" title="Зерно генератора: одинаковый seed — воспроизводимый результат"></label>
+          <label>Вариантов BLF/extreme <input type="number" class="num-s" min="0" step="1" value="${esc(shopEng.variantsCount ?? 0)}" data-shop-eng-num="variantsCount" title="Сколько раскладок с разным порядком деталей; 0 — по стратегии (BLF 3, Extreme 4)"></label>
+          <label>Sparrow время, с <input type="number" class="num-s" min="0" step="1" value="${esc(shopEng.timeLimitS ?? 30)}" data-shop-eng-num="timeLimitS" title="Бюджет локального поиска Sparrow, секунд; 0 — без ограничения"></label>
+          <label><input type="checkbox" data-shop-eng-rot${shopEng.allowRotation === false ? '' : ' checked'}> Гильотина: поворот на 90°</label>
+        </div>
+      </fieldset>
       <div class="row">
         <input type="text" data-new-group-name placeholder="Название группы" aria-label="Название новой группы">
         <button type="button" class="primary" data-create-group>+ Создать группу</button>
@@ -943,6 +951,40 @@ function createWorkspace(rootEl, opts) {
 
   function bindStageMaterials(body) {
     const upd = (id, patch) => { state.groupsStore.updateGroup(id, patch); recomputeMaterialsLight(); render(); };
+    const updShop = (fn) => { fn(); recomputeMaterialsLight(); render(); };
+    const shopPostField = (attr, field) => body.querySelectorAll(`[data-shop-${attr}]`).forEach((inp) => inp.addEventListener('change', () => {
+      updShop(() => state.groupsStore.updateShopPost(inp.dataset[`shop${attr[0].toUpperCase()}${attr.slice(1)}`], { [field]: inp.value }));
+    }));
+    shopPostField('tpl', 'fileNameTemplate');
+    shopPostField('mat', 'material');
+    shopPostField('out', 'outputDir');
+    const shopPostFlag = (attr, field) => body.querySelectorAll(`[data-shop-${attr}]`).forEach((cb) => cb.addEventListener('change', () => {
+      updShop(() => state.groupsStore.updateShopPost(cb.dataset[attr === 'ofl' ? 'shopOfl' : 'shopMfl'], { [field]: cb.checked }));
+    }));
+    shopPostFlag('ofl', 'createOrderFolder');
+    shopPostFlag('mfl', 'createMaterialFolder');
+    body.querySelectorAll('[data-shop-saw-num]').forEach((inp) => inp.addEventListener('change', () => {
+      const field = inp.dataset.shopSawNum;
+      updShop(() => state.groupsStore.updateShopSaw({ [field]: inp.value === '' ? (field === 'maxTurns' ? null : 0) : Number(inp.value) }));
+    }));
+    body.querySelectorAll('[data-shop-saw-sel]').forEach((sel) => sel.addEventListener('change', () => {
+      updShop(() => state.groupsStore.updateShopSaw({ [sel.dataset.shopSawSel]: sel.value }));
+    }));
+    body.querySelectorAll('[data-shop-crit]').forEach((sel) => sel.addEventListener('change', () => {
+      const vals = [...body.querySelectorAll('[data-shop-crit]')].map((x) => x.value);
+      if (new Set(vals).size !== vals.length) {
+        setStatus('Критерии повторяются — у каждого своё место.', true);
+        render();
+        return;
+      }
+      updShop(() => state.groupsStore.updateShopSaw({ criteria: vals }));
+    }));
+    body.querySelectorAll('[data-shop-eng-num]').forEach((inp) => inp.addEventListener('change', () => {
+      updShop(() => state.groupsStore.updateShopEngine({ [inp.dataset.shopEngNum]: inp.value === '' ? 0 : Number(inp.value) }));
+    }));
+    body.querySelector('[data-shop-eng-rot]')?.addEventListener('change', (cb) => {
+      updShop(() => state.groupsStore.updateShopEngine({ allowRotation: cb.target.checked }));
+    });
     body.querySelector('[data-create-group]').addEventListener('click', () => {
       const nameInput = body.querySelector('[data-new-group-name]');
       const name = nameInput && nameInput.value.trim() ? nameInput.value.trim() : 'Новая группа';

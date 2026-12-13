@@ -210,6 +210,22 @@ export function normalizeGroup(raw, fallbackId) {
   };
 }
 
+/** Цеховые настройки (этап 2): приватные настройки постов + общие числа пилы
+ *  БАЗИСА + движок стратегий. В оригинале это отдельные сущности (posts/
+ *  bazis_settings), а не часть группы: пост настраивается один раз и
+ *  назначается группам. sawSet/engineSet — приоритет над легаси-настройками
+ *  группы (кто задан позже явной правкой, тот и действует). */
+export function normalizeShop(raw) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  return {
+    saw: normalizeSaw(s.saw),
+    sawSet: !!s.sawSet,
+    engine: normalizeEngine(s.engine),
+    engineSet: !!s.engineSet,
+    posts: normalizePostSettings(s.posts || {}),
+  };
+}
+
 export function normalizeGroupsState(raw) {
   const groups = [];
   const seen = new Set();
@@ -224,7 +240,7 @@ export function normalizeGroupsState(raw) {
       if (k && v && seen.has(String(v))) assignment[k] = String(v);
     }
   }
-  return { groups, assignment };
+  return { groups, assignment, shop: normalizeShop(raw && raw.shop) };
 }
 
 /**
@@ -241,10 +257,10 @@ export function createGroupsStore(opts = {}) {
   let state = load();
 
   function load() {
-    if (!storage || typeof storage.getItem !== 'function') return { groups: [], assignment: {} };
+    if (!storage || typeof storage.getItem !== 'function') return { groups: [], assignment: {}, shop: normalizeShop(null) };
     try {
       const txt = storage.getItem(NESTING_GROUPS_KEY);
-      if (!txt) return { groups: [], assignment: {} };
+      if (!txt) return { groups: [], assignment: {}, shop: normalizeShop(null) };
       const raw = JSON.parse(txt);
       // v1→v2: форматы листов в старых группах писались полями «ширина×высота» —
       // лист 2800×2070 (высота×ширина у владельца) лёг ландшафтом {w:2800,h:2070}.
@@ -261,7 +277,7 @@ export function createGroupsStore(opts = {}) {
       }
       return normalizeGroupsState(raw);
     } catch {
-      return { groups: [], assignment: {} };
+      return { groups: [], assignment: {}, shop: normalizeShop(null) };
     }
   }
   function persist() {
@@ -290,6 +306,30 @@ export function createGroupsStore(opts = {}) {
       if (typeof fn !== 'function') return () => {};
       listeners.add(fn);
       return () => listeners.delete(fn);
+    },
+    getShop: () => JSON.parse(JSON.stringify(normalizeShop(state.shop))),
+    updateShopSaw(patch = {}) {
+      state.shop = normalizeShop(state.shop);
+      state.shop.saw = normalizeSaw({ ...state.shop.saw, ...patch });
+      state.shop.sawSet = true;
+      commit();
+      return api.getShop();
+    },
+    updateShopEngine(patch = {}) {
+      state.shop = normalizeShop(state.shop);
+      state.shop.engine = normalizeEngine({ ...state.shop.engine, ...patch });
+      state.shop.engineSet = true;
+      commit();
+      return api.getShop();
+    },
+    updateShopPost(pid, patch = {}) {
+      if (!POST_IDS.includes(pid)) return api.getShop();
+      state.shop = normalizeShop(state.shop);
+      const merged = normalizePostSettings({ [pid]: { ...(state.shop.posts[pid] || {}), ...patch } });
+      if (merged[pid]) state.shop.posts[pid] = merged[pid];
+      else delete state.shop.posts[pid];
+      commit();
+      return api.getShop();
     },
     createGroup(name, patch = {}) {
       const g = normalizeGroup({
@@ -360,6 +400,12 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
     return { ...base, configured: false, groupId: null, groupName: null, postprocessor: 'dxf', postprocessors: [], postSettings: {}, strategies: [...DEFAULT_STRATEGIES], spacing: 0, cutType: null, packAxis: 'optimal', saw: normalizeSaw(null), engine: normalizeEngine(null) };
   }
   const sheets = normalizeSheets(group.sheets);
+  const shop = normalizeShop(st.shop);
+  const mergedPostSettings = {};
+  for (const pid of POST_IDS) {
+    const m = { ...(shop.posts[pid] || {}), ...((group.postSettings || {})[pid] || {}) };
+    if (Object.keys(m).length) mergedPostSettings[pid] = m;
+  }
   return {
     ...base,
     sheets: sheets.length ? sheets.map((s) => ({ ...s })) : base.sheets,
@@ -370,11 +416,11 @@ export function effectiveMaterialParams(part, db, overrides, groupsStore) {
     rotation: group.rotation || base.rotation,
     postprocessor: (group.postprocessors && group.postprocessors[0]) || 'dxf',
     postprocessors: [...(group.postprocessors || [])],
-    postSettings: JSON.parse(JSON.stringify(group.postSettings || {})),
+    postSettings: normalizePostSettings(mergedPostSettings),
     strategies: (group.strategies && group.strategies.length) ? [...group.strategies] : [...DEFAULT_STRATEGIES],
     packAxis: group.packAxis || 'optimal',
-    saw: normalizeSaw(group.saw),
-    engine: normalizeEngine(group.engine),
+    saw: shop.sawSet ? shop.saw : normalizeSaw(group.saw),
+    engine: shop.engineSet ? shop.engine : normalizeEngine(group.engine),
     cutType: group.cutType || null,
     configured: (sheets.length ? sheets : base.sheets).length > 0,
     groupId: group.id,

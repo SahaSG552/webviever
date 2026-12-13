@@ -376,7 +376,7 @@ export function sheetSvgMarkup(sheet, { selectedInstanceId = null, selectedIds =
       + `<polygon points="${pts}"/>`
       + `<text x="${r3(cx)}" y="${r3(cy)}" font-size="${labelSize}">${esc(pl.part_id)}</text></g>`;
   }).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" style="width:min(100%, calc(72vh * ${W} / ${H}))" role="img" aria-label="Лист раскроя" data-sheet-svg>`
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Лист раскроя" data-sheet-svg>`
     + '<g data-view>'
     + `<rect class="sheet-frame" x="0" y="0" width="${W}" height="${H}"/>`
     + (trim > 0 ? `<rect class="trim-frame" x="${trim}" y="${trim}" width="${W - 2 * trim}" height="${H - 2 * trim}"/>` : '')
@@ -384,14 +384,14 @@ export function sheetSvgMarkup(sheet, { selectedInstanceId = null, selectedIds =
 }
 
 const CSS = `
-.bv-nest-ed{display:flex;flex-direction:column;gap:var(--bv-sp-2)}
-.bv-nest-ed .layout{display:flex;gap:var(--bv-sp-3);align-items:flex-start}
+.bv-nest-ed{display:flex;flex-direction:column;gap:var(--bv-sp-2);height:100%;min-height:0}
+.bv-nest-ed .layout{display:flex;gap:var(--bv-sp-3);align-items:stretch;flex:1;min-height:0}
 .bv-nest-ed .sheet-list{display:flex;flex-direction:column;gap:var(--bv-sp-1);min-width:210px}
 .bv-nest-ed .sheet-btn{text-align:left;height:auto;padding:var(--bv-sp-2) var(--bv-sp-3);white-space:normal}
 .bv-nest-ed .sheet-btn.sel{background:var(--bv-selected-bg);color:var(--bv-ink);border-color:var(--bv-selected-line)}
 .bv-nest-ed .sheet-btn.drop-ok{border-color:var(--bv-ok)}
-.bv-nest-ed .canvas-wrap{flex:1;min-width:0;background:var(--bv-paper);border:1px solid var(--bv-paper-line);border-radius:var(--bv-r-sm);padding:var(--bv-sp-1);position:relative}
-.bv-nest-ed .canvas-wrap svg{width:100%;height:auto;display:block;touch-action:none;cursor:grab}
+.bv-nest-ed .canvas-wrap{flex:1;min-height:0;min-width:0;background:var(--bv-paper);border:1px solid var(--bv-paper-line);border-radius:var(--bv-r-sm);padding:var(--bv-sp-1);position:relative;overflow:hidden}
+.bv-nest-ed .canvas-wrap svg{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 .bv-nest-ed .marquee{position:absolute;border:1px solid var(--bv-accent);background:var(--bv-accent-weak);pointer-events:none;z-index:2}
 .bv-nest-ed svg .sheet-frame{fill:none;stroke:var(--bv-ink-2);stroke-width:6}
 .bv-nest-ed svg .trim-frame{fill:none;stroke:var(--bv-ink-3);stroke-width:3;stroke-dasharray:18 10}
@@ -465,18 +465,41 @@ export function mountEditor(host, opts = {}) {
     const lbl = scope?.querySelector?.('[data-zoom-label]');
     if (lbl) lbl.textContent = `${Math.round(view.k * 100)}%`;
   }
-  function zoomAt(svg, clientX, clientY, factor) {
+  // клиент → user-единицы svg (CTM оригинала; fallback — meet-математика)
+  function userPoint(svg, clientX, clientY) {
+    try {
+      const m = svg.getScreenCTM?.();
+      if (m && typeof DOMPoint !== 'undefined') {
+        const p = new DOMPoint(clientX, clientY).matrixTransform(m.inverse());
+        return { x: p.x, y: p.y };
+      }
+    } catch { /* fallback ниже */ }
     const sheet = result.sheets[selectedSheet];
-    if (!sheet || !svg) return;
+    const W = Number(sheet?.format?.w) || 1; const H = Number(sheet?.format?.h) || 1;
     const rect = svg.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const W = Number(sheet.format.w) || 1; const H = Number(sheet.format.h) || 1;
-    const cx = (clientX - rect.left) / rect.width * W;
-    const cy = (clientY - rect.top) / rect.height * H;
+    const fit = Math.min(rect.width / W, rect.height / H) || 1;
+    const offX = (rect.width - W * fit) / 2; const offY = (rect.height - H * fit) / 2;
+    return { x: (clientX - rect.left - offX) / fit, y: (clientY - rect.top - offY) / fit };
+  }
+  function userPerPx(svg) {
+    try { const m = svg.getScreenCTM?.(); if (m && m.a) return 1 / m.a; } catch { /* noop */ }
+    const sheet = result.sheets[selectedSheet];
+    const W = Number(sheet?.format?.w) || 1; const H = Number(sheet?.format?.h) || 1;
+    const rect = svg.getBoundingClientRect();
+    const fit = Math.min(rect.width / W, rect.height / H) || 1;
+    return 1 / (fit * view.k);
+  }
+  function contentPoint(svg, clientX, clientY) {
+    const u = userPoint(svg, clientX, clientY);
+    return { x: (u.x - view.x) / view.k, y: (u.y - view.y) / view.k };
+  }
+  function zoomAt(svg, clientX, clientY, factor) {
+    if (!result.sheets[selectedSheet] || !svg) return;
+    const p = userPoint(svg, clientX, clientY);
     const nk = Math.min(50, Math.max(0.05, view.k * factor));
     const s = nk / view.k;
-    view.x = cx - (cx - view.x) * s;
-    view.y = cy - (cy - view.y) * s;
+    view.x = p.x - (p.x - view.x) * s;
+    view.y = p.y - (p.y - view.y) * s;
     view.k = nk;
     applyView(svg.closest?.('.bv-nest-ed') || svg.parentElement || svg);
   }
@@ -566,7 +589,7 @@ export function mountEditor(host, opts = {}) {
           ${sheetBtns}
           ${partItems ? `<div class="part-list">${partItems}</div>` : ''}
         </div>`}
-        <div style="flex:1;min-width:0">
+        <div style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column">
           <div class="canvas-wrap" data-canvas>${sheet ? sheetSvgMarkup(sheet, { selectedInstanceId: selectedInst, selectedIds: selection, invalidInstanceId: invalidInst, partOf: (pl) => partOfInSheet(sheet, pl) }) : '<span>Нет листов</span>'}</div>
           <div class="row" style="display:flex;gap:var(--bv-sp-1);flex-wrap:wrap;margin-top:var(--bv-sp-2)">
             <button type="button" data-add-sheet>＋ Лист формата материала</button>
@@ -902,15 +925,12 @@ export function mountEditor(host, opts = {}) {
     svg.addEventListener('pointerdown', (e) => {
       const sheet = result.sheets[selectedSheet];
       if (!sheet) return;
-      const rect = svg.getBoundingClientRect();
-      const W = Number(sheet.format.w) || 1;
-      const H = Number(sheet.format.h) || 1;
-      const scale = (rect.width > 0 ? W / rect.width : 1) / view.k;
+      const scale = userPerPx(svg);
       const target = e.target.closest?.('[data-inst]');
       if (e.button === 1 || (!target && e.button === 0 && !e.shiftKey)) {
         // панорама: средний клик где угодно / левый клик по пустому холсту (svg-pan-zoom)
         e.preventDefault();
-        pan = { cx: e.clientX, cy: e.clientY, vx: view.x, vy: view.y, rectW: rect.width || 1, rectH: rect.height || 1, W, H };
+        pan = { cx: e.clientX, cy: e.clientY, vx: view.x, vy: view.y, upx: scale };
         try { svg.setPointerCapture(e.pointerId); } catch { /* noop */ }
         return;
       }
@@ -946,7 +966,7 @@ export function mountEditor(host, opts = {}) {
       }));
       drag = {
         sheet, members, primary: pl,
-        startClientX: e.clientX, startClientY: e.clientY, scale,
+        startContent: contentPoint(svg, e.clientX, e.clientY), scale,
         moved: false, dx: 0, dy: 0, push: null, refX: null, refY: null,
       };
       try { svg.setPointerCapture(e.pointerId); } catch { /* noop */ }
@@ -955,8 +975,8 @@ export function mountEditor(host, opts = {}) {
 
     svg.addEventListener('pointermove', (e) => {
       if (pan) {
-        view.x = pan.vx + (e.clientX - pan.cx) * pan.W / pan.rectW;
-        view.y = pan.vy + (e.clientY - pan.cy) * pan.H / pan.rectH;
+        view.x = pan.vx + (e.clientX - pan.cx) * pan.upx;
+        view.y = pan.vy + (e.clientY - pan.cy) * pan.upx;
         applyView(wrap);
         return;
       }
@@ -971,8 +991,9 @@ export function mountEditor(host, opts = {}) {
         return;
       }
       if (!drag) return;
-      const ddx = (e.clientX - drag.startClientX) * drag.scale;
-      const ddy = -(e.clientY - drag.startClientY) * drag.scale; // экран вниз = лист вниз наоборот
+      const cur = contentPoint(svg, e.clientX, e.clientY);
+      const ddx = cur.x - drag.startContent.x;
+      const ddy = -(cur.y - drag.startContent.y); // экран вниз = лист вниз наоборот
       if (!drag.moved && Math.abs(ddx) + Math.abs(ddy) > 1) drag.moved = true;
       if (!drag.moved) return;
       const sheet = drag.sheet;
@@ -1056,16 +1077,14 @@ export function mountEditor(host, opts = {}) {
       marquee = null;
       m.box.remove();
       const sheet = m.sheet;
-      const rect = svg.getBoundingClientRect();
-      const W = Number(sheet.format?.w) || 0;
       const H = Number(sheet.format?.h) || 0;
-      // клиент → viewBox → контент (обратный pan/zoom), Y листа вверх
-      const toCx = (cx) => (((cx - rect.left) / (rect.width || 1) * W) - view.x) / view.k;
-      const toCy = (cy) => (((cy - rect.top) / (rect.height || 1) * H) - view.y) / view.k;
-      const x1 = Math.min(toCx(e.clientX), toCx(m.x0));
-      const x2 = Math.max(toCx(e.clientX), toCx(m.x0));
-      const y1 = H - Math.max(toCy(e.clientY), toCy(m.y0));
-      const y2 = H - Math.min(toCy(e.clientY), toCy(m.y0));
+      // клиент → контент через CTM (обратный pan/zoom), Y листа вверх
+      const c1 = contentPoint(svg, e.clientX, e.clientY);
+      const c0 = contentPoint(svg, m.x0, m.y0);
+      const x1 = Math.min(c1.x, c0.x);
+      const x2 = Math.max(c1.x, c0.x);
+      const y1 = H - Math.max(c1.y, c0.y);
+      const y2 = H - Math.min(c1.y, c0.y);
       if (!e.shiftKey && !e.ctrlKey && !e.metaKey) selection.clear();
       for (const pl of sheet.placements || []) {
         const bb = placementBBox(partOfInSheet(sheet, pl), pl, sheet);

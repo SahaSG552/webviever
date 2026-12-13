@@ -872,12 +872,12 @@ function bazisUnits(items, dirX, saw) {
   return units;
 }
 
-/** Упаковка ОДНОГО листа вариантами оригинала (_pack): best-fit по полосам. */
+/** Упаковка ОДНОГО листа как _pack оригинала: СЫРЫЕ габариты деталей,
+ *  gap (kerf+spacing) — только между деталями/полосами, не по краям. */
 function bazisPackSheet(units, ctx, dirX, saw, strategy) {
   const span = dirX ? ctx.usable.w : ctx.usable.h;
   const stackLim = dirX ? ctx.usable.h : ctx.usable.w;
-  const A = (o) => (dirX ? o.iw : o.ih);
-  const C = (o) => (dirX ? o.ih : o.iw);
+  const gap = ctx.gap || 0;
   const rawA = (o) => (dirX ? o.ow : o.oh);
   const rawC = (o) => (dirX ? o.oh : o.ow);
   const limOk = (ra, rc) => !(saw.maxPanelSize && (ra > saw.maxPanelSize + EPS || rc > saw.maxPanelSize + EPS))
@@ -897,32 +897,34 @@ function bazisPackSheet(units, ctx, dirX, saw, strategy) {
     .sort((x, y) => (keyLess3(bazisSortKey(strategy, x.m.along, x.m.across, x.m.id), bazisSortKey(strategy, y.m.along, y.m.across, y.m.id)) ? -1 : 1))
     .map((x) => x.u);
 
-  const strips = []; // {base, height(acrossI), fill, items:[{alongI}]}
-  const placed = []; // {prep, orient, px, py}
+  const strips = []; // {base, height(сырая), fill(сырая с gap), items:[{along}]}
+  const placed = []; // {prep, orient, px, py} — px,py для commitPlacement (inflated-min)
   let nextBase = 0;
   let turned = 0;
 
   const unitChoices = (u) => {
     if (u.glue) {
       const a = bazisChoices(u.preps[0]).nat; const b = bazisChoices(u.preps[1]).nat;
-      const alongI = Math.max(A(a), A(b));
-      const acrossI = C(a) + saw.glueAllowance + C(b);
-      return [{ orients: [a, b], alongI, acrossI, rawAlong: rawA(a), rawAcross: rawC(a) + saw.glueAllowance + rawC(b), rotated: false, offset2: C(a) + saw.glueAllowance }];
+      const rawAlong = Math.max(rawA(a), rawA(b));
+      const rawAcross = rawC(a) + saw.glueAllowance + rawC(b);
+      return [{ orients: [a, b], rawAlong, rawAcross, rotated: false, offset2: rawC(a) + saw.glueAllowance }];
     }
     const { nat, rot } = bazisChoices(u.preps[0]);
-    return [nat && { orients: [nat], alongI: A(nat), acrossI: C(nat), rawAlong: rawA(nat), rawAcross: rawC(nat), rotated: false },
-      rot && { orients: [rot], alongI: A(rot), acrossI: C(rot), rawAlong: rawA(rot), rawAcross: rawC(rot), rotated: true }].filter(Boolean);
+    return [nat && { orients: [nat], rawAlong: rawA(nat), rawAcross: rawC(nat), rotated: false },
+      rot && { orients: [rot], rawAlong: rawA(rot), rawAcross: rawC(rot), rotated: true }].filter(Boolean);
   };
-  const coords = (base, alongPos, choice, second) => {
-    const off = second ? choice.offset2 : 0;
-    return dirX ? { px: alongPos, py: base + off } : { px: base + off, py: alongPos };
+  // сырая позиция → позиция inflated-bbox-min для commitPlacement (минус dx,dy ориентации)
+  const coords = (base, alongPos, orient, acrossOff) => {
+    const rawX = dirX ? alongPos : base + acrossOff;
+    const rawY = dirX ? base + acrossOff : alongPos;
+    return { px: rawX - orient.dx, py: rawY - orient.dy };
   };
   const commitUnit = (u, choice, base, alongPos, strip) => {
-    strip.items.push({ alongI: choice.alongI });
-    const c0 = coords(base, alongPos, choice, false);
+    strip.items.push({ along: choice.rawAlong });
+    const c0 = coords(base, alongPos, choice.orients[0], 0);
     placed.push({ prep: u.preps[0], orient: choice.orients[0], px: c0.px, py: c0.py });
     if (u.glue) {
-      const c1 = coords(base, alongPos, choice, true);
+      const c1 = coords(base, alongPos, choice.orients[1], choice.offset2);
       placed.push({ prep: u.preps[1], orient: choice.orients[1], px: c1.px, py: c1.py });
     }
   };
@@ -934,10 +936,10 @@ function bazisPackSheet(units, ctx, dirX, saw, strategy) {
       for (const ch of choices) {
         if (ch.rotated && (saw.maxTurns != null && turned >= saw.maxTurns)) continue;
         if (!limOk(ch.rawAlong, ch.rawAcross)) continue;
-        if (ch.acrossI > st.height + EPS) continue;
-        const start = st.fill;
-        if (start + ch.alongI > span + EPS) continue;
-        const free = span - (start + ch.alongI);
+        if (ch.rawAcross > st.height + EPS) continue;
+        const start = st.fill + (st.fill > EPS ? gap : 0);
+        if (start + ch.rawAlong > span + EPS) continue;
+        const free = span - (start + ch.rawAlong);
         if (!best || free < best.free - EPS) best = { free, si, choice: ch, start };
         break; // as-drawn выигрывает у повёрнутой в той же полосе (как оригинал)
       }
@@ -946,7 +948,7 @@ function bazisPackSheet(units, ctx, dirX, saw, strategy) {
       const st = strips[best.si];
       if (best.choice.rotated) turned += 1;
       commitUnit(u, best.choice, st.base, best.start, st);
-      st.fill = best.start + best.choice.alongI;
+      st.fill = best.start + best.choice.rawAlong;
       continue;
     }
     let opened = false;
@@ -954,13 +956,13 @@ function bazisPackSheet(units, ctx, dirX, saw, strategy) {
       if (ch.rotated && (saw.maxTurns != null && turned >= saw.maxTurns)) continue;
       if (!limOk(ch.rawAlong, ch.rawAcross)) continue;
       if (saw.maxCutLen && ch.rawAcross > saw.maxCutLen + EPS) continue;
-      if (ch.alongI > span + EPS || nextBase + ch.acrossI > stackLim + EPS) continue;
-      const st = { base: nextBase, height: ch.acrossI, fill: 0, items: [] };
+      if (ch.rawAlong > span + EPS || nextBase + ch.rawAcross > stackLim + EPS) continue;
+      const st = { base: nextBase, height: ch.rawAcross, fill: 0, items: [] };
       strips.push(st);
-      nextBase += ch.acrossI;
+      nextBase += ch.rawAcross + gap;
       if (ch.rotated) turned += 1;
       commitUnit(u, ch, st.base, 0, st);
-      st.fill = ch.alongI;
+      st.fill = ch.rawAlong;
       opened = true;
       break;
     }
@@ -983,9 +985,9 @@ function bazisMetrics(pack, ctx, saw, sheetsUsed) {
   for (const st of pack.strips) {
     cuts += 1; cutLen += st.height;
     if (ctx.trim > 0) { cuts += 1; cutLen += ctx.trim; }
-    for (const it of st.items) { cuts += 1; cutLen += it.alongI; }
-    if (st.fill >= pack.span - EPS && st.items.length) { // последняя деталь у края — без своего реза
-      cuts -= 1; cutLen -= st.items[st.items.length - 1].alongI;
+    for (const it of st.items) { cuts += 1; cutLen += it.along; }
+    if (pack.span - st.fill <= EPS && st.items.length) { // последняя деталь у края — без своего реза
+      cuts -= 1; cutLen -= st.items[st.items.length - 1].along;
     }
   }
   if (ctx.trim > 0) { cuts += 1; cutLen += ctx.trim; }

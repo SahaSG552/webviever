@@ -1314,9 +1314,14 @@ function logError(scope, err, extra) {
 
 function setStats(extra) {
   const s = st.currentModel && st.currentModel.stats || {};
+  // Вызовы отрисовки и треугольники ПОСЛЕДНЕГО кадра: renderer.info сбрасывается
+  // на каждый render(), поэтому цифра живая и показывает цену батчинга/видимости
+  // без профилировщика.
+  const info = renderer && renderer.info ? renderer.info.render : null;
   document.getElementById('stStats').textContent =
     `панелей ${s.panels || 0} · фурнитуры ${s.fasteners || 0} · отверстий ${s.holes || 0} · ` +
     `кромок ${s.butts || 0} · пазов ${s.cuts || 0} · мешей ${(() => { let n = 0; st.modelGroup && st.modelGroup.traverse(o => { if (o.isMesh) n++; }); return n; })()}` +
+    (info && info.calls ? ` · вызовов ${info.calls} · треуг. ${Math.round((info.triangles || 0) / 1000)}K` : '') +
     (appErrors.length ? ` · ошибок ${appErrors.length}` : '') +
     (extra ? ' · ' + extra : '');
 }

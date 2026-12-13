@@ -59,10 +59,14 @@ const AXES = [
   { i: 2, dir: new THREE.Vector3(0, 0, 1), color: 0x5f8cff, name: 'Z' },
 ];
 
-const AXIS_LEN = 0.18;     // доля размера bbox — длина стрелки оси
-const AXIS_MOVE_LEN = 60;  // фикс. длина стрелок у манипулятора операции (мм)
-const RING_TUBE = 3.5;     // мм, толщина видимого кольца поворота
-const RING_GRAB = 10;      // мм, «хват» кольца (невидимая зона захвата)
+// Rhino Gumball: размер манипулятора НЕ зависит от объекта и зума —
+// постоянные ЭКРАННЫЕ пиксели (k = мм/пиксель на глубине якоря, см. show()).
+// Стрелки 62px, кольца R40px, ручки 7–10px, толщина стержня ~2px.
+const AXIS_LEN_PX = 62;    // длина стрелки оси, px
+const AXIS_MOVE_LEN_PX = 56; // длина стрелок манипулятора операции, px
+const RING_R_PX = 40;      // радиус кольца поворота, px
+const RING_TUBE_PX = 1.7;  // толщина видимого кольца, px
+const RING_GRAB_PX = 5;    // «хват» кольца (невидимая зона захвата), px
 
 /**
  * Вектор направления из любой формы: THREE.Vector3 / массив [x,y,z] / {x,y,z}.
@@ -174,7 +178,12 @@ export class ElasticHandles {
     this._onDown = this.onPointerDown.bind(this);
     this._onMove = this.onPointerMove.bind(this);
     this._onUp = this.onPointerUp.bind(this);
-    this._onKey = (e) => { if (e.key === 'Escape') this.closeInput(); };
+    this._onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      // Esc во время перетаскивания — отмена: модель ещё не менялась
+      // (правка пишется в onPointerUp), поэтому достаточно сбросить превью.
+      if (this.drag) this.cancelDrag(); else this.closeInput();
+    };
   }
 
   /**
@@ -248,6 +257,26 @@ export class ElasticHandles {
     this.drag = null;
     this.anchor = null;
     this.localAxes = null;
+  }
+
+  /**
+   * Живой рескейл при зуме (Rhino Gumball): размер манипулятора на экране
+   * ПОСТОЯНЕН — при изменении мм/пиксель больше чем на ~25% перестраиваем
+   * его с новым handleScale. Во время драга/ввода не трогаем.
+   * @returns {boolean} перестроили ли
+   */
+  maybeRescale() {
+    if (!this.group.visible || !this.node || !this.info || !this.anchor) return false;
+    if (this.drag || this.input) return false;
+    const cam = this.opts.getCamera ? this.opts.getCamera() : null;
+    if (!cam) return false;
+    const u = this._worldPerPx(cam, new THREE.Vector3(this.anchor[0], this.anchor[1], this.anchor[2]));
+    const k0 = this.handleScale || 0;
+    if (!(u > 0) || !(k0 > 0)) return false;
+    const r = u / k0;
+    if (r > 0.8 && r < 1.25) return false;
+    this.show(this.node, this.info);
+    return true;
   }
 
   // ─────────────────────────── построение манипулятора ───────────────────────────
@@ -357,13 +386,15 @@ export class ElasticHandles {
       ? this.toWorld(anchor).toArray()
       : anchor.slice();
     this.anchorLocal = anchor.slice();
-    // Экранный масштаб ручек: 1k ≈ 1 пиксель на глубине якоря (толщины/размеры
-    // ручек ниже читаются в «пикселях»: куб угла 9k — 9px при любом зуме).
-    // Длины стрелок остаются объектными (от габарита) — как в Rhino.
+    // Экранный масштаб ручек: 1k = 1 пиксель на глубине якоря. БЕЗ cap'ов:
+    // cap 12 мм/px ломал постоянство на дальних планах (ручки мельчали), а
+    // объектные длины стрелок (0.18·bbox) раздували gumball на всю деталь.
+    // maybeRescale() перестраивает манипулятор при зуме — размер на экране
+    // постоянен всегда (как Rhino Gumball).
     {
       const cam = this.opts.getCamera ? this.opts.getCamera() : null;
       const u = cam ? this._worldPerPx(cam, new THREE.Vector3(this.anchor[0], this.anchor[1], this.anchor[2])) : 0;
-      if (u > 0 && Number.isFinite(u)) k = this.handleScale = Math.min(12, Math.max(0.05, u));
+      if (u > 0 && Number.isFinite(u)) k = this.handleScale = Math.max(0.02, u);
     }
 
     // НАПРАВЛЕНИЯ ДЛЯ ПОСТРОЕНИЯ ГЕОМЕТРИИ: в локальной рамке — локальные оси
@@ -380,13 +411,13 @@ export class ElasticHandles {
       for (let i = 0; i < 3; i++) {
         const a = AXES[i];
         const dir = this.axisDirs[i];
-        const len = AXIS_MOVE_LEN * k;
-        const tipOff = 9 * k;
+        const len = AXIS_MOVE_LEN_PX * k;
+        const tipOff = 6 * k;
         const qq = new THREE.Quaternion().setFromUnitVectors(up, dir);
-        const m = new THREE.Mesh(new THREE.CylinderGeometry(3 * k, 3 * k, len, 10), mat(a.color));
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(1.7 * k, 1.7 * k, len, 10), mat(a.color));
         m.renderOrder = 999;
         m.quaternion.copy(qq);
-        const tip = new THREE.Mesh(new THREE.ConeGeometry(7 * k, 18 * k, 12), mat(a.color));
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(4.5 * k, 11 * k, 12), mat(a.color));
         tip.renderOrder = 999;
         tip.quaternion.copy(qq);
         const start = new THREE.Vector3(anchor[0], anchor[1], anchor[2]);
@@ -422,13 +453,13 @@ export class ElasticHandles {
     for (let i = 0; i < 3; i++) {
       const a = AXES[i];
       const dir = this.axisDirs[i];
-      const len = Math.max(28, Math.min(size[i] * AXIS_LEN, 400));
-      const tipOff = 9 * k;
+      const len = AXIS_LEN_PX * k;
+      const tipOff = 6 * k;
       const qq = new THREE.Quaternion().setFromUnitVectors(up, dir);
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(3 * k, 3 * k, len, 10), mat(a.color));
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(1.7 * k, 1.7 * k, len, 10), mat(a.color));
       m.renderOrder = 999;
       m.quaternion.copy(qq);
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(7 * k, 18 * k, 12), mat(a.color));
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(4.5 * k, 11 * k, 12), mat(a.color));
       tip.renderOrder = 999;
       tip.quaternion.copy(qq);
       const start = new THREE.Vector3(anchor[0], anchor[1], anchor[2]);
@@ -457,12 +488,9 @@ export class ElasticHandles {
     //     СТРЕЛКИ (раньше кольцо улетало далеко за объект). Центр — якорь.
     //     Длины осей — ПО СВОЕЙ ОСИ: в items лежат и стержни, и конусы
     //     (копии тех же осей), поэтому берём только стержни (tip не задан).
-    const axisLen = [0, 0, 0];
-    for (const it of this.items) if (it.kind === 'axis' && !it.tip) axisLen[it.axis] = it.len;
     for (let i = 0; i < 3; i++) {
-      // радиус — в габаритах стрелки своей оси (нижняя граница 18 мм, иначе
-      // кольцо вылезало за короткую стрелку)
-      const R = Math.min(axisLen[i] * 0.92, Math.max(18 * k, 8 * k));
+      // радиус кольца — фиксированные экранные px (Rhino), не от габарита
+      const R = RING_R_PX * k;
       const ring = this.makeRing(i, anchor, R, this.axisDirs[i]);
       this.group.add(ring.visible);
       this.group.add(ring.grab);
@@ -505,7 +533,7 @@ export class ElasticHandles {
     for (let i = 0; cornerCount > 1 && i < cornerCount; i++) {
       const p = [c[0], c[1], c[2]];
       resizeAxes.forEach((ax, bit) => { p[ax] = ((i >> bit) & 1) ? max[ax] : min[ax]; });
-      const m = new THREE.Mesh(new THREE.BoxGeometry(9 * k, 9 * k, 9 * k), mat(0xffc857));
+      const m = new THREE.Mesh(new THREE.BoxGeometry(7 * k, 7 * k, 7 * k), mat(0xffc857));
       m.position.set(p[0], p[1], p[2]);
       m.renderOrder = 999;
       this.group.add(m);
@@ -528,12 +556,12 @@ export class ElasticHandles {
       const barMat = mat(0x8ecbff);
       for (const [a, b] of pairs) {
         const t = [0, 1, 2].find(x => x !== a && x !== b);
-        const lenT = Math.max((max[t] - min[t]) * 0.55, 8 * k);
+        const lenT = 18 * k; // единая экранная длина рёберной ручки, не 55% ребра
         for (const sa of [0, 1]) for (const sb of [0, 1]) {
           const p = [c[0], c[1], c[2]];
           p[a] = sa ? max[a] : min[a];
           p[b] = sb ? max[b] : min[b];
-          const dims = [6 * k, 6 * k, 6 * k];
+          const dims = [4 * k, 4 * k, 4 * k];
           dims[t] = lenT;
           const m = new THREE.Mesh(new THREE.BoxGeometry(dims[0], dims[1], dims[2]), barMat);
           m.position.set(p[0], p[1], p[2]);
@@ -607,10 +635,13 @@ export class ElasticHandles {
    */
   makeFace(axis, pos, size, color = 0x9fb4d8, opacity = 0.07) {
     const u = (axis + 1) % 3, v = (axis + 2) % 3;
-    const w = 0.12;
+    // полупрозрачный квад — не от габарита (иначе накрывает всю грань), а
+    // компактный экранный, максимум ~56px; ручка — 10px квадрат
+    const cap = 28 * (this.handleScale || 1);
+    const hu = Math.min(size[u] * 0.12, cap), hv2 = Math.min(size[v] * 0.12, cap);
     const local = [
-      [-size[u] * w, -size[v] * w], [size[u] * w, -size[v] * w],
-      [size[u] * w, size[v] * w], [-size[u] * w, size[v] * w],
+      [-hu, -hv2], [hu, -hv2],
+      [hu, hv2], [-hu, hv2],
     ];
     const verts = [];
     for (const q of [local[0], local[1], local[2], local[0], local[2], local[3]]) {
@@ -626,7 +657,7 @@ export class ElasticHandles {
     // манипулятор грани: ЗАЛИТЫЙ квадрат в плоскости грани (как scale-handles
     // в Rhino) — контур LineLoop луч ловил только по порогу 1мм, а залитый
     // квад и виден, и цепляется напрямую. Размер — в экранных px (k = мм/пиксель).
-    const s = 8 * (this.handleScale || 1);
+    const s = 5 * (this.handleScale || 1);
     const hv = [];
     for (const q of [[-s, -s], [s, -s], [s, s], [-s, -s], [s, s], [-s, s]]) {
       const p = [0, 0, 0];
@@ -652,11 +683,12 @@ export class ElasticHandles {
    */
   makePlane(axis, center, size) {
     const u = (axis + 1) % 3, v = (axis + 2) % 3;
-    const w = 0.12;
-    // прозрачный квад плоскости (в локальных координатах относительно центра)
+    // прозрачный квад плоскости: компактный экранный (не от габарита блока)
+    const cap = 28 * (this.handleScale || 1);
+    const hu = Math.min(size[u] * 0.12, cap), hv2 = Math.min(size[v] * 0.12, cap);
     const local = [
-      [-size[u] * w, -size[v] * w], [size[u] * w, -size[v] * w],
-      [size[u] * w, size[v] * w], [-size[u] * w, size[v] * w],
+      [-hu, -hv2], [hu, -hv2],
+      [hu, hv2], [-hu, hv2],
     ];
     const verts = [];
     for (const q of [local[0], local[1], local[2], local[0], local[2], local[3]]) {
@@ -674,9 +706,9 @@ export class ElasticHandles {
     // её квадрата сечения): раньше маркер был смещён от плоскости внутрь блока
     // («символ перемещения смещён от плоскости» — жалоба пользователя).
     const offset = [0, 0, 0];
-    offset[u] = size[u] * 0.12;      // половина квадрата сечения
-    offset[v] = size[v] * 0.12;      // угол квадрата — вне оси перемещения
-    const s = 9 * (this.handleScale || 1);
+    offset[u] = hu;      // угол квада сечения
+    offset[v] = hv2;     // угол квада — вне оси перемещения
+    const s = 6 * (this.handleScale || 1);
     const hv = [];
     for (const q of [[-s, -s], [s, -s], [s, s], [-s, s]]) {
       const p = [0, 0, 0];
@@ -731,9 +763,9 @@ export class ElasticHandles {
   makeRing(axis, center, R, dir) {
     const color = AXES[axis].color;
     const k = this.handleScale || 1;
-    const vis = new THREE.Mesh(new THREE.TorusGeometry(R, RING_TUBE * k, 6, 72), mat(color, 0.6));
+    const vis = new THREE.Mesh(new THREE.TorusGeometry(R, RING_TUBE_PX * k, 6, 72), mat(color, 0.6));
     vis.renderOrder = 999;
-    const grab = new THREE.Mesh(new THREE.TorusGeometry(R, Math.max(6 * k, RING_GRAB * k), 4, 32), mat(color, 0));
+    const grab = new THREE.Mesh(new THREE.TorusGeometry(R, RING_GRAB_PX * k, 4, 32), mat(color, 0));
     grab.renderOrder = 999;
     // Кольцо по умолчанию лежит в плоскости XY (ось Z) — поворачиваем под нужную ось.
     // ВАЖНО: dir может прийти как THREE.Vector3, а не как массив: Vector3 не
@@ -1148,9 +1180,10 @@ export class ElasticHandles {
       ? this.toWorld(it.center).toArray()
       : (this.anchor ? this.anchor.slice() : this.toWorld(it.mesh.position.toArray()).toArray());
     this.drag = { item: it, parts, moved: false, ghostPivot: pivot,
-      // Копирование по Ctrl-драге (§render3d-plan R6): стрелка переносит
-      // КОПИЮ узла (opts.onCopy), оригинал остаётся на месте
-      copyMode: !!(e.ctrlKey || e.metaKey) };
+      // Копирование при драге (Rhino: Alt во время drag = копия; Ctrl — тоже):
+      // стрелка переносит КОПИЮ узла (opts.onCopy / onRotate {copy:true}),
+      // оригинал остаётся на месте. Мультивыбор — Ctrl/Shift-клик (Alt свободен).
+      copyMode: !!(e.altKey || e.ctrlKey || e.metaKey) };
     // привязки: точки сцены собираются заново на каждый драг (§R5)
     this.snapPts = null;
     this.trackActive = [];
@@ -1165,6 +1198,10 @@ export class ElasticHandles {
       return;
     }
     const d = this.drag;
+    // Alt/Ctrl можно нажать/отпустить ПРЯМО во время драга (как в Rhino)
+    if (d.item.kind === 'axis' || d.item.kind === 'rotate') {
+      d.copyMode = !!(e.altKey || e.ctrlKey || e.metaKey);
+    }
     let any = false;
     for (const p of d.parts) {
       const cur = this.hitPlane(p.plane, e);
@@ -1244,11 +1281,10 @@ export class ElasticHandles {
         const r = this.opts.snapMove(this.node, d.item.axis, dist, p.av ? p.av.toArray() : d.item.worldDir);
         if (r && Number.isFinite(r.dist)) { dist = r.dist; snapInfo = r.snap ? 'стык ' + r.snap : null; }
       }
-      // ШАГ ПЕРЕНОСА (§render3d-plan R6): Shift = 32 мм, Alt = 8 мм,
-      // Shift+Alt = 1 мм. Модификатор перекрывает магниты — удержание
-      // клавиши есть явное требование шага, а не точной привязки.
-      if ((d.item.kind === 'axis' || d.item.kind === 'face') && (e.shiftKey || e.altKey)) {
-        const step = e.shiftKey && e.altKey ? 1 : e.shiftKey ? 32 : 8;
+      // ШАГ ПЕРЕНОСА (§render3d-plan R6): Shift = 32 мм, Shift+Alt = 1 мм.
+      // Alt ОДИН — больше не шаг 8 мм: это copy-drag (Rhino). Шаг перекрывает магниты.
+      if ((d.item.kind === 'axis' || d.item.kind === 'face') && e.shiftKey) {
+        const step = e.altKey ? 1 : 32;
         dist = Math.round(dist / step) * step;
         snapInfo = 'шаг ' + step + ' мм';
       }
@@ -1313,7 +1349,7 @@ export class ElasticHandles {
   rotLabel(d) {
     const it = d.item;
     const abs = (Number(it.curAngle) || 0) + (d.angle || 0);
-    return 'Поворот ' + 'XYZ'[it.axis] + ': ' + Math.round(abs * 180 / Math.PI * 10) / 10 + '°';
+    return 'Поворот ' + 'XYZ'[it.axis] + ': ' + Math.round(abs * 180 / Math.PI * 10) / 10 + '°' + (d.copyMode ? '  ·  копия' : '');
   }
 
   /**
@@ -1366,6 +1402,22 @@ export class ElasticHandles {
     this.setPreviewBBox(box);
   }
 
+  /**
+   * Отмена перетаскивания (Esc): снимаем превью, фантом и подсветку снапа.
+   * Модель не трогаем — правка пишется только в onPointerUp, поэтому отменять
+   * нечего, кроме визуального состояния.
+   */
+  cancelDrag() {
+    if (!this.drag) return;
+    this.drag = null;
+    this._ghostEnd();
+    this.clearSnapFeedback();
+    this.resetPreview();
+    this.hideValue();
+    this.dom.style.cursor = '';
+    this.blockSelect = false;
+  }
+
   onPointerUp() {
     if (!this.drag) { this.blockSelect = false; return; }
     const d = this.drag;
@@ -1392,6 +1444,7 @@ export class ElasticHandles {
       this.resetPreview();
       if (Math.abs(angle) > 1e-4 && this.opts.onRotate) {
         this.opts.onRotate(this.node, {
+          copy: !!d.copyMode,
           axis: it.worldAxis === undefined ? it.axis : it.worldAxis,
           angle,
           // ось = НОРМАЛЬ кольца в мире (у повёрнутого объекта она не совпадает

@@ -1270,6 +1270,7 @@ function setVisOp(nodes, vis) {
     paintVisBulk(treeEl, withAncestors(nodes));
     if (pickedNodes().some(n => nodes.includes(n))) showInfo(pickedNodes().length === 1 ? pickedNodes()[0] : pickedNodes());
     refreshHiddenBox();
+    xrayFacets.invalidate();   // откат видимости тоже меняет состав сцены
   });
 }
 
@@ -2968,6 +2969,13 @@ async function handleElasticRotate(node, rot) {
   if (!angle || !isFinite(angle)) return;
   const o = objByUid.get(uk(node.uid));
   if (!o) return;
+  // Alt/Ctrl-драг кольца = копия (Rhino): дублируем узел, вращаем копию
+  let copyOp = null;
+  if (rot.copy) {
+    copyOp = duplicateNode(st.currentModel.root, node);
+    if (!copyOp) { setStats('копия при повороте: узел вне дерева'); return; }
+    node = copyOp.node;
+  }
   // точка опоры = ЯКОРЬ манипулятора (его выбрали в настройках), иначе — центр
   const box = worldBoxOf(node);
   const pivot = (rot.pivot && rot.pivot.length === 3)
@@ -2996,6 +3004,7 @@ async function handleElasticRotate(node, rot) {
     if (a2) { selectByUids([uk(a2.uid)]); updateElasticHandles(a2); }
   };
   const apply = () => {
+    if (copyOp) { copyOp.apply(); syncSceneModel(st.currentModel.root); }
     node.pos = { ...plan.pos };
     // план округляет кватернион до 3 знаков — нормируем: иначе присадка
     // «плывёт» (~0.1 мм на 150 мм из-за масштаба неединичного кватерниона)
@@ -3025,6 +3034,7 @@ async function handleElasticRotate(node, rot) {
       for (const fr of furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
     }
     restoreFastenerHoles(holeSnap);
+    if (copyOp) copyOp.revert();
     reselect();
   };
   const deg = Math.round(angle * 180 / Math.PI * 10) / 10;
@@ -3599,7 +3609,7 @@ renderer.domElement.addEventListener('pointermove', e => {
   if (marquee) {
     const x0 = Math.min(marquee.x0, e.clientX), y0 = Math.min(marquee.y0, e.clientY);
     const x1 = Math.max(marquee.x0, e.clientX), y1 = Math.max(marquee.y0, e.clientY);
-    marqueeEl.style.display = '';
+    marqueeEl.style.display = 'block'; // '' возвращал CSS display:none — рамка была невидима
     marqueeEl.style.left = x0 + 'px'; marqueeEl.style.top = y0 + 'px';
     marqueeEl.style.width = (x1 - x0) + 'px'; marqueeEl.style.height = (y1 - y0) + 'px';
     marqueeEl.classList.toggle('crossing', e.clientX < marquee.x0 || e.clientY < marquee.y0);
@@ -6740,23 +6750,33 @@ const vcubeEl = document.getElementById('vcube');
  */
 const xrayFacets = {
   key: null,
+  camKey: null,
+  selKey: '',
   last: 0,
   dirty: true,
   invalidate() { this.dirty = true; this.key = null; },
   update(cam, now) {
     const sel = pickedNodes();
     if (!sel.length) { this.invalidate(); return; }
-    // ТРОТТЛИНГ: обход сцены на десятки тысяч объектов — не каждый кадр,
-    // а не чаще 6 раз в секунду (и сразу после смены состава сцены).
-    if (!this.dirty && now - this.last < 150) return;
+    // ДЕШЁВЫЙ ГЕЙТ: камера и выбор не менялись — обход сцены (десятки тысяч
+    // объектов) не нужен вовсе. Раз в секунду всё равно сверяемся подписью
+    // состава сцены: видимость может поменяться в обход invalidate().
+    const camInfo = cameraOf(cam);
+    const selKey = sel.map(n => String(n.uid)).join(',');
+    const camKey = camInfo.position.x.toFixed(1) + ',' + camInfo.position.y.toFixed(1) + ',' + camInfo.position.z.toFixed(1)
+      + '|' + camInfo.direction.x.toFixed(3) + ',' + camInfo.direction.y.toFixed(3) + ',' + camInfo.direction.z.toFixed(3);
+    if (!this.dirty) {
+      if (camKey === this.camKey && selKey === this.selKey && now - this.last < 1000) return;
+      // ТРОТТЛИНГ: камера/выбор двигаются — не чаще 6 раз в секунду.
+      if (now - this.last < 150) return;
+    }
     this.dirty = false;
     this.last = now;
+    this.camKey = camKey;
+    this.selKey = selKey;
     const nodes = collectSceneNodes(st.modelGroup);
-    const camInfo = cameraOf(cam);
     const sig = sceneSignature(nodes);
-    const key = sig + '|' + sel.map(n => String(n.uid)).join(',')
-      + '|' + camInfo.position.x.toFixed(1) + ',' + camInfo.position.y.toFixed(1) + ',' + camInfo.position.z.toFixed(1)
-      + '|' + camInfo.direction.x.toFixed(3) + ',' + camInfo.direction.y.toFixed(3) + ',' + camInfo.direction.z.toFixed(3);
+    const key = sig + '|' + selKey + '|' + camKey;
     if (key === this.key) return;
     this.key = key;
     // перекрытие: выделенный узел перекрыт ВИДИМЫМ непрозрачным узлом
@@ -6873,6 +6893,8 @@ renderer.setAnimationLoop(() => {
   // не рисуется — в простое GPU/батарея не расходуются. Все источники
   // изменений (камера, мышь над канвасом, операции, режимы) метят dirty.
   if (!consumeRenderDirty()) { gpuWarmFrames = 0; return; }
+  // Gumball: живой рескейл под зум (экранный размер постоянен, как в Rhino)
+  try { elasticHandles.maybeRescale(); } catch (e) { /* манипулятор не должен ронять кадр */ }
   renderFrameChecked();
   // WebGPU: пайплайны компилируются асинхронно, первый кадр после смены
   // материалов может пропустить объекты. Пара повторных кадров через 50 мс

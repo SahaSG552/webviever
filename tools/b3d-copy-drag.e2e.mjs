@@ -1,5 +1,5 @@
 /**
- * E2E: копирование узла Ctrl-драгом стрелки манипулятора (§render3d-plan R6).
+ * E2E: копирование узла Alt-драгом стрелки манипулятора (§render3d-plan R6).
  *
  *   node tools/b3d-copy-drag.e2e.mjs
  *   SKETCH_URL=http://localhost:5173/ node tools/b3d-copy-drag.e2e.mjs
@@ -37,8 +37,13 @@ const fail = msg => { console.error('✗ ' + msg); process.exitCode = 1; };
 const ok = msg => console.log('✓ ' + msg);
 
 await page.goto(URL0, { waitUntil: 'load' });
+await page.waitForFunction(() => window.__viewer, null, { timeout: 60000 });
+await page.waitForTimeout(2000);
 await page.setInputFiles('#file', SAMPLE_PATH);
+await page.evaluate(() => { const el = document.getElementById('file'); el.dispatchEvent(new Event('change', { bubbles: true })); el.dispatchEvent(new Event('input', { bubbles: true })); });
 await page.waitForFunction(() => window.__viewer && window.__viewer.model && window.__viewer.model.root, { timeout: 90000 });
+// сцена обязана построиться: без modelGroup worldBoxOf=null ⇒ манипулятор скрыт
+await page.waitForFunction(() => window.__viewer.modelGroup, null, { timeout: 300000 });
 await page.waitForTimeout(1000);
 console.log('· модель загружена:', SAMPLE);
 
@@ -94,8 +99,8 @@ const before = await page.evaluate(u => {
   return { count: panels.length || null, pos: { ...(f.pos || {}) }, uids: (() => { const s = new Set(); const w2 = n => { if (n.uid != null) s.add(String(n.uid)); (n.children || []).forEach(w2); }; w2(window.__viewer.model.root); return [...s].sort((a, b) => a - b); })() };
 }, PANEL);
 
-// Ctrl + drag стрелки X
-await page.keyboard.down('Control');
+// Alt + drag стрелки X (Rhino copy-drag; Ctrl тоже работает)
+await page.keyboard.down('Alt');
 await page.mouse.move(drag.x, drag.y);
 await page.mouse.down();
 let labelText = '';
@@ -113,7 +118,7 @@ labelText = await page.evaluate(() => {
   return el ? el.textContent : '';
 });
 await page.mouse.up();
-await page.keyboard.up('Control');
+await page.keyboard.up('Alt');
 await page.waitForTimeout(2500);
 
 if (!/копия/.test(labelText)) fail('в подписи драга нет «копия» («' + labelText + '»)');

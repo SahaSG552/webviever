@@ -6,7 +6,11 @@ import { createWatchdog } from './brep-watchdog.js';
 import { diagAdd } from './diag.js';
 import { planarUv } from './geom/uv.js';
 
-const POOL_SIZE = 1;
+// Пул слотов: BREP-ядро (wasm) живёт в каждом воркере, поэтому потолок мал —
+// 2–3 сборки параллельно, дальше память кончается раньше, чем ядра.
+// ponytail: потолок 3; поднимать, только если профиль покажет упор в CPU.
+const CORES = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
+const POOL_SIZE = Math.max(1, Math.min(3, CORES - 1));
 const slots = Array.from({ length: POOL_SIZE }, (_, idx) => ({
   idx,
   worker: null,

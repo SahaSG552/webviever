@@ -484,7 +484,23 @@ export class ElasticHandles {
       this.items.push({ ...it, mesh: tip, tip: true });
     }
 
-    // 2a. Кольца поворота — по одному на локальную ось; радиус — в габаритах
+    // 2a. ЦЕНТР (origin-ball): свободный перенос в плоскости взгляда — как
+    //     Rhino Gumball / SolidCraft §1.1. Плоскость — через якорь, нормаль —
+    //     на камеру; магнит к точкам сцены и smart track работают как у угла.
+    //     Рисуется ПОСЛЕ стрелок: шар перекрывает их начало, а не наоборот.
+    {
+      const ballR = 6 * k;
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(ballR, 16, 12), mat(0xe8eef7, 0.95));
+      ball.renderOrder = 1001;
+      const grab = new THREE.Mesh(new THREE.SphereGeometry(Math.max(10 * k, ballR), 12, 10), mat(0xffffff, 0));
+      grab.renderOrder = 1001;
+      ball.position.set(anchor[0], anchor[1], anchor[2]);
+      grab.position.copy(ball.position);
+      this.group.add(ball); this.group.add(grab);
+      this.items.push({ kind: 'origin', mesh: ball, hitMesh: grab, center: anchor.slice() });
+    }
+
+    // 2b. Кольца поворота — по одному на локальную ось; радиус — в габаритах
     //     СТРЕЛКИ (раньше кольцо улетало далеко за объект). Центр — якорь.
     //     Длины осей — ПО СВОЕЙ ОСИ: в items лежат и стержни, и конусы
     //     (копии тех же осей), поэтому берём только стержни (tip не задан).
@@ -927,8 +943,12 @@ export class ElasticHandles {
       // СНАЧАЛА ВИДИМЫЕ РУЧКИ. Невидимые «зоны захвата» осей/граней толще
       // видимых и пересекаются у якоря: при клике по красной стрелке луч мог
       // первым попасть в невидимую зону другой оси ⇒ «оси перепутаны».
-      const solid = mapped.filter(m => m.visible);
+      // Шар центра считаем «сплошным» всегда: его невидимая зона захвата
+      // шире видимого шара и лежит в самом начале стрелок.
+      const solid = mapped.filter(m => m.visible || m.it.kind === 'origin');
       const pool = solid.length ? solid : mapped;
+      // 0) ШАР ЦЕНТРА — первым: он в точке якоря, где стрелки только начинаются.
+      for (const m of pool) if (m.it.kind === 'origin') return m.it;
       for (const m of pool) {
         const k = m.it.kind;
         if (k === 'corner' || k === 'axis' || k === 'plane') return m.it;
@@ -1021,7 +1041,8 @@ export class ElasticHandles {
     if (near) {
       this._collectTrackPoint(near.pt);
       this.setSnapFeedback(near.pt.p, []);
-      return { point: new THREE.Vector3(...near.pt.p), label: 'точка' };
+      const kLabel = { midpoint: 'середина', center: 'центр', vertex: 'угол', corner: 'угол' }[near.pt.kind] || 'точка';
+      return { point: new THREE.Vector3(...near.pt.p), label: kLabel };
     }
     // 2) smart track: направляющие от активных точек
     const tr = trackCursor(cur, pts, cam, w, h, SNAP_TOL_PX, plane, THREE, this.trackActive);
@@ -1156,6 +1177,16 @@ export class ElasticHandles {
         kind: 'rotate', axis: it.axis, plane: pl, start: p0,
         dir: n, base: it.center.slice(), last: p0.clone(),
       });
+    } else if (it.kind === 'origin') {
+      // СВОБОДНЫЙ ПЕРЕНОС: плоскость через якорь, нормаль — направление камеры
+      // (view-plane drag). Стартовая точка — курсор на этой плоскости.
+      const c = this.toWorld(it.center);
+      const n = new THREE.Vector3();
+      cam.getWorldDirection(n);
+      const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, c);
+      const p0 = this.hitPlane(pl, e);
+      if (!p0) return;
+      parts.push({ kind: 'origin', axis: -1, plane: pl, start: p0, base: c.toArray() });
     } else {
       const ax = it.axis;
       // манипулятор построен в ЛСК объекта ⇒ точку привязки переводим в МИР
@@ -1193,19 +1224,52 @@ export class ElasticHandles {
     if (!this.drag) {
       const it = this.pick(e);
       this.dom.style.cursor = !it ? ''
-        : it.kind === 'axis' ? 'move'
+        : (it.kind === 'axis' || it.kind === 'origin') ? 'move'
           : it.kind === 'rotate' ? 'grab' : 'ns-resize';
       return;
     }
     const d = this.drag;
     // Alt/Ctrl можно нажать/отпустить ПРЯМО во время драга (как в Rhino)
-    if (d.item.kind === 'axis' || d.item.kind === 'rotate') {
+    if (d.item.kind === 'axis' || d.item.kind === 'rotate' || d.item.kind === 'origin') {
       d.copyMode = !!(e.altKey || e.ctrlKey || e.metaKey);
     }
     let any = false;
     for (const p of d.parts) {
       const cur = this.hitPlane(p.plane, e);
       if (!cur) continue;
+      if (p.kind === 'origin') {
+        // СВОБОДНЫЙ ПЕРЕНОС в плоскости вида: якорь идёт за курсором.
+        // Shift — орто-ограничение по экранным осям (X или Y), без Shift —
+        // магнит к точкам сцены и smart track.
+        const base = new THREE.Vector3(p.base[0], p.base[1], p.base[2]);
+        let target = base.clone().add(cur).sub(p.start);
+        let label = null;
+        const camS = this.opts.getCamera ? this.opts.getCamera() : null;
+        if (e.shiftKey && camS) {
+          const vp = this.snapViewport();
+          const locked = orthoLockScreen(
+            p.base, [target.x, target.y, target.z],
+            p.plane, camS, vp.w, vp.h, THREE);
+          target = new THREE.Vector3(locked[0], locked[1], locked[2]);
+          label = 'орто';
+        } else {
+          const sn = this.applySnapCursor(target, p.plane, e);
+          if (sn.point) { target = sn.point; label = sn.label; }
+        }
+        const delta = target.clone().sub(base);
+        if (delta.lengthSq() < 1e-4) continue;
+        any = true;
+        d.delta = delta;
+        this._ghostBegin(d.ghostPivot);
+        if (this.ghost) {
+          if (this.ghostBase === null) this.ghostBase = new THREE.Vector3(...d.ghostPivot);
+          this._ghostTranslate(delta);
+        }
+        this.showValue(
+          this.dragLabel(d) + (label ? '  ·  ' + label : '') + (d.copyMode ? '  ·  копия' : ''),
+          target.toArray());
+        continue;
+      }
       if (p.kind === 'rotate') {
         // ПОВОРОТ: угол между радиус-векторами (было → стало), знак — по
         // правилу правой руки относительно оси кольца. Точки — в МИРЕ.
@@ -1328,6 +1392,12 @@ export class ElasticHandles {
     if (it.kind === 'axis') {
       const v = (it.newVals && it.newVals[it.axis] != null) ? it.newVals[it.axis] : 0;
       return 'XYZ'[it.axis] + ': ' + (v >= 0 ? '+' : '') + r1(v) + ' мм';
+    }
+    if (it.kind === 'origin') {
+      // Свободный перенос: смещение по мировым осям (3 числа — как в модели)
+      const v = d.delta || new THREE.Vector3();
+      const f = x => (x >= 0 ? '+' : '') + r1(x);
+      return 'X ' + f(v.x) + '  Y ' + f(v.y) + '  Z ' + f(v.z) + ' мм';
     }
     if (it.kind === 'corner') {
       const parts = [];
@@ -1471,6 +1541,17 @@ export class ElasticHandles {
           index: it.ownIdx,
           newPos,
         });
+      }
+      return;
+    }
+    if (it.kind === 'origin') {
+      // Свободный перенос: вектор смещения в мире (тот же путь, что стрелка,
+      // но без проекции на одну ось). Alt/Ctrl — копия.
+      const delta = d.delta ? d.delta.clone() : null;
+      this.resetPreview();
+      if (delta && delta.lengthSq() > 1e-6) {
+        if (d.copyMode && this.opts.onCopy) this.opts.onCopy(this.node, delta);
+        else if (this.opts.onMove) this.opts.onMove(this.node, delta);
       }
       return;
     }

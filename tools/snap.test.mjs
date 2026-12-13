@@ -108,6 +108,22 @@ test('snapAxisPoint: t в сторону драга, чужие uid не иск�
   assert.ok(none === null || Math.abs(none.t - 300) < 50, 'исключение своего uid работает');
 });
 
+test('collectSnapPoints: середины сторон контура и рёбер габарита', () => {
+  const pts = collectSnapPoints(sceneWithPanels(), THREE);
+  // середина нижней стороны панели 1: локальная (0,-100) → мир (0,-100,0/16)
+  const mid = pts.find(s => s.kind === 'midpoint' && Math.abs(s.p[0]) < 1e-6 && Math.abs(s.p[1] + 100) < 1e-6 && Math.abs(s.p[2]) < 1e-6);
+  assert.ok(mid, 'середина стороны контура в точках снапа');
+  // тело без контура: углы + середины рёбер + центры граней/габарита
+  const g = new THREE.Group();
+  const m = new THREE.Mesh(new THREE.BoxGeometry(100, 200, 16), new THREE.MeshStandardMaterial());
+  m.userData.node = { uid: '9', type: 'block' };
+  g.add(m); g.updateMatrixWorld(true);
+  const bp = collectSnapPoints(g, THREE);
+  assert.equal(bp.filter(s => s.kind === 'corner').length, 8);
+  assert.equal(bp.filter(s => s.kind === 'midpoint').length, 12);
+  assert.ok(bp.some(s => s.kind === 'center' && Math.abs(s.p[2] - 8) < 1e-6), 'центр грани z=16 есть');
+});
+
 test('snapGridVec', () => {
   assert.deepEqual(snapGridVec([10.4, 31.6, -15.2], 8), [8, 32, -16]);
   assert.deepEqual(snapGridVec([1, 2, 3], 0), [1, 2, 3]);

@@ -66,6 +66,15 @@ export function collectSnapPoints(obj, THREE, opts = {}) {
             out.push({ p: [w.x, w.y, w.z], kind: c.circle ? 'center' : 'vertex', uid: String(n.uid) });
           }
         }
+        // середины сторон контура (последняя → первая замыкает контур)
+        for (let i = 0; i < verts.length; i++) {
+          const a = verts[i], b = verts[(i + 1) % verts.length];
+          if (a.circle || b.circle) continue;
+          for (const z of [0, thk]) {
+            const w = o.localToWorld(new THREE.Vector3((a.x + b.x) / 2, (a.y + b.y) / 2, z));
+            out.push({ p: [w.x, w.y, w.z], kind: 'midpoint', uid: String(n.uid) });
+          }
+        }
         return;
       }
     }
@@ -84,6 +93,16 @@ export function collectSnapPoints(obj, THREE, opts = {}) {
     }
     const cc = o.localToWorld(new THREE.Vector3().addVectors(bb.min, bb.max).multiplyScalar(0.5));
     out.push({ p: [cc.x, cc.y, cc.z], kind: 'center', uid: cn });
+    // середины 12 рёбер + центры 6 граней габарита
+    const pt = (x, y, z) => { const v = o.localToWorld(new THREE.Vector3(x, y, z)); return [v.x, v.y, v.z]; };
+    const X = [bb.min.x, bb.max.x], Y = [bb.min.y, bb.max.y], Z = [bb.min.z, bb.max.z];
+    const xm = (X[0] + X[1]) / 2, ym = (Y[0] + Y[1]) / 2, zm = (Z[0] + Z[1]) / 2;
+    for (const y of Y) for (const z of Z) out.push({ p: pt(xm, y, z), kind: 'midpoint', uid: cn });
+    for (const x of X) for (const z of Z) out.push({ p: pt(x, ym, z), kind: 'midpoint', uid: cn });
+    for (const x of X) for (const y of Y) out.push({ p: pt(x, y, zm), kind: 'midpoint', uid: cn });
+    for (const x of X) out.push({ p: pt(x, ym, zm), kind: 'center', uid: cn });
+    for (const y of Y) out.push({ p: pt(xm, y, zm), kind: 'center', uid: cn });
+    for (const z of Z) out.push({ p: pt(xm, ym, z), kind: 'center', uid: cn });
   });
   return out;
 }

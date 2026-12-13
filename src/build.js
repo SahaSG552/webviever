@@ -428,7 +428,7 @@ export function fmtDimValue(v) {
  * Спрайт с текстом размера. Высота текста в мм — по габариту размера
  * (Базис хранит `TextSize` в объекте, в `.b3d` его нет ⇒ выбираем сами).
  */
-function sizeTextSprite(text, worldHeight, color) {
+export function sizeTextSprite(text, worldHeight, color) {
   if (!text) return null;
   const fontPx = 48;
   const canvas = document.createElement('canvas');

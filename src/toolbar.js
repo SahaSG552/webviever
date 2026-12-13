@@ -910,6 +910,47 @@ export function mountEditToolbar() {
         icon: 'move',
         cur: () => (window.__viewer && window.__viewer.gumballOn) ? 'moveOn' : 'move',
         items: () => (window.__gumballMenu ? window.__gumballMenu() : []),
+      },
+      { sep: 1 },
+      {
+        id: 'measure3dBtn',
+        title: 'Измерение 3D: две точки (снап к углам/серединам/центрам) → линия с подписью; Esc — выход',
+        icon: 'dim3d',
+        cur: () => (window.__viewer && window.__viewer.measure3d && window.__viewer.measure3d.on) ? 'dim3dOn' : 'dim3d',
+        onClick: () => ops().measure3d(),
+      },
+      {
+        title: 'Выравнивание, распределение, массив и зеркало выделенного в 3D',
+        icon: 'align',
+        items: [
+          ...['X', 'Y', 'Z'].map(ax => ({
+            icon: 'align', title: 'Выровнять по ' + ax + ' к минимуму выделения',
+            onClick: () => ops().align3d(ax.toLowerCase(), 'min'),
+          })),
+          ...['X', 'Y', 'Z'].map(ax => ({
+            icon: 'align', title: 'Выровнять по ' + ax + ' по центру выделения',
+            onClick: () => ops().align3d(ax.toLowerCase(), 'center'),
+          })),
+          ...['X', 'Y', 'Z'].map(ax => ({
+            icon: 'align', title: 'Выровнять по ' + ax + ' к максимуму выделения',
+            onClick: () => ops().align3d(ax.toLowerCase(), 'max'),
+          })),
+          { sep: 1 },
+          ...['X', 'Y', 'Z'].map(ax => ({
+            icon: 'distribute', title: 'Распределить с равными промежутками по ' + ax + ' (≥3)',
+            onClick: () => ops().distribute3d(ax.toLowerCase()),
+          })),
+          { sep: 1 },
+          ...['X', 'Y', 'Z'].map(ax => ({
+            icon: 'pattern', title: 'Массив по ' + ax + ': копии с шагом (количество и шаг — запросом)',
+            onClick: () => ops().array3d(ax.toLowerCase()),
+          })),
+          { sep: 1 },
+          ...['X', 'Y', 'Z'].map(ax => ({
+            icon: 'mirror', title: 'Зеркало по ' + ax + ': копии от центра габарита выделения',
+            onClick: () => ops().mirror3d(ax.toLowerCase()),
+          })),
+        ],
       }
     ]
   });

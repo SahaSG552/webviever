@@ -412,6 +412,10 @@ export const ICON_DRAWINGS = {
   dim3d:
     `<g data-role="sub"><path d="M4 6v12M20 6v12"/></g>` +
     `<path d="M4 12h16"/><path d="M2.9 13.1 5.1 10.9M18.9 13.1 21.1 10.9"/>`,
+  dim3dOn:
+    `<g data-role="sub"><path d="M4 6v12M20 6v12"/></g>` +
+    `<path d="M4 12h16"/><path d="M2.9 13.1 5.1 10.9M18.9 13.1 21.1 10.9"/>` +
+    `<circle cx="4" cy="12" r="1" data-role="solid"/><circle cx="20" cy="12" r="1" data-role="solid"/>`,
   parallel:
     `<path d="M4 19 12 5M12 19 20 5"/>` +
     `<g data-role="guide"><path d="M8 12h4M11 8h4"/></g>`,

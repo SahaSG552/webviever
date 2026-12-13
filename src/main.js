@@ -9,7 +9,7 @@ import { isB3d, statsFromTree } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
 import { markSchemes } from './furn/scheme.js';
 import { saveB3dBytes, verifyB3dRoundTrip } from './b3d/save.js';
-import { buildScene, buildNode, highlight, shapeFromContour, setDraftVisible, setDraftBaseVisible, applyMaterialTextures } from './build.js';
+import { buildScene, buildNode, highlight, shapeFromContour, setDraftVisible, setDraftBaseVisible, applyMaterialTextures, sizeTextSprite } from './build.js';
 import { st, objByUid, brepByUid, renderer, scene, camera, controls, gpuDevice, gpuNote, fallbackToWebgl, threeWebgpuModule } from './app/state.js';
 import { initSaveB3d, isB3dDoc, writeModelFile, bytesB64, modelPreviewPng, buildB3dSave, writeB3dFile } from './app/save-b3d.js';
 import { SEL_EDGE_COLOR, kindOfNode, NODE_KIND, edgePlan } from './viewmodes.js';
@@ -45,7 +45,8 @@ import { furnitureOfNodes, moveFurniture, rotateFurniture, restorePanelFurniture
 import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
 import { VIEWS, VIEW_TITLES, setView, setViewAnimated, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
 import { marqueeRect, selectByMarquee, projectNodeBounds, setMathClasses, hoverAllowed, hoverPickKey, hoverPickNeeded } from './interact.js';
-import { collectSnapPoints } from './snap.js';
+import { collectSnapPoints, nearestSnap } from './snap.js';
+import { axisIndex as tfAxisIndex, selectionBBox as tfSelectionBBox, alignDeltas, distributeDeltas, arrayOffsets, mirrorCoord, mirrorPlaneCoord } from './transform3d.js';
 import { GpuPicker } from './pickgpu.js';
 import { setHoverObject, clearHoverObject } from './viewstate.js';
 import { markRenderDirty, consumeRenderDirty } from './render-scheduler.js';
@@ -2068,7 +2069,12 @@ window.__editops = {
       setCutOffset: (p, i, off) => editNode(p, 'Паз: смещение', nn => { nn.panel.cuts[i].off = off; }),
       setHole: (p, i, o) => editNode(p, 'Отверстие', nn => { editHole(nn.panel.holes[i], Math.abs(nn.panel.thickness || 16), o); }),
     });
-  }
+  },
+  align3d: (axis, mode) => align3d(axis, mode),
+  distribute3d: (axis) => distribute3d(axis),
+  array3d: (axis) => array3d(axis),
+  mirror3d: (axis) => mirror3d(axis),
+  measure3d: () => meas3dSetOn(!meas3d.on),
 };
 
 window.__fileops = {
@@ -2217,6 +2223,11 @@ const cmds = buildCommands({
   redo: () => hist.redo(),
   brepAll: () => document.getElementById('brepAll').click(),
   brepSel: () => document.getElementById('brepSel').click(),
+  align3d: () => align3dPrompt(),
+  distribute3d: () => distribute3dPrompt(),
+  array3d: () => array3dPrompt(),
+  mirror3d: () => mirror3dPrompt(),
+  measure3d: () => meas3dSetOn(!meas3d.on),
   matReplace: () => openMatEditor(getSelected().map(findNode).filter(Boolean), matEditorApi()),
   catalogMaterials: () => window.__editops.catalogMaterials(),
   catalogFurniture: () => window.__editops.catalogFurniture(),
@@ -3151,6 +3162,501 @@ async function handleElasticMove(node, delta) {
   histOp('Переместить: ' + (node.name || node.uid), apply, revert);
   setStats('перемещение: ' + Math.round(delta.length() * 10) / 10 + ' мм');
 }
+
+// ── МУЛЬТИВЫБОР 3D: align / distribute / array / mirror ─────────────────────
+// Математика дельт — src/transform3d.js (мировые габaриты); здесь — перевод
+// дельты в систему родителя узла и одна запись истории на команду, как в
+// handleElasticMove (фурнитура панели едет и пересверливается).
+
+/** Выделенные узлы верхнего уровня (потомок выделенного предка отбрасывается — иначе двойной перенос). */
+function selectedTopNodes() {
+  const root = st.currentModel && st.currentModel.root;
+  if (!root) return [];
+  const uids = getSelected().map(String);
+  const set = new Set(uids);
+  const out = [];
+  for (const uid of uids) {
+    const n = findNode(uid);
+    if (!n || n === root || n.uid == null) continue;
+    let nested = false;
+    const seen = new Set([String(n.uid)]);
+    for (let p = findParent(root, n.uid); p && p.uid != null && !seen.has(String(p.uid)); p = findParent(root, p.uid)) {
+      seen.add(String(p.uid));
+      if (set.has(String(p.uid))) { nested = true; break; }
+    }
+    if (!nested) out.push(n);
+  }
+  return out;
+}
+
+/** Мировая дельта → локальная (система родителя узла), как в handleElasticMove. */
+function parentLocalDeltaVec(node, world) {
+  const v = world.clone();
+  const o = objByUid.get(uk(node.uid));
+  if (o && o.parent) {
+    const q = new THREE.Quaternion();
+    o.parent.getWorldQuaternion(q);
+    v.applyQuaternion(q.invert());
+  }
+  return v;
+}
+
+/** Габaриты выделенного для transform3d ({uid, box} + узел рядом). */
+function transformBoxItems(nodes) {
+  const out = [];
+  for (const n of nodes) {
+    const box = worldBoxOf(n);
+    if (box) out.push({ uid: String(n.uid), node: n, box });
+  }
+  return out;
+}
+
+/**
+ * Применить мировые дельты [{node, delta:[x,y,z]}] одной записью истории.
+ * Фурнитура каждой панели едет на дельту СВОЕЙ панели (снимки frames —
+ * абсолютные, moveFurniture идемпотентна от снимка); крепёж, общий для
+ * двух панелей, двигает первый владелец (дубли рамок отфильтрованы).
+ */
+function applyTransformDeltas(label, entries) {
+  const root = st.currentModel && st.currentModel.root;
+  if (!root || !entries.length) return false;
+  const list = [];
+  for (const e of entries) {
+    const d = e.delta || [0, 0, 0];
+    if (!d[0] && !d[1] && !d[2]) continue;
+    list.push({
+      node: e.node,
+      pos: e.node.pos ? { ...e.node.pos } : { x: 0, y: 0, z: 0 },
+      local: parentLocalDeltaVec(e.node, new THREE.Vector3(d[0], d[1], d[2])),
+      delta: { x: d[0], y: d[1], z: d[2] },
+    });
+  }
+  if (!list.length) { setStats(label + ': ничего не двигается'); return false; }
+  const claimed = new Set();
+  const groups = [];
+  const holePanels = new Set();
+  for (const b of list) {
+    for (const p of panelsOfFastener(b.node.uid)) holePanels.add(p);
+    if (!b.node.panel) continue;
+    const g = furnitureOfNodes(root, [b.node]);
+    if (!g || !g.frames.length) continue;
+    const fresh = g.frames.filter(fr => !claimed.has(String(fr.node.uid)));
+    for (const fr of fresh) claimed.add(String(fr.node.uid));
+    groups.push({ delta: b.delta, furn: { frames: fresh, all: g.all, panels: g.panels }, full: g });
+    for (const p of g.panels) holePanels.add(p);
+  }
+  const holeSnap = snapHoles([...holePanels]);
+  const apply = () => {
+    for (const b of list) {
+      b.node.pos = {
+        x: round3(b.pos.x + b.local.x), y: round3(b.pos.y + b.local.y), z: round3(b.pos.z + b.local.z),
+      };
+      syncNodeTransform(objByUid.get(uk(b.node.uid)), b.node);
+    }
+    const touched = new Set();
+    for (const g of groups) {
+      if (g.furn.frames.length) for (const p of moveFurniture(root, g.furn, g.delta)) touched.add(p);
+      for (const fr of g.furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
+    }
+    for (const p of touched) rebuildNodeObject(p);
+    for (const g of groups) for (const fr of g.furn.frames) rebuildNodeObject(fr.node);
+    refireCsgResults(list.map(b => b.node), objByUid);
+    refreshElasticHandles();
+  };
+  const revert = () => {
+    for (const b of list) {
+      b.node.pos = { ...b.pos };
+      syncNodeTransform(objByUid.get(uk(b.node.uid)), b.node);
+    }
+    for (const g of groups) restorePanelFurniture(g.full);
+    restoreFastenerHoles(holeSnap);
+    refireCsgResults(list.map(b => b.node), objByUid);
+    refreshElasticHandles();
+  };
+  histOp(label, apply, revert);
+  return true;
+}
+
+/** Выравнивание мультивыбора по оси к общей min/center/max габарита выделения. */
+function align3d(axis, mode) {
+  const ax = tfAxisIndex(axis);
+  const items = transformBoxItems(selectedTopNodes());
+  if (items.length < 2) { setStats('выравнивание: нужно ≥2 выделенных объектов'); return false; }
+  const deltas = alignDeltas(items, ax, mode);
+  const modeName = mode === 'max' ? 'max' : mode === 'center' ? 'центр' : 'min';
+  const ok = applyTransformDeltas('Выровнять ' + 'XYZ'[ax] + ' (' + modeName + ')',
+    items.map(it => ({ node: it.node, delta: deltas.get(it.uid) })));
+  if (ok) setStats('выровнено по ' + 'XYZ'[ax] + ' (' + modeName + '), объектов: ' + items.length);
+  return ok;
+}
+
+/** Распределение мультивыбора равными промежутками по оси (≥3, без перекрытий). */
+function distribute3d(axis) {
+  const ax = tfAxisIndex(axis);
+  const items = transformBoxItems(selectedTopNodes());
+  const r = distributeDeltas(items, ax);
+  if (!r.ok) { setStats('распределение: ' + r.error); return false; }
+  const ok = applyTransformDeltas('Распределить по ' + 'XYZ'[ax],
+    items.map(it => ({ node: it.node, delta: r.deltas.get(it.uid) })));
+  if (ok) setStats('распределено по ' + 'XYZ'[ax] + ', объектов: ' + items.length);
+  return ok;
+}
+
+/**
+ * Массив: копии выделенного вдоль мировой оси с шагом step (count — всего
+ * в ряду с оригиналом). Без opts — prompt'ы. Копии создаются последовательно
+ * (duplicateNode аллоцирует uid по дереву — следующий дубль видит предыдущий).
+ */
+function array3d(axis, opts) {
+  const ax = tfAxisIndex(axis);
+  const root = st.currentModel && st.currentModel.root;
+  const nodes = selectedTopNodes();
+  if (!root || !nodes.length) { setStats('массив: сначала выделите объекты'); return false; }
+  let count = opts && opts.count != null ? opts.count : null;
+  if (count == null) {
+    const v = prompt('Массив по ' + 'XYZ'[ax] + ': количество в ряду (с оригиналом)', '3');
+    if (v == null) return false;
+    count = Number(v);
+  }
+  count = Math.round(Number(count) || 0);
+  if (!(count >= 2 && count <= 500)) { setStats('массив: количество 2..500'); return false; }
+  let step = opts && opts.step != null ? opts.step : null;
+  if (step == null) {
+    const bb = tfSelectionBBox(transformBoxItems(nodes));
+    const def = bb ? Math.round(bb.max[ax] - bb.min[ax]) : 100;
+    const v = prompt('Шаг массива по ' + 'XYZ'[ax] + ', мм', String(def || 100));
+    if (v == null) return false;
+    step = Number(String(v).replace(',', '.'));
+  }
+  if (!Number.isFinite(step) || step === 0) { setStats('массив: нужен ненулевой шаг, мм'); return false; }
+  const offsets = arrayOffsets(count, ax, step);
+  const ops = [], copies = [], originals = [];
+  for (const node of nodes) {
+    for (const off of offsets) {
+      const op = duplicateNode(root, node);
+      if (!op) continue;
+      op.apply();                       // вставить сразу: следующий uid свободен
+      const copy = op.node;
+      const local = parentLocalDeltaVec(node, new THREE.Vector3(off[0], off[1], off[2]));
+      const p0 = copy.pos || { x: 0, y: 0, z: 0 };
+      copy.pos = { x: round3(p0.x + local.x), y: round3(p0.y + local.y), z: round3(p0.z + local.z) };
+      ops.push(op); copies.push(copy);
+    }
+    originals.push(node);
+  }
+  if (!copies.length) { setStats('массив: не удалось создать копии'); return false; }
+  const title = 'Массив по ' + 'XYZ'[ax] + ': ' + copies.length + ' коп. (шаг ' + step + ' мм)';
+  histOp(title,
+    () => { for (const op of ops) op.apply(); syncSceneModel(root); selectByUids(copies.map(c => uk(c.uid))); },
+    () => { for (const op of ops) op.revert(); syncSceneModel(root); selectByUids(originals.map(c => uk(c.uid))); });
+  setStats(title + ' ×' + count);
+  return true;
+}
+
+/**
+ * Зеркало: копии выделенного, отражённые относительно плоскости
+ * axis = центр габарита выделения. Мировая рамка копии: позиция зеркалится,
+ * ориентация — F·R·S (S — отражение в локальной СК объекта, â = Rᵀn).
+ * ponytail: локальная геометрия копии не отражается (хиральность контуров/
+ * слепых отверстий не зеркалится) — для плит и сквозных отверстий копия
+ * геометрически точна, для асимметричных контуров нужен отдельный проход
+ * по геометрии (отмечено в improvements-todo.md).
+ */
+function mirror3d(axis) {
+  const ax = tfAxisIndex(axis);
+  const root = st.currentModel && st.currentModel.root;
+  const nodes = selectedTopNodes();
+  if (!root || !nodes.length) { setStats('зеркало: сначала выделите объекты'); return false; }
+  const items = transformBoxItems(nodes);
+  const c = mirrorPlaneCoord(items, ax);
+  if (c == null) { setStats('зеркало: нет выделенных объектов с габaритом'); return false; }
+  const F = new THREE.Matrix4().makeScale(ax === 0 ? -1 : 1, ax === 1 ? -1 : 1, ax === 2 ? -1 : 1);
+  const ops = [], copies = [], originals = [];
+  for (const node of nodes) {
+    const o = objByUid.get(uk(node.uid));
+    const op = duplicateNode(root, node);
+    if (!op || !o) continue;
+    op.apply();
+    const copy = op.node;
+    o.updateWorldMatrix(true, false);
+    const wp = o.getWorldPosition(new THREE.Vector3());
+    const wq = o.getWorldQuaternion(new THREE.Quaternion());
+    const mp = new THREE.Vector3(...mirrorCoord(wp.toArray(), ax, c));
+    const R = new THREE.Matrix4().makeRotationFromQuaternion(wq);
+    const S = R.clone().transpose().multiply(F).multiply(R);
+    const R2 = F.clone().multiply(R).multiply(S);
+    const q2 = new THREE.Quaternion().setFromRotationMatrix(R2);
+    // Раскладка не отражена в локальной геометрии (см. ponytail выше): у плиты
+    // толщина экструзии идёт от отражённой грани в обратную сторону — центр
+    // габарита копии по оси зеркала уезжает на толщину. Компенсируем сдвигом
+    // точки опоры так, чтобы габарит копии совпал с зеркальным точно.
+    {
+      const wb = new THREE.Box3().setFromObject(o);
+      if (!wb.isEmpty()) {
+        const Rinv = R.clone().transpose();
+        let rMin = Infinity, rMax = -Infinity, tMin = Infinity, tMax = -Infinity;
+        for (let i = 0; i < 8; i++) {
+          const corner = new THREE.Vector3(
+            i & 1 ? wb.max.x : wb.min.x, i & 2 ? wb.max.y : wb.min.y, i & 4 ? wb.max.z : wb.min.z);
+          const local = corner.clone().sub(wp).applyMatrix4(Rinv);
+          const rendered = local.clone().applyMatrix4(R2).add(mp);
+          const tru = mirrorCoord(corner.toArray(), ax, c);
+          rMin = Math.min(rMin, rendered.getComponent(ax)); rMax = Math.max(rMax, rendered.getComponent(ax));
+          tMin = Math.min(tMin, tru[ax]); tMax = Math.max(tMax, tru[ax]);
+        }
+        if (Number.isFinite(rMin) && Number.isFinite(tMin)) {
+          mp.setComponent(ax, mp.getComponent(ax) + ((tMin + tMax) - (rMin + rMax)) / 2);
+        }
+      }
+    }
+    const parent = o.parent;
+    const pp = parent ? parent.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3();
+    const pq = parent ? parent.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion();
+    const lp = mp.sub(pp).applyQuaternion(pq.clone().invert());
+    const lq = pq.clone().invert().multiply(q2);
+    const r6 = v => Math.round(v * 1e6) / 1e6;
+    copy.pos = { x: round3(lp.x), y: round3(lp.y), z: round3(lp.z) };
+    copy.quat = { x: r6(lq.x), y: r6(lq.y), z: r6(lq.z), w: r6(lq.w) };
+    ops.push(op); copies.push(copy); originals.push(node);
+  }
+  if (!copies.length) { setStats('зеркало: не удалось создать копии'); return false; }
+  const title = 'Зеркало по ' + 'XYZ'[ax] + ': ' + copies.length + ' коп.';
+  histOp(title,
+    () => { for (const op of ops) op.apply(); syncSceneModel(root); selectByUids(copies.map(cc => uk(cc.uid))); },
+    () => { for (const op of ops) op.revert(); syncSceneModel(root); selectByUids(originals.map(cc => uk(cc.uid))); });
+  setStats(title + ' (плоскость — центр выделения)');
+  return true;
+}
+
+// prompt-обёртки для палитры команд: ось строкой, дальше — как кнопками
+function tfPromptAxis(def) {
+  const v = prompt('Ось: X, Y или Z', def || 'X');
+  if (v == null) return null;
+  const a = String(v).trim().toLowerCase();
+  return (a === 'x' || a === 'y' || a === 'z') ? a : null;
+}
+function align3dPrompt() {
+  const ax = tfPromptAxis('X'); if (ax == null) return false;
+  const m = prompt('Выровнять: min, center или max', 'center');
+  if (m == null) return false;
+  const mode = String(m).trim().toLowerCase();
+  return align3d(ax, ['min', 'center', 'max'].includes(mode) ? mode : 'center');
+}
+function distribute3dPrompt() { const ax = tfPromptAxis('X'); return ax == null ? false : distribute3d(ax); }
+function array3dPrompt() { const ax = tfPromptAxis('X'); return ax == null ? false : array3d(ax); }
+function mirror3dPrompt() { const ax = tfPromptAxis('X'); return ax == null ? false : mirror3d(ax); }
+
+// ── ИЗМЕРЕНИЕ 3D (оверлей, без записи в модель) ─────────────────────────────
+// Две точки под курсором: сначала снап к ключевой точке сцены (collectSnapPoints,
+// порог 14px), иначе точка на поверхности (pick), иначе — плоскость взгляда.
+// Линия + маркеры + подпись-спрайт; Esc — отменить текущую пару / выйти.
+// Отличие от «Размера 3D» (draft3d): не создаёт узел модели, просто меряет.
+
+const meas3d = {
+  on: false, pts: [], hover: null, snapCache: null, down: null,
+  group: new THREE.Group(), preview: new THREE.Group(), doneGroup: new THREE.Group(),
+  done: [],
+};
+meas3d.group.name = 'measure3d';
+meas3d.group.add(meas3d.doneGroup, meas3d.preview);
+scene.add(meas3d.group);
+
+function meas3dClearGroup(g) {
+  while (g.children.length) {
+    const ch = g.children.pop();
+    ch.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        if (o.material.map) o.material.map.dispose();
+        o.material.dispose();
+      }
+    });
+    g.remove(ch);
+  }
+}
+
+function meas3dRadius(p) {
+  const cam = st.activeCam;
+  if (!cam) return 6;
+  const d = cam.position.distanceTo(p);
+  return Math.max(1.5, d * 0.006);
+}
+
+function meas3dMarker(p, color) {
+  const m = new THREE.Mesh(
+    new THREE.SphereGeometry(meas3dRadius(p), 14, 10),
+    new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }));
+  m.position.copy(p);
+  m.renderOrder = 1002;
+  m.userData.measMarker = true;
+  return m;
+}
+
+function meas3dLine(a, b, color) {
+  const geo = new THREE.BufferGeometry().setFromPoints([a, b]);
+  const l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }));
+  l.renderOrder = 1002;
+  return l;
+}
+
+function meas3dDrawPreview() {
+  meas3dClearGroup(meas3d.preview);
+  const pts = meas3d.pts.map(x => x.p);
+  for (const x of meas3d.pts) meas3d.preview.add(meas3dMarker(x.p, x.snap ? 0x62d996 : 0x3aa0ff));
+  if (meas3d.hover) {
+    meas3d.preview.add(meas3dMarker(meas3d.hover.p, meas3d.hover.snap ? 0x62d996 : 0x3aa0ff));
+    if (pts.length) meas3d.preview.add(meas3dLine(pts[0], meas3d.hover.p, 0x3aa0ff));
+  }
+  const last = meas3d.pts[meas3d.pts.length - 1];
+  if (last && meas3d.hover) {
+    const len = last.p.distanceTo(meas3d.hover.p);
+    setStats('измерение: ' + Math.round(len * 10) / 10 + ' мм' + (meas3d.hover.snap ? ' · снап: ' + meas3d.hover.snap : ''));
+  }
+  markRenderDirty();
+}
+
+function meas3dFinish() {
+  const [a, b] = meas3d.pts;
+  const len = a.p.distanceTo(b.p);
+  const g = new THREE.Group();
+  g.add(meas3dLine(a.p, b.p, 0x3aa0ff));
+  g.add(meas3dMarker(a.p, a.snap ? 0x62d996 : 0x3aa0ff));
+  g.add(meas3dMarker(b.p, b.snap ? 0x62d996 : 0x3aa0ff));
+  const mid = a.p.clone().add(b.p).multiplyScalar(0.5);
+  const cam = st.activeCam;
+  const up = cam ? new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion) : new THREE.Vector3(0, 1, 0);
+  const th = Math.max(8, Math.min(48, len * 0.05 || 10));
+  const sp = sizeTextSprite(String(Math.round(len * 10) / 10), th, '#3aa0ff');
+  let sprite = null;
+  if (sp) {
+    sprite = sp;
+    sp.position.copy(mid).addScaledVector(up, th * 1.1);
+    sp.userData.measSprite = { th, aspect: sp.scale.x / Math.max(1e-9, sp.scale.y) };
+    g.add(sp);
+  }
+  meas3d.doneGroup.add(g);
+  meas3d.done.push({ a: a.p.toArray(), b: b.p.toArray(), len, snapA: a.snap || null, snapB: b.snap || null });
+  meas3d.pts = [];
+  meas3dDrawPreview();
+  const d = [b.p.x - a.p.x, b.p.y - a.p.y, b.p.z - a.p.z].map(v => Math.round(v * 10) / 10);
+  setStats('измерение: ΔX ' + (d[0] >= 0 ? '+' : '') + d[0] + '  ΔY ' + (d[1] >= 0 ? '+' : '') + d[1]
+    + '  ΔZ ' + (d[2] >= 0 ? '+' : '') + d[2] + '  = ' + (Math.round(len * 10) / 10) + ' мм — Esc: выход, измерения останутся до выключения инструмента');
+  markRenderDirty();
+}
+
+function meas3dPointAt(clientX, clientY) {
+  const cam = st.activeCam;
+  const dom = renderer.domElement;
+  if (!cam || !dom || !st.modelGroup) return null;
+  const hit = pickPointAt(clientX, clientY);
+  if (hit && hit.point) {
+    if (meas3d.snapCache && meas3d.snapCache.length) {
+      const r = dom.getBoundingClientRect();
+      const near = nearestSnap([hit.point.x, hit.point.y, hit.point.z], meas3d.snapCache, cam, r.width, r.height, 14, THREE);
+      if (near) return { p: new THREE.Vector3(...near.pt.p), snap: near.pt.kind };
+    }
+    return { p: hit.point.clone(), snap: null };
+  }
+  // пустота: точка на плоскости взгляда через первую точку (или центр орбиты)
+  const ref = meas3d.pts.length ? meas3d.pts[0].p : controls.target;
+  const n = new THREE.Vector3();
+  cam.getWorldDirection(n);
+  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, ref);
+  const r = dom.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, cam);
+  const out = new THREE.Vector3();
+  return raycaster.ray.intersectPlane(plane, out) ? { p: out, snap: null } : null;
+}
+
+function meas3dClick(clientX, clientY) {
+  const pt = meas3dPointAt(clientX, clientY);
+  if (!pt) { setStats('измерение: нет точки под курсором'); return; }
+  meas3d.pts.push(pt);
+  if (meas3d.pts.length >= 2) { meas3dFinish(); return; }
+  meas3dDrawPreview();
+  setStats('измерение: первая точка' + (pt.snap ? ' (снап: ' + pt.snap + ')' : '') + ' — укажите вторую');
+}
+
+/** Перемасштабировать подписи/маркеры под текущую дистанцию камеры. */
+function meas3dUpdateScales() {
+  const cam = st.activeCam;
+  if (!cam) return;
+  meas3d.group.traverse(o => {
+    if (o.userData.measMarker) {
+      const s = meas3dRadius(o.position);
+      const cur = o.geometry.parameters && o.geometry.parameters.radius;
+      if (cur && Math.abs(cur - s) / s > 0.3) o.scale.setScalar(s / cur);
+    }
+    if (o.userData.measSprite) {
+      const d = cam.position.distanceTo(o.getWorldPosition(new THREE.Vector3()));
+      const th = o.userData.measSprite.th;
+      const h = Math.max(th * 0.4, Math.min(th * 3, d * 0.03));
+      o.scale.set(h * o.userData.measSprite.aspect, h, 1);
+    }
+  });
+}
+
+function meas3dSetOn(on) {
+  meas3d.on = !!on;
+  const dom = renderer.domElement;
+  if (meas3d.on) {
+    meas3d.pts = [];
+    meas3d.snapCache = st.modelGroup ? collectSnapPoints(st.modelGroup, THREE) : null;
+    meas3dClearGroup(meas3d.preview);
+    dom.style.cursor = 'crosshair';
+    setStats('измерение 3D: клик — первая точка (снап к углам/серединам/центрам), клик — вторая; Esc — выход');
+  } else {
+    meas3d.pts = [];
+    meas3d.hover = null;
+    meas3dClearGroup(meas3d.preview);
+    meas3dClearGroup(meas3d.doneGroup);
+    meas3d.done = [];
+    dom.style.cursor = '';
+    setStats('измерение 3D: выключено');
+  }
+  markRenderDirty();
+}
+function meas3dClearAll() {
+  meas3d.pts = [];
+  meas3d.hover = null;
+  meas3dClearGroup(meas3d.preview);
+  meas3dClearGroup(meas3d.doneGroup);
+  meas3d.done = [];
+  markRenderDirty();
+}
+
+// клики измерения — в capture на окне: раньше orbit/marquee/gumball на канвасе.
+// Дистанция клика <6px — это постановка точки, а не вращение/рамка.
+window.addEventListener('pointerdown', e => {
+  if (!meas3d.on || e.button !== 0 || e.target !== renderer.domElement) return;
+  meas3d.down = { x: e.clientX, y: e.clientY };
+}, true);
+window.addEventListener('pointerup', e => {
+  if (!meas3d.on || e.button !== 0 || !meas3d.down || e.target !== renderer.domElement) return;
+  const moved = Math.hypot(e.clientX - meas3d.down.x, e.clientY - meas3d.down.y);
+  meas3d.down = null;
+  if (moved > 6) return;
+  e.stopPropagation();
+  e.preventDefault();
+  meas3dClick(e.clientX, e.clientY);
+}, true);
+window.addEventListener('pointermove', e => {
+  if (!meas3d.on || e.target !== renderer.domElement) return;
+  meas3d.hover = meas3dPointAt(e.clientX, e.clientY);
+  meas3dDrawPreview();
+}, true);
+window.addEventListener('keydown', e => {
+  if (!meas3d.on || e.key !== 'Escape') return;
+  e.stopPropagation();
+  if (meas3d.pts.length) {
+    meas3d.pts = [];
+    meas3d.hover = null;
+    meas3dDrawPreview();
+    setStats('измерение: пара отменена');
+  } else meas3dSetOn(false);
+}, true);
+controls.addEventListener('change', meas3dUpdateScales);
 
 /**
  * Пересобрать сцену из текущей модели (после правки модели на месте).
@@ -7226,7 +7732,21 @@ function buildViewerApi() {
     get camera() { return camera; },
     get activeCam() { return st.activeCam; },
     pickPoint: pickPointAt,
+    worldBox: (uid) => worldBoxOf(findNode(uid)),
     get draft3d() { return draft3dTool; },
+    // мультивыбор 3D + измерение (тулбар «Редактирование», палитра, e2e)
+    align3d: (axis, mode) => align3d(axis, mode),
+    distribute3d: (axis) => distribute3d(axis),
+    array3d: (axis, opts) => array3d(axis, opts),
+    mirror3d: (axis) => mirror3d(axis),
+    measure3d: {
+      get on() { return meas3d.on; },
+      start: () => meas3dSetOn(true),
+      stop: () => meas3dSetOn(false),
+      clear: () => meas3dClearAll(),
+      clickAt: (x, y) => meas3dClick(x, y),
+      list: () => meas3d.done.map(m => ({ ...m })),
+    },
     rebuild: () => rebuildScene(),
     // зум на ВЫДЕЛЕННЫЕ узлы: ручки манипулятора не уходят под панели
     zoomSelected: () => {

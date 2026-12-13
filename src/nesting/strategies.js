@@ -1051,6 +1051,7 @@ export function solveBazisGroup(group) {
       }
       if (!best) break;
       const sheet = makeSheet(group, ctx);
+      sheet.bazisAxis = best.swapped ? 'y' : 'x'; // ось подачи полос: редактор проверяет правила пилы по ней
       sheets.push(sheet);
       const placedPreps = new Set();
       for (const pl of best.pack.placed) {

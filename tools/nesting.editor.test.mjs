@@ -8,6 +8,7 @@ import {
   validatePlacement, polygonsOverlap, canRotate90, rotationAllowed,
   placementBBox, findSpot, recalcSheet,
   resolveSetDrag, pushAside, pushClears, sheetPolygonOk, turnAllowedByPart,
+  bazisSheetOk, canvasLayout, sheetAtCanvasX,
 } from '../src/nesting/editor.js';
 
 function rectPart(o = {}) {
@@ -200,6 +201,35 @@ test('sheetPolygonOk: outside the trim frame is rejected', () => {
   const sheet = sheetOf([]);
   assert.equal(sheetPolygonOk(sheet, [{ part, placement: placed(-1, 0, 'i0', part) }]), false);
   assert.equal(sheetPolygonOk(sheet, [{ part, placement: placed(0, 0, 'i0', part) }]), true);
+});
+
+test('bazisSheetOk: saw limits and strip bands gate cross-sheet moves', () => {
+  const part = rectPart(); // 600x400
+  const sheet = { ...sheetOf([]), format: { w: 2000, h: 1000 }, bazisAxis: 'x' };
+  const saw = { maxTurns: 1, maxStripLen: 0, maxCutLen: 0, maxPanelSize: 0 };
+  const at = (x, y, rot = 0, id = 'i0') => ({ ...placed(x, y, id, part), rot, part });
+  assert.equal(bazisSheetOk(sheet, [at(0, 0), at(700, 0, 0, 'i1')], saw), true, 'one strip, no turns');
+  assert.equal(bazisSheetOk(sheet, [at(0, 0, 90), at(700, 0, 90, 'i1')], saw), false, 'turns budget exceeded');
+  assert.equal(bazisSheetOk(sheet, [at(0, 0, 90)], saw), true, 'one turn within budget');
+  assert.equal(bazisSheetOk(sheet, [at(0, 0)], { ...saw, maxStripLen: 500 }), false, 'part longer than maxStripLen along feed X');
+  assert.equal(bazisSheetOk(sheet, [at(0, 0)], { ...saw, maxCutLen: 300 }), false, 'part taller than maxCutLen across');
+  // bands: strips at y=0 and y=400 are clean; a part at y=300 straddles both bands
+  assert.equal(bazisSheetOk(sheet, [at(0, 0), at(0, 400, 0, 'i1')], saw), true, 'two clean strips');
+  assert.equal(bazisSheetOk(sheet, [at(0, 0), at(0, 400, 0, 'i1'), at(0, 300, 0, 'i2')], saw), false, 'part crosses strip boundaries');
+  assert.equal(bazisSheetOk(sheet, [at(0, 0, 90)], null), true, 'no saw -> free sheet');
+});
+
+test('canvasLayout: buffer zone left, sheets in a row, hit test by gap midpoint', () => {
+  const s1 = { format: { w: 2000, h: 1000 }, placements: [] };
+  const s2 = { format: { w: 1000, h: 2000 }, placements: [] };
+  const lay = canvasLayout({ sheets: [s1, s2], unplacedInstances: [] });
+  assert.equal(lay.panelW, 90, 'empty buffer keeps the 90mm drop zone');
+  assert.equal(lay.xs[0], 90 + 120);
+  assert.equal(lay.xs[1], 210 + 2000 + 120);
+  assert.equal(lay.canvasH, 2000);
+  assert.equal(sheetAtCanvasX(lay, [s1, s2], lay.xs[0] + 100), 0);
+  assert.equal(sheetAtCanvasX(lay, [s1, s2], lay.xs[1] + 100), 1);
+  assert.equal(sheetAtCanvasX(lay, [s1, s2], lay.xs[0] + 2100), 1, 'past midpoint of the gap belongs to the next sheet');
 });
 
 test('turnAllowedByPart: the part setting decides (0 never, 180 step, -1 free)', () => {

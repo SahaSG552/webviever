@@ -354,33 +354,140 @@ export function findSpot(part, placement, sheet, placements, rotationMode) {
   return null;
 }
 
-/** SVG-разметка листа (полилинии деталей; Y листа -> Y экрана инверсией). */
-export function sheetSvgMarkup(sheet, { selectedInstanceId = null, selectedIds = null, invalidInstanceId = null, partOf = null } = {}) {
+/** Раскладка общего холста (порт edSheetX/edPanelW оригинала): буфер слева,
+ *  листы в ряд по X, все сверху (canvas y вниз; лист y вверх от своего низа). */
+export const CANVAS_GAP = 120;
+export const CANVAS_PAD = 15;
+export function bufferItemDims(inst) {
+  const pl = inst?.placement || inst || {};
+  return {
+    w: Number(pl.w) || Number(inst?.part?.blank?.blankW) || Number(inst?.part?.size?.w) || 0,
+    h: Number(pl.h) || Number(inst?.part?.blank?.blankH) || Number(inst?.part?.size?.h) || 0,
+  };
+}
+export function canvasLayout(result) {
+  const sheets = result?.sheets || [];
+  const unp = result?.unplacedInstances || [];
+  let bw = 0; let bh = 0;
+  for (const inst of unp) {
+    const d = bufferItemDims(inst);
+    bw = Math.max(bw, d.w);
+    bh += d.h + (bh > 0 ? 20 : 0);
+  }
+  const panelW = unp.length ? bw + 2 * CANVAS_PAD : 90;
+  const xs = [];
+  let x = panelW + CANVAS_GAP;
+  for (const s of sheets) { xs.push(x); x += (Number(s.format?.w) || 0) + CANVAS_GAP; }
+  const canvasH = Math.max(0, ...sheets.map((s) => Number(s.format?.h) || 0), unp.length ? bh + 2 * CANVAS_PAD : 0);
+  const totalW = sheets.length ? xs[xs.length - 1] + (Number(sheets[sheets.length - 1].format?.w) || 0) : panelW;
+  return { xs, panelW, canvasH, totalW, gap: CANVAS_GAP, pad: CANVAS_PAD };
+}
+export function sheetAtCanvasX(layout, sheets, ax) {
+  const n = sheets.length;
+  if (!n) return -1;
+  for (let k = 0; k < n; k++) {
+    const ox = layout.xs[k];
+    if (k === n - 1 || ax < ox + (Number(sheets[k].format?.w) || 0) + layout.gap / 2) return k;
+  }
+  return n - 1;
+}
+
+function sheetPartsMarkup(sheet, offsetX, sheetIdx, { selectedInstanceId = null, selectedIds = null, invalidInstanceId = null, partOf = null, selected = false } = {}) {
   const W = Number(sheet?.format?.w) || 0;
   const H = Number(sheet?.format?.h) || 0;
-  if (!(W > 0) || !(H > 0)) return '';
+  if (!(W > 0) || !(H > 0) || offsetX == null) return '';
   const trim = trimOf(sheet);
+  const X = (x) => offsetX + x;
   const Y = (y) => H - y;
   const selSet = selectedIds ? new Set(selectedIds) : null;
   const parts = (sheet.placements || []).map((pl) => {
     const part = pl.part || (partOf ? partOf(pl) : null);
     const bb = placementBBox(part, pl, sheet);
-    const pts = bb.pts.map(([x, y]) => `${r3(x)},${r3(Y(y))}`).join(' ');
+    const pts = bb.pts.map(([x, y]) => `${r3(X(x))},${r3(Y(y))}`).join(' ');
     const isSel = selSet ? selSet.has(pl.instanceId) : pl.instanceId === selectedInstanceId;
     const cls = pl.instanceId === invalidInstanceId ? 'part-invalid'
       : isSel ? 'part-sel' : 'part';
-    const cx = (bb.x0 + bb.x1) / 2;
+    const cx = X((bb.x0 + bb.x1) / 2);
     const cy = Y((bb.y0 + bb.y1) / 2);
     const labelSize = Math.max(14, Math.round(Math.min(bb.x1 - bb.x0, bb.y1 - bb.y0) / 8));
-    return `<g class="${cls}" data-inst="${esc(pl.instanceId)}">`
+    return `<g class="${cls}" data-inst="${esc(pl.instanceId)}" data-sheet="${sheetIdx}">`
       + `<polygon points="${pts}"/>`
       + `<text x="${r3(cx)}" y="${r3(cy)}" font-size="${labelSize}">${esc(pl.part_id)}</text></g>`;
   }).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Лист раскроя" data-sheet-svg>`
-    + '<g data-view>'
-    + `<rect class="sheet-frame" x="0" y="0" width="${W}" height="${H}"/>`
-    + (trim > 0 ? `<rect class="trim-frame" x="${trim}" y="${trim}" width="${W - 2 * trim}" height="${H - 2 * trim}"/>` : '')
-    + parts + '</g></svg>';
+  const label = `<text class="sheet-label" x="${r3(offsetX + 12)}" y="34" font-size="30">Лист ${sheet.sheetNo ?? sheetIdx + 1}</text>`;
+  return `<rect class="sheet-frame${selected ? ' sheet-frame-sel' : ''}" x="${r3(offsetX)}" y="0" width="${W}" height="${H}"/>`
+    + (trim > 0 ? `<rect class="trim-frame" x="${r3(offsetX + trim)}" y="${trim}" width="${W - 2 * trim}" height="${H - 2 * trim}"/>` : '')
+    + label + parts;
+}
+
+/** SVG-разметка одного листа (совместимость; редактор рисует общий холст). */
+export function sheetSvgMarkup(sheet, { selectedInstanceId = null, selectedIds = null, invalidInstanceId = null, partOf = null } = {}) {
+  const W = Number(sheet?.format?.w) || 0;
+  const H = Number(sheet?.format?.h) || 0;
+  if (!(W > 0) || !(H > 0)) return '';
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Лист раскроя" data-sheet-svg><g data-view>`
+    + sheetPartsMarkup(sheet, 0, 0, { selectedInstanceId, selectedIds, invalidInstanceId, partOf, selected: true })
+    + '</g></svg>';
+}
+
+/** Общий холст: буфер не размещённых слева + все листы в ряд (как оригинал). */
+export function canvasSvgMarkup(result, { selectedInstanceId = null, selectedIds = null, invalidInstanceId = null, partOfForSheet = null, selectedSheetIndex = 0 } = {}) {
+  const sheets = result?.sheets || [];
+  const layout = canvasLayout(result);
+  if (!(layout.totalW > 0) || !(layout.canvasH > 0)) return '';
+  let items = '';
+  let by = CANVAS_PAD;
+  for (const inst of result.unplacedInstances || []) {
+    const pl = inst.placement || inst;
+    const d = bufferItemDims(inst);
+    const bx = CANVAS_PAD; const bw2 = d.w; const bh2 = d.h;
+    items += `<g class="part part-buffer" data-inst="${esc(pl.instanceId)}" data-buffer="1">`
+      + `<polygon points="${r3(bx)},${r3(by)} ${r3(bx + bw2)},${r3(by)} ${r3(bx + bw2)},${r3(by + bh2)} ${r3(bx)},${r3(by + bh2)}"/>`
+      + `<text x="${r3(bx + bw2 / 2)}" y="${r3(by + bh2 / 2)}" font-size="${Math.max(14, Math.min(bw2, bh2) / 6)}">${esc(pl.part_id)}</text></g>`;
+    by += bh2 + 20;
+  }
+  const buffer = `<rect class="buffer-frame" x="0" y="0" width="${r3(layout.panelW)}" height="${r3(layout.canvasH)}"/>`
+    + (items || `<text class="buffer-label" x="${r3(layout.panelW / 2)}" y="40" font-size="26">Буфер</text>`)
+    + items;
+  const body = sheets.map((sheet, i) => sheetPartsMarkup(sheet, layout.xs[i], i, {
+    selectedInstanceId, selectedIds, invalidInstanceId,
+    partOf: partOfForSheet ? (pl) => partOfForSheet(sheet, pl) : null,
+    selected: i === selectedSheetIndex,
+  })).join('');
+  return `<svg viewBox="0 0 ${r3(layout.totalW)} ${r3(layout.canvasH)}" role="img" aria-label="Холст раскроя" data-sheet-svg><g data-view>${buffer}${body}</g></svg>`;
+}
+
+/** Правила пилы БАЗИСА для листа после правки (пост Filato/Selco): лимиты
+ *  сава на деталь и лист + полосовая структура (деталь не пересекает границу
+ *  полосы). placements — объекты размещений листа; partOf разрешает part. */
+export function bazisSheetOk(sheet, placements, saw, partOf = null) {
+  if (!sheet || !saw) return true;
+  const axis = sheet.bazisAxis === 'y' ? 'y' : 'x';
+  const rects = (placements || []).map((pl) => {
+    const bb = placementBBox(pl.part || (partOf ? partOf(pl) : null), pl, sheet);
+    return { x0: bb.x0, y0: bb.y0, x1: bb.x1, y1: bb.y1, rot: Number(pl.rot ?? pl.rotation) || 0 };
+  });
+  if (saw.maxTurns != null && rects.filter((r) => r.rot % 180 !== 0).length > saw.maxTurns) return false;
+  for (const r of rects) {
+    const along = axis === 'x' ? r.x1 - r.x0 : r.y1 - r.y0;
+    const across = axis === 'x' ? r.y1 - r.y0 : r.x1 - r.x0;
+    if (saw.maxStripLen && along > saw.maxStripLen + 1e-6) return false;
+    if (saw.maxCutLen && across > saw.maxCutLen + 1e-6) return false;
+    if (saw.maxPanelSize && (along > saw.maxPanelSize + 1e-6 || across > saw.maxPanelSize + 1e-6)) return false;
+  }
+  const bands = new Map();
+  for (const r of rects) {
+    const start = axis === 'x' ? r.y0 : r.x0;
+    const end = axis === 'x' ? r.y1 : r.x1;
+    const key = Math.round(start * 1000) / 1000;
+    const b = bands.get(key);
+    if (b) b.end = Math.max(b.end, end); else bands.set(key, { start: key, end });
+  }
+  const sorted = [...bands.values()].sort((a, b) => a.start - b.start);
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i].start < sorted[i - 1].end - 1e-6) return false;
+  }
+  return true;
 }
 
 const CSS = `
@@ -394,6 +501,10 @@ const CSS = `
 .bv-nest-ed .canvas-wrap svg{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 .bv-nest-ed .marquee{position:absolute;border:1px solid var(--bv-accent);background:var(--bv-accent-weak);pointer-events:none;z-index:2}
 .bv-nest-ed svg .sheet-frame{fill:none;stroke:var(--bv-ink-2);stroke-width:6}
+.bv-nest-ed svg .sheet-frame-sel{stroke:var(--bv-accent);stroke-width:12}
+.bv-nest-ed svg .buffer-frame{fill:none;stroke:var(--bv-ink-3);stroke-width:4;stroke-dasharray:22 14}
+.bv-nest-ed svg .sheet-label{fill:var(--bv-ink-2);font-family:var(--bv-font-mono);font-weight:600}
+.bv-nest-ed svg .buffer-label{fill:var(--bv-ink-3);font-family:var(--bv-font-mono);font-weight:600;text-anchor:middle}
 .bv-nest-ed svg .trim-frame{fill:none;stroke:var(--bv-ink-3);stroke-width:3;stroke-dasharray:18 10}
 .bv-nest-ed svg .guide{stroke:var(--bv-accent);stroke-width:4;pointer-events:none}
 .bv-nest-ed svg .part polygon{fill:var(--bv-accent-weak);stroke:var(--bv-accent-line);stroke-width:2;cursor:grab}
@@ -474,8 +585,8 @@ export function mountEditor(host, opts = {}) {
         return { x: p.x, y: p.y };
       }
     } catch { /* fallback ниже */ }
-    const sheet = result.sheets[selectedSheet];
-    const W = Number(sheet?.format?.w) || 1; const H = Number(sheet?.format?.h) || 1;
+    const lay = canvasLayout(result);
+    const W = lay.totalW || 1; const H = lay.canvasH || 1;
     const rect = svg.getBoundingClientRect();
     const fit = Math.min(rect.width / W, rect.height / H) || 1;
     const offX = (rect.width - W * fit) / 2; const offY = (rect.height - H * fit) / 2;
@@ -483,8 +594,8 @@ export function mountEditor(host, opts = {}) {
   }
   function userPerPx(svg) {
     try { const m = svg.getScreenCTM?.(); if (m && m.a) return 1 / m.a; } catch { /* noop */ }
-    const sheet = result.sheets[selectedSheet];
-    const W = Number(sheet?.format?.w) || 1; const H = Number(sheet?.format?.h) || 1;
+    const lay = canvasLayout(result);
+    const W = lay.totalW || 1; const H = lay.canvasH || 1;
     const rect = svg.getBoundingClientRect();
     const fit = Math.min(rect.width / W, rect.height / H) || 1;
     return 1 / (fit * view.k);
@@ -579,10 +690,7 @@ export function mountEditor(host, opts = {}) {
     const sel = selectedPlacement();
     const selPart = sel ? partOf(sel) : null;
     const canRot = sel ? canRotate90(selPart, sel.rot ?? sel.rotation, modeOf(sheet)) : false;
-    const unplaced = (result.unplaced || []).map((u, i) => {
-      return `<div class="part-item"><span>${esc(u.part_id)}</span><span>${esc(u.reason)}</span>`
-        + `<button type="button" data-place-back="${i}">На лист</button></div>`;
-    }).join('');
+    // не размещённые живут в буферной панели холста (оригинал) — отдельного списка нет
     wrap.innerHTML = `
       <div class="layout">
         ${opts.hideSheetList ? '' : `<div class="sheet-list">
@@ -590,7 +698,7 @@ export function mountEditor(host, opts = {}) {
           ${partItems ? `<div class="part-list">${partItems}</div>` : ''}
         </div>`}
         <div style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column">
-          <div class="canvas-wrap" data-canvas>${sheet ? sheetSvgMarkup(sheet, { selectedInstanceId: selectedInst, selectedIds: selection, invalidInstanceId: invalidInst, partOf: (pl) => partOfInSheet(sheet, pl) }) : '<span>Нет листов</span>'}</div>
+          <div class="canvas-wrap" data-canvas>${result.sheets?.length ? canvasSvgMarkup(result, { selectedInstanceId: selectedInst, selectedIds: selection, invalidInstanceId: invalidInst, partOfForSheet: (sh, pl) => partOfInSheet(sh, pl), selectedSheetIndex: selectedSheet }) : '<span>Нет листов</span>'}</div>
           <div class="row" style="display:flex;gap:var(--bv-sp-1);flex-wrap:wrap;margin-top:var(--bv-sp-2)">
             <button type="button" data-add-sheet>＋ Лист формата материала</button>
             <button type="button" data-zoom-out aria-label="Уменьшить">−</button>
@@ -602,8 +710,7 @@ export function mountEditor(host, opts = {}) {
             <button type="button" data-remove ${sel ? '' : 'disabled'}>Снять с листа</button>
             <span class="err" role="alert">${esc(errorText)}</span>
           </div>
-          <div class="hint">Тяните деталь или группу (Ctrl/Shift+клик — группа, Shift+drag по полю — рамка): магнит к рёбрам соседей, при дропе соседи отодвигаются. ПКМ по детали — поворот. Пустой холст — панорама, колесо — зум к курсору, двойной клик — приблизить.</div>
-          ${unplaced ? `<div><div class="hint">Не размещены:</div>${unplaced}</div>` : ''}
+          <div class="hint">Тяните деталь или группу между листами и буфером слева (Ctrl/Shift+клик — группа, Shift+drag по полю — рамка): магнит к рёбрам соседей, при дропе соседи отодвигаются. ПКМ по детали — поворот. Пустой холст — панорама, колесо — зум к курсору, двойной клик — приблизить. У постов Filato/Selco правки проверяют правила пилы.</div>
         </div>
       </div>`;
     host.appendChild(wrap);
@@ -721,10 +828,11 @@ export function mountEditor(host, opts = {}) {
         if (pl) { pl.x = r3((Number(pl.x) || 0) + dv.dx); pl.y = r3((Number(pl.y) || 0) + dv.dy); }
       }
     }
-    const ok = sheetPolygonOk(sheet, placementsChecked(sheet).map((pl) => ({ part: pl.part, placement: pl })));
+    const ok = sheetPolygonOk(sheet, placementsChecked(sheet).map((pl) => ({ part: pl.part, placement: pl })))
+      && (!opts.bazis || bazisSheetOk(sheet, sheet.placements, opts.saw || {}, (pl) => partOfInSheet(sheet, pl)));
     if (!ok) {
       restoreState(snap);
-      reject('Поворот отклонён: после поворота детали не встают без пересечений. Деталь возвращена.', anchorPl.instanceId);
+      reject('Поворот отклонён: после поворота детали не встают без пересечений или нарушены правила пилы БАЗИСА. Деталь возвращена.', anchorPl.instanceId);
       return;
     }
     pushUndo(snap);
@@ -783,6 +891,7 @@ export function mountEditor(host, opts = {}) {
       anchor: undefined,
       placements: [], usedArea: 0, wastePct: 100,
     };
+    if (opts.bazis && sheet?.bazisAxis) fresh.bazisAxis = sheet.bazisAxis;
     if (result.source === 'server') fresh.offset = { x: 0, y: 0 };
     const snap = snapshotState();
     result.sheets.push(fresh);
@@ -893,18 +1002,20 @@ export function mountEditor(host, opts = {}) {
       for (const [k, v] of Object.entries(attrs)) ln.setAttribute(k, String(r3(v)));
       host.appendChild(ln);
     };
-    if (refX != null) mk({ x1: refX, y1: 0, x2: refX, y2: H });
-    if (refY != null) mk({ x1: 0, y1: H - refY, x2: W, y2: H - refY });
+    const ox = canvasLayout(result).xs[result.sheets.indexOf(sheet)] || 0;
+    if (refX != null) mk({ x1: ox + refX, y1: 0, x2: ox + refX, y2: H });
+    if (refY != null) mk({ x1: ox, y1: H - refY, x2: ox + W, y2: H - refY });
   }
 
-  /** Превью-перерисовка одного <g>: полигон по placement (x,y — в СК размещения). */
+  /** Превью-перерисовка одного <g>: полигон по placement (x,y — в СК листа; холст сдвигает по X). */
   function previewPlacement(svg, sheet, pl, x, y) {
     const el = [...svg.querySelectorAll('[data-inst]')].find((n) => n.dataset.inst === pl.instanceId);
-    if (!el) return;
+    if (!el || el.dataset.buffer) return;
     const bb = placementBBox(partOfInSheet(sheet, pl), { ...pl, x, y }, sheet);
     const H = Number(sheet.format.h) || 0;
+    const ox = canvasLayout(result).xs[result.sheets.indexOf(sheet)] || 0;
     const poly = el.querySelector('polygon');
-    if (poly) poly.setAttribute('points', bb.pts.map(([px, py]) => `${r3(px)},${r3(H - py)}`).join(' '));
+    if (poly) poly.setAttribute('points', bb.pts.map(([px, py]) => `${r3(ox + px)},${r3(H - py)}`).join(' '));
   }
 
   function bindCanvasDrag(wrap) {
@@ -923,8 +1034,7 @@ export function mountEditor(host, opts = {}) {
     });
 
     svg.addEventListener('pointerdown', (e) => {
-      const sheet = result.sheets[selectedSheet];
-      if (!sheet) return;
+      if (!result.sheets?.length) return;
       const scale = userPerPx(svg);
       const target = e.target.closest?.('[data-inst]');
       if (e.button === 1 || (!target && e.button === 0 && !e.shiftKey)) {
@@ -942,14 +1052,44 @@ export function mountEditor(host, opts = {}) {
         const box = doc.createElement('div');
         box.className = 'marquee';
         wrapEl.appendChild(box);
-        marquee = { box, wrapEl, x0: e.clientX, y0: e.clientY, sheet, rect, scale };
+        marquee = { box, wrapEl, x0: e.clientX, y0: e.clientY, scale };
         try { svg.setPointerCapture(e.pointerId); } catch { /* noop */ }
         return;
       }
       if (e.button !== 0) return;
+      const additive = !!(e.ctrlKey || e.metaKey || e.shiftKey);
+      const startContent = contentPoint(svg, e.clientX, e.clientY);
+      const layout = canvasLayout(result);
+      if (target.dataset.buffer != null) {
+        const inst = (result.unplacedInstances || []).find((i) => (i.placement || i).instanceId === target.dataset.inst);
+        if (!inst) return;
+        const pl = inst.placement || inst;
+        if (!additive) selection.clear();
+        selection.add(pl.instanceId);
+        selectedInst = pl.instanceId;
+        errorText = ''; invalidInst = null;
+        let bx = CANVAS_PAD; let by = CANVAS_PAD;
+        for (const it of result.unplacedInstances || []) {
+          const d = bufferItemDims(it);
+          if (it === inst) break;
+          by += d.h + 20;
+        }
+        const d0 = bufferItemDims(inst);
+        drag = {
+          source: -1, sheet: null,
+          members: [{ pl, inst, part: inst.part || pl.part || null, startX: 0, startY: 0, bw: d0.w, bh: d0.h, grabOffX: startContent.x - bx, grabOffY: startContent.y - by }],
+          primary: pl, startContent, scale, layout, targetIdx: -1, crossDesired: null,
+          moved: false, dx: 0, dy: 0, push: null, refX: null, refY: null,
+        };
+        try { svg.setPointerCapture(e.pointerId); } catch { /* noop */ }
+        e.preventDefault();
+        return;
+      }
+      const srcIdx = target.dataset.sheet != null ? Number(target.dataset.sheet) : selectedSheet;
+      const sheet = result.sheets[srcIdx];
+      if (!sheet) return;
       const pl = sheet.placements.find((p) => p.instanceId === target.dataset.inst);
       if (!pl) return;
-      const additive = !!(e.ctrlKey || e.metaKey || e.shiftKey);
       if (additive && selection.has(pl.instanceId)) {
         selection.delete(pl.instanceId);
         if (selectedInst === pl.instanceId) selectedInst = null;
@@ -961,12 +1101,21 @@ export function mountEditor(host, opts = {}) {
       selectedInst = pl.instanceId;
       errorText = '';
       invalidInst = null;
-      const members = groupPlacements(sheet, pl).map((m) => ({
-        pl: m, startX: Number(m.x) || 0, startY: Number(m.y) || 0,
-      }));
+      if (srcIdx !== selectedSheet) {
+        selectedSheet = srcIdx;
+        if (typeof opts.onSheetSelect === 'function') opts.onSheetSelect(srcIdx);
+      }
+      const members = groupPlacements(sheet, pl).map((m) => {
+        const bb = boxOf(sheet, m);
+        return {
+          pl: m, startX: Number(m.x) || 0, startY: Number(m.y) || 0, bw: bb.bw, bh: bb.bh,
+          grabOffX: startContent.x - (layout.xs[srcIdx] + bb.x0),
+          grabOffY: startContent.y - ((Number(sheet.format?.h) || 0) - bb.y1),
+        };
+      });
       drag = {
-        sheet, members, primary: pl,
-        startContent: contentPoint(svg, e.clientX, e.clientY), scale,
+        source: srcIdx, sheet, members, primary: pl,
+        startContent, scale, layout, targetIdx: srcIdx, crossDesired: null,
         moved: false, dx: 0, dy: 0, push: null, refX: null, refY: null,
       };
       try { svg.setPointerCapture(e.pointerId); } catch { /* noop */ }
@@ -996,6 +1145,43 @@ export function mountEditor(host, opts = {}) {
       const ddy = -(cur.y - drag.startContent.y); // экран вниз = лист вниз наоборот
       if (!drag.moved && Math.abs(ddx) + Math.abs(ddy) > 1) drag.moved = true;
       if (!drag.moved) return;
+      const layout = drag.layout || canvasLayout(result);
+      const targetIdx = cur.x < layout.panelW ? -1 : sheetAtCanvasX(layout, result.sheets, cur.x);
+      drag.targetIdx = targetIdx;
+      if (targetIdx !== drag.source) {
+        // кросс-листовый drag: превью на целевом листе/буфере без resolve/push (валидация на дропе)
+        if (targetIdx === -1) {
+          if (drag.source >= 0) for (const m of drag.members) previewPlacement(svg, drag.sheet, m.pl, m.startX, m.startY);
+          drag.crossDesired = null;
+          return;
+        }
+        const tSheet = result.sheets[targetIdx];
+        const tTrim = trimOf(tSheet);
+        const tOff = tSheet.offset || { x: 0, y: 0 };
+        const { w: TW, h: TH } = sheetDims(tSheet);
+        drag.crossDesired = drag.members.map((m) => {
+          let x; let y;
+          if (drag.source >= 0) { x = m.startX + ddx; y = m.startY + ddy; }
+          else { x = (cur.x - layout.xs[targetIdx] - (m.grabOffX || 0)) - (Number(tOff.x) || 0); y = (TH - ((cur.y - (m.grabOffY || 0)) + m.bh)) - (Number(tOff.y) || 0); }
+          const loX = tTrim - (Number(tOff.x) || 0); const loY = tTrim - (Number(tOff.y) || 0);
+          x = Math.min(Math.max(x, loX), Math.max(TW - tTrim - (Number(tOff.x) || 0) - m.bw, loX));
+          y = Math.min(Math.max(y, loY), Math.max(TH - tTrim - (Number(tOff.y) || 0) - m.bh, loY));
+          return { m, x: r3(x), y: r3(y) };
+        });
+        for (const d of drag.crossDesired) previewPlacement(svg, tSheet, d.m.pl, d.x, d.y);
+        if (drag.source < 0) {
+          for (const d of drag.crossDesired) {
+            const el = [...svg.querySelectorAll('[data-inst]')].find((n) => n.dataset.inst === d.m.pl.instanceId && n.dataset.buffer != null);
+            const poly = el?.querySelector('polygon');
+            if (poly) {
+              const x0 = cur.x - (d.m.grabOffX || 0); const y0 = cur.y - (d.m.grabOffY || 0);
+              poly.setAttribute('points', `${r3(x0)},${r3(y0)} ${r3(x0 + d.m.bw)},${r3(y0)} ${r3(x0 + d.m.bw)},${r3(y0 + d.m.bh)} ${r3(x0)},${r3(y0 + d.m.bh)}`);
+            }
+          }
+        }
+        return;
+      }
+      if (drag.source < 0) return;
       const sheet = drag.sheet;
       const trim = trimOf(sheet);
       const spacing = gapOfSheet(sheet);
@@ -1076,21 +1262,94 @@ export function mountEditor(host, opts = {}) {
       const m = marquee;
       marquee = null;
       m.box.remove();
-      const sheet = m.sheet;
-      const H = Number(sheet.format?.h) || 0;
-      // клиент → контент через CTM (обратный pan/zoom), Y листа вверх
+      // рамка в контентных координатах холста — выделение по всем листам
       const c1 = contentPoint(svg, e.clientX, e.clientY);
       const c0 = contentPoint(svg, m.x0, m.y0);
-      const x1 = Math.min(c1.x, c0.x);
-      const x2 = Math.max(c1.x, c0.x);
-      const y1 = H - Math.max(c1.y, c0.y);
-      const y2 = H - Math.min(c1.y, c0.y);
+      const x1 = Math.min(c1.x, c0.x); const x2 = Math.max(c1.x, c0.x);
+      const t1 = Math.min(c1.y, c0.y); const t2 = Math.max(c1.y, c0.y);
       if (!e.shiftKey && !e.ctrlKey && !e.metaKey) selection.clear();
-      for (const pl of sheet.placements || []) {
-        const bb = placementBBox(partOfInSheet(sheet, pl), pl, sheet);
-        if (bb.x1 >= x1 && bb.x0 <= x2 && bb.y1 >= y1 && bb.y0 <= y2) selection.add(pl.instanceId);
-      }
+      const layout = canvasLayout(result);
+      result.sheets.forEach((sh, si) => {
+        const shH = Number(sh.format?.h) || 0;
+        for (const pl of sh.placements || []) {
+          const bb = placementBBox(partOfInSheet(sh, pl), pl, sh);
+          const rx0 = layout.xs[si] + bb.x0; const rx1 = layout.xs[si] + bb.x1;
+          const ry0 = shH - bb.y1; const ry1 = shH - bb.y0;
+          if (rx1 >= x1 && rx0 <= x2 && ry1 >= t1 && ry0 <= t2) selection.add(pl.instanceId);
+        }
+      });
       render();
+    };
+
+    // Кросс-листовый дроп (или в буфер / из буфера): геометрия + правила пилы БАЗИСА.
+    const finishCross = (d) => {
+      const snap = snapshotState();
+      const targetIdx = d.targetIdx;
+      if (d.source >= 0) {
+        const src = result.sheets[d.source];
+        for (const m of d.members) src.placements = src.placements.filter((p) => p !== m.pl);
+      } else {
+        for (const m of d.members) {
+          const arr = result.unplacedInstances || [];
+          const i = arr.findIndex((x) => x === m.inst);
+          if (i >= 0) arr.splice(i, 1);
+          const ui = (result.unplaced || []).findIndex((u) => u.instanceId === m.pl.instanceId);
+          if (ui >= 0) result.unplaced.splice(ui, 1);
+        }
+      }
+      if (targetIdx === -1) {
+        result.unplacedInstances = result.unplacedInstances || [];
+        result.unplaced = result.unplaced || [];
+        const srcSheet = d.source >= 0 ? result.sheets[d.source] : null;
+        for (const m of d.members) {
+          m.pl.x = 0; m.pl.y = 0;
+          if (!m.pl.part) m.pl.part = m.part || (srcSheet ? partOfInSheet(srcSheet, m.pl) : null);
+          result.unplacedInstances.push({ placement: m.pl, groupKey: srcSheet?.groupKey, part: m.pl.part });
+          result.unplaced.push({ instanceId: m.pl.instanceId, part_id: m.pl.part_id, reason: 'снято пользователем (не размещено)' });
+          selection.delete(m.pl.instanceId);
+        }
+        if (selectedInst && d.members.some((m) => m.pl.instanceId === selectedInst)) selectedInst = null;
+        pushUndo(snap);
+        accept();
+        return;
+      }
+      const tSheet = result.sheets[targetIdx];
+      const desired = d.crossDesired || d.members.map((m) => ({ m, x: m.startX, y: m.startY }));
+      for (const { m, x, y } of desired) {
+        m.pl.x = x; m.pl.y = y;
+        if (!m.pl.part) m.pl.part = m.part || (d.source >= 0 ? partOfInSheet(result.sheets[d.source], m.pl) : null);
+        tSheet.placements.push(m.pl);
+      }
+      const itemsOf = (sh) => sh.placements.map((pl) => ({ part: partOfInSheet(sh, pl), placement: pl }));
+      let ok = sheetPolygonOk(tSheet, itemsOf(tSheet))
+        && (!opts.bazis || bazisSheetOk(tSheet, tSheet.placements, opts.saw || {}, (pl) => partOfInSheet(tSheet, pl)));
+      if (!ok) {
+        for (const { m } of desired) tSheet.placements = tSheet.placements.filter((p) => p !== m.pl);
+        const trial = [...tSheet.placements];
+        let all = true;
+        for (const { m } of desired) {
+          const part = m.part || partOfInSheet(tSheet, m.pl);
+          const spot = findSpot(part, m.pl, tSheet, trial.map((pl) => ({ ...pl, part: partOfInSheet(tSheet, pl) })), modeOf(tSheet));
+          if (!spot) { all = false; break; }
+          m.pl.x = spot.x; m.pl.y = spot.y;
+          if (spot.rot != null) m.pl.rot = spot.rot;
+          tSheet.placements.push(m.pl);
+          trial.push(m.pl);
+        }
+        ok = all && sheetPolygonOk(tSheet, itemsOf(tSheet))
+          && (!opts.bazis || bazisSheetOk(tSheet, tSheet.placements, opts.saw || {}, (pl) => partOfInSheet(tSheet, pl)));
+      }
+      if (!ok) {
+        restoreState(snap);
+        reject(opts.bazis
+          ? 'Перемещение отклонено: нарушены правила пилы БАЗИСА (полосы, лимиты или повороты) — свободное перемещение доступно только в раскрое без поста.'
+          : 'Деталь не помещается на выбранный лист. Позиция возвращена.', d.primary.instanceId);
+        return;
+      }
+      selectedSheet = targetIdx;
+      if (typeof opts.onSheetSelect === 'function') opts.onSheetSelect(targetIdx);
+      pushUndo(snap);
+      accept();
     };
 
     const finish = (e) => {
@@ -1099,9 +1358,11 @@ export function mountEditor(host, opts = {}) {
       if (!drag) return;
       const d = drag;
       drag = null;
+      if (d.sheet) drawGuides(svg, d.sheet, null, null);
+      if (!d.moved) { render(); return; }
+      if (d.targetIdx !== undefined && d.targetIdx !== d.source) { finishCross(d); return; }
       const sheet = d.sheet;
-      drawGuides(svg, sheet, null, null);
-      if (!d.moved || (!d.dx && !d.dy && !d.push?.size)) { render(); return; }
+      if (!d.dx && !d.dy && !d.push?.size) { render(); return; }
       const snap = snapshotState();
       for (const m of d.members) {
         m.pl.x = r3(m.startX + d.dx);
@@ -1113,11 +1374,14 @@ export function mountEditor(host, opts = {}) {
           if (pl) { pl.x = r3((Number(pl.x) || 0) + dv.dx); pl.y = r3((Number(pl.y) || 0) + dv.dy); }
         }
       }
-      // финальный судья — полигоны всего листа (серверного rescue нет)
-      const ok = sheetPolygonOk(sheet, placementsChecked(sheet).map((pl) => ({ part: pl.part, placement: pl })));
+      // финальный судья — полигоны всего листа (+ правила пилы БАЗИСА у постов)
+      const ok = sheetPolygonOk(sheet, placementsChecked(sheet).map((pl) => ({ part: pl.part, placement: pl })))
+        && (!opts.bazis || bazisSheetOk(sheet, sheet.placements, opts.saw || {}, (pl) => partOfInSheet(sheet, pl)));
       if (!ok) {
         restoreState(snap);
-        reject('Деталь не встаёт здесь без пересечений (push не очистил лист). Позиция возвращена.', d.primary.instanceId);
+        reject(opts.bazis
+          ? 'Деталь не встаёт здесь без пересечений или нарушает правила пилы БАЗИСА (полосы/лимиты/повороты). Позиция возвращена.'
+          : 'Деталь не встаёт здесь без пересечений (push не очистил лист). Позиция возвращена.', d.primary.instanceId);
         return;
       }
       pushUndo(snap);
@@ -1128,8 +1392,10 @@ export function mountEditor(host, opts = {}) {
 
     svg.addEventListener('contextmenu', (e) => {
       const g = e.target.closest?.('[data-inst]');
-      if (!g) return;
+      if (!g || g.dataset.buffer != null) return;
       e.preventDefault();
+      const si = g.dataset.sheet != null ? Number(g.dataset.sheet) : selectedSheet;
+      if (Number.isFinite(si)) selectedSheet = si;
       const sheet = result.sheets[selectedSheet];
       const pl = sheet?.placements.find((p) => p.instanceId === g.dataset.inst);
       if (!pl) return;

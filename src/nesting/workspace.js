@@ -17,7 +17,7 @@ import {
 } from './groups-store.js';
 import { sheetDxfFiles, nestingResultJson } from './export.js';
 import { raceGroupStrategies, BROWSER_STRATEGY_IDS, solveBazisGroup } from './strategies.js';
-import { mountEditor, findSpot, recalcSheet } from './editor.js';
+import { mountEditor, findSpot, recalcSheet, bazisSheetOk } from './editor.js';
 
 export const NESTING_STAGES = ['Детали', 'Материалы и группы', 'Раскрой', 'Сохранение'];
 export const nextStage = (s) => Math.min(NESTING_STAGES.length - 1, (Number(s) || 0) + 1);
@@ -1342,6 +1342,19 @@ function createWorkspace(rootEl, opts) {
         }
         moved.push({ pl, spot });
       }
+      if (post) {
+        const instById = new Map((g?.instances || []).map((i) => [i.instanceId, i]));
+        const partOfDrop = (pl) => pl.part || instById.get(pl.instanceId)?.part || null;
+        const tentative = [
+          ...toSheet.placements,
+          ...moved.map(({ pl, spot }) => ({ ...pl, x: spot.x, y: spot.y, rot: spot.rot ?? pl.rot })),
+        ];
+        if (!bazisSheetOk(toSheet, tentative, g?.params?.saw || {}, partOfDrop)) {
+          setStatus('Перемещение отклонено: нарушены правила пилы БАЗИСА (полосы/лимиты/повороты) для листа назначения.', true);
+          render();
+          return;
+        }
+      }
       for (const { pl, spot } of moved) {
         fromSheet.placements = fromSheet.placements.filter((p) => p !== pl);
         pl.x = spot.x; pl.y = spot.y;
@@ -1360,12 +1373,15 @@ function createWorkspace(rootEl, opts) {
       const host = body.querySelector('[data-mat-editor]');
       if (host && variant) {
         const matKey = state.selMaterialKey;
+        const matForSaw = configuredMaterials().find((m) => m.key === matKey);
         editorApi = mountEditor(host, {
           result: variant.view,
           materialGroups: configuredMaterials(),
           initialSheetIndex: state.selSheetByMaterial[matKey] || 0,
           initialSelectedInstanceId: state.selInstanceId || null,
           hideSheetList: true,
+          bazis: !!variant.postId,
+          saw: matForSaw?.params?.saw || {},
           onSheetSelect: (idx) => {
             state.selSheetByMaterial[matKey] = idx;
           },

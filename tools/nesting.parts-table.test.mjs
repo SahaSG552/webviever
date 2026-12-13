@@ -251,7 +251,11 @@ test('workspace stage 3: postprocessor -> sheets -> parts chips, collapsed by de
   assert.ok(root.querySelector('[data-mat-editor]'), 'editor host present for the selected sheet');
   assert.ok(!root.querySelector('.bv-nest-ed .part-item'), 'editor part list hidden (single hierarchy)');
   const svg = root.querySelector('[data-sheet-svg]');
-  assert.ok(svg.getAttribute('viewBox').startsWith('0 0 2070 2780'), 'sheet rendered portrait: width X, height Y');
+  assert.ok(/2780$/.test(svg.getAttribute('viewBox')), 'common canvas height is the portrait sheet height (Y)');
+  const frame = svg.querySelector('.sheet-frame');
+  assert.equal(frame.getAttribute('width'), '2070', 'sheet frame width along X, height along Y');
+  assert.equal(frame.getAttribute('height'), '2780');
+  assert.ok(svg.querySelector('.sheet-frame-sel'), 'selected sheet highlighted on canvas');
   assert.ok(svg.querySelector('[data-view]'), 'pan/zoom view group present');
   assert.ok(root.querySelector('[data-zoom-label]'), 'zoom controls present');
   assert.ok(root.querySelector('[data-zoom-fit]'), 'zoom fit button present');

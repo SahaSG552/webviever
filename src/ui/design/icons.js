@@ -116,6 +116,16 @@ export const ICON_DRAWINGS = {
     `<path d="M9 9.5h6v5H9Z"/>` +
     `<g data-role="sub"><path d="M9 9.5 7.5 8M15 14.5l1.5 1.5"/></g>`,
 
+  // позиции: плита со списком номеров
+  positions:
+    plate() +
+    `<circle cx="7" cy="8" r="1.1"/><path d="M10 8h7M7 12h1.1M10 12h7M7 16h1.1M10 16h5"/>`,
+
+  // выделение: пунктирная рамка с курсором
+  selection:
+    `<rect x="3" y="3" width="14" height="14" rx="1" stroke-dasharray="3.5 2.5"/>` +
+    `<path d="M12 12 20 15.5 16.8 17.3 18.5 20.5 16 21.5 14.2 18.3 11.5 20Z"/>`,
+
   // размеры: два свидетеля, размерная линия и засечки
   dimension:
     `<g data-role="sub"><path d="M4 5v14M20 5v14M4 12h16"/></g>` +
@@ -459,6 +469,7 @@ export const PANEL_ICONS = {
   scripts: 'scripts',
   'scripts-fav': 'favorites',
   diag: 'check',
+  selpanel: 'selection',
   'sk-mat': 'material',
   'sk-furn': 'furniture',
   'sk-edges': 'edges',

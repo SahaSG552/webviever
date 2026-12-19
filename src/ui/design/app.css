@@ -1002,6 +1002,34 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #secbar button { display: inline-flex; align-items: center; justify-content: center; padding: 2px 6px; }
 #secbar button .bv-icon { width: 13px; height: 13px; }
 
+/* ===================== вкладки проектов (над строкой состояния) ===================== */
+#projtabs {
+  position: fixed; left: 0; right: 0; bottom: 26px; height: 26px; z-index: 19;
+  display: flex; align-items: stretch; gap: 2px; padding: 0 var(--bv-sp-3);
+  background: var(--bv-bg-panel); border-top: 1px solid var(--bv-line);
+  overflow-x: auto; overflow-y: hidden;
+}
+.ptab {
+  display: flex; align-items: center; gap: var(--bv-sp-2); padding: 0 var(--bv-sp-3);
+  font-size: var(--bv-fs-sm); color: var(--bv-ink-3); cursor: pointer; white-space: nowrap;
+  border-left: 1px solid var(--bv-line); border-right: 1px solid var(--bv-line);
+  margin-top: 3px; border-radius: var(--bv-r-sm) var(--bv-r-sm) 0 0;
+}
+.ptab:hover { color: var(--bv-ink); background: var(--bv-bg-hover); }
+.ptab.on { color: var(--bv-accent-ink); background: var(--bv-accent-weak); }
+.ptab-dot { color: var(--bv-warn); font-size: 9px; }
+.ptab-title { overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.ptab-x {
+  background: transparent; border: none; color: inherit; cursor: pointer;
+  font-size: 13px; line-height: 1; padding: 0 2px;
+}
+.ptab-x:hover { color: var(--bv-danger); }
+.ptab-plus {
+  background: transparent; border: none; color: var(--bv-ink-3); cursor: pointer;
+  font-size: 15px; padding: 0 var(--bv-sp-2);
+}
+.ptab-plus:hover { color: var(--bv-ink); }
+
 /* ===================== строка состояния ===================== */
 
 #statusbar {
@@ -1455,6 +1483,23 @@ body.sk2d #top { display: none !important; }
 .diag-row.sev-error .diag-scope { color: var(--bv-danger); }
 .diag-row.sev-warning .diag-scope { color: var(--bv-warn); }
 .diag-row.sev-error .diag-msg { color: var(--bv-ink); }
+
+/* ---------- панель «Выделение» (src/selpanel.js) ---------- */
+.selpanel { display: flex; flex-direction: column; gap: var(--bv-sp-3); padding: var(--bv-sp-3) var(--bv-sp-4); overflow: auto; height: 100%; min-height: 0; }
+.selpanel-head, .selpanel-foot { display: flex; align-items: center; gap: var(--bv-sp-3); flex-wrap: wrap; }
+.selpanel-gr { border: 1px solid var(--bv-line); border-radius: var(--bv-r-sm); padding: var(--bv-sp-2) var(--bv-sp-3); margin: 0; display: flex; flex-direction: column; gap: 2px; }
+.selpanel-gr legend { font-size: 11px; color: var(--bv-ink-3); padding: 0 var(--bv-sp-2); }
+.selpanel-chk { display: flex; align-items: center; gap: var(--bv-sp-2); font-size: 12px; color: var(--bv-ink-2); cursor: pointer; padding: 1px 0; }
+.selpanel-chk:hover { color: var(--bv-ink); }
+.selpanel-empty { font-size: 11px; color: var(--bv-ink-4); }
+.selpanel-pos { width: 100%; }
+.selpanel-count { font-size: 12px; color: var(--bv-ink-3); }
+.selpanel-btn {
+  font-size: 12px; color: var(--bv-ink-2); background: var(--bv-bg-control);
+  border: 1px solid var(--bv-line-input); border-radius: var(--bv-r-sm);
+  padding: var(--bv-sp-2) var(--bv-sp-4); cursor: pointer;
+}
+.selpanel-btn:hover { color: var(--bv-ink); background: var(--bv-bg-hover); }
 
 /* — пересчёт смежных при смене толщины (thick-preview) — */
 #thickprev .tp-head { padding: 10px 14px 4px; font-size: var(--bv-fs); color: var(--bv-ink); }

@@ -1026,3 +1026,7 @@ if (typeof self !== 'undefined') self.onmessage = async ev => {
     self.postMessage({ id, ok: false, error: e.message });
   }
 };
+// Готовность к приёму сообщений: main не шлёт вызовы до этого сигнала (сообщения,
+// отправленные до загрузки модуля воркера, Chrome может потерять — первый ping
+// «пропадал», и warmWorker ждал вечно, если воркер создан заново).
+if (typeof self !== 'undefined') self.postMessage({ ready: true });

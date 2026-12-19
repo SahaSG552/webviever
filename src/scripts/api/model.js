@@ -1485,7 +1485,7 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
   /** Ключ состояния, в который пишет сеттер (первый в цепочке чтения). */
   const ARTICLE_STATE_KEY = {
     Name: 'name', Code: 'code', ArticleNumber: 'articleNumber', Order: 'order',
-    OrderNumber: 'orderNumber', OrderName: 'orderName', ShortSign: 'shortSign',
+    OrderNumber: 'orderNumber', OrderName: 'order', ShortSign: 'shortSign',
   };
 
   function articleState() {
@@ -1509,7 +1509,13 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       enumerable: true,
       configurable: true,
       get() { return articleValue(field); },
-      set(v) { articleState()[ARTICLE_STATE_KEY[field]] = str(v); },
+      set(v) {
+        articleState()[ARTICLE_STATE_KEY[field]] = str(v);
+        // явная установка заказа снимает пометку «синтетический» у ридера
+        if (field === 'Order' || field === 'OrderName' || field === 'OrderNumber') {
+          delete articleState()._orderSynthetic;
+        }
+      },
     });
   }
   /** «Имя\rАртикул» — полное имя в формате Базиса (его разбирает ExtractMaterialName). */

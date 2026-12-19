@@ -17,6 +17,9 @@ const CSS = `
 .bv-scr-fav-name{flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .bv-scr-fav-row button{background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;padding:1px 3px}
 .bv-scr-fav-row button:hover{color:var(--bv-accent-quiet, #8fd8ff)}
+.bv-scr-fav-row.is-missing{opacity:.45}
+.bv-scr-fav-row.is-missing .bv-scr-fav-name{cursor:default}
+.bv-scr-fav-row button:disabled{opacity:.45;cursor:default;filter:none;color:var(--bv-ink-2, #8b93a1)}
 .bv-scr-fav-row button.run-idle{color:var(--bv-ok)}
 .bv-scr-fav-row button.is-running{color:var(--bv-danger);filter:drop-shadow(0 0 4px color-mix(in srgb, var(--bv-danger) 60%, transparent))}
 .bv-scr-fav-row button.is-running:hover{color:var(--bv-accent-ink);background:var(--bv-danger);border-radius:var(--bv-r-xs)}
@@ -81,9 +84,11 @@ export function createFavoritesPanel(opts = {}) {
         settings.setFavoriteIcon(f.path, String(next).slice(0, 4));
       };
 
+      const available = typeof opts.isAvailable === 'function' ? !!opts.isAvailable(f.path) : true;
+      row.classList.toggle('is-missing', !available);
       const name = el('span', 'bv-scr-fav-name', f.name || f.path);
-      name.title = f.path;
-      name.onclick = () => { if (typeof opts.onRun === 'function') opts.onRun(f.path, f); };
+      name.title = available ? f.path : f.path + ' — скрипт не загружен (подключите папку скриптов)';
+      name.onclick = () => { if (available && typeof opts.onRun === 'function') opts.onRun(f.path, f); };
 
       const up = el('button', null, '');
       up.innerHTML = icon('arrowUp');
@@ -106,10 +111,13 @@ export function createFavoritesPanel(opts = {}) {
       const running = typeof opts.isRunning === 'function' ? opts.isRunning(f.path) : false;
       const run = el('button', null, '');
       run.innerHTML = icon(running ? 'stop' : 'run');
-      run.title = running ? 'Остановить ' + (f.name || f.path) : 'Запустить';
+      run.title = !available ? 'Скрипт не загружен — подключите папку скриптов'
+        : (running ? 'Остановить ' + (f.name || f.path) : 'Запустить');
       run.setAttribute('aria-label', run.title);
       run.classList.add(running ? 'is-running' : 'run-idle');
+      if (!available) run.disabled = true;
       run.onclick = () => {
+        if (!available) return;
         if (running) { if (typeof opts.onStop === 'function') opts.onStop(f.path, f); }
         else if (typeof opts.onRun === 'function') opts.onRun(f.path, f);
       };

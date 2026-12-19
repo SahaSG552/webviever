@@ -6,7 +6,7 @@
 
 export {
   buildPanelPart, partGeometry, worldMatrixArray, exportStepWorld, exportMeshWorld,
-  brepDispose, brepClear, warmWorker, brepPoolSize, cutDebug, panelDebug,
+  brepDispose, brepClear, brepAbortBusy, buildPanelPartCached, warmWorker, brepPoolSize, cutDebug, panelDebug,
 } from '../brep.js';
 export {
   planElasticResizeModel, planElasticMinResizeModel, applyElasticPlanModel,

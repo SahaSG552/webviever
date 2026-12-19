@@ -358,11 +358,18 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
       type: 'panel',
       name: '',
       uid: ++uidSeq,
+      visible: 1,
       pos: pos ? { x: num(pos.x), y: num(pos.y), z: num(pos.z) } : { x: 0, y: 0, z: 0 },
       quat: Object.assign({}, ORIENTATION_QUAT[key] || ORIENTATION_QUAT.front),
+      // gsize — как у панелей из файла (адаптер): габарит контура, z = толщина
+      gsize: { x: Math.abs(num(w)), y: Math.abs(num(h)), z: thick },
       panel: {
         thickness: thick,
         contour: { ccw: true, elems: rectElems(0, 0, w, h) },
+        contourBB: {
+          x0: Math.min(0, num(w)), y0: Math.min(0, num(h)),
+          x1: Math.max(0, num(w)), y1: Math.max(0, num(h)),
+        },
         cuts: [],
         butts: [],
         holes: [],

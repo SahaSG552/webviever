@@ -215,6 +215,18 @@ export async function createFolderSnapshot(opts = {}) {
   }
 
   /**
+   * Список файлов из сохранённого индекса (IDB kv) без обхода диска и чтения
+   * байт: нужен для мгновенного восстановления дерева после перезагрузки
+   * страницы. null — индекса/контейнера нет (первый запуск).
+   */
+  async function cachedList(prefix) {
+    const container = containerName(prefix);
+    const idx = await loadIndex(prefix, container);
+    if (!idx || !Array.isArray(idx.files)) return null;
+    return idx.files.map((f) => ({ rel: f.rel, size: f.size, mtime: f.mtime }));
+  }
+
+  /**
    * Перечитать папку: неизменённые файлы — из кэша, новые/изменённые — с
    * диска; всё выкладывается в виртуальную ФС через putFile (тот же контракт,
    * что у старого простого пути). Контейнер и индекс обновляются только при
@@ -491,6 +503,7 @@ export async function createFolderSnapshot(opts = {}) {
     backend: store ? store.kind : 'none',
     scanFsa,
     scanFiles,
+    cachedList,
     refresh: refreshSerialized,
     /** Для панели (Э5): бэкенд локального слоя и доступность kv-индекса. */
     status: () => ({ backend: store ? store.kind : 'none', indexed: canKv }),

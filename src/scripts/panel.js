@@ -143,6 +143,7 @@ export function mountScriptPanel(opts = {}) {
   }
 
   const root = el('div', 'bv-scr-body');
+  let pendingPermCount = 0; // папки, ожидающие жеста (requestPermission без него запрещён)
 
   // ── панель инструментов ────────────────────────────────────────────────
   const tools = el('div', 'bv-scr-tools');
@@ -195,7 +196,7 @@ export function mountScriptPanel(opts = {}) {
   permBox.style.display = 'none';
   const permText = el('span');
   const permBtn = el('button', null, 'Восстановить доступ');
-  permBtn.onclick = () => { restoreDirectories(); };
+  permBtn.onclick = () => { restoreDirectories({ gesture: true }); };
   permBox.append(permText, permBtn);
   const treeWrap = el('div', 'bv-scr-treewrap');
   const treeHint = el('div', 'bv-scr-empty');
@@ -273,6 +274,14 @@ export function mountScriptPanel(opts = {}) {
     logBox.appendChild(div);
     logBox.scrollTop = logBox.scrollHeight;
   }
+  /** Уведомить хост (панель быстрого запуска) о смене состава загруженных скриптов. */
+  function notifyState() {
+    try { if (typeof opts.onStateChange === 'function') opts.onStateChange(); } catch (e) { /* не обязана */ }
+  }
+  /** Загружен ли скрипт (папка смонтирована / файл добавлен и читается). */
+  function isLoaded(path) {
+    return !!(rt.hasScript && rt.hasScript(path));
+  }
 
   // ── дерево файлов ──────────────────────────────────────────────────────
   const browser = createScriptBrowser({
@@ -343,7 +352,17 @@ export function mountScriptPanel(opts = {}) {
       treeHint.style.display = '';
       treeHint.textContent = '';
       treeHint.appendChild(doc.createTextNode('Дерево пусто: доступ к папке ' + prefix
-        + ' не подтверждён (см. плашку выше) — или в ней нет .js/.mjs файлов.'));
+        + ' не подтверждён — или в ней нет .js/.mjs файлов.'));
+      treeHint.appendChild(doc.createElement('br'));
+      if (pendingPermCount) {
+        const btn = el('button', null, 'Восстановить доступ');
+        btn.onclick = () => restoreDirectories({ gesture: true });
+        treeHint.appendChild(btn);
+        treeHint.appendChild(doc.createTextNode(' '));
+      }
+      const reBtn = el('button', null, 'Выбрать папку заново…');
+      reBtn.onclick = () => chooseScriptFolder();
+      treeHint.appendChild(reBtn);
       return;
     }
     treeHint.style.display = 'none';
@@ -393,6 +412,7 @@ export function mountScriptPanel(opts = {}) {
     for (const name of added) if (!names.includes(name)) names.push(name);
     if (!selected && added.length) selected = added[0];
     logLine('log', `скриптов найдено: ${added.length} — ${prefix}`);
+    notifyState();
     return added;
   }
 
@@ -416,6 +436,7 @@ export function mountScriptPanel(opts = {}) {
     directoryEntries.delete(prev.prefix);
     settings.forgetMount(prev.prefix);
     await forgetDirectory(prev.prefix);
+    notifyState();
   }
 
   async function loadScriptFolder(handle, writable) {
@@ -513,7 +534,7 @@ export function mountScriptPanel(opts = {}) {
    *  Последовательное (цепочкой), чтобы старт-восстановление и явный вызов
    *  не спрашивали разрешение дважды. */
   let restoreChain = Promise.resolve();
-  let pendingPermCount = 0; // папки, ожидающие жеста (requestPermission без него запрещён)
+  // pendingPermCount объявлен выше (refreshTree зовётся при инициализации)
   function restoreDirectories(opts) {
     restoreChain = restoreChain.then(() => doRestoreDirectories(opts));
     return restoreChain;
@@ -574,7 +595,9 @@ export function mountScriptPanel(opts = {}) {
         granted = granted
           || await entry.handle.requestPermission({ mode: permissionMode }) === 'granted';
         if (!granted) { logLine('warn', `доступ не восстановлен: ${entry.prefix}`); continue; }
-        await rt.mounts.addFsa(entry.prefix, entry.handle, { writable });
+        // lazy: список файлов сразу из кэша OPFS/IDB (без обхода диска —
+        // обход и докачка байт в VFS уйдут перед запуском скрипта / по ⟳)
+        await rt.mounts.addFsa(entry.prefix, entry.handle, { writable, lazy: true });
         if (entry.kind === 'scripts') {
           settings.setScriptDir(entry.prefix);
           registerMountedScripts(entry.prefix);
@@ -591,6 +614,7 @@ export function mountScriptPanel(opts = {}) {
     logLine('log', `восстановлен доступ к папкам: ${restored}`);
     refreshTree();
     renderMounts();
+    notifyState();
     return restored;
   }
 
@@ -663,6 +687,7 @@ export function mountScriptPanel(opts = {}) {
         forgetDirectory(m.prefix);
         refreshTree();
         renderMounts();
+        notifyState();
       };
       row.append(reload, dropBtn);
       mountList.appendChild(row);
@@ -686,6 +711,7 @@ export function mountScriptPanel(opts = {}) {
           settings.forgetMount(prefix);
           forgetDirectory(prefix);
           renderMounts();
+          notifyState();
           try { browser.refresh(); } catch (e) { /* дерево ещё не готово */ }
         },
         onPickFolder: async (prefix, pickOpts = {}) => {
@@ -1069,6 +1095,10 @@ export function mountScriptPanel(opts = {}) {
       logLine('warn', `уже выполняется: ${baseName(path)}`);
       return { ok: false, busy: true };
     }
+    if (!options.force && !isLoaded(path)) {
+      logLine('warn', `скрипт не загружен: ${baseName(path)} — подключите папку скриптов`);
+      return { ok: false, notLoaded: true };
+    }
     runningPath = path;
     stopRequested = false;
     refreshStopBtn();
@@ -1366,6 +1396,7 @@ export function mountScriptPanel(opts = {}) {
     /** Кнопка «Стоп» панели (для тестов/диагностики состояния прогона). */
     stopBtn,
     isRunning: (path) => !!runningPath && runningPath === path,
+    isLoaded,
     stopScript,
     run,
     /** Дождаться всех записей на диск. */

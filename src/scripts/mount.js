@@ -346,6 +346,7 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
     }
     m.lastReport = rep;
     m.refreshedAt = Date.now();
+    m.lazy = false;
     return rep;
   }
 
@@ -356,6 +357,27 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
       if (!handle) throw new Error('не передан handle папки');
       const mount = { prefix: p, kind: 'fsa', handle, writable: options.writable !== false, files: new Map(), index: new Map() };
       mounts.set(pathKey(p), mount);
+      // Восстановление после перезагрузки: дерево/список файлов сразу из
+      // кэша (IDB-индекс снапшота, без обхода диска). Байты в VFS и проверка
+      // изменений — перед запуском скрипта (recalcFolders) или по ⟳.
+      const cacheOff = snapshot === null || (snapshotEnabled ? !snapshotEnabled() : false);
+      if (options.lazy && !cacheOff) {
+        try {
+          const snap = await getSnap();
+          const list = snap && snap.cachedList ? await snap.cachedList(p) : null;
+          if (list && list.length) {
+            for (const e of list) {
+              mount.files.set(pathKey(e.rel), { rel: e.rel, path: normalizePath(`${p}/${e.rel}`), bytes: null });
+            }
+            mount.lazy = true;
+            mount.lastReport = { prefix: p, count: list.length, cached: true, mode: 'lazy', hits: 0, misses: 0, added: 0, changed: 0, removed: 0, unchanged: 0 };
+            mount.refreshedAt = 0;
+            if (host) host.log(`${p}: список из кэша, файлов ${list.length} (обход диска — перед запуском или ⟳)`);
+            if (fsWatch) fsWatch.watch(pathKey(p), handle);
+            return mount;
+          }
+        } catch (e) { /* кэша нет/не прочитался — обычный полный обход ниже */ }
+      }
       await manager.refresh(p);
       // диск изменился → папка перечитается сама (см. fs-watch)
       if (fsWatch) fsWatch.watch(pathKey(p), handle);
@@ -537,7 +559,7 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
       if (!want) return null;
       for (const m of mounts.values()) {
         for (const f of m.files.values()) {
-          if (baseName(f.rel).toLowerCase() === want) return f.bytes;
+          if (f.bytes && baseName(f.rel).toLowerCase() === want) return f.bytes;
         }
       }
       return null;

@@ -1520,6 +1520,20 @@ export function createScriptRuntime(opts = {}) {
     addFiles(map) { for (const p of Object.keys(map)) this.addFile(p, map[p]); return this; },
     scripts: () => [...scripts.keys()],
 
+    /** Загружен ли скрипт (есть в смонтированной папке/добавлен и читается из VFS). */
+    hasScript(target) {
+      const key = normalizePath(target).toLowerCase();
+      for (const [k, p] of scripts) {
+        if (String(k).toLowerCase() === key) return true;
+        if (p && normalizePath(p).toLowerCase() === key) return true;
+      }
+      try {
+        const abs = normalizePath(target);
+        vfs.fs.readFileSync(isAbsolute(abs) ? abs : resolvePath(abs), 'utf-8');
+        return true;
+      } catch (e) { return false; }
+    },
+
     /** Текст скрипта по имени или пути (для панели). */
     sourceOf,
 

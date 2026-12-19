@@ -95,6 +95,27 @@ test('панель: дерево папки скриптов — папки и �
   panel.dispose();
 });
 
+test('быстрый запуск: незагруженный скрипт неактивен (кнопка disabled, клик не запускает)', async () => {
+  const doc = await makeDom();
+  if (!doc) return;
+  const settings = createScriptSettings({ storage: memStorage() });
+  settings.addFavorite('E:/Scripts/not_loaded.js', 'not_loaded.js');
+  let ran = 0;
+  const favorites = createFavoritesPanel({
+    document: doc, settings,
+    onRun: () => { ran++; },
+    isAvailable: () => false,
+  });
+  const run = favorites.el.querySelector('.bv-scr-fav-row button.run-idle');
+  assert.ok(run && run.disabled, 'кнопка запуска отключена');
+  const name = favorites.el.querySelector('.bv-scr-fav-name');
+  name.onclick();
+  run.onclick();
+  assert.equal(ran, 0, 'клик не запускает незагруженный скрипт');
+  assert.ok(favorites.el.querySelector('.bv-scr-fav-row.is-missing'), 'строка помечена как неактивная');
+  favorites.dispose();
+});
+
 test('панель: ★ добавляет скрипт в быстрый запуск, панель быстрого запуска его показывает', async () => {
   const doc = await makeDom();
   if (!doc) return;

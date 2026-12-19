@@ -146,6 +146,20 @@ function fakeIndexedDB() {
 
 const readFromTree = (tree) => (e) => tree.fileBy(e.rel).arrayBuffer().then((b) => new Uint8Array(b));
 
+test('snapshot: cachedList — список файлов из индекса без обхода', async () => {
+  const tree = makeTree({ 'a.js': 'AAA', 'sub/b.js': 'BBBBB' });
+  const { snap } = await snapTest(tree);
+  assert.equal(await snap.cachedList('E:/Test'), null, 'до первого refresh индекса нет');
+  await snap.refresh({
+    prefix: 'E:/Test',
+    entries: await snap.scanFsa(tree.rootHandle),
+    readBytes: readFromTree(tree),
+    putFile: () => {},
+  });
+  const list = await snap.cachedList('E:/Test');
+  assert.deepEqual((list || []).map((x) => x.rel).sort(), ['a.js', 'sub/b.js']);
+});
+
 test('snapshot: первое перечитывание — полный заход (full), второй — кэш', async () => {
   const tree = makeTree({ 'a.js': 'AAA', 'sub/b.js': 'BBBBB' });
   const { snap } = await snapTest(tree);

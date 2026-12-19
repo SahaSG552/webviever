@@ -16,6 +16,8 @@ const slots = Array.from({ length: POOL_SIZE }, (_, idx) => ({
   idx,
   worker: null,
   pending: new Map(),
+  ready: false,      // воркер сообщил {ready:true} (модуль загружен)
+  queue: [],         // вызовы, ждущие готовности воркера
   warmed: false,
   disabled: false,
   uids: new Set(),
@@ -42,10 +44,14 @@ function slotForUid(uid) {
 
 /** Убить воркер слота: все ожидающие вызовы получают ошибку, следующий
  *  ensureSlotWorker() создаст свежего. */
-function killSlot(slot, reason) {
+function killSlot(slot, reason, quiet, expectW) {
   const w = slot.worker;
+  // устаревшая ошибка старого воркера НЕ должна убивать уже созданный новый
+  if (expectW && w !== expectW) return;
   slot.worker = null;
   slot.warmed = false;
+  slot.ready = false;
+  slot.queue = [];
   slot.uids.clear();
   slot.pending.forEach((p) => p.reject(new Error('BREP-воркер уничтожен: ' + reason)));
   slot.pending.clear();
@@ -53,7 +59,21 @@ function killSlot(slot, reason) {
   if (w) { try { w.terminate(); } catch (e) { /* уже мёртв */ } }
   // гибель/перезапуск движка — в журнал диагностики (раньше только статус-бар:
   // агент по get_diagnostics не видел, почему BREP не построился)
-  diagAdd('brep', 'error', 'BREP воркер', reason);
+  if (!quiet) diagAdd('brep', 'error', 'BREP воркер', reason);
+}
+
+/**
+ * Отменить фоновую очередь BREP (загружена новая модель): если воркер занят
+ * длинной очередью buildPanel прошлого проекта, новые запросы ждали бы её
+ * минуты — «движок стоит». Занятый слот перезапускаем сразу; свободный не трогаем.
+ */
+export function brepAbortBusy() {
+  for (const slot of slots) {
+    if (!slot.pending || !slot.pending.size) continue;
+    let busy = false;
+    for (const p of slot.pending.values()) if (p.op && p.op !== 'ping') { busy = true; break; }
+    if (busy) killSlot(slot, 'отменено: загружена новая модель', true);
+  }
 }
 
 function ensureSlotWorker(slot) {
@@ -66,8 +86,21 @@ function ensureSlotWorker(slot) {
   if (!slot.worker) {
     const w = new BrepWorker();
     slot.worker = w;
+    slot.ready = false;
+    slot.queue = [];
     w.onmessage = ev => {
-      const { id, ok, result, error } = ev.data;
+      const d = ev.data || {};
+      if (d.ready) {
+        // модуль воркера загружен — можно слать вызовы; накопленное ожидание
+        // (warmWorker стартует сразу после new BrepWorker) отправляем сейчас
+        if (slot.worker !== w) return;
+        slot.ready = true;
+        const q = slot.queue;
+        slot.queue = [];
+        for (const m of q) { try { w.postMessage(m.msg, m.transfer); } catch (e) { /* умер */ } }
+        return;
+      }
+      const { id, ok, result, error } = d;
       slot.watchdog.settle(id);
       const p = slot.pending.get(id);
       if (!p) return;
@@ -78,7 +111,7 @@ function ensureSlotWorker(slot) {
     w.onerror = e => {
       // воркер умер (ошибка загрузки/wasm): не копим вечные таймауты —
       // reject всех ожидающих + пересоздание при следующем вызове
-      killSlot(slot, 'сбой воркера: ' + (e && e.message));
+      killSlot(slot, 'сбой воркера: ' + (e && e.message), false, w);
     };
   }
   return slot.worker;
@@ -88,13 +121,15 @@ export function ensureWorker() {
   return ensureSlotWorker(slots[0]);
 }
 
-function callSlot(slot, op, payload, transfer) {
-  const w = ensureSlotWorker(slot);
+function callSlot(slot, op, payload, transfer, forceW) {
+  const w = forceW || ensureSlotWorker(slot);
   const id = ++seq;
   return new Promise((resolve, reject) => {
-    slot.pending.set(id, { resolve, reject });
+    slot.pending.set(id, { resolve, reject, op });
     slot.watchdog.arm(id, op);
-    w.postMessage({ id, op, payload }, transfer || []);
+    const msg = { id, op, payload };
+    if (slot.ready && slot.worker === w) w.postMessage(msg, transfer || []);
+    else slot.queue.push({ msg, transfer: transfer || [] });
   });
 }
 
@@ -110,11 +145,14 @@ export async function warmWorker() {
     // воркера (onmessage назначается после загрузки smlibwasm) — на холодном
     // кэше это легко >15 с, а killSlot по таймауту убивал живой воркер и
     // вторая попытка грузила движок с нуля. Страж — общий watchdog 120 с.
+    const w = ensureSlotWorker(slots[0]);
     try {
-      await callSlot(slots[0], 'ping', {});
+      await callSlot(slots[0], 'ping', {}, null, w);
       slots[0].warmed = true;
     } catch (e) {
-      killSlot(slots[0], e.message || 'сбой прогрева');
+      // убиваем ТОЛЬКО свой воркер: если его уже заменил повторный прогрев
+      // (killSlot в момент отмены очереди), чужой новый воркер не трогаем
+      killSlot(slots[0], e.message || 'сбой прогрева', false, w);
       throw e;
     }
   }
@@ -139,6 +177,116 @@ export async function buildPanelPart(uid, panel) {
     slot.uids.add(String(uid));
   }
   return callSlot(slot, 'buildPanel', { uid, panel });
+}
+
+// ── Кэш тесселляции BREP по СОДЕРЖИМОМУ панели ────────────────────────────
+// Переключение вкладок проекта пересоздаёт модель из XML-снимка, но панели
+// не менялись ⇒ результат smlibwasm тот же. Ключ — стабильный JSON панели
+// (с отсортированными ключами), поэтому правка отверстия/паза даёт новый ключ.
+// ponytail: память процесса, LRU 96 МБ; для перезапусков — IndexedDB.
+const PANEL_CACHE_MAX_BYTES = 96 * 1024 * 1024;
+const panelCache = new Map(); // key -> {verts, tris, volume, valid, cutFails, holeFails}
+let panelCacheBytes = 0;
+
+function stableStr(v) {
+  if (v === null) return 'null';
+  const t = typeof v;
+  if (t !== 'object') {
+    if (t === 'number' && !Number.isFinite(v)) return String(v);
+    if (t === 'undefined' || t === 'function') return 'null';
+    if (t === 'string') {
+      // XML-снимок вкладки хранит числа строками («2» вместо 2) и меняет
+      // переводы строк в именах — для ключа это одно и то же.
+      const str = v.trim();
+      if (/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(str) && !/^0\d/.test(str)) return stableStr(Number(str));
+      return JSON.stringify(v.replace(/\s+/g, ' '));
+    }
+    // Квантование 0.001: XML округляет координаты
+    // (−51.99999999999994 → −52), а геометрия та же.
+    const q = Math.round(v * 1000) / 1000;
+    return String(q === 0 ? 0 : q);
+  }
+  if (Array.isArray(v)) {
+    let s = '[';
+    for (let i = 0; i < v.length; i++) s += (i ? ',' : '') + stableStr(v[i]);
+    return s + ']';
+  }
+  if (ArrayBuffer.isView(v)) return JSON.stringify(Array.from(v));
+  const keys = Object.keys(v).sort();
+  let s = '{';
+  let first = true;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    // служебные/оформительские поля не влияют на BREP (health-статус, цвет,
+    // имя операции, привязки) — в ключ не входят
+    if (k[0] === '_' || k === 'name' || k === 'mat' || k === 'matArt' || k === 'src') continue;
+    const val = v[k];
+    if (val === undefined || typeof val === 'function') continue;
+    s += (first ? '' : ',') + JSON.stringify(k) + ':' + stableStr(val);
+    first = false;
+  }
+  return s + '}';
+}
+function hash2(s, seed) {
+  let h = (0x811c9dc5 ^ seed) >>> 0;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16);
+}
+function canonContour(c) {
+  if (!c) return null;
+  const elems = (c.elems || []).map(e => {
+    if (!e) return null;
+    const o = { t: e.t };
+    for (const k of ['p1', 'p2', 'c', 'r', 'dir']) if (e[k] != null) o[k] = e[k];
+    if (e.contour) o.contour = canonContour(e.contour);
+    return o;
+  });
+  return { elems };
+}
+
+function panelCacheKey(panel) {
+  // Только поля, влияющие на BREP (контур, толщина, пазы, отверстия):
+  // XML-снимок вкладки добирает дефолты/строки (cut.ang/off/off2:0,
+  // hole.mode:"2", len:0 у butts) — ключ от этого зависеть не должен.
+  const holes = (panel.holes || []).map(h => ({
+    x: h.x || 0, y: h.y || 0, z: h.z || 0,
+    dx: h.dx || 0, dy: h.dy || 0, dz: h.dz || 0,
+    d: h.d || 0, r: h.r || 0, depth: h.depth || 0, mode: String(h.mode || ''),
+  }));
+  const cuts = (panel.cuts || []).map(c => ({
+    type: String(c.type || ''), thick: c.thick || 0, d: c.d || 0,
+    front: String(c.front || ''), prof: canonContour(c.prof), traj: canonContour(c.traj),
+  }));
+  const s = stableStr({
+    thickness: panel.thickness || 16,
+    contour: canonContour(panel.contour),
+    cuts, holes,
+  });
+  return hash2(s, 0) + ':' + hash2(s, 0x9e3779b9) + ':' + s.length;
+}
+
+export async function buildPanelPartCached(uid, panel) {
+  const key = panelCacheKey(panel);
+  const hit = panelCache.get(key);
+  if (hit) {
+    panelCache.delete(key);
+    panelCache.set(key, hit); // LRU: свежий — в конец
+    if (uid != null) lastPanelByUid.set(String(uid), panel);
+    return hit;
+  }
+  const res = await buildPanelPart(uid, panel);
+  const bytes = (res.verts && res.verts.byteLength || 0) + (res.tris && res.tris.byteLength || 0);
+  if (bytes <= PANEL_CACHE_MAX_BYTES) {
+    panelCache.set(key, res);
+    panelCacheBytes += bytes;
+    while (panelCacheBytes > PANEL_CACHE_MAX_BYTES && panelCache.size) {
+      const k0 = panelCache.keys().next().value;
+      const e0 = panelCache.get(k0);
+      panelCache.delete(k0);
+      panelCacheBytes -= (e0.verts && e0.verts.byteLength || 0) + (e0.tris && e0.tris.byteLength || 0);
+    }
+  }
+  return res;
 }
 
 // Тесселлировать панель после реального BREP-вычитания, не сохраняя OCCT solid в worker.

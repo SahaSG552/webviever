@@ -67,6 +67,21 @@ test('Article — глобал Базиса: поля параметров из�
   assert.equal(val(logs, 'S'), 'ШД');
 });
 
+test('Article.OrderName пишется в канонический article.order (иначе сохранение .b3d теряет заказ)', () => {
+  const article = { name: 'Шкаф', order: 'Старый' };
+  const { res } = run(`Article.OrderName = 'НОВЫЙ ЗАКАЗ';`, { article });
+  assert.equal(res.ok, true, `скрипт упал: ${res.error && res.error.message}`);
+  assert.equal(article.order, 'НОВЫЙ ЗАКАЗ', 'writer читают article.order, не orderName');
+});
+
+test('Article.OrderNumber/Order — алиасы заказа: снимают _orderSynthetic', () => {
+  const article = { name: 'Шкаф', order: 'Шкаф', _orderSynthetic: true };
+  const { res } = run(`Article.OrderNumber = 'Кухня';`, { article });
+  assert.equal(res.ok, true, `скрипт упал: ${res.error && res.error.message}`);
+  assert.equal(article.orderNumber, 'Кухня');
+  assert.ok(!('_orderSynthetic' in article), 'явная установка заказа снимает синтетику');
+});
+
 test('Article — живой объект: запись видна и в Article, и в currentFileData.article', () => {
   const { res, logs } = run(`
     Article.OrderName = 'НОВЫЙ ЗАКАЗ';

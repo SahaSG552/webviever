@@ -228,9 +228,18 @@ export function createWritingApi(host = {}, model = null, getState = () => ({}))
 
   /* ---------------- сцена ---------------- */
 
+  /**
+   * Ветка модели в дереве вьювера.
+   *
+   * Тип корня — `model` (старый контейнер, `adapter.js`) или `root`
+   * (нативный контейнер, `native-doc.js`). Раньше `root` не считался веткой
+   * модели ⇒ для нативных .b3d сцена скрипта была ПУСТОЙ: мировые координаты
+   * (`ToGlobal`, `GabMin/GabMax`) считались от нуля, положение панелей в
+   * выгрузке получалось неверным.
+   */
   function findModelBranch(node) {
     if (!node || typeof node !== 'object') return null;
-    if (node.type === 'model') return node;
+    if (node.type === 'model' || node.type === 'root') return node;
     for (const c of node.children || []) {
       const hit = findModelBranch(c);
       if (hit) return hit;

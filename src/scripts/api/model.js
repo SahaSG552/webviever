@@ -100,6 +100,45 @@ function frontVal(v, d = 2) {
 export const DRILL_MODE_NUM = { auto: 0, through: 1, blind: 2 };
 /** Имя по числу — для двусторонней конверсии. */
 export const DRILL_MODE_NAME = { 0: 'auto', 1: 'through', 2: 'blind' };
+/**
+ * Тип узла вьювера → КЛАСС Базиса (`TFurnPanel`, `TModel3D`, …).
+ *
+ * Зачем: боевой скрипт выгрузки (`export_model_xml.js`) определяет тип узла
+ * через `'' + obj` — в Базисе это «[object TTurnPanel]». Во вьювере обёртка была
+ * обычным объектом ⇒ «[object Object]» ⇒ блоки/сборки/тела выгружались как
+ * `type="object"` вместо `block`/`asm`/`extrusion`. `Symbol.toStringTag` даёт
+ * честный «[object TTurnPanel]» без подмены `toString` (его читают скрипты).
+ */
+const BAZIS_CLASS = {
+  model: 'TModel3D',
+  panel: 'TFurnPanel',
+  fastener: 'TFastener',
+  fast: 'TFastener',
+  asm: 'TFurnAsm',
+  asmkit: 'TAsmKit',
+  paramasm: 'TFurnAsm',
+  block: 'TFurnBlock',
+  draft: 'TDraftBlock',
+  layer: 'TLayer3D',
+  animblock: 'TAnimBlock3D',
+  extrusion: 'TExtrusionBody',
+  rotbody: 'T2DRotationBody',
+  trajbody: 'T2DTrajectoryBody',
+  contour3d: 'TContour3D',
+  groove: 'TCustomGroove',
+  importmesh: 'TImportedMesh',
+  limits: 'TModelLimits',
+  line3d: 'TLine3D',
+  size3d: 'TSize3D',
+  pyramid: 'TPyramid3D',
+  sphere: 'TSphere3D',
+  plane: 'TPlane3DObject',
+  csg: 'TCSGOperation',
+  auxline: 'TAuxLine3D',
+};
+function bazisClass(node) {
+  return BAZIS_CLASS[node && node.type] || 'TObject3D';
+}
 /** DrillMode: строка API («through»/«blind»/«auto») → число записи. */
 function drillModeVal(v, d = 0) {
   if (v === undefined || v === null || v === '') return d;
@@ -585,6 +624,42 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       node.pos = { x: r[0], y: r[1], z: r[2] };
       newNode.children.push(node);
     },
+    /**
+     * `Transformation` — положение объекта в СК ВЛАДЕЛЬЦА: `Position` (точка)
+     * и `Rotation` (кватернион: векторная часть `ImagPart`, скалярная `RealPart`).
+     *
+     * Замер: боевой скрипт выгрузки `export_model_xml.js` читает
+     * `o.Transformation.Position` и `o.Transformation.Rotation.ImagPart/RealPart`
+     * ⇒ без этого выгрузка из вьювера теряла положение ВСЕХ узлов (модель
+     * «сплющивалась»). Значения — те же `node.pos`/`node.quat`, что пишет
+     * `src/modelxml.js` в атрибуты `pos`/`quat` (локальные кадры узла).
+     */
+    get Transformation() {
+      const p = node.pos || { x: 0, y: 0, z: 0 };
+      const q = node.quat || { x: 0, y: 0, z: 0, w: 1 };
+      return {
+        Position: { x: num(p.x), y: num(p.y), z: num(p.z) },
+        Rotation: {
+          ImagPart: { x: num(q.x), y: num(q.y), z: num(q.z) },
+          RealPart: num(q.w),
+        },
+      };
+    },
+    /**
+     * `'' + obj` → «[object TTurnPanel]» — как в Базисе: боевой скрипт
+     * выгрузки определяет тип узла именно так (`typeOf`). Обёртки собраны на
+     * `Object.create(null)` ⇒ `Symbol.toStringTag` там не работает, нужен
+     * собственный `toString`.
+     */
+    toString() { return '[object ' + bazisClass(node) + ']'; },
+    /**
+     * `Count`/`List` — контейнер ли список. В Базисе `Model` и структурные
+     * объекты — СПИСКИ: `o.List` истинно, `o.Count` даёт число детей.
+     * Боевой скрипт выгрузки (`export_model_xml.js`) обходит дерево по
+     * `o.List`/`o.Count`/`o[i]` ⇒ без этого слои и сборки теряли детей.
+     */
+    get Count() { return node.children && node.children.length ? node.children.length : 0; },
+    get List() { return !!(node.children && node.children.length); },
     get PositionX() { return num(node.pos && node.pos.x); },
     set PositionX(v) { setPos(node, 'x', v); },
     get PositionY() { return num(node.pos && node.pos.y); },
@@ -633,6 +708,20 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       else Object.defineProperty(target, k, { value: d.value, enumerable: true, writable: true, configurable: true });
     }
     return target;
+  }
+
+  /** Габарит модели в мировых координатах (объединение по объектам). */
+  function modelBox() {
+    let min = { x: Infinity, y: Infinity, z: Infinity };
+    let max = { x: -Infinity, y: -Infinity, z: -Infinity };
+    for (const n of nodeItems()) {
+      const b = worldBox(n);
+      if (!b) continue;
+      min = { x: Math.min(min.x, b.min.x), y: Math.min(min.y, b.min.y), z: Math.min(min.z, b.min.z) };
+      max = { x: Math.max(max.x, b.max.x), y: Math.max(max.y, b.max.y), z: Math.max(max.z, b.max.z) };
+    }
+    if (min.x === Infinity) return { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+    return { min, max };
   }
 
   /* ---------------- objectTypeChecker, StartEditing ---------------- */
@@ -1257,16 +1346,25 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     visit(node);
     for (const c of (node.children || [])) walk(c, visit);
   }
+  /**
+   * Объекты модели — ВСЕ, кроме корня.
+   *
+   * Замер: корень вьювера имеет `type: 'root'` (старый контейнер) или
+   * `type: 'model'` (нативный) — это САМА модель, а не объект ⇒ раньше корень
+   * попадал в список и `Model[0]` отдавал корень вместо первого объекта.
+   */
+  function isRootNode(n) { return n.type === 'model' || n.type === 'root'; }
+
   function allNodes() {
     const out = [];
-    walk(root(), (n) => { if (n.type !== 'model') out.push(n); });
+    walk(root(), (n) => { if (!isRootNode(n)) out.push(n); });
     return out;
   }
 
   /** Поддерево узла (включая сам узел) — для рекурсивных `AddBodies`/`AddFasteners` (Ф2). */
   function descendants(node) {
     const out = [];
-    walk(node, (n) => { if (n.type !== 'model') out.push(n); });
+    walk(node, (n) => { if (!isRootNode(n)) out.push(n); });
     return out;
   }
 
@@ -1342,7 +1440,16 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
 
   /* ---------------- Model ---------------- */
 
-  const nodeItems = () => allNodes();
+  /**
+   * `Model` — список объектов ВЕРХНЕГО уровня (как в Базисе: TModel3D —
+   * список объектов модели; дети блоков/слоёв — их собственные списки).
+   * Раньше здесь был ПЛОСКИЙ список всех узлов ⇒ выгрузка из вьювера теряла
+   * иерархию (модель «сплющивалась»).
+   */
+  const nodeItems = () => {
+    const r = root();
+    return r && Array.isArray(r.children) ? r.children : [];
+  };
 
   /**
    * `Model.DS` — TDesigner3D (d.ts: у каждого объекта есть DS; у модели —
@@ -1377,6 +1484,38 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
   };
 
   const Model = merge(Object.create(null), {
+    /**
+     * Свойства КОРНЯ модели: в Базисе `Model` — объект TModel3D (UID 1,
+     * имя «Model»), а не только список. Боевой скрипт выгрузки читает
+     * `Model.UID`, `Model.Name`, `Model.Transformation`, `Model.GMin/GMax`.
+     */
+    UID: 1,
+    get Name() { return 'Model'; },
+    get Type() { return 'model'; },
+    get Visible() { return true; },
+    get Transformation() {
+      const r = root();
+      const p = (r && r.pos) || { x: 0, y: 0, z: 0 };
+      const q = (r && r.quat) || { x: 0, y: 0, z: 0, w: 1 };
+      return {
+        Position: { x: num(p.x), y: num(p.y), z: num(p.z) },
+        Rotation: {
+          ImagPart: { x: num(q.x), y: num(q.y), z: num(q.z) },
+          RealPart: num(q.w),
+        },
+      };
+    },
+    /** Габарит модели — объединение мировых габаритов объектов верхнего уровня. */
+    get GMin() { return modelBox().min; },
+    get GMax() { return modelBox().max; },
+    get GabMin() { return modelBox().min; },
+    get GabMax() { return modelBox().max; },
+    get GSize() {
+      const b = modelBox();
+      return { x: b.max.x - b.min.x, y: b.max.y - b.min.y, z: b.max.z - b.min.z };
+    },
+    /** `'' + Model` → «[object TModel3D]» (как в Базисе). */
+    toString() { return '[object TModel3D]'; },
     /** TDesigner3D пространства (d.ts:8499 `DS`). */
     DS: designer3D,
     get Count() { const c = nodeItems(); indexInstall(c); return c.length; },
@@ -1481,11 +1620,13 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     OrderNumber: ['orderNumber', 'OrderNumber', 'order', 'Order', 'name', 'Name'],
     OrderName: ['orderName', 'OrderName', 'order', 'Order', 'name', 'Name'],
     ShortSign: ['shortSign', 'ShortSign', 'name', 'Name'],
+    FileType: ['fileType', 'FileType'],
   };
   /** Ключ состояния, в который пишет сеттер (первый в цепочке чтения). */
   const ARTICLE_STATE_KEY = {
     Name: 'name', Code: 'code', ArticleNumber: 'articleNumber', Order: 'order',
     OrderNumber: 'orderNumber', OrderName: 'order', ShortSign: 'shortSign',
+    FileType: 'fileType',
   };
 
   function articleState() {

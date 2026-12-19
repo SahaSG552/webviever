@@ -12,7 +12,7 @@ import { parseRecords } from './records.js';
 import { toViewerModel } from './adapter.js';
 import { modelFromTree, countersFromExtras } from './readb3d.js';
 import { readHeaderArticle } from './header.js';
-import { isNativeContainer, nativeToViewerModel } from './native-doc.js';
+import { isNativeContainer, nativeToViewerModel, verifyTailAsync } from './native-doc.js';
 import { createUnknownLog } from './unknowns.js';
 
 self.onmessage = async (ev) => {
@@ -30,9 +30,15 @@ self.onmessage = async (ev) => {
     // теряли importmesh/paramasm (мешы фурнитуры TriData).
     if (io.native !== false && isNativeContainer(buf)) {
       try {
-        const nat = nativeToViewerModel(buf, io);
+        // Хвост — через WebCrypto (воркер умеет): JS-SHA-512 тормозила открытие
+        // крупных файлов на десятки секунд.
+        const nat = nativeToViewerModel(buf, { ...io, deferTail: true });
+        await verifyTailAsync(nat.tail);
         return void self.postMessage({ id, ok: true, result: { model: nat.model, stats: nat.model.stats, warnings: nat.warnings, unknown: ulog.summarize() } });
-      } catch (e) { nativeErr = e; /* не нативный — старый контейнер */ }
+      } catch (e) {
+        if (e && e.fatal) throw e;    // хвост не сошёлся — падать, а не искать другой формат
+        nativeErr = e; /* не нативный — старый контейнер */
+      }
     }
     const c = parseContainer(buf);
     const info = await inflatePayloadInfo(buf, c.payloadStart, c.payloadEnd);

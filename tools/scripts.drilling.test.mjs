@@ -444,7 +444,16 @@ var hd = NewHoleDrilling();
 hd.AddBodiesAndFasteners(Model);
 hd.DrillHoles();
 var p = null;
-for (var i = 0; i < Model.Objects.Count; i++) if (Model.Objects[i].UID == 11) p = Model.Objects[i];
+function scan(list, n) {
+  for (var i = 0; i < n; i++) {
+    var o = list[i];
+    if (!o) continue;
+    if (o.UID == 11) return o;
+    if (o.List) { var r = scan(o, o.Count); if (r) return r; }
+  }
+  return null;
+}
+p = scan(Model.Objects, Model.Objects.Count);
 var info = hd.Bodies.FindBodyInfo(p);
 var R = function (v) { return Math.round(v * 1e6) / 1e6; };   // плавающая арифметика трансформа: 6 знаков, как round6 в дереве вьювера
 var s = [];
@@ -471,11 +480,19 @@ var b = fastenerOperations.NewHoleDrilling();
 a.AddBodiesAndFasteners(Model); b.AddBodiesAndFasteners(Model);
 a.DrillHoles(); b.DrillHoles();
 var ia = null, ib = null;
-for (var i = 0; i < Model.Objects.Count; i++) {
-  if (Model.Objects[i].UID == 11) {
-    ia = a.Bodies.FindBodyInfo(Model.Objects[i]);
-    ib = b.Bodies.FindBodyInfo(Model.Objects[i]);
+function scan(list, n) {
+  for (var i = 0; i < n; i++) {
+    var o = list[i];
+    if (!o) continue;
+    if (o.UID == 11) return o;
+    if (o.List) { var r = scan(o, o.Count); if (r) return r; }
   }
+  return null;
+}
+var target = scan(Model.Objects, Model.Objects.Count);
+if (target) {
+  ia = a.Bodies.FindBodyInfo(target);
+  ib = b.Bodies.FindBodyInfo(target);
 }
 system.log('EQ|' + (ia.Holes.Count === ib.Holes.Count && ia.Holes[0].Position.x === ib.Holes[0].Position.x));
 system.log('MODE|' + fastenerOperations.holeDrillMode.through + '/' + fastenerOperations.holeDrillMode.blind);

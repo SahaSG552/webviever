@@ -94,8 +94,18 @@ test('классы Базиса: instanceof различает панель, к�
   const fx = makeFixture();
   const { res, logs } = run(`
     function byUid(uid) {
-      for (var i = 0; i < Model.Objects.Count; i++) if (Model.Objects[i].UID == uid) return Model.Objects[i];
-      return null;
+      // Model.Objects — объекты ВЕРХНЕГО уровня (как в Базисе: TModel3D — список
+      // объектов модели); вложенные лежат в структурных объектах ⇒ идём вниз.
+      function scan(list, n) {
+        for (var i = 0; i < n; i++) {
+          var o = list[i];
+          if (!o) continue;
+          if (o.UID == uid) return o;
+          if (o.List) { var r = scan(o, o.Count); if (r) return r; }
+        }
+        return null;
+      }
+      return scan(Model.Objects, Model.Objects.Count);
     }
     var panel = byUid(11), fast = byUid(77), extr = byUid(20), traj = byUid(21), lim = byUid(30);
     system.log('P|' + (panel instanceof TFurnPanel));

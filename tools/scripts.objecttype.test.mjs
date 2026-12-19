@@ -84,8 +84,18 @@ test('objectTypeChecker — глобал; ObjectIsPanel различает па�
   const fx = makeFixture();
   const { res, logs } = run(`
     function byUid(uid) {
-      for (var i = 0; i < Model.Objects.Count; i++) if (Model.Objects[i].UID == uid) return Model.Objects[i];
-      return null;
+      // Model.Objects — объекты ВЕРХНЕГО уровня (как в Базисе: TModel3D — список
+      // объектов модели); вложенные лежат в структурных объектах ⇒ идём вниз.
+      function scan(list, n) {
+        for (var i = 0; i < n; i++) {
+          var o = list[i];
+          if (!o) continue;
+          if (o.UID == uid) return o;
+          if (o.List) { var r = scan(o, o.Count); if (r) return r; }
+        }
+        return null;
+      }
+      return scan(Model.Objects, Model.Objects.Count);
     }
     var panel = byUid(11).AsPanel;
     var fast = byUid(77);
@@ -107,8 +117,18 @@ test('objectTypeChecker — тела, рамка и размер по типу �
   const fx = makeFixture();
   const { res, logs } = run(`
     function byUid(uid) {
-      for (var i = 0; i < Model.Objects.Count; i++) if (Model.Objects[i].UID == uid) return Model.Objects[i];
-      return null;
+      // Model.Objects — объекты ВЕРХНЕГО уровня (как в Базисе: TModel3D — список
+      // объектов модели); вложенные лежат в структурных объектах ⇒ идём вниз.
+      function scan(list, n) {
+        for (var i = 0; i < n; i++) {
+          var o = list[i];
+          if (!o) continue;
+          if (o.UID == uid) return o;
+          if (o.List) { var r = scan(o, o.Count); if (r) return r; }
+        }
+        return null;
+      }
+      return scan(Model.Objects, Model.Objects.Count);
     }
     system.log('E|' + objectTypeChecker.ObjectIsExtrusionBody(byUid(20)));
     system.log('T|' + objectTypeChecker.ObjectIsTrajectoryBody(byUid(21)));
@@ -130,8 +150,18 @@ test('objectTypeChecker.ObjectTypeValue — строковые констант�
   const fx = makeFixture();
   const { res, logs } = run(`
     function byUid(uid) {
-      for (var i = 0; i < Model.Objects.Count; i++) if (Model.Objects[i].UID == uid) return Model.Objects[i];
-      return null;
+      // Model.Objects — объекты ВЕРХНЕГО уровня (как в Базисе: TModel3D — список
+      // объектов модели); вложенные лежат в структурных объектах ⇒ идём вниз.
+      function scan(list, n) {
+        for (var i = 0; i < n; i++) {
+          var o = list[i];
+          if (!o) continue;
+          if (o.UID == uid) return o;
+          if (o.List) { var r = scan(o, o.Count); if (r) return r; }
+        }
+        return null;
+      }
+      return scan(Model.Objects, Model.Objects.Count);
     }
     var panel = byUid(11);
     var fast = byUid(77);
@@ -154,8 +184,14 @@ test('StartEditing — глобал Базиса: вызов проходит, �
   const { res, logs } = run(`
     system.log('R|' + (StartEditing(Model) !== false));
     system.log('N|' + Model.Objects.Count);
+    var total = 0;
+    (function count(list, n) {
+      for (var i = 0; i < n; i++) { var o = list[i]; if (!o) continue; total++; if (o.List) count(o, o.Count); }
+    })(Model.Objects, Model.Objects.Count);
+    system.log('T|' + total);
   `, fx);
   assert.equal(res.ok, true, `скрипт упал: ${res.error && res.error.message}`);
   assert.equal(val(logs, 'R'), 'true', 'StartEditing(Model) — вызов без исключения');
-  assert.equal(val(logs, 'N'), '7', 'модель читается после вызова (блок + 6 объектов)');
+  assert.equal(val(logs, 'N'), '1', 'Model.Objects — верхний уровень (как в Базисе): один блок');
+  assert.equal(val(logs, 'T'), '7', 'всего объектов модели: блок + 6 объектов внутри');
 });

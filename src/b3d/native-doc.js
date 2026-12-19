@@ -40,7 +40,7 @@
 // Читатель (readNativeB3d) возвращает модель вьюера: открытие нативного файла
 // во вьювере + сверка round-trip. Модуль чистый ESM: браузер + node-тесты.
 
-import { ByteWriter, deflateSync, sha512, encodeBlob, elemsToPrims } from './writer.js';
+import { ByteWriter, deflateSync, sha512, sha512Async, encodeBlob, elemsToPrims } from './writer.js';
 import { decodeBlob } from './geom.js';
 import { inflateSync } from './inflate.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
@@ -901,7 +901,21 @@ function primsToContour(blobBytes) {
 }
 
 /** Прочитать нативный .b3d (BZ85) → модель вьюера + warnings. */
-export function readNativeB3d(buf) {
+/**
+ * Область хвоста: соль+данные для проверки и сами 64 байта хвоста.
+ * null — хвоста нет (3 файла корпуса: LCHKH1077, LRAYF924, MEBCOM1035Б2).
+ */
+function tailRegion(buf, streamEnd) {
+  const tailLen = buf.length - streamEnd;
+  if (tailLen < 64) return null;
+  const hashAt = tailLen >= 128 ? streamEnd + 64 : streamEnd;
+  const withSalt = new Uint8Array(hashAt + SALT85.length);
+  withSalt.set(buf.subarray(0, hashAt), 0);
+  withSalt.set(new Uint8Array(SALT85), hashAt);
+  return { withSalt, tail: buf.subarray(hashAt, hashAt + 64) };
+}
+
+export function readNativeB3d(buf, opts = {}) {
   buf = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
   for (let ix = 0; ix < NATIVE_MAGIC.length; ix++) {
     if (buf[ix] !== NATIVE_MAGIC[ix]) throw new Error('native: это не BZ85-файл');
@@ -926,16 +940,12 @@ export function readNativeB3d(buf) {
   if (streamEnd < mark) throw new Error('native: файл обрезан');
   // Хвост: 64 байта = sha512(всё_до_хвоста ‖ SALT85); 128 байт = мета-секция
   // (64 байта) + sha512(всё_до_хвоста ‖ SALT85). Хвоста может не быть вовсе.
-  const tailLen = buf.length - streamEnd;
-  if (tailLen >= 64) {
-    const hashAt = tailLen >= 128 ? streamEnd + 64 : streamEnd;
-    const withSalt = new Uint8Array(hashAt + SALT85.length);
-    withSalt.set(buf.subarray(0, hashAt), 0);
-    withSalt.set(new Uint8Array(SALT85), hashAt);
-    const expect = sha512(withSalt);
+  const region = tailRegion(buf, streamEnd);
+  if (region && !opts.deferTail) {
+    const expect = sha512(region.withSalt);
     let ok = true;
     for (let ix = 0; ix < 64; ix++) {
-      if (buf[hashAt + ix] !== expect[ix]) { ok = false; break; }
+      if (region.tail[ix] !== expect[ix]) { ok = false; break; }
     }
     if (!ok) throw new Error('native: хвост SHA-512 не сошёлся');
   }
@@ -945,7 +955,7 @@ export function readNativeB3d(buf) {
   const dr = new BzReader(info.data);
   const dk = dr.dictionary();
   const document = dr.node(dk);
-  return { header, document };
+  return { header, document, tail: region };
 }
 
 /** Мета вьюера из документа нативного потока — записи в форме scanViewerMeta. */
@@ -976,7 +986,26 @@ function nativeMetaEntries(document) {
 }
 
 /** Прочитать нативный .b3d → модель вьюера { model } (для открытия во вьювере). */
-export function nativeToViewerModel(buf, opts = {}) {  const { header, document } = readNativeB3d(buf);
+/**
+ * Проверить хвост нативного .b3d через WebCrypto (нативно).
+ *
+ * JS-реализация SHA-512 на BigInt считала хвост файла в 80 МБ около 28 секунд;
+ * WebCrypto — доли секунды. Синхронный путь (readB3dSync) остаётся на JS.
+ */
+export async function verifyTailAsync(region) {
+  if (!region) return true;
+  const expect = await sha512Async(region.withSalt);
+  for (let ix = 0; ix < 64; ix++) {
+    if (region.tail[ix] !== expect[ix]) {
+      const e = new Error('native: хвост SHA-512 не сошёлся');
+      e.fatal = true;                 // это НЕ «файл не нативный» — падать надо сразу
+      throw e;
+    }
+  }
+  return true;
+}
+
+export function nativeToViewerModel(buf, opts = {}) {  const { header, document, tail } = readNativeB3d(buf, opts);
   const warnings = [];
   const ulog = opts.unknownLog || null;      // журнал неизвестных сущностей
   const fileName = opts.fileName || '';
@@ -1678,7 +1707,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document 
     stats: { errors: [], panels: stats.panels, cuts: stats.cuts, nodes: stats.nodes, fasteners: stats.fasteners, holes: stats.holes, butts: stats.butts, bodies: stats.bodies },
     root,
   };
-  return { model, warnings };
+  return { model, warnings, tail };
 }
 
 /** composeWorld(a, b) = a ∘ b (сначала b, потом a). */

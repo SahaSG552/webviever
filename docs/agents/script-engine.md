@@ -128,6 +128,29 @@ ledger: `.superpowers/sdd/2026-11-04-script-engine/progress.md`
   `Count`); список — живой view, но объект между правками стабилен (нужно для
   `Map<TFastener, …>`).
 
+## Совместимость с Базисом: выгрузка модели (19.12.2026)
+
+Замер: боевой скрипт Базиса `Кабанизм/AGENTS/export_model_xml.js`, запущенный
+ВНУТРИ вьювера, давал «сплющенную» модель: у всех узлов терялись `pos`/`quat`,
+дерево было плоским, корень выходил `type="object"`. Причина — расхождение API
+с Базисом (`bazis-api.d.ts`, `TModel3D`):
+
+| что | Базис | было во вьювере | стало |
+|---|---|---|---|
+| `obj.Transformation` | `TTransformation` (положение + кватернион) | отсутствовал | `Position{x,y,z}` + `Rotation{ImagPart{x,y,z}, RealPart}` — локальный кадр узла (`node.pos`/`node.quat`) |
+| `'' + obj` | «[object TTurnPanel]» | «[object Object]» | `toString()` → «[object TFurnPanel]» и т.п. (карта `BAZIS_CLASS` в `src/scripts/api/model.js`) |
+| `Model` (`TModel3D`) | объект-модель: UID 1, имя «Model», `List`, `Count`, `Objects` — **объекты верхнего уровня** | плоский список ВСЕХ узлов | корень: `UID/Name/Type/Visible/Transformation/GMin…`; `Model[i]`, `Model.Count`, `Model.Objects` — верхний уровень |
+| `obj.List`/`obj.Count` | «является ли объект структурным» / число детей | только у блока | у любого узла с детьми (`baseFields`) |
+| `article.FileType` | есть | `undefined` в выгрузке | `FileType` в `ARTICLE_FIELDS` (пусто ⇒ атрибут не пишется) |
+
+Проверка: `tools/b3d-export-xml.test.mjs` — тот же боевой скрипт над боевым
+`.b3d`, структура выгрузки сверяется с эталоном Базиса (`*.model.xml` рядом):
+типы узлов совпадают, `pos`/`quat` есть у всех. Прогон без браузера:
+`node tools/b3d-export-xml.mjs --b3d <file.b3d> [--out <file.xml>]`.
+
+Эталон в корпусе — выгрузка **Базиса**; файл, перезаписанный выгрузкой из
+вьювера, эталоном не является (у него нет `pos`) — сверка его пропускает.
+
 ## Инварианты Ф4
 
 * Монтирование по **префиксу**: файл попадает в самую глубокую подключённую папку

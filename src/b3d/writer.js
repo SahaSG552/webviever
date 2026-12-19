@@ -502,6 +502,16 @@ const K512 = [
 
 const rotr = (x, n) => ((x >> n) | (x << (64n - n))) & MASK64;
 
+/** SHA-512 через WebCrypto — в 50–100 раз быстрее JS-реализации на BigInt.
+ *  Используется в асинхронном пути чтения .b3d: проверка хвоста файла в 80 МБ
+ *  на JS-BigInt занимала ~28 с, через WebCrypto — доли секунды. */
+export async function sha512Async(data) {
+  const sub = (globalThis.crypto && globalThis.crypto.subtle) || null;
+  if (!sub) return sha512(data);            // без WebCrypto — JS-реализация
+  const digest = await sub.digest('SHA-512', data);
+  return new Uint8Array(digest);
+}
+
 /** SHA-512 (FIPS 180-4) — хвост файла .b3d. Блок 128 байт, длина 128 бит. */
 export function sha512(data) {
   const H = [

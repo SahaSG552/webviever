@@ -13,7 +13,7 @@ import { inflateSync } from './inflate.js';
 import { parseRecords } from './records.js';
 import { toViewerModel } from './adapter.js';
 import { readHeaderArticle } from './header.js';
-import { isNativeContainer, nativeToViewerModel } from './native-doc.js';
+import { isNativeContainer, nativeToViewerModel, verifyTailAsync } from './native-doc.js';
 import { createUnknownLog } from './unknowns.js';
 
 export { isB3d };
@@ -97,10 +97,16 @@ export async function readB3d(buf, opts = {}) {
   // нативную ветку (нужно тестам writeTemplateB3d, патчащим записи payload)
   if (opts.native !== false && isNativeContainer(buf)) {
     try {
-      const nat = nativeToViewerModel(buf, io);
+      // Хвост проверяем ОТЛОЖЕННО и через WebCrypto: JS-SHA-512 на файле в
+      // 80 МБ считалась ~28 с (тормозила открытие крупных проектов).
+      const nat = nativeToViewerModel(buf, { ...io, deferTail: true });
+      await verifyTailAsync(nat.tail);
       // контракт readB3d: { model, stats }; model.stats уже в форме вьюера
       return { model: nat.model, stats: nat.model.stats, warnings: nat.warnings, unknown: ulog.summarize() };
-    } catch (e) { /* не нативный — старый контейнер */ }
+    } catch (e) {
+      if (e && e.fatal) throw e;    // хвост не сошёлся — это не «файл не нативный»
+      /* не нативный — старый контейнер */
+    }
   }
   try {
     const c = parseContainer(buf);

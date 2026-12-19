@@ -451,6 +451,7 @@ test('native: чертёжные и служебные тела (9000/8100/6000/
 // 8 с хвостом-128, 3 вообще без хвоста (LCHKH1077, LRAYF924, MEBCOM1035Б2).
 // Раньше хвост считался обязательным ⇒ эти файлы падали с «хвост SHA-512 не сошёлся».
 import { readNativeB3d } from '../src/b3d/native-doc.js';
+import { readB3d } from '../src/b3d/readb3d.js';
 import { sha512 } from '../src/b3d/writer.js';
 
 const SALT85 = [0x8d, 0xba, 0x57, 0x08, 0xcc, 0x5e, 0x4d, 0xfe];
@@ -491,4 +492,15 @@ test('native: испорченный хвост (хеш не сходится) �
   const bad = new Uint8Array(bytes);
   bad[bad.length - 1] ^= 0xff;
   assert.throws(() => readNativeB3d(bad), /хвост SHA-512/);
+});
+
+test('native: асинхронное чтение (WebCrypto) — битый хвост тоже ошибка', async () => {
+  const { bytes } = writeNativeB3d(testModel(), { name: 'ТЕСТ-ХВОСТ-БИТЫЙ-ASYNC' });
+  const bad = new Uint8Array(bytes);
+  bad[bad.length - 1] ^= 0xff;
+  // Асинхронный путь (readB3d) проверяет хвост через WebCrypto — ошибка обязана
+  // дойти до вызывающего, а не уйти в «файл не нативный».
+  await assert.rejects(() => readB3d(bad), /хвост SHA-512/);
+  const ok = await readB3d(bytes);
+  assert.ok(ok.model && ok.model.root, 'целый файл читается асинхронно');
 });

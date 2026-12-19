@@ -264,6 +264,7 @@ test('корпус: панели из .b3d совпадают с эталоно�
   let totalRef = 0;
   let totalHit = 0;
   let filesWithRef = 0;
+  const skippedRefs = [];
   let exactFiles = 0;
   for (const f of files) {
     const refFile = path.join(CORPUS, f.replace(/\.b3d$/i, '.model.xml'));
@@ -285,6 +286,12 @@ test('корпус: панели из .b3d совпадают с эталоно�
       const [x, y, z] = ps[1].split(';').map(Number);
       ref.add(key(nm[1], { x, y, z }));
     }
+    if (ref.size === 0) {
+      // Эталон БЕЗ панелей с `pos` — это не выгрузка Базиса (например, файл,
+      // перезаписанный выгрузкой из вьювера) ⇒ сверять с ним нечего.
+      skippedRefs.push(f);
+      continue;
+    }
     const got = new Set(picked.map((p) => key(norm(p.panel.name), p.panel.pos)));
     let hit = 0;
     for (const k of got) if (ref.has(k)) hit++;
@@ -302,6 +309,7 @@ test('корпус: панели из .b3d совпадают с эталоно�
   assert.ok(filesWithRef >= 10, `мало файлов с эталоном: ${filesWithRef}`);
   assert.equal(totalRef, totalHit, `полнота ${totalHit}/${totalRef}`);
   assert.ok(exactFiles >= filesWithRef - 1, `точных файлов ${exactFiles} из ${filesWithRef}`);
+  if (skippedRefs.length) console.log('эталон без pos (не выгрузка Базиса) — пропущен: ' + skippedRefs.join(', '));
 });
 
 test('корпус: 7004 bxf2 (REVEGO) — контейнер-блок с панелями-детьми (§L11)', { skip: !haveCorpus && 'корпус недоступен' }, async () => {

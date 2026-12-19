@@ -18,7 +18,8 @@ function passthrough(o) {
   for (const k in o) {
     if (DERIVED.has(k)) continue;
     const v = o[k];
-    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') s += A(k, v);
+    if (typeof v === 'number') s += A(k, f(v));   // округление, как у Базиса
+    else if (typeof v === 'string' || typeof v === 'boolean') s += A(k, v);
   }
   return s;
 }
@@ -45,7 +46,11 @@ function holeAttrs(h) {
     if (k.startsWith('_')) continue;   // служебные: _part, _health, _lostParts
     if (DERIVED.has(k) && k !== 'fast') continue;
     const v = h[k];
-    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') s += A(k, v);
+    // Числа — с округлением до 0.001 (как экспортёр Базиса): иначе в XML
+    // попадают хвосты float (477.99999999999994) и сверка с эталоном Базиса
+    // расходится, хотя геометрия та же.
+    if (typeof v === 'number') s += A(k, f(v));
+    else if (typeof v === 'string' || typeof v === 'boolean') s += A(k, v);
   }
   return s;
 }

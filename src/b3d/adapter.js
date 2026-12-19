@@ -859,7 +859,12 @@ function drillHoles(panels, parts, rules) {
           }) : null;
           const hole = R.faceHole(fp.part, rel, dir, th, R, mirror);
           if (!hole) continue;
-          if (!pointInPolygon(poly, rel[0], rel[1])) continue;
+          if (!pointInPolygon(poly, rel[0], rel[1])) {
+            // Центр сверла вне контура, но круг радиуса r частично заходит на
+            // панель — отверстие частично вычитается (BREP режет пересечение).
+            const dEdge = distToPolygon(poly, rel[0], rel[1]);
+            if (!(dEdge <= fp.part.r)) continue;
+          }
           holes.push(mkHole(rel, 0, 0, hole.dz, fp, hole.z, hole.depth, th));
         } else if (Math.abs(dz) < 0.1) {
           // --- сверление ВДОЛЬ панели: вход В КРОМКУ ---

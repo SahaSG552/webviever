@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { blankDims } from '../src/draw/spec.js';
+import { panelSize } from '../src/draw/collect.js';
 
 const rect = (w, h) => ({
   ccw: true,
@@ -51,4 +52,11 @@ test('blank: inner-contour bands (cutIndex >= 0) do not change outer blank', () 
 test('blank: no clip and no allow = finished size even with bands', () => {
   const panel = { contour: rect(600, 400), butts: [butt(0), butt(1)] };
   assert.deepEqual(blankDims(panel, size), { blankW: 600, blankH: 400 });
+});
+
+test('panelSize: первый размер — вдоль текстуры (tex=2 вертикаль: вдоль Y)', () => {
+  const panel = (tex) => ({ contour: rect(600, 400), tex });
+  assert.deepEqual(panelSize(panel(2)), { w: 400, h: 600, box: panelSize(panel(0)).box }, 'vertical: w = Y extent');
+  assert.equal(panelSize(panel(1)).w, 600, 'horizontal: w = X extent');
+  assert.equal(panelSize(panel(0)).w, 600, 'no tex: w = X extent');
 });

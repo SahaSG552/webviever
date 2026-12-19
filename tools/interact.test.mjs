@@ -1,7 +1,7 @@
 // tools/interact.test.mjs — рамка выбора и hover-политика (§render3d-plan R2)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { marqueeRect, selectByMarquee, projectNodeBounds, setMathClasses, hoverAllowed, hoverPickKey, hoverPickNeeded } from '../src/interact.js';
+import { marqueeRect, selectByMarquee, projectNodeBounds, convexHull2D, polyIntersectsRect, setMathClasses, hoverAllowed, hoverPickKey, hoverPickNeeded } from '../src/interact.js';
 
 test('marqueeRect: окно слева-направо, пересечение справа-налево', () => {
   assert.equal(marqueeRect(10, 10, 50, 50).window, true);
@@ -24,6 +24,25 @@ test('selectByMarquee: пересечение берёт и частично п�
   const entries = [E('a', b(0, 0, 10, 10)), E('b', b(5, 5, 15, 15)), E('c', b(20, 20, 30, 30))];
   const rect = { ...marqueeRect(0, 0, 12, 12), window: false };
   assert.deepEqual(selectByMarquee(entries, rect, false, []), ['a', 'b']);
+});
+
+test('polyIntersectsRect: диагональная тонкая панель не ловится в пустоте', () => {
+  // проекция тонкой диагональной панели — вытянутый параллелограмм;
+  // рамка в пустом углу его AABB НЕ должна его выбирать (раньше ловил AABB)
+  const poly = convexHull2D([[0, 0], [100, 100], [90, 110], [-10, 10]]);
+  const emptyCorner = { ...marqueeRect(0, 105, 40, 145), window: false };
+  assert.equal(polyIntersectsRect(poly, emptyCorner), false);
+  // пересекающая рамка на самой полосе
+  assert.equal(polyIntersectsRect(poly, { ...marqueeRect(40, 40, 70, 70), window: false }), true);
+});
+
+test('selectByMarquee: полигон (точная проекция) вместо AABB', () => {
+  const poly = convexHull2D([[100, 100], [120, 100], [120, 120], [100, 120]]);
+  const entries = [{ uid: 'p', polys: [poly] }];
+  assert.deepEqual(selectByMarquee(entries, { ...marqueeRect(300, 300, 200, 250), window: false }, false, []), []);
+  assert.deepEqual(selectByMarquee(entries, { ...marqueeRect(250, 250, 210, 220), window: false }, false, []), []);
+  assert.deepEqual(selectByMarquee(entries, { ...marqueeRect(0, 0, 110, 110), window: false }, false, []), ['p']);
+  assert.deepEqual(selectByMarquee(entries, { ...marqueeRect(90, 90, 130, 130), window: false }, false, []), ['p']);
 });
 
 test('selectByMarquee: добавление к текущему выбору (Ctrl/Shift)', () => {

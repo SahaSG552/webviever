@@ -40,10 +40,17 @@ function partKey(node, panel, size) {
   return [desig, size.w.toFixed(1), size.h.toFixed(1), panel.thickness, mat, featuresSig(panel)].join('|');
 }
 
-/** Габарит контура панели (X — «длина», Y — «ширина»). */
+/**
+ * Габарит контура панели ДЛЯ ПОКАЗА (спецификация/штамп): первый размер —
+ * вдоль текстуры. Вертикаль (tex=2, зерно вдоль Y локальной СК) ⇒
+ * w = протяжённость по Y, h = по X; иначе (tex=1/0) w = по X, h = по Y.
+ * Геометрический габарит (X/Y) при необходимости — из `box`.
+ */
 export function panelSize(panel) {
   const b = contourBBox(panel && panel.contour);
-  return { w: Math.round((b.x1 - b.x0) * 10) / 10, h: Math.round((b.y1 - b.y0) * 10) / 10, box: b };
+  const x = Math.round((b.x1 - b.x0) * 10) / 10;
+  const y = Math.round((b.y1 - b.y0) * 10) / 10;
+  return Number(panel && panel.tex) === 2 ? { w: y, h: x, box: b } : { w: x, h: y, box: b };
 }
 
 /**

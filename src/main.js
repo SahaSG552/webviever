@@ -44,7 +44,7 @@ import { isFastenerScheme, schemeInfo, layoutScheme, schemeOffsets } from './fur
 import { furnitureOfNodes, moveFurniture, rotateFurniture, restorePanelFurniture, holePickTarget, unitQuat, quatDelta } from './furn/attach.js';
 import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
 import { VIEWS, VIEW_TITLES, setView, setViewAnimated, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
-import { marqueeRect, selectByMarquee, projectNodeBounds, setMathClasses, hoverAllowed, hoverPickKey, hoverPickNeeded } from './interact.js';
+import { marqueeRect, selectByMarquee, projectObjectsPolys, projectNodeBounds, setMathClasses, hoverAllowed, hoverPickKey, hoverPickNeeded } from './interact.js';
 import { collectSnapPoints, nearestSnap } from './snap.js';
 import { axisIndex as tfAxisIndex, selectionBBox as tfSelectionBBox, alignDeltas, distributeDeltas, arrayOffsets, mirrorCoord, mirrorPlaneCoord } from './transform3d.js';
 import { GpuPicker } from './pickgpu.js';
@@ -55,6 +55,8 @@ import { createHistory } from './history.js';
 import { mountPanels, addPanel, addPanelAction, resetLayout, chromeInsets, setPanelVisible, panelInsets } from './panels.js';
 import { diagAdd, diagClear, diagList, diagCounts, diagCategorize } from './diag.js';
 import { createDiagPanel } from './diag-panel.js';
+import { createSelPanel } from './selpanel.js';
+import { collectDrawing } from './draw/collect.js';
 import { icon } from './ui/design/icons.js';
 import { initTheme, token } from './ui/design/theme.js';
 import { initDensity } from './ui/design/density.js';
@@ -76,6 +78,8 @@ import { openOpsEditor } from './opseditor.js';
 import { edgeGroups, assignButtsTo, replaceButts, clearButts, normalizePanelContour } from './sketch/edgeops.js';
 import { tcolorHexStr, loadMaterials } from './materials.js';
 import { applyEdgeColors, applyEdgeTextures, setEdgeLayerVisible, setMissingEdgesVisible, refreshEdgeLayer } from './edge-view.js';
+import { arrangePositions, checkPositions, fixPositionConflicts, arrangeHierarchical, selectConflictUids } from './positions.js';
+import { evalNumericField } from './numexpr.js';
 import { openEdgeMenu } from './edge-menu.js';
 import { mountAgentPanel } from './agentpanel.js';
 import { createScriptRuntime } from './scripts/runtime.js';
@@ -103,8 +107,8 @@ import {
   setSuppressed, featuresOfNode, panelForBuild, carrySuppressed,
 } from './app/tree.js';
 import {
-  buildPanelPart, partGeometry, worldMatrixArray, exportStepWorld, exportMeshWorld,
-  brepDispose, brepClear, warmWorker, brepPoolSize, cutDebug, panelDebug,
+  buildPanelPartCached, partGeometry, worldMatrixArray, exportStepWorld, exportMeshWorld,
+  brepDispose, brepClear, brepAbortBusy, warmWorker, brepPoolSize, cutDebug, panelDebug,
   planElasticResizeModel, planElasticMinResizeModel, applyElasticPlanModel,
   modelElasticPlanes, modelWorldBBox, modelWorldFrame, planDrivingDimensionResize,
   drivingDimensionOwner, planNodeRotate, axisIndex, planeWeight, AUTO_PLANE_GAP,
@@ -401,15 +405,17 @@ function updateChrome() {
   const L = chromeInsets();
   const dockL = document.getElementById('dockL');
   const dockR = document.getElementById('dockR');
+  // низ: статусбар (26) + полоса вкладок проектов — по реальной высоте
+  const dockB = 26 + (document.getElementById('projtabs')?.offsetHeight || 0) + L.bottom;
   if (dockL) {
     dockL.style.left = L.left + 'px';
     dockL.style.top = L.top + 'px';
-    dockL.style.bottom = (26 + L.bottom) + 'px';
+    dockL.style.bottom = dockB + 'px';
   }
   if (dockR) {
     dockR.style.right = L.right + 'px';
     dockR.style.top = L.top + 'px';
-    dockR.style.bottom = (26 + L.bottom) + 'px';
+    dockR.style.bottom = dockB + 'px';
   }
   const vc = document.getElementById('vcube');
   if (vc) {
@@ -422,6 +428,13 @@ function updateChrome() {
 onLayout(updateChrome);
 addEventListener('bv-layout', updateChrome);
 addEventListener('resize', updateChrome);   // окно сузили — колонки пересчитываем
+
+// Состояние вкладок проектов (объявлено ДО mountHistoryActions: его sync
+// зовёт scheduleTabSave/renderProjTabs ещё при инициализации модуля).
+let projTabs = [];                 // {id, title, file, empty} — без payload'ов!
+let activeTabId = null;
+let suppressTabCreate = false;     // восстановление/активация не плодит вкладки
+let tabSaveTimer = null;
 
 // Кнопки на заголовке «Истории»: шаг назад/вперёд и очистка. Это не команды
 // модели, поэтому они живут в шапке панели, а не в её прокручиваемом теле.
@@ -438,7 +451,11 @@ function mountHistoryActions() {
   add('undo', 'Назад по истории · Ctrl+Z', () => hist.idx > 0, () => hist.undo());
   add('redo', 'Вперёд по истории · Ctrl+Shift+Z', () => hist.idx < hist.length - 1, () => hist.redo());
   add('trash', 'Очистить историю', () => hist.length > 1, () => hist.clear('Текущее состояние'));
-  const sync = () => { for (const { b, can } of actions) b.disabled = !can(); };
+  const sync = () => {
+    for (const { b, can } of actions) b.disabled = !can();
+    scheduleTabSave();       // автосейв сессии (дебаунс в scheduleTabSave)
+    renderProjTabs();        // точка ● у активного проекта (hist.isDirty)
+  };
   hist.onChange(sync);
   sync();
 }
@@ -452,6 +469,137 @@ mountPanels([
 ]);
 mountProductionPanel();
 mountHistoryActions();
+
+/**
+ * Кнопка «Расставить позиции» в шапке «Структуры» + диалог параметров
+ * (по БАЗИС: стартовый номер, шаг, промежуток между группами, порядок групп,
+ * одинаковые детали — один номер). Проверка ошибок — там же (§positions.js).
+ */
+function mountPosButton() {
+  const b = document.createElement('button');
+  b.innerHTML = icon('positions', { size: 13 });
+  b.title = 'Расставить позиции… (проверить / расставить заново / только новые)';
+  b.setAttribute('aria-label', b.title);
+  b.addEventListener('click', (e) => { e.stopPropagation(); openArrangePositions(); });
+  addPanelAction('tree', b);
+}
+mountPosButton();
+
+function openArrangePositions() {
+  const model = st.currentModel;
+  if (!model || !model.root) { setStats('модель не загружена'); return; }
+  const box = document.createElement('div');
+  box.className = 'bv-gumball-input';
+  box.style.cssText = 'position:fixed;z-index:400;left:50%;top:80px;transform:translateX(-50%);'
+    + 'background:var(--bv-bg-raised);border:1px solid var(--bv-accent);border-radius:var(--bv-r-sm);padding:10px 14px;'
+    + 'font:var(--bv-fs) var(--bv-font-ui);color:var(--bv-ink);box-shadow:var(--bv-shadow-2);min-width:340px';
+  const numField = (label, id, val) =>
+    '<label style="display:flex;justify-content:space-between;gap:10px;margin:4px 0">' + label
+    + '<input id="' + id + '" type="number" step="1" value="' + val + '" style="width:80px;background:var(--bv-bg-control);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-xs);color:var(--bv-ink);padding:2px 5px"/></label>';
+  const chk = (id, label, on) =>
+    '<label style="display:flex;gap:6px;margin:4px 0;cursor:pointer"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '/>' + label + '</label>';
+  box.innerHTML =
+    '<div style="font-weight:600;margin-bottom:6px">Расстановка позиций</div>'
+    + numField('Стартовый номер', 'posStart', 1)
+    + numField('Шаг', 'posStep', 1)
+    + numField('Промежуток между группами', 'posGap', 0)
+    + '<label style="display:flex;justify-content:space-between;gap:10px;margin:4px 0">Порядок групп'
+    + '<select id="posOrder" style="background:var(--bv-bg-control);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-xs);color:var(--bv-ink)"><option value="panels">Панели → фурнитура</option><option value="fasteners">Фурнитура → панели</option></select></label>'
+    + chk('posPanels', 'Панели', true)
+    + chk('posFast', 'Фурнитура', true)
+    + chk('posSame', 'Одинаковые детали — один номер', true)
+    + chk('posNew', 'Только новые (без позиции)', false)
+    + chk('posSel', 'Только выделенные', false)
+    + '<label style="display:flex;justify-content:space-between;gap:10px;margin:4px 0">Режим'
+    + '<select id="posMode" style="background:var(--bv-bg-control);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-xs);color:var(--bv-ink)"><option value="fix">Исправлять только конфликты</option><option value="full">Расставить заново</option></select></label>'
+    + chk('posHier', 'Иерархическая расстановка (сборки)', false)
+    + '<div id="posResult" style="white-space:pre-wrap;max-height:180px;overflow:auto;margin:8px 0;color:var(--bv-ink-2);font-size:12px"></div>'
+    + '<div style="display:flex;gap:8px;justify-content:flex-end">'
+    + '<button id="posCheck" type="button">Проверить</button>'
+    + '<button id="posSelConf" type="button">Выделить конфликтующие</button>'
+    + '<button id="posApply" type="button">Расставить</button>'
+    + '<button id="posClose" type="button">Закрыть</button></div>';
+  document.body.appendChild(box);
+  const $ = (id) => box.querySelector(id);
+  const opts = () => ({
+    start: Number($('#posStart').value) || 1,
+    step: Number($('#posStep').value) || 1,
+    gap: Number($('#posGap').value) || 0,
+    order: $('#posOrder').value,
+    panels: $('#posPanels').checked,
+    fasteners: $('#posFast').checked,
+    groupSame: $('#posSame').checked,
+    onlyNew: $('#posNew').checked,
+    onlyUids: $('#posSel').checked ? new Set(getSelected().map(String)) : null,
+  });
+  const report = () => {
+    const c = checkPositions(model);
+    const lines = [];
+    lines.push('Панелей: ' + c.total + ', без позиции: ' + c.missing.length);
+    for (const d of c.dup.slice(0, 10)) lines.push('Одинаковая позиция ' + d.num + ' у разных деталей (' + d.uids.length + ' шт.)');
+    for (const s of c.same.slice(0, 10)) lines.push('Одинаковая деталь с разными позициями: ' + s.nums.join(', '));
+    if (c.dup.length > 10) lines.push('…и ещё ' + (c.dup.length - 10) + ' дублей');
+    if (c.same.length > 10) lines.push('…и ещё ' + (c.same.length - 10) + ' групп');
+    if (!c.missing.length && !c.dup.length && !c.same.length) lines.push('Ошибок расстановки нет.');
+    return { c, text: lines.join('\n') };
+  };
+  $('#posCheck').addEventListener('click', () => {
+    const r = report();
+    $('#posResult').textContent = r.text;
+    setStats('проверка позиций: без позиции ' + r.c.missing.length + ', дублей ' + r.c.dup.length + ', расхождений ' + r.c.same.length);
+  });
+  $('#posSelConf').addEventListener('click', () => {
+    const uids = selectConflictUids(checkPositions(model));
+    if (!uids.length) { $('#posResult').textContent = 'Конфликтов позиций нет.'; return; }
+    selectByUids(uids);
+    setStats('конфликтующие позиции: выделено ' + uids.length + ' деталей');
+  });
+  $('#posApply').addEventListener('click', () => {
+    const o = opts();
+    if (!o.panels && !o.fasteners) { $('#posResult').textContent = 'Не выбрана ни одна группа объектов.'; return; }
+    if (o.onlyUids && !o.onlyUids.size) { $('#posResult').textContent = 'Нет выделения для режима «только выделенные».'; return; }
+    let assign, desig = null;
+    const mode = $('#posMode').value;
+    if (mode === 'fix' && !$('#posHier').checked) {
+      assign = fixPositionConflicts(model, o);
+    } else if ($('#posHier').checked) {
+      ({ assign, desig } = arrangeHierarchical(model, o));
+    } else {
+      assign = arrangePositions(model, o);
+    }
+    if (!assign.size) { $('#posResult').textContent = 'Расставлять нечего (конфликтов и новых объектов нет).'; return; }
+    const before = new Map(), beforeDesig = new Map();
+    for (const uid of assign.keys()) {
+      const n = findNode(uid);
+      if (n) { before.set(uid, n.artPos || ''); beforeDesig.set(uid, n.desig || ''); }
+    }
+    const apply = () => {
+      for (const [uid, v] of assign) {
+        const n = findNode(uid);
+        if (!n) continue;
+        n.artPos = v;
+        if (desig && desig.has(uid)) n.desig = desig.get(uid);
+        refreshRow(treeEl, n);
+      }
+      if (infoNode && assign.has(String(infoNode.uid))) showInfo(infoNode);
+    };
+    const revert = () => {
+      for (const [uid, v] of before) {
+        const n = findNode(uid);
+        if (!n) continue;
+        n.artPos = v;
+        if (desig) n.desig = beforeDesig.get(uid) || '';
+        refreshRow(treeEl, n);
+      }
+      if (infoNode && before.has(String(infoNode.uid))) showInfo(infoNode);
+    };
+    histOp('Расставить позиции (' + assign.size + ' объектов)', apply, revert);
+    const r = report();
+    $('#posResult').textContent = 'Изменено объектов: ' + assign.size + '\n' + r.text;
+    setStats('позиции расставлены: изменено ' + assign.size + ' объектов');
+  });
+  $('#posClose').addEventListener('click', () => box.remove());
+}
 mountAgentPanel(document.getElementById('agent'), { model: () => st.currentModel });
 mountViewsToolbar();
 mountFileToolbar();
@@ -490,11 +638,13 @@ const scriptsRt = createScriptRuntime({
   // запуском. Синхронизируем модель и пересобираем сцену вьювера.
   onModelRestored: (root) => {
     syncSceneModel(root);
+    if (selPanel) selPanel.refresh();
   },
   // Скрипт создал объекты (панели, крепёж) — они уже в дереве модели,
   // значит сцену надо обновить точечно: панель, построенная скриптом, видна сразу.
   onModelChanged: (root) => {
     syncSceneModel(root);
+    if (selPanel) selPanel.refresh();   // списки фильтра выделения — по живой структуре
   },
   // Завершённый прогон скрипта — одна запись истории (до/после дерева).
   // `update` приходит, когда форма скрипта достроила объекты после run().
@@ -571,6 +721,8 @@ const scriptsFavorites = createFavoritesPanel({
   onRun: (path) => { if (scriptsPanel) scriptsPanel.runScript(path); },
   onStop: (path) => { if (scriptsPanel) scriptsPanel.stopScript(path); },
   isRunning: (path) => !!(scriptsPanel && scriptsPanel.isRunning(path)),
+  // Быстрый запуск: кнопка неактивна, пока скрипт не загружен (папка не смонтирована)
+  isAvailable: (path) => !!(scriptsPanel && scriptsPanel.isLoaded && scriptsPanel.isLoaded(path)),
 });
 scriptsPanel = mountScriptPanel({
   runtime: scriptsRt,
@@ -667,11 +819,35 @@ addPanel('scripts-fav', 'Быстрый запуск', scriptsFavorites.el, 'rig
   const diagPanel = createDiagPanel();
   addPanel('diag', 'Диагностика', diagPanel.el, 'right', { float: true, defaultHidden: true });
 }
+// Панель «Выделение»: фильтр отбора узлов (материал/позиции/признаки/
+// кромки/фурнитура) → selectByUids. Логика — src/selfilter.js.
+let selPanel = null;
+{
+  selPanel = createSelPanel({
+    getRoot: () => (st.currentModel && st.currentModel.root) || null,
+    getPosByUid: () => {
+      const m = new Map();
+      try {
+        for (const p of collectDrawing(st.currentModel).parts) for (const u of p.uids) m.set(String(u), p.pos);
+      } catch (e) { /* модель не собрана — позиции недоступны */ }
+      return m;
+    },
+    applySelect: (uids, add) => {
+      const all = add ? [...new Set([...pickedNodes().map((n) => String(n.uid)), ...uids])] : uids;
+      selectByUids(all);
+    },
+  });
+  addPanel('selpanel', 'Выделение', selPanel.el, 'right', { float: false });
+}
 hist.render();
 updateChrome();
 let userInteracting = false; // пауза фонового BREP пока крутят сцену
 controls.addEventListener('start', () => { userInteracting = true; });
 controls.addEventListener('end', () => { userInteracting = false; });
+// потеря фокуса/уход вкладки в фон посреди жеста не должна оставлять паузу
+// BREP навсегда (pointerup мог не дойти)
+addEventListener('blur', () => { userInteracting = false; });
+document.addEventListener('visibilitychange', () => { if (document.hidden) userInteracting = false; });
 
 // обёртка правки в команду истории: treeApi операции → undo/redo
 function histOp(name, apply, revert) {
@@ -1118,7 +1294,22 @@ function refreshHiddenBox() {
 }
 
 function pickedNodes() {
-  return (window.__picked || []).map(m => m.userData.node).filter(Boolean);
+  // __picked — МЕШИ (у панели их несколько: тело + кромки + оверлеи): узлы
+  // дедуплицируем по uid, иначе pk.length>1 рисовал групповые свойства после
+  // каждой правки панели.
+  const out = [];
+  const seen = new Set();
+  for (const m of window.__picked || []) {
+    const n = m.userData && m.userData.node;
+    if (!n) continue;
+    if (n.uid !== undefined && n.uid !== null) {
+      const k = String(n.uid);
+      if (seen.has(k)) continue;
+      seen.add(k);
+    }
+    out.push(n);
+  }
+  return out;
 }
 
 // выделение хранит «чистые» uid (что кликнули); расширение — только для 3D-подсветки.
@@ -1331,7 +1522,9 @@ async function brepMesh(mesh, node) {
   // без brepDispose: воркер сам заменяет старую Part (dispose через disposeUid
   // здесь вытеснил бы плиту из кэша preDrills до buildPanel — правка отверстия
   // каждый раз строила бы плиту и пазы заново)
-  const res = await buildPanelPart(node.uid, panelForBuild(node) || node.panel);
+  // Кэш по содержимому панели: переключение вкладок/пересборка неизменённых
+  // панелей не гоняет smlibwasm повторно (см. src/brep.js).
+  const res = await buildPanelPartCached(node.uid, panelForBuild(node) || node.panel);
   mesh.geometry.dispose();
   mesh.geometry = partGeometry(res.verts, res.tris);
   mesh.userData.brep = true;
@@ -1376,7 +1569,9 @@ async function buildAllBrep(auto) {
   const workers = Math.min(brepPoolSize(), meshes.length >= 60 ? 2 : 1);
   const runOne = async () => {
     while (cursor < meshes.length) {
-      while (userInteracting && myLoad === st.loadSeq) await new Promise(r => setTimeout(r, 300)); // не строим пока крутят сцену
+      // Не строим пока крутят сцену; в скрытой вкладке не ждём вовсе (иначе
+      // таймеры скрытой вкладки заторможены до 1 с и BREP «стоит»).
+      while (userInteracting && !document.hidden && myLoad === st.loadSeq) await new Promise(r => setTimeout(r, 300));
       if (myLoad !== st.loadSeq) return; // загрузили новую модель — стоп
       const m = meshes[cursor++];
       if (!m) break;
@@ -1388,13 +1583,16 @@ async function buildAllBrep(auto) {
         failed += st.brepErrors.length - errorsBefore;
       }
       catch (e) {
+        if (myLoad !== st.loadSeq) return; // модель уже другая — ошибка отмены не наша
         failed++;
         const n = m.userData.node;
         st.brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message });
       }
       progressSet(done, meshes.length, `BREP ${done}/${meshes.length}`);
       if (done % 10 === 0 || done === meshes.length) setStats(`BREP ${done}/${meshes.length}...`);
-      await new Promise(r => setTimeout(r, 0)); // дать отрисоваться
+      // Уступаем кадру только в видимой вкладке: в скрытой setTimeout(0)
+      // браузер клэмпит до 1 с ⇒ модель «BREP 1/137» висела бы минутами.
+      if (!document.hidden) await new Promise(r => setTimeout(r, 0));
     }
   };
   await Promise.all(Array.from({ length: workers }, runOne));
@@ -1766,6 +1964,12 @@ function editNode(n, label, mutate) {
       try { await brepMesh(mesh, n); }
       catch (e) { st.brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message }); logError('пересборка', e, (n.artPos || '') + ' ' + (n.name || '')); }
     }
+    // Слой кромок — отдельная геометрия по толщине/контуру: brepMesh его не
+    // трогает ⇒ после правки толщины детали кромка оставалась старой высоты.
+    if (o) {
+      const oldLayer = (o.children || []).find(c => c.userData && c.userData.edgeLayer);
+      refreshEdgeLayer(o, n, oldLayer ? oldLayer.visible !== false : true);
+    }
     if (o && n.pos) o.position.set(n.pos.x || 0, n.pos.y || 0, n.pos.z || 0);
     if (o) stampSceneSignatures(o);
     refreshRow(treeEl, n);
@@ -1857,6 +2061,7 @@ function clearModel(statusMsg) {
   brepByUid.clear();
   st.brepErrors = [];
   st.loadSeq++;
+  brepAbortBusy();
   brepClear();
   st.currentModel = { file: '', article: {}, stats: {}, root: { type: 'model', uid: '1', name: 'Model', children: [] } };
   renderTree(st.currentModel.root, treeEl, treeApi);
@@ -1984,6 +2189,183 @@ async function loadSnapshot(name) {
   hist.checkpoint();
 }
 
+/* ───────────────── вкладки проектов + автосейв сессии ─────────────────
+   Несколько проектов открыты одновременно, но в памяти ЖИВЁТ ТОЛЬКО
+   АКТИВНЫЙ: у неактивных вкладок остаются лишь метаданные в localStorage
+   и снапшот в IndexedDB (modeldb). При переключении текущий проект
+   сериализуется и уходит в IDB, сцена/геометрии/BREP-кэш старого проекта
+   уничтожаются штатным путём loadModel (dispose + brepClear), новый
+   поднимается из снапшота. Автосейв (дебаунс после правок + pagehide)
+   переживает перезагрузку страницы: на старте восстанавливаем вкладки
+   и активируем последнюю. */
+const TABS_LS = 'bv.tabs.v1';
+const tabKey = (id) => 'tab:' + id;
+
+function persistTabsMeta() {
+  try {
+    localStorage.setItem(TABS_LS, JSON.stringify({
+      tabs: projTabs.map((t) => ({ id: t.id, title: t.title, file: t.file || '', empty: !!t.empty })),
+      active: activeTabId,
+    }));
+  } catch (e) { /* переполнение LS — не роняем UI */ }
+}
+function loadTabsMeta() {
+  try { return JSON.parse(localStorage.getItem(TABS_LS) || 'null'); } catch (e) { return null; }
+}
+function newTabId() { return 't' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36); }
+function activeTab() { return projTabs.find((t) => t.id === activeTabId) || null; }
+function ensureTabs() {
+  if (!projTabs.length) {
+    projTabs = [{ id: newTabId(), title: 'Новый проект', file: '', empty: true }];
+    activeTabId = projTabs[0].id;
+    persistTabsMeta();
+  }
+  return activeTab();
+}
+
+/** Сериализовать АКТИВНЫЙ проект в IDB (снапшот + шаблон .b3d, если был). */
+async function saveActiveTab() {
+  if (!projTabs.length) return;
+  const tab = activeTab();
+  if (!tab || !st.currentModel || !st.currentModel.root) return;
+  try {
+    // Пустой «Новый проект» НЕ становится непустым от автосейва: иначе
+    // открытие .b3d из пустой вкладки плодило вторую вкладку вместо
+    // переиспользования пустой (и таскало за собой пустой снапшот).
+    const kids = st.currentModel.root.children || [];
+    if (!kids.length) { tab.empty = true; tab.file = ''; persistTabsMeta(); return; }
+    const xml = serializeModel(st.currentModel);
+    await snapSave(tabKey(tab.id), cp1251(xml), { file: st.currentModel.file || tab.file || '' });
+    if (st.b3dBuf) await snapSave(tabKey(tab.id) + ':tpl', st.b3dBuf, {});
+    tab.empty = false;
+    tab.file = st.currentModel.file || tab.file || '';
+    persistTabsMeta();
+  } catch (e) { /* IDB недоступен — автосейв нематериален */ }
+}
+function scheduleTabSave() {
+  if (!projTabs.length) return;
+  clearTimeout(tabSaveTimer);
+  tabSaveTimer = setTimeout(() => { saveActiveTab().then(() => renderProjTabs()).catch(() => {}); }, 800);
+}
+
+/** Регистрация вкладки при открытии файла (loadModel); при восстановлении — нет. */
+function registerTabOnLoad(name) {
+  if (suppressTabCreate) return;
+  const cur = ensureTabs();
+  const title = String(name || 'Модель').split(/[\\/]/).pop() || 'Модель';
+  if (cur && cur.empty) {
+    cur.title = title; cur.file = name || ''; cur.empty = false;
+  } else {
+    const t = { id: newTabId(), title, file: name || '', empty: false };
+    projTabs.push(t);
+    activeTabId = t.id;
+  }
+  persistTabsMeta();
+  renderProjTabs();
+  scheduleTabSave();
+}
+
+function renderProjTabs() {
+  const bar = document.getElementById('projtabs');
+  if (!bar) return;
+  ensureTabs();
+  bar.replaceChildren();
+  for (const t of projTabs) {
+    const chip = document.createElement('div');
+    chip.className = 'ptab' + (t.id === activeTabId ? ' on' : '');
+    chip.title = t.file || t.title;
+    const dot = document.createElement('span');
+    dot.className = 'ptab-dot';
+    dot.textContent = '●';
+    dot.style.visibility = (t.id === activeTabId && hist.isDirty()) ? 'visible' : 'hidden';
+    const label = document.createElement('span');
+    label.className = 'ptab-title';
+    label.textContent = t.title;
+    const x = document.createElement('button');
+    x.className = 'ptab-x';
+    x.type = 'button';
+    x.textContent = '×';
+    x.title = 'Закрыть проект';
+    x.addEventListener('click', (e) => { e.stopPropagation(); closeTab(t.id); });
+    chip.append(dot, label, x);
+    chip.addEventListener('click', () => activateTab(t.id));
+    bar.appendChild(chip);
+  }
+  const plus = document.createElement('button');
+  plus.className = 'ptab-plus';
+  plus.type = 'button';
+  plus.textContent = '+';
+  plus.title = 'Открыть проект (новая вкладка)';
+  plus.addEventListener('click', () => document.getElementById('file')?.click());
+  bar.appendChild(plus);
+}
+
+/** Переключить вкладку: текущий проект — в IDB (память сцены освобождается
+ *  штатным teardown в loadModel), целевой — поднят из снапшота. */
+async function activateTab(id, force = false) {
+  const target = projTabs.find((t) => t.id === id);
+  if (!target) return;
+  if (id === activeTabId && !force) return;
+  if (sketchMode && !force) { setStats('Сначала выйдите из 2D-редактора'); return; }
+  // при восстановлении сессии активная вкладка уже целевая, а живая модель —
+  // пустая начальная: сохранять её поверх снапшота нельзя
+  if (id !== activeTabId) await saveActiveTab();
+  const r = await snapLoad(tabKey(id)).catch(() => null);
+  activeTabId = id;
+  persistTabsMeta();
+  suppressTabCreate = true;
+  try {
+    if (r && r.xml) {
+      const tpl = await snapLoad(tabKey(id) + ':tpl').catch(() => null);
+      const text = new TextDecoder('windows-1251').decode(r.xml);
+      currentName = target.file || target.title;
+      loadModel(parseBazisXml(text), target.file || target.title, tpl && tpl.xml instanceof Uint8Array ? tpl.xml : null);
+    } else {
+      clearModel('пустой проект');
+    }
+  } finally {
+    suppressTabCreate = false;
+  }
+  renderProjTabs();
+}
+
+async function closeTab(id) {
+  const idx = projTabs.findIndex((t) => t.id === id);
+  if (idx < 0) return;
+  const t = projTabs[idx];
+  if (id === activeTabId && hist.isDirty()
+    && !confirm('Закрыть проект «' + t.title + '»? Несохранённые правки будут потеряны.')) return;
+  const wasActive = id === activeTabId;
+  projTabs.splice(idx, 1);
+  await snapDrop(tabKey(id)).catch(() => {});
+  await snapDrop(tabKey(id) + ':tpl').catch(() => {});
+  if (!projTabs.length) {
+    projTabs = [{ id: newTabId(), title: 'Новый проект', file: '', empty: true }];
+    activeTabId = projTabs[0].id;
+    clearModel('документ закрыт');
+  } else if (wasActive) {
+    activeTabId = null;
+    await activateTab(projTabs[Math.max(0, idx - 1)].id, true);
+  }
+  persistTabsMeta();
+  renderProjTabs();
+}
+
+/** Восстановление сессии после перезагрузки страницы. */
+async function restoreSession() {
+  const meta = loadTabsMeta();
+  if (!meta || !Array.isArray(meta.tabs) || !meta.tabs.length) {
+    ensureTabs();
+    renderProjTabs();
+    return;
+  }
+  projTabs = meta.tabs;
+  activeTabId = meta.active && projTabs.some((t) => t.id === meta.active) ? meta.active : projTabs[0].id;
+  renderProjTabs();
+  const t = activeTab();
+  if (t && !t.empty) await activateTab(t.id, true);
+}
+
 // Снимок 3D-сцены (для титульного листа чертежей) — на белом фоне
 function sceneSnapshot() {
   const oldBg = scene.background;
@@ -2075,6 +2457,7 @@ window.__editops = {
   array3d: (axis) => array3d(axis),
   mirror3d: (axis) => mirror3d(axis),
   measure3d: () => meas3dSetOn(!meas3d.on),
+  moveTool: () => moveToolSetOn(!moveTool.on),
 };
 
 window.__fileops = {
@@ -2790,9 +3173,97 @@ function captureSchemeOffsetsInPlans(plans) {
   return out;
 }
 
+/** Панели, у которых план меняет контур (plan.scale). */
+function scaledPanelsOf(plans) {
+  const out = [];
+  const seen = new Set();
+  for (const plan of plans || []) {
+    if (!plan || !plan.scale || typeof plan.scale.keys !== 'function') continue;
+    for (const key of plan.scale.keys()) {
+      const nd = findNode(key);
+      if (nd && nd.panel && !seen.has(String(nd.uid))) { seen.add(String(nd.uid)); out.push(nd); }
+    }
+  }
+  return out;
+}
+
+/**
+ * Крепёж, чьи сверла геометрически попадают в (увеличенную) панель. Нужен
+ * после ресайза панели: у крепежа, вынесенного за контур, отверстия были
+ * сняты из panel.holes (их h.fast там уже нет), а после увеличения панели
+ * присадку надо посчитать заново.
+ */
+function fastenersNearPanels(root, panels) {
+  if (!root || !panels || !panels.length) return [];
+  const pframes = [];
+  for (const p of panels) {
+    const fr = modelWorldFrame(root, p.uid);
+    if (!fr) continue;
+    const cb = contourBBox(p.panel.contour);
+    pframes.push({ fr, cb, thk: Math.abs(p.panel.thickness || 16) });
+  }
+  if (!pframes.length) return [];
+  const out = [];
+  const walk = (n) => {
+    if (n.type === 'fastener' && n.fast && Array.isArray(n.fast.drill) && n.fast.drill.length) {
+      const ff = modelWorldFrame(root, n.uid);
+      if (ff) {
+        let near = false;
+        for (const d of n.fast.drill) {
+          if (!d || !(d.r > 0) || !(Math.abs(d.depth || 0) > 0)) continue;
+          const wp = quatRot(ff.quat, [d.x || 0, d.y || 0, d.z || 0]).map((v, i) => v + ff.pos[i]);
+          const m = Math.max(4, Math.abs(d.depth || 0), d.r || 0) + 2;
+          for (const pf of pframes) {
+            const rel = quatRot(quatConj(pf.fr.quat), wp.map((v, i) => v - pf.fr.pos[i]));
+            if (rel[0] >= pf.cb.x0 - m && rel[0] <= pf.cb.x1 + m
+              && rel[1] >= pf.cb.y0 - m && rel[1] <= pf.cb.y1 + m
+              && rel[2] >= -m - pf.thk && rel[2] <= pf.thk * 2 + m) { near = true; break; }
+          }
+          if (near) break;
+        }
+        if (near) out.push(n);
+      }
+    }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(root);
+  return out;
+}
+
 function redrillPlansFurniture(root, plans) {
-  const fasters = fastenersAffectedByPlans(root, plans);
-  return fasters.length ? redrillFastenerBatch(root, fasters) : 0;
+  const map = new Map();
+  for (const f of fastenersAffectedByPlans(root, plans)) map.set(String(f.uid), f);
+  for (const f of fastenersNearPanels(root, scaledPanelsOf(plans))) map.set(String(f.uid), f);
+  const fasters = [...map.values()];
+  if (fasters.length) return redrillFastenerBatch(root, fasters);
+  validateFurniture(root);
+  return 0;
+}
+
+/**
+ * Пересверлить присадку крепежа, который после переноса/поворота панели
+ * оказался НА ней: если крепёж ранее был вынесен за контур (h.fast убран из
+ * panel.holes), в furnitureOfNodes он уже не попал — ищем геометрически по
+ * новой рамке панели. Плюс пересчёт крепежа, чьи отверстия уже на панели.
+ */
+function redrillFurnitureAroundPanels(root, panels) {
+  const list = (panels || []).filter(n => n && n.panel);
+  if (!list.length) return 0;
+  const map = new Map();
+  for (const f of fastenersNearPanels(root, list)) map.set(String(f.uid), f);
+  for (const p of list) {
+    for (const h of (p.panel.holes || [])) {
+      if (h.fast == null) continue;
+      const f = findNode(h.fast);
+      if (f && f.type === 'fastener' && f.fast && Array.isArray(f.fast.drill) && f.fast.drill.length) {
+        map.set(String(f.uid), f);
+      }
+    }
+  }
+  const fasters = [...map.values()];
+  if (fasters.length) return redrillFastenerBatch(root, fasters);
+  validateFurniture(root);
+  return 0;
 }
 
 /**
@@ -2831,9 +3302,10 @@ async function handleElasticResize(node, axes) {
   const applyAll = () => {
     for (const p of planList) applyElasticPlanModel(root, p);
     relayoutSchemesInPlans(root, planList, schemeOffsetsBefore);
-    // одиночную панель масштабируем без пересверливания: иначе присадка
-    // фурнитуры могла быть снята и не восстановлена (отверстия пропадали)
-    if (!planList.every(p => p && p.panel)) redrillPlansFurniture(root, planList);
+    // Присадка фурнитуры пересчитывается и для одиночной панели: при
+    // увеличении контура вынесенный за панель крепёж снова получает отверстия,
+    // при уменьшении — отверстия вне материала убираются/помечаются.
+    redrillPlansFurniture(root, planList);
   };
   applyAll();
   const reselect = () => {
@@ -3038,8 +3510,9 @@ async function handleElasticRotate(node, rot) {
       for (const fr of furn.frames) rebuildNodeObject(fr.node);
     } else {
       syncNodeTransform(objByUid.get(uk(node.uid)), node);
-      refreshFastenerHoles(node);
+      if (!node.panel) refreshFastenerHolesDeep(node);
     }
+    if (node.panel) redrillFurnitureAroundPanels(st.currentModel.root, [node]);
     refireCsgResults([node], objByUid);                    // §L14: операнд CSG
     reselect();
   };
@@ -3092,7 +3565,9 @@ async function handleElasticMove(node, delta) {
         for (const fr of furn.frames) rebuildNodeObject(fr.node);
       }
       refireCsgResults(before.map(b => b.n), objByUid);   // §L14: операнды CSG
-      for (const b of before) refreshFastenerHoles(b.n);
+      const selPanels = before.map(b => b.n).filter(n => n.panel);
+      if (selPanels.length) redrillFurnitureAroundPanels(st.currentModel.root, selPanels);
+      for (const b of before) if (!b.n.panel) refreshFastenerHolesDeep(b.n);
       refreshElasticHandles();
     };
     const revert = () => {
@@ -3142,9 +3617,11 @@ async function handleElasticMove(node, delta) {
       for (const fr of furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
       for (const p of panels) rebuildNodeObject(p);
       for (const fr of furn.frames) rebuildNodeObject(fr.node);
-    } else {
-      refreshFastenerHoles(node);                          // присадка едет вместе с фурнитурой
     }
+    // панель приехала на крепёж, потерявший отверстия ранее — пересверливаем;
+    // для не-панели (крепёж/схема/блок) пересчитываем всё поддерево
+    if (node.panel) redrillFurnitureAroundPanels(st.currentModel.root, [node]);
+    else refreshFastenerHolesDeep(node);
     refireCsgResults([node], objByUid);                    // §L14: операнд CSG
     const a2 = findNode(node.uid);
     if (a2) { selectByUids([uk(a2.uid)]); updateElasticHandles(a2); }
@@ -3260,6 +3737,9 @@ function applyTransformDeltas(label, entries) {
     }
     for (const p of touched) rebuildNodeObject(p);
     for (const g of groups) for (const fr of g.furn.frames) rebuildNodeObject(fr.node);
+    const movedPanels = list.map(b => b.node).filter(n => n && n.panel);
+    if (movedPanels.length) redrillFurnitureAroundPanels(root, movedPanels);
+    for (const b of list) if (b.node && !b.node.panel) refreshFastenerHolesDeep(b.node);
     refireCsgResults(list.map(b => b.node), objByUid);
     refreshElasticHandles();
   };
@@ -3626,6 +4106,321 @@ function meas3dClearAll() {
   markRenderDirty();
 }
 
+/* ── ИНСТРУМЕНТ ПЕРЕМЕЩЕНИЯ (Ctrl+D / кнопка «Редактирование») ──────────
+   Выделен элемент → клик стартовой точки (снап к углам/граням/центрам
+   сцены, в т.ч. других объектов) → ведение курсора показывает смещение
+   (readout у курсора + линия) → клик/Enter применяет, Tab открывает ввод
+   ΔX/ΔY/ΔZ числами, Esc отменяет. Перенос — handleElasticMove (фурнитура
+   едет вместе, присадка пересчитывается). */
+const moveTool = {
+  on: false, stage: 'origin', nodes: [], origin: null, hover: null,
+  snapCache: null, down: null, lastXY: null, popup: null, readout: null,
+  group: new THREE.Group(),
+};
+moveTool.group.name = 'movetool';
+scene.add(moveTool.group);
+
+function moveToolPointAt(clientX, clientY) {
+  const cam = st.activeCam;
+  const dom = renderer.domElement;
+  if (!cam || !dom || !st.modelGroup) return null;
+  const hit = pickPointAt(clientX, clientY);
+  let p = null;
+  if (hit && hit.point) p = hit.point.clone();
+  else {
+    const ref = moveTool.origin || controls.target;
+    const n = new THREE.Vector3();
+    cam.getWorldDirection(n);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, ref);
+    const r = dom.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, cam);
+    const out = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(plane, out)) return null;
+    p = out;
+  }
+  let snap = null;
+  if (moveTool.snapCache && moveTool.snapCache.length) {
+    const r = dom.getBoundingClientRect();
+    const near = nearestSnap([p.x, p.y, p.z], moveTool.snapCache, cam, r.width, r.height, 14, THREE);
+    if (near) {
+      p = new THREE.Vector3(...near.pt.p); snap = near.pt.kind;
+      // Перпендикулярная привязка: точка назначения — проекция СТАРТА на
+      // плоскость грани чужого объекта (не сама снап-точка): установка
+      // перпендикулярно другой панели от точки на своей.
+      const selUids = new Set(moveTool.nodes.map((n) => String(n.uid)));
+      if (moveTool.stage === 'drag' && moveTool.origin && near.pt.uid && !selUids.has(String(near.pt.uid))) {
+        const fr = modelWorldFrame(st.currentModel.root, near.pt.uid);
+        if (fr) {
+          const nrm = quatRot(fr.quat, [0, 0, 1]);
+          const nv = new THREE.Vector3(nrm[0], nrm[1], nrm[2]).normalize();
+          const rel = moveTool.origin.clone().sub(p);
+          p = moveTool.origin.clone().addScaledVector(nv, -rel.dot(nv));
+          snap = 'перпендикулярно';
+        }
+      }
+    }
+  }
+  return { p, snap };
+}
+
+function moveToolDelta() {
+  if (!moveTool.origin || !moveTool.hover) return null;
+  const d = moveTool.hover.p.clone().sub(moveTool.origin);
+  if (moveTool.ortho) {
+    // орто (Shift): только доминирующая мировая ось
+    const ax = [Math.abs(d.x), Math.abs(d.y), Math.abs(d.z)];
+    const m = Math.max(...ax);
+    if (ax[0] !== m) d.x = 0;
+    if (ax[1] !== m) d.y = 0;
+    if (ax[2] !== m) d.z = 0;
+  }
+  return d;
+}
+
+/** Фантом перемещаемых элементов: полупрозрачные копии в мировых координатах
+ *  (как у gumball), pivot — стартовая точка; едет за курсором на delta. */
+function moveToolGhostBuild() {
+  moveToolGhostClear();
+  if (!moveTool.origin || !moveTool.nodes.length) return;
+  const fill = new THREE.MeshBasicMaterial({
+    color: 0x4a90d9, transparent: true, opacity: 0.28,
+    depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+  });
+  const edge = new THREE.LineBasicMaterial({ color: 0x9fd0ff, transparent: true, opacity: 0.75, depthTest: false });
+  const g = new THREE.Group();
+  g.name = 'movetool-ghost';
+  g.renderOrder = 1001;
+  const p0 = moveTool.origin;
+  const inv = new THREE.Matrix4().makeTranslation(-p0.x, -p0.y, -p0.z);
+  for (const n of moveTool.nodes) {
+    const src = objByUid.get(uk(n.uid));
+    if (!src) continue;
+    src.updateWorldMatrix(true, true);
+    const c = src.clone(true);
+    const drop = [];
+    c.traverse((o) => {
+      if (o.userData && (o.userData.op || o.userData.issue || o.userData.panelSel || o.userData.furnitureEdge || o.userData.fastenerAnchor)) drop.push(o);
+      if (o.isMesh) o.material = fill;
+      else if (o.isLine || o.isLineSegments || o.isLineLoop) o.material = edge;
+    });
+    for (const o of drop) if (o.parent) o.parent.remove(o);
+    c.matrixAutoUpdate = false;
+    c.matrix.copy(src.matrixWorld).premultiply(inv);
+    c.matrixWorldNeedsUpdate = true;
+    g.add(c);
+  }
+  g.position.copy(p0);
+  moveTool.ghost = g;
+  moveTool.ghostMats = [fill, edge];
+  scene.add(g);
+}
+function moveToolGhostClear() {
+  if (!moveTool.ghost) return;
+  if (moveTool.ghost.parent) moveTool.ghost.parent.remove(moveTool.ghost);
+  for (const m of moveTool.ghostMats || []) if (m && m.dispose) m.dispose();
+  moveTool.ghost = null;
+  moveTool.ghostMats = null;
+}
+
+function moveToolReadout(cx, cy, d) {
+  if (!moveTool.readout) {
+    const el = document.createElement('div');
+    el.id = 'movetool-readout';
+    el.style.cssText = 'position:fixed;z-index:400;pointer-events:none;background:var(--bv-bg-raised);border:1px solid var(--bv-accent);'
+      + 'border-radius:var(--bv-r-sm);padding:3px 8px;font:var(--bv-fs-sm) var(--bv-font-mono);color:var(--bv-ink);box-shadow:var(--bv-shadow-2);white-space:nowrap';
+    document.body.appendChild(el);
+    moveTool.readout = el;
+  }
+  const f = (v) => (v >= 0 ? '+' : '') + (Math.round(v * 10) / 10);
+  const snapTxt = (moveTool.hover && moveTool.hover.snap ? ' · снап: ' + moveTool.hover.snap : '') + (moveTool.ortho ? ' · орто' : '');
+  moveTool.readout.textContent = 'ΔX ' + f(d.x) + '  ΔY ' + f(d.y) + '  ΔZ ' + f(d.z)
+    + '  = ' + (Math.round(d.length() * 10) / 10) + ' мм' + snapTxt + '  (Tab — числа)';
+  moveTool.readout.style.left = (cx + 16) + 'px';
+  moveTool.readout.style.top = (cy + 14) + 'px';
+}
+function moveToolReadoutHide() {
+  if (moveTool.readout) { moveTool.readout.remove(); moveTool.readout = null; }
+}
+
+function moveToolDraw(cx, cy) {
+  meas3dClearGroup(moveTool.group);
+  if (moveTool.origin) moveTool.group.add(meas3dMarker(moveTool.origin, 0xffaa00));
+  if (moveTool.hover) {
+    moveTool.group.add(meas3dMarker(moveTool.hover.p, moveTool.hover.snap ? 0x62d996 : 0x3aa0ff));
+    if (moveTool.origin) moveTool.group.add(meas3dLine(moveTool.origin, moveTool.hover.p, 0xffaa00));
+  }
+  const d = moveToolDelta();
+  if (moveTool.ghost && d && moveTool.origin) moveTool.ghost.position.copy(moveTool.origin).add(d);
+  if (d && cx != null) moveToolReadout(cx, cy, d);
+  else moveToolReadoutHide();
+  markRenderDirty();
+}
+
+function moveToolCommit(deltaOverride) {
+  const d = deltaOverride || moveToolDelta();
+  if (!d || !moveTool.nodes.length) return;
+  if (moveTool.nodes.length === 1) handleElasticMove(moveTool.nodes[0], d);
+  else handleElasticMove({ uids: moveTool.nodes.map((n) => String(n.uid)) }, d);
+  moveTool.origin = null;
+  moveTool.hover = null;
+  moveTool.stage = 'origin';
+  moveToolGhostClear();
+  moveToolDraw();
+  setStats('перемещение: сдвиг применён');
+}
+
+function moveToolPopupClose() {
+  if (moveTool.popup) { moveTool.popup.remove(); moveTool.popup = null; }
+}
+
+function moveToolNumericInput() {
+  moveToolPopupClose();
+  const d = moveToolDelta() || new THREE.Vector3();
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;z-index:400;background:var(--bv-bg-raised);border:1px solid var(--bv-accent);'
+    + 'border-radius:var(--bv-r-sm);padding:6px 10px;font:var(--bv-fs) var(--bv-font-ui);color:var(--bv-ink);box-shadow:var(--bv-shadow-2)';
+  const [mx, my] = moveTool.lastXY || [200, 200];
+  box.style.left = (mx + 16) + 'px';
+  box.style.top = (my + 14) + 'px';
+  const f1 = (v) => Math.round(v * 10) / 10;
+  box.innerHTML = '<span style="color:var(--bv-ink-2)">Смещение Δ</span> '
+    + ['X', 'Y', 'Z'].map((ax, i) =>
+      '<label style="margin-left:6px">' + ax + ' <input type="number" step="0.1" style="width:64px;background:var(--bv-bg-control);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-xs);color:var(--bv-ink);padding:2px 5px" value="' + f1([d.x, d.y, d.z][i]) + '"/></label>').join('')
+    + ' <span style="color:var(--bv-ink-3)">мм · Enter — применить, Esc — отмена</span>';
+  document.body.appendChild(box);
+  moveTool.popup = box;
+  const inputs = [...box.querySelectorAll('input')];
+  inputs[0].focus(); inputs[0].select();
+  const apply = () => {
+    const vals = inputs.map((inp) => evalNumericField(inp.value, 0));
+    moveToolPopupClose();
+    if (vals.some((v) => v == null)) { setStats('перемещение: неверные значения'); return; }
+    moveToolCommit(new THREE.Vector3(vals[0], vals[1], vals[2]));
+    if (moveTool.on) setStats('перемещение: укажите стартовую точку следующего сдвига (Esc — выход)');
+  };
+  box.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') apply();
+    else if (e.key === 'Escape') moveToolPopupClose();
+    else if (e.key === 'Tab') {
+      e.preventDefault();
+      const i = inputs.indexOf(document.activeElement);
+      const nx = inputs[(i + (e.shiftKey ? -1 : 1) + inputs.length) % inputs.length];
+      if (nx) { nx.focus(); nx.select(); }
+    }
+  });
+}
+
+function moveToolSetOn(on) {
+  if (on && !pickedNodes().length) { setStats('Перемещение: сначала выделите элемент'); return; }
+  moveToolPopupClose();
+  moveToolGhostClear();
+  moveTool.on = !!on;
+  moveTool.stage = 'origin';
+  moveTool.origin = null;
+  moveTool.hover = null;
+  meas3dClearGroup(moveTool.group);
+  moveToolReadoutHide();
+  if (moveTool.on) {
+    moveTool.nodes = pickedNodes();
+    moveTool.snapCache = st.modelGroup ? collectSnapPoints(st.modelGroup, THREE) : null;
+    renderer.domElement.style.cursor = 'crosshair';
+    controls.enableRotate = false;   // зум/панорама остаются доступны
+    elasticHandles.hide();           // gumball на время перемещения скрыт и неактивен
+    if (contourHandles) contourHandles.hide();
+    setStats('Перемещение: кликните стартовую точку (снап к углам/серединам/центрам) — затем точку назначения; Tab — ввод смещения');
+  } else {
+    renderer.domElement.style.cursor = '';
+    controls.enableRotate = true;
+    refreshElasticHandles();         // вернуть gumball под текущее выделение
+    setStats('Перемещение: выключено');
+  }
+  markRenderDirty();
+}
+
+// клики перемещения — capture на окне (как измерение): клик <6px — точка.
+// Цель — не строго canvas: поверх него лежат прозрачные оверлеи (скрипты),
+// клик по 3D всё равно должен работать; отсекаем только интерактивные зоны.
+const moveToolOnCanvas = (e) => {
+  if (e.target === renderer.domElement) return true;
+  const r = renderer.domElement.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return false;
+  return !(e.target.closest && e.target.closest('input, select, textarea, button, .phead'));
+};
+window.addEventListener('pointerdown', e => {
+  if (!moveTool.on || e.button !== 0 || !moveToolOnCanvas(e)) return;
+  moveTool.down = { x: e.clientX, y: e.clientY, stage: moveTool.stage };
+  // рамка выделения на этот клик не должна стартовать (Shift — панорама, её не блокируем)
+  if (!e.shiftKey) e.stopPropagation();
+}, true);
+window.addEventListener('pointermove', e => {
+  if (!moveTool.on || !moveToolOnCanvas(e)) return;
+  moveTool.lastXY = [e.clientX, e.clientY];
+  moveTool.ortho = !!e.shiftKey;
+  // подсветка и на выборе стартовой точки (origin), и на ведении (drag)
+  moveTool.hover = moveToolPointAt(e.clientX, e.clientY);
+  moveToolDraw(e.clientX, e.clientY);
+}, true);
+window.addEventListener('pointerup', e => {
+  if (!moveTool.on || e.button !== 0 || !moveTool.down || !moveToolOnCanvas(e)) return;
+  const moved = Math.hypot(e.clientX - moveTool.down.x, e.clientY - moveTool.down.y);
+  const downStage = moveTool.down.stage;
+  moveTool.down = null;
+  if (moveTool.popup) return;
+  // отпускание после драга в стадии назначения — применяем по точке отпускания
+  if (downStage === 'drag' && moveTool.stage === 'drag') {
+    e.stopPropagation();
+    e.preventDefault();
+    const pt = moveToolPointAt(e.clientX, e.clientY);
+    if (pt) { moveTool.hover = pt; moveToolCommit(); }
+    return;
+  }
+  if (moved > 6) return;
+  const pt = moveToolPointAt(e.clientX, e.clientY);
+  if (!pt) return;
+  e.stopPropagation();
+  e.preventDefault();
+  if (moveTool.stage === 'origin') {
+    moveTool.origin = pt.p;
+    moveTool.hover = pt;
+    moveTool.stage = 'drag';
+    moveToolGhostBuild();
+    moveToolDraw(e.clientX, e.clientY);
+    setStats('Перемещение: стартовая точка' + (pt.snap ? ' (снап: ' + pt.snap + ')' : '') + ' — укажите назначение (Tab — числа, Esc — отмена)');
+  } else {
+    moveTool.hover = pt;
+    moveToolCommit();
+  }
+}, true);
+window.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+    if (e.target.closest && e.target.closest('input, select, textarea')) return;
+    e.preventDefault();
+    moveToolSetOn(!moveTool.on);
+    return;
+  }
+  if (!moveTool.on) return;
+  if (moveTool.popup) return;                     // у попапа свой keydown
+  if (e.key === 'Escape') {
+    e.stopPropagation();
+    e.preventDefault();
+    if (moveTool.stage === 'drag') {
+      moveTool.origin = null; moveTool.hover = null; moveTool.stage = 'origin';
+      moveToolGhostClear();
+      moveToolDraw();
+      setStats('Перемещение: точка назначения отменена — укажите стартовую');
+    } else moveToolSetOn(false);
+  } else if (e.key === 'Tab' && moveTool.stage === 'drag') {
+    e.preventDefault();
+    moveToolNumericInput();
+  } else if (e.key === 'Enter' && moveTool.stage === 'drag') {
+    e.preventDefault();
+    moveToolCommit();
+    if (moveTool.on) setStats('Перемещение: укажите стартовую точку следующего сдвига (Esc — выход)');
+  }
+}, true);
+
 // клики измерения — в capture на окне: раньше orbit/marquee/gumball на канвасе.
 // Дистанция клика <6px — это постановка точки, а не вращение/рамка.
 window.addEventListener('pointerdown', e => {
@@ -3701,6 +4496,37 @@ function rebuildScene() {
 }
 
 /**
+ * Единый вид узла панели независимо от источника (файл/скрипт): недостающие
+ * поля досчитываются как в адаптере .b3d (gsize := габарит контура, z =
+ * толщина; visible/front/tex — дефолты носителей). Панели из файлов и из
+ * скриптов — одни сущности и не должны отличаться структурно.
+ */
+function normalizePanelFields(root) {
+  if (!root) return;
+  const walk = (n) => {
+    if (!n) return;
+    if (n.visible === undefined) n.visible = 1;
+    if (n.panel && n.type !== 'block') {
+      const p = n.panel;
+      if (p.front === undefined) p.front = 2;
+      if (p.tex === undefined) p.tex = 0;
+      if (p.contour) {
+        const cb = contourBBox(p.contour);
+        if (cb && isFinite(cb.x0)) {
+          p.contourBB = { x0: cb.x0, y0: cb.y0, x1: cb.x1, y1: cb.y1 };
+          n.gsize = {
+            x: round3(cb.x1 - cb.x0), y: round3(cb.y1 - cb.y0),
+            z: Math.abs(Number(p.thickness) || 0),
+          };
+        }
+      }
+    }
+    for (const c of n.children || []) walk(c);
+  };
+  walk(root);
+}
+
+/**
  * Точечно привести сцену к новому дереву модели (скрипт, откат истории).
  * Пересобираются только добавленные/изменённые узлы, BREP — только их панели;
  * остальная сцена (и её BREP) остаётся на месте.
@@ -3710,6 +4536,7 @@ function syncSceneModel(root) {
   bumpHoverScene();
   markRenderDirty();
   st.currentModel.root = root;
+  normalizePanelFields(root);
   validateFurniture(root);
   st.currentModel.stats = statsFromTree(root);
   if (!st.modelGroup) { rebuildScene(); return true; }
@@ -4006,10 +4833,30 @@ function marqueeEntries() {
   const w = innerWidth, h = innerHeight;
   for (const [uid, o] of objByUid) {
     const nd = o.userData && o.userData.node;
-    if (!nd || !o.visible) continue;
+    if (!nd || !isShown(o)) continue;
     if (kindOfNode(nd) !== NODE_KIND.SOLID) continue;  // чертёжные/спрайты мимо рамки
-    const b = projectNodeBounds(o, st.activeCam, w, h);
-    if (b) out.push({ uid: String(uid), b });
+    // Только узлы с СОБСТВЕННОЙ геометрией (не контейнеры: корень, блок,
+    // схема). Раньше рамка «пересечение» ловила bbox группы/корня и выделяла
+    // её целиком, даже если в рамке не было ни одной детали.
+    // Геометрию ищем РЕКУРСИВНО: у фурнитуры тело/сверления лежат внутри
+    // группы `furniture-body`, а не прямыми детьми объекта узла.
+    const own = [];
+    const collectOwn = (obj) => {
+      for (const d of obj.children || []) {
+        const dn = d.userData && d.userData.node;
+        if (dn && dn !== nd) continue; // чужой узел (дочерний блок/панель/крепёж)
+        if (d.geometry && (d.isMesh || d.isLine || d.isLineSegments || d.isSprite)
+          && !(d.userData && (d.userData.op || d.userData.issue || d.userData.edge || d.userData.edgeLayer))
+          && isShown(d)) own.push(d);
+        collectOwn(d);
+      }
+    };
+    collectOwn(o);
+    if (!own.length) continue;
+    // Экранная проекция настоящих боксов мешей узла (повёрнутых!), а не
+    // мирового AABB дерева: тонкая/повёрнутая панель не даёт ложных попаданий.
+    const polys = projectObjectsPolys(own, st.activeCam, w, h);
+    if (polys.length) out.push({ uid: String(uid), polys });
   }
   return out;
 }
@@ -4929,6 +5776,61 @@ function resizeElasticBlockTo(node, axis, size) {
   return true;
 }
 
+/**
+ * НОВЫЙ РАЗМЕР одиночной панели из свойств: направление роста — от привязки
+ * манипулятора (gumball): угол/грань фиксируют неподвижную сторону (рост от
+ * якоря), центр (или грань чужой оси) — симметрично от середины.
+ * localAxis: 0 = локальная X панели, 1 = локальная Y; curLen — текущий габарит.
+ */
+/** План ресайза панели от якоря gumball (общий для одиночной и групповой правки). */
+function planPanelSizeEdit(node, localAxis, target, curLen) {
+  if (!node || !node.panel || node.type === 'block') return null;
+  target = Number(target); curLen = Number(curLen);
+  if (!(target > 1) || !(target <= 10000) || !(curLen > 0) || Math.abs(target - curLen) < 1e-9) return null;
+  const root = st.currentModel.root;
+  const frame = modelWorldFrame(root, node.uid);
+  const e = [0, 0, 0]; e[localAxis] = 1;
+  const d = quatRot(frame ? frame.quat : [0, 0, 0, 1], e);
+  let worldAxis = 0;
+  for (let a = 1; a < 3; a++) if (Math.abs(d[a]) > Math.abs(d[worldAxis])) worldAxis = a;
+  const s = d[worldAxis] >= 0 ? 1 : -1;
+  const a = gumballState.anchor || { kind: 'center' };
+  let fixed = null;                       // локальная неподвижная сторона; null = от центра
+  if (a.kind === 'corner') fixed = localAxis === 0 ? (a.idx & 1) : ((a.idx >> 1) & 1);
+  else if (a.kind === 'face' && a.axis === localAxis) fixed = a.side ? 1 : 0;
+  if (fixed === null) {
+    return planPanelResizeModel(root, { uid: node.uid, axis: worldAxis, center: true, length: target });
+  }
+  const movingLocal = 1 - fixed;
+  const worldSide = s > 0 ? movingLocal : 1 - movingLocal;
+  const delta = (movingLocal === 1 ? 1 : -1) * (target - curLen) * s;
+  return planPanelResizeModel(root, { uid: node.uid, axis: worldAxis, delta, side: worldSide });
+}
+
+function applyPanelSizeEdit(node, localAxis, target, curLen) {
+  const root = st.currentModel.root;
+  const plan = planPanelSizeEdit(node, localAxis, target, curLen);
+  if (!plan) { setStats('ресайз панели не применим'); return false; }
+  const a = gumballState.anchor || { kind: 'center' };
+  let fixed = null;
+  if (a.kind === 'corner') fixed = localAxis === 0 ? (a.idx & 1) : ((a.idx >> 1) & 1);
+  else if (a.kind === 'face' && a.axis === localAxis) fixed = a.side ? 1 : 0;
+  const snap = snapshotElasticPlans([plan]);
+  const applyAll = () => { applyElasticPlanModel(root, plan); redrillPlansFurniture(root, [plan]); };
+  applyAll();
+  const reselect = () => {
+    applyPlansToScene([plan]);
+    const n2 = findNode(node.uid);
+    if (n2) { selectByUids([uk(n2.uid)]); updateElasticHandles(n2); showInfo(n2); }
+  };
+  histOp('Размер панели ' + (node.name || node.uid) + ' ' + (localAxis === 0 ? 'X' : 'Y') + ': ' + round3(target) + ' мм',
+    () => { restoreElasticTree(snap); applyAll(); reselect(); },
+    () => { restoreElasticTree(snap); reselect(); });
+  setStats('размер панели ' + (localAxis === 0 ? 'по X' : 'по Y') + ': ' + round3(target) + ' мм'
+    + (fixed === null ? ' (от центра)' : ' (от ' + (fixed ? '+стороны' : '−стороны') + ' привязки)'));
+  return true;
+}
+
 const AXIS_NAME = ['X', 'Y', 'Z'];
 
 // ── Фурнитура в свойствах узла (деталь/блок): список, замена, удаление ───
@@ -5020,13 +5922,41 @@ function stripFastHoles(panels, uid) {
  */
 function refreshFastenerHoles(node) {
   if (!node || !node.fast || !Array.isArray(node.fast.drill) || !node.fast.drill.length) return [];
-  const panels = panelsOfFastener(node.uid);
-  if (!panels.length) return [];
+  // Панели ДО и ПОСЛЕ пересверливания: при уносе крепежа за панель отверстия
+  // снимаются (панель надо пересобрать без выреза), при возврате на панель —
+  // добавляются (панель раньше не находилась через panelsOfFastener и не
+  // пересверливалась).
+  const panels = new Map();
+  for (const p of panelsOfFastener(node.uid)) panels.set(String(p.uid), p);
   redrillFastener(st.currentModel.root, node.uid);
   validateFurniture(st.currentModel.root);
-  for (const p of panels) rebuildNodeObject(p);
+  for (const p of panelsOfFastener(node.uid)) panels.set(String(p.uid), p);
+  for (const p of panels.values()) rebuildNodeObject(p);
   rebuildNodeObject(node);   // цвет рёбер тела — по свежему _fastHealth
-  return panels;
+  return [...panels.values()];
+}
+
+/**
+ * Пересверлить присадку узла и его поддерева после переноса/поворота:
+ * у схемы/блока крепежа сам узел — не `fastener`, а отверстия принадлежат
+ * его fastener-детям; раньше они оставались на старом месте.
+ */
+function refreshFastenerHolesDeep(node) {
+  if (!node) return [];
+  if (node.type === 'fastener') return refreshFastenerHoles(node);
+  const fasts = fastenersInSubtree(node).filter(f => f && f.fast && Array.isArray(f.fast.drill) && f.fast.drill.length);
+  if (!fasts.length) return [];
+  redrillFastenerBatch(st.currentModel.root, fasts);
+  return panelsOfFastenerTree(fasts);
+}
+function panelsOfFastenerTree(fasts) {
+  const out = [];
+  const seen = new Set();
+  for (const f of fasts) for (const p of panelsOfFastener(f.uid)) {
+    const k = String(p.uid);
+    if (!seen.has(k)) { seen.add(k); out.push(p); }
+  }
+  return out;
 }
 
 /** Убрать отверстия, чей владелец-fastener больше не существует (после схемы). */
@@ -5051,13 +5981,15 @@ function redrillFastenerBatch(root, fasters, opts = {}) {
   const uniq = [...new Map((fasters || []).map(f => [String(f.uid), f])).values()]
     .filter(f => f && f.type === 'fastener' && f.fast && Array.isArray(f.fast.drill) && f.fast.drill.length);
   if (!uniq.length) return 0;
-  const panels = new Set();
+  const panels = new Map();
+  // панели со старыми отверстиями (их надо пересобрать и после исчезновения разреза)
+  for (const f of uniq) for (const p of panelsOfFastener(f.uid)) panels.set(String(p.uid), p);
   for (const f of uniq) {
     redrillFastener(root, f.uid);
-    for (const p of panelsOfFastener(f.uid)) panels.add(p);
+    for (const p of panelsOfFastener(f.uid)) panels.set(String(p.uid), p);
   }
   validateFurniture(root);
-  for (const p of panels) rebuildNodeObject(p);
+  for (const p of panels.values()) rebuildNodeObject(p);
   if (opts.rebuildFast !== false) for (const f of uniq) rebuildNodeObject(f);
   return uniq.length;
 }
@@ -5272,6 +6204,70 @@ function editTargets() {
   return getSelected().map(findNode).filter(n => n && n.panel);
 }
 
+/* Подсветки свойств панели на 3D: стрелка текстуры / плоскость лицевой стороны.
+   Показываются, пока курсор/фокус на соответствующей строке свойств. */
+let propOverlay = null;
+function hidePropOverlay() {
+  if (!propOverlay) return;
+  const o = propOverlay;
+  propOverlay = null;
+  if (o.parent) o.parent.remove(o);
+  o.traverse(c => { if (c.geometry) c.geometry.dispose(); if (c.material) c.material.dispose(); });
+  markRenderDirty();
+}
+function panelOverlayBox(node) {
+  const o = objByUid.get(uk(node.uid));
+  if (!o || !node.panel || !node.panel.contour) return null;
+  const cb = contourBBox(node.panel.contour);
+  const w = cb.x1 - cb.x0, hh = cb.y1 - cb.y0;
+  if (!(w > 0 && hh > 0)) return null;
+  return { o, x0: cb.x0, y0: cb.y0, w, h: hh, t: Math.abs(Number(node.panel.thickness) || 16) };
+}
+/** Стрелка вдоль текстуры: tex=1 — по локальной X, tex=2 — по Y, tex=0 — по X (default). */
+function showTexArrow(node) {
+  hidePropOverlay();
+  const tex = Number(node.panel && node.panel.tex) || 0;
+  if (tex === 3) return;                                  // произвольная — угол не храним
+  const b = panelOverlayBox(node);
+  if (!b) return;
+  const vert = tex === 2;
+  const len = (vert ? b.h : b.w) * 1.15;
+  const dir = new THREE.Vector3(vert ? 0 : 1, vert ? 1 : 0, 0);
+  const origin = new THREE.Vector3(
+    b.x0 + b.w / 2 - dir.x * len / 2, b.y0 + b.h / 2 - dir.y * len / 2,
+    b.t + Math.max(b.w, b.h) * 0.02);
+  const arrow = new THREE.ArrowHelper(dir, origin, len, 0xffaa00, Math.min(len * 0.12, 40), Math.min(len * 0.07, 24));
+  b.o.add(arrow);
+  propOverlay = arrow;
+  markRenderDirty();
+}
+/**
+ * Плоскость лицевой стороны (бордовая, с гранями): домен FrontFace —
+ * 0 = лицевая HighZ (сторона 1), 1 = обратная LowZ (сторона 2), 2 = не назначена.
+ */
+function showFrontPlane(node) {
+  hidePropOverlay();
+  const fr = Number(node.panel && node.panel.front);
+  if (fr !== 0 && fr !== 1) return;                       // не назначена — подсвечивать нечего
+  const b = panelOverlayBox(node);
+  if (!b) return;
+  const geo = new THREE.PlaneGeometry(b.w, b.h);
+  const grp = new THREE.Group();
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    color: 0x800020, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthTest: false,
+  }));
+  m.renderOrder = 999;
+  const edges = new THREE.LineSegments(
+    new THREE.EdgesGeometry(geo),
+    new THREE.LineBasicMaterial({ color: 0x800020, depthTest: false }));
+  edges.renderOrder = 1000;
+  grp.add(m, edges);
+  grp.position.set(b.x0 + b.w / 2, b.y0 + b.h / 2, fr === 0 ? b.t + 0.5 : -0.5);
+  b.o.add(grp);
+  propOverlay = grp;
+  markRenderDirty();
+}
+
 function showInfo(n) {
   // панель «Свойства» по спеке БАЗИС 3.3; массив = групповой выбор
   const el = document.getElementById('info');
@@ -5286,6 +6282,7 @@ function showInfo(n) {
     return;
   }
   if (!n || (Array.isArray(n) && !n.length)) {
+    hidePropOverlay();
     infoNode = null; clearSelOp();
     // ВЫДЕЛЕНИЕ СНЯТО ⇒ манипулятор должен исчезнуть. Раньше здесь был
     // ранний return, и elasticHandles.hide() (ниже по функции) не
@@ -5307,33 +6304,59 @@ function showInfo(n) {
   infoNode = n;
   const p = n.panel, f = n.fast, b = n.body;
   const nk = (k, val, cls) => '<input class="nin ' + (cls || '') + '" data-nk="' + k + '" value="' + escA(val == null ? '' : val) + '"/>';
+  const selOpt = (k, val, opts) => '<select class="nin nin-num" data-nk="' + k + '">'
+    + opts.map(([v, l]) => '<option value="' + v + '"' + (Number(val) === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>';
   let h = '<table class="ptable"><colgroup><col style="width:40%"><col></colgroup>';
   h += '<tr class="phead"><td colspan="2">' + esc(n.artPos || '') + ' ' + esc(n.name || '') + '</td></tr>';
   h += row('Имя', nk('name', n.name)) + row('Позиция', nk('artPos', n.artPos)) + row('Обозначение', nk('desig', n.desig));
   h += row('Тип объекта', esc(n.type || '') + (n.furnType ? ' / ' + esc(n.furnType) : ''));
-  h += row('Видимый', isHidden(n.visible) ? 'Нет' : 'Да');
+  h += row('Видимый', '<select class="nin" data-nk="visible">'
+    + '<option value="1"' + (!isHidden(n.visible) ? ' selected' : '') + '>Да</option>'
+    + '<option value="0"' + (isHidden(n.visible) ? ' selected' : '') + '>Нет</option></select>');
   const fh = n._fastHealth;
   if (fh) {
     const mark = fh.status === 'error' ? '✕ ' : fh.status === 'warning' ? '! ' : fh.status === 'ok' ? '✓ ' : '— ';
     h += secRow('Проверка установки') + row('Статус', mark + esc(fh.text));
     if (fh.parts) h += row('Форм сверления', fh.holes + ' / ' + fh.parts + ' (отверстий / форм)');
   }
-  if (n.panel && n.panel.matColor) {
-    const mc = tcolorHex(n.panel.matColor);
-    h += row('Цвет материала', '<span class="csw" style="background:' + mc + '"></span> ' + mc);
-  } else h += row('Цвет материала', '<span class="csw" style="background:#000000"></span> материал из БД');
-  if (n.panel && (n.panel.matArt || n.panel.tex)) h += row('Текстура', esc(n.panel.matArt || n.panel.tex || ''));
+  if (n.panel) {
+    // цвет материала — нативный picker (как клик по свотчу в структуре)
+    const mc = n.panel.matColor ? tcolorHex(n.panel.matColor) : '#000000';
+    h += row('Цвет материала', '<input type="color" class="nin pv-color" data-nk="matColor" value="' + mc + '" title="Цвет материала: ' + mc + '"/>');
+  }
   if (n.pos) h += secRow('Положение (ЛСК владельца)') + row('X', nk('pos.x', n.pos.x, 'nin-num')) + row('Y', nk('pos.y', n.pos.y, 'nin-num')) + row('Z', nk('pos.z', n.pos.z, 'nin-num'));
-  if (n.gsize && (n.gsize.x || n.gsize.y || n.gsize.z)) {
-    let gs = n.gsize, src = 'XML';
-    const o = n.uid && objByUid.get(uk(n.uid));
-    const mm = o && (o.isMesh ? o : (o.children || []).find(c => c.isMesh));
-    if (mm && mm.userData.brep && mm.geometry) {
-      mm.geometry.computeBoundingBox();
-      const s = mm.geometry.boundingBox.getSize(new THREE.Vector3());
-      if (s.x > 0 && s.y > 0 && s.z > 0) { gs = { x: +s.x.toFixed(1), y: +s.y.toFixed(1), z: +s.z.toFixed(1) }; src = 'BREP'; }
+  {
+    // Габарит: gsize узла, а у скриптовых панелей его нет — из контура.
+    let gs = (n.gsize && (n.gsize.x || n.gsize.y || n.gsize.z)) ? n.gsize : null;
+    let src = 'XML';
+    if (!gs && p && p.contour) {
+      const cb = contourBBox(p.contour);
+      if (cb.x1 > cb.x0 || cb.y1 > cb.y0) {
+        gs = { x: +(cb.x1 - cb.x0).toFixed(1), y: +(cb.y1 - cb.y0).toFixed(1), z: Math.abs(Number(p.thickness) || 0) };
+        src = 'контур';
+      }
     }
-    h += secRow('Габариты (' + src + ')') + row('Длина × Ширина × Толщина', gs.x + ' × ' + gs.y + ' × ' + gs.z + ' мм');
+    if (gs) {
+      const o = n.uid && objByUid.get(uk(n.uid));
+      const mm = o && (o.isMesh ? o : (o.children || []).find(c => c.isMesh));
+      if (mm && mm.userData.brep && mm.geometry) {
+        mm.geometry.computeBoundingBox();
+        const s = mm.geometry.boundingBox.getSize(new THREE.Vector3());
+        if (s.x > 0 && s.y > 0 && s.z > 0) { gs = { x: +s.x.toFixed(1), y: +s.y.toFixed(1), z: +s.z.toFixed(1) }; src = 'BREP'; }
+      }
+      // Высота — первый размер, вдоль текстуры (tex=2 вертикаль: вдоль локальной Y);
+      // у панели все три габариты редактируемы, рост — от привязки манипулятора.
+      const t2 = Number(p && p.tex) === 2;
+      if (p && n.type !== 'block') {
+        const hint = ' title="Рост — от привязки манипулятора (угол/грань/центр)"';
+        h += secRow('Габариты (' + src + ')')
+          + row('Высота', nk('gsize.first', t2 ? gs.y : gs.x, 'nin-num') + '<span' + hint + '> мм</span>')
+          + row('Ширина', nk('gsize.second', t2 ? gs.x : gs.y, 'nin-num') + '<span' + hint + '> мм</span>')
+          + row('Толщина', nk('p.thickness', p.thickness, 'nin-num') + ' мм');
+      } else {
+        h += secRow('Габариты (' + src + ')') + row('Высота × Ширина × Толщина', (t2 ? gs.y : gs.x) + ' × ' + (t2 ? gs.x : gs.y) + ' × ' + gs.z + ' мм');
+      }
+    }
   }
   if (isFastenerScheme(n)) {
     const si = schemeInfo(n);
@@ -5366,12 +6389,16 @@ function showInfo(n) {
     }
   }
   if (p) {
-    h += secRow('Материал') + row('Наименование', esc(p.mat || ''));
+    // материал: «Имя\rАртикул» — в поле имя (артикул сохраняется суффиксом)
+    const matName = String(p.mat || '').split('\r')[0];
+    h += secRow('Материал') + row('Наименование', nk('p.mat', matName));
     if (p.matArt) h += row('Артикул', p.matArt);
     const hs = (p.holes || []).map(h => h._health).filter(Boolean);
     const he = hs.filter(x => x.status === 'error').length, hw = hs.filter(x => x.status === 'warning').length;
     if (he || hw) h += row('Проверка присадки', (he ? '✕ ' + he + ' ошиб. ' : '') + (hw ? '! ' + hw + ' предупр.' : ''));
-    h += row('Толщина', nk('p.thickness', p.thickness, 'nin-num')) + row('Направление текстуры', nk('p.tex', p.tex, 'nin-num')) + row('Лицевая сторона', nk('p.front', p.front, 'nin-num'));
+    h += row('Направление текстуры', selOpt('p.tex', p.tex, [[0, 'Не задана'], [1, 'Горизонтально'], [2, 'Вертикально'], [3, 'Произвольно']]))
+      // домен FrontFace: 2 = не назначена, 0 = лицевая HighZ (сторона 1), 1 = обратная LowZ (сторона 2)
+      + row('Лицевая сторона', selOpt('p.front', p.front == null ? 2 : p.front, [[2, 'Не задана'], [0, '1'], [1, '2']]));
     h += '<tr><td class="label"></td><td class="value"><button id="matReplaceBtn">Заменить…</button></td></tr>';
     if (p.butts && p.butts.length) {
       const gs = edgeGroups(p);
@@ -5426,8 +6453,8 @@ function showInfo(n) {
   const dv = el.querySelector('#dimVal');
   if (dv) {
     const applyDim = () => {
-      const v = Number(dv.value);
-      if (!isFinite(v)) { showInfo(n); return; }
+      const v = evalNumericField(dv.value, Number(dv.dataset.cur ?? dv._startVal ?? dval));
+      if (v == null || !isFinite(v)) { showInfo(n); return; }
       if (!applyDrivingDimension(n, v)) showInfo(n);
     };
     dv.addEventListener('change', applyDim);
@@ -5488,6 +6515,20 @@ function showInfo(n) {
     editElasticPlanes(n, 'Добавлена секущая плоскость ' + AXIS_NAME[axis], () => { addElasticPlane(n, axis); });
   }));
   bindPropEdit(el, n);
+  tryFocusPending();
+  // курсор/фокус на строке текстуры/лицевой стороны → подсветка детали в 3D
+  hidePropOverlay();
+  for (const [sel, fn] of [['select[data-nk="p.tex"]', showTexArrow], ['select[data-nk="p.front"]', showFrontPlane]]) {
+    const sEl = el.querySelector(sel);
+    if (!sEl) continue;
+    const tr = sEl.closest('tr');
+    const on = () => fn(n);
+    if (tr) tr.addEventListener('mouseenter', on);
+    sEl.addEventListener('focus', on);
+    sEl.addEventListener('change', on);
+    if (tr) tr.addEventListener('mouseleave', () => hidePropOverlay());
+    sEl.addEventListener('blur', () => hidePropOverlay());
+  }
   // восстановить подсветку строк после перерендера; невалидная (undo/del) → снять её
   if (selOps.length && n.panel) {
     selOps = selOps.filter(s => el.querySelector('tr.oprow[data-kind="' + s.kind + '"][data-i="' + s.i + '"]'));
@@ -6081,10 +7122,6 @@ function editPanelPosWithSchemes(n, ax, val) {
   if (!n || !n.panel) return;
   const root = st.currentModel.root;
   const furn = furnitureOfNodes(root, [n]);
-  if (!furn || !furn.frames.length) {
-    editNode(n, 'Позиция ' + ax + ' → ' + val, nn => { nn.pos = nn.pos || { x: 0, y: 0, z: 0 }; nn.pos[ax] = val; });
-    return;
-  }
   const beforePos = n.pos ? { ...n.pos } : { x: 0, y: 0, z: 0 };
   const delta = Number(val) - (Number(beforePos[ax]) || 0);
   // pos.* — ЛОКАЛЬНАЯ ось панели, а фурнитура двигается в мире: переводим ось
@@ -6098,47 +7135,147 @@ function editPanelPosWithSchemes(n, ax, val) {
   const dir = quatRot(quatMul(qw, quatConj(qn)), unit);
   const world = { x: dir[0] * delta, y: dir[1] * delta, z: dir[2] * delta };
   const panels = new Set([n]);
-  for (const p of furn.panels) panels.add(p);
+  if (furn) for (const p of furn.panels) panels.add(p);
   const holeSnap = snapHoles([...panels]);
+  const hasFurn = !!(furn && furn.frames.length);
   const apply = () => {
     n.pos = { ...(n.pos || {}), [ax]: Number(val) };
     syncNodeTransform(objByUid.get(uk(n.uid)), n);
-    const touched = moveFurniture(root, furn, world);
-    for (const fr of furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
-    for (const p of touched) if (String(p.uid) !== String(n.uid)) rebuildNodeObject(p);
+    if (hasFurn) {
+      const touched = moveFurniture(root, furn, world);
+      for (const fr of furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
+      for (const p of touched) if (String(p.uid) !== String(n.uid)) rebuildNodeObject(p);
+      for (const fr of furn.frames) rebuildNodeObject(fr.node);
+    }
     rebuildNodeObject(n);
-    for (const fr of furn.frames) rebuildNodeObject(fr.node);
+    // панель переехала на крепёж без отверстий (вынесенный ранее) — пересверливаем
+    redrillFurnitureAroundPanels(root, [n]);
   };
   const revert = () => {
     n.pos = { ...beforePos };
     syncNodeTransform(objByUid.get(uk(n.uid)), n);
-    restorePanelFurniture(furn);
-    for (const fr of furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
+    if (hasFurn) {
+      restorePanelFurniture(furn);
+      for (const fr of furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
+    }
     restoreFastenerHoles(holeSnap);
     rebuildNodeObject(n);
-    for (const fr of furn.frames) rebuildNodeObject(fr.node);
+    if (hasFurn) for (const fr of furn.frames) rebuildNodeObject(fr.node);
   };
   histOp('Позиция панели ' + 'XYZ'[axI] + ' → ' + val, apply, revert);
+}
+
+/* Tab-навигация по полям свойств: правка перерендеривает панель и фокус
+   теряется — запоминаем направление и восстанавливаем на следующем рендере. */
+let pendingTabFocus = null;
+function tryFocusPending(force = false) {
+  if (!pendingTabFocus) return false;
+  // pending живёт короткое окно: правка перерендеривает свойства дважды
+  // (reselect: selectByUids + showInfo) — фокус восстанавливаем на КАЖДОМ
+  // рендере, пока окно не истекло или пользователь не ушёл в другое поле.
+  if (!force && Date.now() > pendingTabFocus.until) { pendingTabFocus = null; return false; }
+  const inputs = [...document.querySelectorAll('#info input.nin, #info select.nin')]
+    .filter(i => i.offsetParent !== null || i === document.activeElement);
+  const idx = inputs.findIndex(i => i.dataset.nk === pendingTabFocus.key);
+  if (idx < 0) return false;                    // DOM ещё старый/перерендер не пришёл
+  // прежний элемент на месте при dirty-правке = перерендер ещё не случился:
+  // фокусироваться в него бессмысленно (его вот-вот заменят) — ждём новый DOM
+  if (inputs[idx] === pendingTabFocus.el && pendingTabFocus.dirty && !force) return false;
+  const target = inputs[idx + pendingTabFocus.dir];
+  pendingTabFocus.focused = true;
+  if (target) { target.focus(); if (target.select) try { target.select(); } catch (e) { /* select div */ } }
+  return true;
 }
 
 // inline-правка свойств: change → editNode (история + пересборка BREP)
 function bindPropEdit(el, n) {
   const num = v => { const x = parseFloat(String(v).replace(',', '.')); return Number.isFinite(x) ? x : null; };
   el.querySelectorAll('input.nin, select.nin').forEach(inp => {
-    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') showInfo(n); });
+    inp.addEventListener('focus', () => { inp._startVal = inp.value; });
+    inp.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Escape') showInfo(n);
+      // Enter вне формы не fires change — применяем через blur (иначе правка «не работает»)
+      else if (e.key === 'Enter') { e.preventDefault(); inp.blur(); }
+      // Tab/Shift+Tab: blur применяет правку (перерендер), фокус восстанавливаем дальше
+      else if (e.key === 'Tab') {
+        e.preventDefault();
+        const dirty = inp._startVal !== undefined && inp.value !== inp._startVal;
+        pendingTabFocus = { key: inp.dataset.nk, dir: e.shiftKey ? -1 : 1, el: inp, dirty, focused: false, until: Date.now() + 1500 };
+        inp.blur();
+        if (!dirty) tryFocusPending(true);
+        else {
+          // повторять, пока showInfo не перерендерит и не заберёт pending;
+          // в конце — форсированно в текущий DOM (правка могла не примениться)
+          let tries = 0;
+          const retry = () => {
+            if (!pendingTabFocus || pendingTabFocus.focused) return;
+            if (tryFocusPending()) return;
+            if (++tries < 40) setTimeout(retry, 50);
+            else tryFocusPending(true);
+          };
+          setTimeout(retry, 50);
+        }
+      }
+    });
     inp.addEventListener('change', () => {
       const k = inp.dataset.nk;
       if (k) {
         // поля узла/панели
         const isCount = k === 'scheme.count';
-        const val = inp.classList.contains('nin-num') ? (isCount && String(inp.value).trim() === '' ? '' : num(inp.value)) : inp.value;
+        // числовое поле с математикой: «+20» к текущему, «58+20» — выражение
+        const val = inp.classList.contains('nin-num')
+          ? (isCount && String(inp.value).trim() === '' ? ''
+            : evalNumericField(inp.value, Number(inp._startVal), { minusRelative: !k.startsWith('pos.') }))
+          : inp.value;
         if (val == null && inp.classList.contains('nin-num')) { showInfo(n); return; }
-        if (k.startsWith('pos.')) {
+        if (k === 'visible') {
+          setVisOp([n], val === '1' || val === 1);
+        } else if (k === 'matColor') {
+          // css #rrggbb → Delphi TColor (0x00BBGGRR) строкой, как в файлах
+          const m = String(val).match(/^#([0-9a-f]{6})$/i);
+          if (!m) { showInfo(n); return; }
+          const r = parseInt(m[1].slice(0, 2), 16), g = parseInt(m[1].slice(2, 4), 16), b = parseInt(m[1].slice(4, 6), 16);
+          const delphi = (((b << 16) | (g << 8) | r) >>> 0).toString(16).padStart(6, '0');
+          const before = n.panel.matColor || '';
+          if (before === delphi) return;
+          histOp('Цвет материала: ' + (n.artPos || n.name || n.uid), () => {
+            n.panel.matColor = delphi;
+            rebuildNodeObject(n);
+          }, () => {
+            n.panel.matColor = before;
+            rebuildNodeObject(n);
+          });
+        } else if (k.startsWith('pos.')) {
           const ax = k.slice(4);
           if (n.panel) editPanelPosWithSchemes(n, ax, val);
           else editNode(n, 'Позиция ' + ax + ' → ' + val, nn => { nn.pos = nn.pos || { x: 0, y: 0, z: 0 }; nn.pos[ax] = val; });
+        } else if (k.startsWith('gsize.')) {
+          const t2 = Number(n.panel && n.panel.tex) === 2;
+          const localAxis = (k === 'gsize.first') ? (t2 ? 1 : 0) : (t2 ? 0 : 1);
+          // текущая длина — по контуру (движок ресайза считает от него; у скриптовых панелей gsize нет)
+          const cb = n.panel && n.panel.contour ? contourBBox(n.panel.contour) : null;
+          const cur = localAxis === 0
+            ? (cb ? cb.x1 - cb.x0 : (n.gsize && n.gsize.x))
+            : (cb ? cb.y1 - cb.y0 : (n.gsize && n.gsize.y));
+          if (!applyPanelSizeEdit(n, localAxis, val, cur)) showInfo(n);
         } else if (k.startsWith('scheme.')) {
           commitSchemeField(n, k.slice(7), val);
+        } else if (k === 'p.mat') {
+          // имя материала: новый в проекте ⇒ предупредить о создании; существующий ⇒ о переносе
+          const oldMat = String(n.panel.mat || '');
+          const suffix = oldMat.includes('\r') ? oldMat.slice(oldMat.indexOf('\r')) : '';
+          const newMat = String(val) + suffix;
+          if (newMat === oldMat) { showInfo(n); return; }
+          let exists = false;
+          for (const x of allNodes()) {
+            if (x !== n && x.panel && String(x.panel.mat || '') === newMat) { exists = true; break; }
+          }
+          const msg = exists
+            ? 'Материал «' + val + '» уже есть в проекте. Перенести деталь в этот материал?'
+            : 'Материал «' + val + '» отсутствует в проекте. Создать новый материал для детали?';
+          if (!confirm(msg)) { showInfo(n); return; }
+          editNode(n, 'Материал → ' + val, nn => { nn.panel.mat = newMat; });
         } else if (k.startsWith('p.')) {
           const f = k.slice(2);
           editNode(n, 'Панель: ' + f + ' → ' + val, nn => {
@@ -6155,10 +7292,23 @@ function bindPropEdit(el, n) {
     });
   });
 
-  // таблицы обработок: даблклик-правка, flip стороны, +/удаление, контур
+  bindOpsTables(el, () => n);
+}
+
+/**
+ * Привязки таблиц обработок (пазы/отверстия): даблклик-правка, flip стороны,
+ * +/удаление, выбор строки. ownerOf(elm) → панель-владелец (в мультивыделении
+ * таблицы нескольких панелей подряд, владелец — по ближайшей строке-маркеру).
+ * hooks: {multi, onBack} — в мульти перерендер через onBack, выбор строки
+ * не схлопывает мультивыделение в одиночное.
+ */
+function bindOpsTables(el, ownerOf, hooks = {}) {
+  const num = v => { const x = parseFloat(String(v).replace(',', '.')); return Number.isFinite(x) ? x : null; };
+  const back = (n) => { if (hooks.onBack) hooks.onBack(); else showInfo(n); };
   el.querySelectorAll('td.opval').forEach(td => {
     td.addEventListener('dblclick', () => {
-      if (td.querySelector('input')) return;
+      const n = ownerOf(td);
+      if (!n || td.querySelector('input')) return;
       const raw = String(td.dataset.v != null ? td.dataset.v : td.textContent).trim();
       const inp = document.createElement('input');
       inp.className = 'nin nin-num opin';
@@ -6168,18 +7318,20 @@ function bindPropEdit(el, n) {
       inp.focus(); inp.select();
       inp.addEventListener('keydown', e => {
         e.stopPropagation();
-        if (e.key === 'Escape') showInfo(n);
+        if (e.key === 'Escape') back(n);
         if (e.key === 'Enter') { inp.blur(); }
       });
       inp.addEventListener('change', () => {
         const cv = num(inp.value);
-        if (cv == null) { showInfo(n); return; }
-        commitOpCell(n, td, cv);
+        if (cv == null) { back(n); return; }
+        commitOpCell(n, td, cv, hooks);
       });
     });
   });
   el.querySelectorAll('td.opside').forEach(td => {
     td.addEventListener('click', () => {
+      const n = ownerOf(td);
+      if (!n) return;
       const i = +td.dataset.hi;
       const h = (n.panel.holes || [])[i];
       if (h && h.fast != null) { setStats('сторона отверстия задаётся фурнитурой — измените её форму сверления'); return; }
@@ -6190,9 +7342,12 @@ function bindPropEdit(el, n) {
   });
   el.querySelectorAll('button.opdel').forEach(btn => {
     btn.addEventListener('click', () => {
+      const n = ownerOf(btn);
+      if (!n) return;
       const isCut = btn.dataset.oi != null;
       const i = +(isCut ? btn.dataset.oi : btn.dataset.hi);
       const arr = isCut ? n.panel.cuts : n.panel.holes;
+      if (!arr || !arr[i]) return;
       const nm = isCut ? (arr[i].name || arr[i].sign || '#' + (i + 1)) : ('#' + (i + 1) + ' Ø' + (arr[i].d || ''));
       const h = !isCut ? arr[i] : null;
       if (h && h.fast != null) {
@@ -6204,7 +7359,7 @@ function bindPropEdit(el, n) {
           editNode(fastNode, 'Удалить форму сверления: ' + (fastNode.name || ''), nn => {
             nn.fast.drill.splice(part, 1);
           });
-          setTimeout(() => { if (findNode(n.uid)) selectByUids([String(n.uid)]); }, 0);
+          if (!hooks.multi) setTimeout(() => { if (findNode(n.uid)) selectByUids([String(n.uid)]); }, 0);
         } else setStats('не найдена форма сверления этого отверстия');
         return;
       }
@@ -6216,6 +7371,8 @@ function bindPropEdit(el, n) {
   el.querySelectorAll('button.opadd').forEach(btn => {
     btn.addEventListener('click', e => {
       e.stopPropagation(); // «+» внутри заголовка psec — не сворачивать секцию
+      const n = ownerOf(btn);
+      if (!n) return;
       const isCut = btn.dataset.kind === 'cut';
       const kind = isCut ? 'cut' : 'hole';
       let j = -1;
@@ -6223,7 +7380,7 @@ function bindPropEdit(el, n) {
         j = isCut ? addCut(nn.panel) : addHole(nn.panel);
       });
       // editNode→reshow перерисует таблицу; маркер и строка — после этого
-      setTimeout(() => { if (j >= 0) selectOpRow(n, kind, j); }, 0);
+      if (!hooks.multi) setTimeout(() => { if (j >= 0) selectOpRow(n, kind, j); }, 0);
     });
   });
   el.querySelectorAll('a.opcontour').forEach(a => {
@@ -6235,6 +7392,15 @@ function bindPropEdit(el, n) {
   el.querySelectorAll('tr.oprow').forEach(tr => {
     tr.addEventListener('click', e => {
       if (e.target.closest('input,button,a,td.opside')) return;
+      const n = ownerOf(tr);
+      if (!n) return;
+      if (hooks.multi) {
+        document.querySelectorAll('#info tr.oprow.sel').forEach(x => x.classList.remove('sel'));
+        tr.classList.add('sel');
+        clearSelOp();
+        markOps(n, [{ kind: tr.dataset.kind, i: +tr.dataset.i }]);
+        return;
+      }
       const mode = (e.ctrlKey || e.metaKey) ? 'ctrl' : e.shiftKey ? 'shift' : null;
       selectOpRow(n, tr.dataset.kind, +tr.dataset.i, mode);
     });
@@ -6242,7 +7408,8 @@ function bindPropEdit(el, n) {
 }
 
 // коммит даблклик-ячейки таблицы обработок
-function commitOpCell(n, td, v) {
+function commitOpCell(n, td, v, hooks = {}) {
+  const back = () => { if (hooks.onBack) hooks.onBack(); else showInfo(n); };
   const isCut = td.dataset.oi != null;
   const i = +(isCut ? td.dataset.oi : td.dataset.hi);
   const f = td.dataset.f;
@@ -6252,7 +7419,7 @@ function commitOpCell(n, td, v) {
       const m = cutMetrics(c, n.panel.thickness);
       const w = f === 'w' ? v : (c.w || (m ? +m.w.toFixed(1) : 0));
       const d = f === 'd' ? v : (c.d || (m ? +m.d.toFixed(1) : 0));
-      if (!(w > 0) || !(d > 0)) { showInfo(n); return; }
+      if (!(w > 0) || !(d > 0)) { back(); return; }
       editNode(n, 'Паз ' + (c.name || c.sign || '#' + (i + 1)) + ': Ш' + w + ' ГЛ' + d, nn => {
         resizeCut(nn.panel.cuts[i], nn.panel.thickness, w, d);
       });
@@ -6268,10 +7435,10 @@ function commitOpCell(n, td, v) {
       const fastNode = findNode(h.fast);
       const part = Number.isInteger(h._part) ? h._part : -1;
       const form = fastNode && fastNode.fast && fastNode.fast.drill && fastNode.fast.drill[part];
-      if (!form) { setStats('не найдена форма сверления этого отверстия'); showInfo(n); return; }
+      if (!form) { setStats('не найдена форма сверления этого отверстия'); back(); return; }
       if (f === 'x' || f === 'y' || f === 'z') {
         setStats('координата отверстия задаётся положением фурнитуры — перемещайте крепёж');
-        showInfo(n);
+        back();
         return;
       }
       editNode(fastNode, 'Фурнитура ' + (fastNode.name || '') + ': ' + f + ' → ' + v, nn => {
@@ -6280,7 +7447,7 @@ function commitOpCell(n, td, v) {
         else if (f === 'depth') d.depth = Math.abs(v) || d.depth;
         else if (f === 'mode') d.mode = Number(v);
       });
-      setTimeout(() => { if (findNode(n.uid)) selectByUids([String(n.uid)]); }, 0);
+      if (!hooks.multi) setTimeout(() => { if (findNode(n.uid)) selectByUids([String(n.uid)]); }, 0);
       return;
     }
     if (f === 'mode') {
@@ -6296,6 +7463,115 @@ function commitOpCell(n, td, v) {
 function row(k, v) { return '<tr><td class="label">' + k + '</td><td class="value">' + (v == null ? '' : v) + '</td></tr>'; }
 
 // групповой выбор: общие свойства, несовпадения — прочерк (редактор «правка всем» — следующим этапом)
+/** Батч-правка панелей ОДНОЙ записью истории: снапшот panel+pos+quat каждого
+ *  узла, apply = восстановить снапшот → fn → пересборка узла; revert — откат. */
+function batchEditPanels(panels, label, fn) {
+  const snaps = panels.map((n) => ({
+    n,
+    panel: JSON.stringify(n.panel),
+    pos: n.pos ? { ...n.pos } : null,
+    quat: n.quat ? { ...n.quat } : null,
+    name: n.name, artPos: n.artPos, desig: n.desig,
+  }));
+  const restore = (s) => {
+    s.n.panel = JSON.parse(s.panel);
+    if (s.pos) s.n.pos = { ...s.pos };
+    if (s.quat) s.n.quat = { ...s.quat };
+    s.n.name = s.name; s.n.artPos = s.artPos; s.n.desig = s.desig;
+  };
+  const apply = () => {
+    for (const s of snaps) {
+      restore(s);
+      fn(s.n);
+      rebuildNodeObject(s.n);
+      refreshRow(treeEl, s.n);
+    }
+  };
+  const revert = () => {
+    for (const s of snaps) {
+      restore(s);
+      rebuildNodeObject(s.n);
+      refreshRow(treeEl, s.n);
+    }
+  };
+  histOp(label, apply, revert);
+}
+
+/** Батч-габарит панелей (Высота/Ширина) одним планом на узел, одна запись истории. */
+function batchResizePanels(panels, first, target) {
+  const plans = [];
+  for (const n of panels) {
+    const t2 = Number(n.panel.tex) === 2;
+    const localAxis = first ? (t2 ? 1 : 0) : (t2 ? 0 : 1);
+    const cb = n.panel.contour ? contourBBox(n.panel.contour) : null;
+    const cur = cb ? (localAxis === 0 ? cb.x1 - cb.x0 : cb.y1 - cb.y0) : 0;
+    const plan = planPanelSizeEdit(n, localAxis, target, cur);
+    if (plan) plans.push(plan);
+  }
+  if (!plans.length) return false;
+  const root = st.currentModel.root;
+  const snap = snapshotElasticPlans(plans);
+  const applyAll = () => { for (const p of plans) applyElasticPlanModel(root, p); redrillPlansFurniture(root, plans); };
+  applyAll();
+  const reselect = () => {
+    applyPlansToScene(plans);
+    selectByUids(panels.map((n) => String(n.uid)));
+  };
+  histOp('Габарит панелей (' + panels.length + '): ' + (first ? 'Высота' : 'Ширина') + ' → ' + round3(target) + ' мм',
+    () => { restoreElasticTree(snap); applyAll(); reselect(); },
+    () => { restoreElasticTree(snap); reselect(); });
+  return true;
+}
+
+/** Батч-правка Положения панелей: pos[ax]=val каждой + фурнитура едет миром
+ *  (как editPanelPosWithSchemes, но одним шагом истории на всех). */
+function batchEditPanelPos(panels, ax, val) {
+  const root = st.currentModel.root;
+  const axI = ax === 'x' ? 0 : ax === 'y' ? 1 : 2;
+  const per = panels.map((n) => {
+    const beforePos = n.pos ? { ...n.pos } : { x: 0, y: 0, z: 0 };
+    const frame = modelWorldFrame(root, n.uid);
+    const qw = frame && Array.isArray(frame.quat) ? frame.quat : [0, 0, 0, 1];
+    const qn = n.quat ? [n.quat.x, n.quat.y, n.quat.z, n.quat.w] : [0, 0, 0, 1];
+    const unit = [0, 0, 0]; unit[axI] = 1;
+    const dir = quatRot(quatMul(qw, quatConj(qn)), unit);
+    const delta = Number(val) - (Number(beforePos[ax]) || 0);
+    return {
+      n, beforePos,
+      world: { x: dir[0] * delta, y: dir[1] * delta, z: dir[2] * delta },
+      furn: furnitureOfNodes(root, [n]),
+    };
+  });
+  const furnAll = furnitureOfNodes(root, panels);
+  const holeSnap = snapHoles([...new Set([...panels, ...(furnAll ? furnAll.panels : [])])]);
+  const apply = () => {
+    for (const it of per) {
+      it.n.pos = { ...(it.n.pos || {}), [ax]: Number(val) };
+      syncNodeTransform(objByUid.get(uk(it.n.uid)), it.n);
+      const touched = moveFurniture(root, it.furn, it.world);
+      for (const fr of it.furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
+      for (const p of touched) if (String(p.uid) !== String(it.n.uid)) rebuildNodeObject(p);
+      rebuildNodeObject(it.n);
+      for (const fr of it.furn.frames) rebuildNodeObject(fr.node);
+    }
+    redrillFurnitureAroundPanels(root, panels);
+  };
+  const revert = () => {
+    for (const it of per) {
+      it.n.pos = { ...it.beforePos };
+      syncNodeTransform(objByUid.get(uk(it.n.uid)), it.n);
+    }
+    if (furnAll) restorePanelFurniture(furnAll);
+    for (const it of per) for (const fr of it.furn.frames) syncNodeTransform(objByUid.get(uk(fr.node.uid)), fr.node);
+    restoreFastenerHoles(holeSnap);
+    for (const it of per) {
+      rebuildNodeObject(it.n);
+      for (const fr of it.furn.frames) rebuildNodeObject(fr.node);
+    }
+  };
+  histOp('Положение панелей ' + ax.toUpperCase() + ' → ' + val + ' (' + panels.length + ')', apply, revert);
+}
+
 function showMulti(el, nodes) {
   const FIELDS = [
     ['Позиция', n => n.artPos || ''],
@@ -6304,26 +7580,98 @@ function showMulti(el, nodes) {
     ['Видимый', n => isHidden(n.visible) ? 'Нет' : 'Да'],
     ['Материал', n => (n.panel && n.panel.mat) || (n.fast && n.fast.mat) || (n.body && n.body.mat) || ''],
     ['Толщина', n => String((n.panel && n.panel.thickness) || (n.body && n.body.thick) || '')],
-    ['Габариты', n => n.gsize && (n.gsize.x || n.gsize.y || n.gsize.z) ? (n.gsize.x + ' × ' + n.gsize.y + ' × ' + n.gsize.z) : ''],
+    ['Габариты', n => n.gsize && (n.gsize.x || n.gsize.y || n.gsize.z) ? (Number(n.panel && n.panel.tex) === 2 ? n.gsize.y + ' × ' + n.gsize.x : n.gsize.x + ' × ' + n.gsize.y) + ' × ' + n.gsize.z : ''],
     ['Цвет рёбер', n => n.edgeColor || ''],
     ['Сб. ед.', n => (n.asmUnit === 1 || n.asmUnit === '1') ? icon('check') : '—'],
     ['Смета', n => (n.estimate === 0 || n.estimate === '0') ? '—' : icon('check')],
     ['Раскрой', n => (n.cutting === 0 || n.cutting === '0') ? '—' : icon('check')],
     ['ЧПУ', n => (n.cnc === 0 || n.cnc === '0') ? '—' : icon('check')]
   ];
+  const pn = nodes.filter(n => n && n.panel);
+  const allPanels = pn.length === nodes.length && pn.length > 0;
+  // Структура — ТА ЖЕ, что у одной панели: общие значения показаны,
+  // различающиеся — символом «≠»; ввод задаёт параметр всем выбранным.
+  const commonOf = (list, fn) => {
+    const vals = list.map(fn);
+    const same = vals.every(v => String(v) === String(vals[0]));
+    return { same, val: vals[0] };
+  };
+  const diffTxt = (c) => c.same ? esc(c.val ?? '—') : '<span class="pdash" title="Значения различаются">≠</span>';
+  const numInp = (k, c, suffix = '') => '<input class="nin nin-num" data-mk="' + k + '" value="' + (c.same ? escA(c.val ?? '') : '')
+    + '" placeholder="' + (c.same ? '' : '≠') + '" title="' + (c.same ? '' : 'Значения различаются — введите, чтобы задать всем') + '"/>' + suffix;
+  const selInp = (k, c, opts) => '<select class="nin nin-num" data-mk="' + k + '">'
+    + (c.same ? '' : '<option value="" selected>≠ различаются</option>')
+    + opts.map(([v, l]) => '<option value="' + v + '"' + (c.same && Number(c.val) === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>';
   let h = '<table class="ptable"><colgroup><col style="width:40%"><col></colgroup>';
   h += '<tr class="phead"><td colspan="2">Выбрано элементов: ' + nodes.length + '</td></tr>';
-  for (const [label, get] of FIELDS) {
-    const vals = nodes.map(get);
-    const same = vals.every(v => v === vals[0]);
-    const html = same && String(vals[0] || '').startsWith('<svg');
-    h += row(label, same ? (html ? vals[0] : esc(vals[0] || '—')) : '<span class="pdash" title="Значения различаются">—</span>');
+  if (allPanels) {
+    const txtInp = (k, c) => '<input class="nin" data-mk="' + k + '" value="' + (c.same ? escA(c.val ?? '') : '')
+      + '" placeholder="' + (c.same ? '' : '≠') + '" title="' + (c.same ? '' : 'Значения различаются — введите, чтобы задать всем') + '"/>';
+    h += row('Имя', txtInp('name', commonOf(pn, n => n.name || '')))
+      + row('Позиция', txtInp('artPos', commonOf(pn, n => n.artPos || '')))
+      + row('Обозначение', txtInp('desig', commonOf(pn, n => n.desig || '')))
+      + row('Видимый', selInp('visible', commonOf(nodes, n => isHidden(n.visible) ? 0 : 1), [[1, 'Да'], [0, 'Нет']]));
+    const mcC = commonOf(pn, n => n.panel.matColor ? tcolorHex(n.panel.matColor) : '#000000');
+    h += row('Цвет материала', '<input type="color" class="nin pv-color" data-mk="matColor" value="' + (mcC.same ? mcC.val : '#000000')
+      + '" title="' + (mcC.same ? 'Цвет материала: ' + mcC.val : 'Цвета различаются — выберите, чтобы задать всем') + '"/>');
+    const posC = (ax) => commonOf(pn, n => (n.pos && n.pos[ax] != null) ? n.pos[ax] : 0);
+    h += secRow('Положение (ЛСК владельца)')
+      + row('X', numInp('pos.x', posC('x'))) + row('Y', numInp('pos.y', posC('y'))) + row('Z', numInp('pos.z', posC('z')));
+    const dimOf = (first) => commonOf(pn, n => {
+      const cb = n.panel.contour ? contourBBox(n.panel.contour) : null;
+      if (!cb) return '';
+      const t2 = Number(n.panel.tex) === 2;
+      const v = first ? (t2 ? cb.y1 - cb.y0 : cb.x1 - cb.x0) : (t2 ? cb.x1 - cb.x0 : cb.y1 - cb.y0);
+      return Math.round(v * 10) / 10;
+    });
+    h += secRow('Габариты')
+      + row('Высота', numInp('gsizeFirst', dimOf(true), ' мм'))
+      + row('Ширина', numInp('gsizeSecond', dimOf(false), ' мм'))
+      + row('Толщина', numInp('thickness', commonOf(pn, n => n.panel.thickness), ' мм'));
+    h += secRow('Материал')
+      + row('Наименование', txtInp('mat', commonOf(pn, n => String(n.panel.mat || '').split('\r')[0])))
+      + row('Направление текстуры', selInp('tex', commonOf(pn, n => Number(n.panel.tex) || 0), [[0, 'Не задана'], [1, 'Горизонтально'], [2, 'Вертикально'], [3, 'Произвольно']]))
+      + row('Лицевая сторона', selInp('front', commonOf(pn, n => n.panel.front == null ? 2 : Number(n.panel.front)), [[2, 'Не задана'], [0, '1'], [1, '2']]))
+      + '<tr><td class="label"></td><td class="value"><button id="matReplaceBtn">Заменить…</button></td></tr>'
+      + '<tr><td class="label"></td><td class="value"><button id="edgeEditBtn">Кромки…</button></td></tr>';
+    // Таблицы пазов/отверстий КАЖДОЙ панели — те же, что у одиночной
+    // (правка/выбор/удаление работают по владельцу строки-маркера opowner)
+    for (const n of pn) {
+      h += '<tr class="opowner" data-owner="' + escA(n.uid) + '"><td colspan="2"><b>' + esc(n.artPos || '') + ' ' + esc(n.name || '') + '</b></td></tr>';
+      h += opTablesHtml(n.panel);
+    }
+      // Фурнитура выбранных панелей (уникальные узлы крепежа)
+      const furnMap = new Map();
+      for (const n of pn) for (const x of furnitureOf(n)) furnMap.set(String(x.uid), x);
+      h += secRow('Фурнитура (' + furnMap.size + ')');
+      if (!furnMap.size) h += row('', 'нет');
+      for (const x of furnMap.values()) {
+        const id = uk(x.uid == null ? '' : x.uid);
+        h += '<tr><td class="label">' + esc(x.name || 'Фурнитура') + '</td><td class="value">'
+          + esc(x.artPos || '')
+          + ' <button class="furnHoles" data-uid="' + escA(id) + '" title="Показать/скрыть тела сверления">'
+          + ((x.fast && x.fast.showHoles === false) ? 'Показать отв.' : 'Скрыть отв.') + '</button>'
+          + ' <button class="furnRep" data-uid="' + escA(id) + '" title="Заменить на другую позицию каталога">Заменить…</button>'
+          + ' <button class="furnDel" data-uid="' + escA(id) + '" title="Удалить крепёж и его отверстия">Удалить</button>'
+          + '</td></tr>';
+      }
+  } else {
+    for (const [label, get] of FIELDS) {
+      const vals = nodes.map(get);
+      const same = vals.every(v => v === vals[0]);
+      const html = same && String(vals[0] || '').startsWith('<svg');
+      h += row(label, same ? (html ? vals[0] : esc(vals[0] || '—')) : '<span class="pdash" title="Значения различаются">≠</span>');
+    }
+    h += secRow('Общие параметры')
+      + row('Видимый', selInp('visible', commonOf(nodes, n => isHidden(n.visible) ? 0 : 1), [[1, 'Да'], [0, 'Нет']]));
   }
-  h += secRow('Состав (' + Math.min(nodes.length, 60) + (nodes.length > 60 ? ' из ' + nodes.length : '') + ')');
-  h += nodes.slice(0, 60).map(x => row(esc(x.type || ''), esc(x.artPos || '') + ' ' + esc(x.name || ''))).join('');
-  const pn = nodes.filter(n => n && n.panel);
-  if (pn.length) h += '<tr><td class="label"></td><td class="value"><button id="matReplaceBtn">Заменить материал…</button></td></tr>';
-  if (pn.length) h += '<tr><td class="label"></td><td class="value"><button id="edgeEditBtn">Кромки…</button></td></tr>';
+  h += secRow('Состав (' + Math.min(nodes.length, 60) + (nodes.length > 60 ? ' из ' + nodes.length : '') + ') — клик: панель, ×: исключить');
+  nodes.slice(0, 60).forEach((x) => {
+    h += '<tr class="srow" data-uid="' + escA(x.uid) + '" style="cursor:pointer" title="Открыть свойства панели">'
+      + '<td class="label">' + esc(x.type || '') + '</td>'
+      + '<td class="value">' + esc(x.artPos || '') + ' ' + esc(x.name || '')
+      + ' <button type="button" class="srow-x" data-uid="' + escA(x.uid) + '" title="Исключить из выделения" style="float:right">×</button></td></tr>';
+  });
   h += '</table>';
   el.innerHTML = h;
   setupPropColResize(el);
@@ -6331,6 +7679,100 @@ function showMulti(el, nodes) {
   if (mb2) mb2.addEventListener('click', () => openMatEditor(nodes.filter(n => n && n.panel), matEditorApi()));
   const eb2 = el.querySelector('#edgeEditBtn');
   if (eb2) eb2.addEventListener('click', () => openEdgeEditor(nodes.filter(n => n && n.panel), edgeEditorApi()));
+  // Состав: клик по строке — свойства одной панели; × — исключить из выделения
+  el.querySelectorAll('tr.srow').forEach(tr => {
+    tr.addEventListener('click', (e) => {
+      if (e.target.classList.contains('srow-x')) return;
+      selectByUids([tr.dataset.uid]);
+    });
+  });
+  el.querySelectorAll('.srow-x').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const rest = nodes.map((n) => String(n.uid)).filter((u) => u !== btn.dataset.uid);
+      selectByUids(rest);
+    });
+  });
+  // строки таблиц операций лежат во вложенных таблицах — владелец строки
+  // проставляем по порядку документа (от строки-маркера opowner)
+  {
+    let curOwner = null;
+    el.querySelectorAll('#info tr').forEach(tr => {
+      if (tr.classList.contains('opowner')) curOwner = tr.dataset.owner;
+      else if (curOwner && (tr.classList.contains('oprow') || tr.classList.contains('psec') || tr.classList.contains('opgroup') || tr.classList.contains('opgw'))) tr.dataset.owner = curOwner;
+    });
+  }
+  bindOpsTables(el, (elm) => {
+    const r = elm.closest('tr');
+    return r && r.dataset.owner ? findNode(r.dataset.owner) : null;
+  }, { multi: true, onBack: () => showMulti(el, nodes) });
+  el.querySelectorAll('button.furnHoles').forEach(b => b.addEventListener('click', () => toggleFastenerHoles(b.dataset.uid)));
+  el.querySelectorAll('button.furnRep').forEach(b => b.addEventListener('click', () => replaceFurniture(b.dataset.uid)));
+  el.querySelectorAll('button.furnDel').forEach(b => b.addEventListener('click', () => removeFurniture(b.dataset.uid)));
+  const rerender = () => selectByUids(nodes.map((n) => String(n.uid)));
+  // применение общих параметров ко всем выбранным панелям (одна запись истории)
+  el.querySelectorAll('[data-mk]').forEach(inp => {
+    inp.addEventListener('focus', () => { inp._startVal = inp.value; });
+    inp.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Escape') showMulti(el, nodes);
+      else if (e.key === 'Enter') { e.preventDefault(); inp.blur(); }
+    });
+    inp.addEventListener('change', () => {
+      const k = inp.dataset.mk;
+      if (k === 'visible') {
+        if (inp.value === '') { showMulti(el, nodes); return; }
+        setVisOp(nodes, inp.value === '1');
+        return;
+      }
+      if (!pn.length) return;
+      if (k === 'matColor') {
+        const m = String(inp.value).match(/^#([0-9a-f]{6})$/i);
+        if (!m) { showMulti(el, nodes); return; }
+        const r = parseInt(m[1].slice(0, 2), 16), g = parseInt(m[1].slice(2, 4), 16), b = parseInt(m[1].slice(4, 6), 16);
+        const delphi = (((b << 16) | (g << 8) | r) >>> 0).toString(16).padStart(6, '0');
+        batchEditPanels(pn, 'Цвет материала (' + pn.length + ' панелей)', (n) => { n.panel.matColor = delphi; });
+        rerender();
+        return;
+      }
+      if (k === 'name' || k === 'artPos' || k === 'desig') {
+        const v = inp.value;
+        const common = commonOf(pn, (n) => n[k] || '');
+        if (common.same && String(common.val ?? '') === v) { showMulti(el, nodes); return; }
+        batchEditPanels(pn, (k === 'name' ? 'Имя' : k === 'artPos' ? 'Позиция' : 'Обозначение') + ' (' + pn.length + ' панелей) → ' + v, (n) => { n[k] = v; });
+        rerender();
+        return;
+      }
+      if (k === 'mat') {
+        const v = inp.value.trim();
+        if (!v || v === '≠') { showMulti(el, nodes); return; }
+        batchEditPanels(pn, 'Материал (' + pn.length + ' панелей) → ' + v, (n) => {
+          const old = String(n.panel.mat || '');
+          const suf = old.includes('\r') ? old.slice(old.indexOf('\r')) : '';
+          n.panel.mat = v + suf;
+        });
+      } else if (k === 'tex' || k === 'front') {
+        if (inp.value === '') { showMulti(el, nodes); return; }
+        const v = Number(inp.value);
+        batchEditPanels(pn, (k === 'tex' ? 'Текстура' : 'Лицевая сторона') + ' (' + pn.length + ' панелей) → ' + v, (n) => { n.panel[k] = v; });
+      } else {
+        const v = evalNumericField(inp.value, Number(inp._startVal), { minusRelative: !k.startsWith('pos.') });
+        if (v == null || !isFinite(v) || String(inp.value).trim() === '') { showMulti(el, nodes); return; }
+        if (k === 'thickness') {
+          batchEditPanels(pn, 'Толщина (' + pn.length + ' панелей) → ' + v, (n) => {
+            migratePanelThickness(n.panel, n.panel.thickness, v, false);
+            n.panel.thickness = v;
+          });
+        } else if (k === 'gsizeFirst' || k === 'gsizeSecond') {
+          if (!batchResizePanels(pn, k === 'gsizeFirst', v)) { showMulti(el, nodes); return; }
+          return;   // reselect внутри batchResizePanels перерендерит сам
+        } else if (k.startsWith('pos.')) {
+          batchEditPanelPos(pn, k.slice(4), v);
+        }
+      }
+      rerender();
+    });
+  });
 }
 function edRow(k, val, key) { return '<tr><td class="label">' + k + '</td><td class="value"><input data-k="' + key + '" value="' + escA(val || '') + '"/></td></tr>'; }
 function secRow(title) { return '<tr class="psec"><td colspan="2">' + title + '</td></tr>'; }
@@ -6382,15 +7824,27 @@ function setupPropColResize(el) {
     grip.style.left = Math.max(0, el.clientWidth * w / 100 - 4) + 'px';
   };
   requestAnimationFrame(place);
+  // свёрнутость секций («гармошек») переживает смену выделения: состояние —
+  // по заголовку секции (без суффиксов в скобках), в localStorage.
+  const secKey = (sec) => (sec.textContent || '').trim().split('(')[0].trim();
+  let collapsedSecs = new Set();
+  try { collapsedSecs = new Set(JSON.parse(localStorage.getItem('bv.infoSections') || '[]')); } catch (e) { /* пусто */ }
+  const paintSec = (sec) => {
+    const hide = collapsedSecs.has(secKey(sec));
+    sec.classList.toggle('closed', hide);
+    let r = sec.nextElementSibling;
+    while (r && !r.classList.contains('psec') && !r.classList.contains('phead')) {
+      r.classList.toggle('prow-hidden', hide);
+      r = r.nextElementSibling;
+    }
+  };
   t.querySelectorAll('tr.psec').forEach(sec => {
+    paintSec(sec);
     sec.addEventListener('click', () => {
-      sec.classList.toggle('closed');
-      const hide = sec.classList.contains('closed');
-      let r = sec.nextElementSibling;
-      while (r && !r.classList.contains('psec') && !r.classList.contains('phead')) {
-        r.classList.toggle('prow-hidden', hide);
-        r = r.nextElementSibling;
-      }
+      const k = secKey(sec);
+      if (collapsedSecs.has(k)) collapsedSecs.delete(k); else collapsedSecs.add(k);
+      try { localStorage.setItem('bv.infoSections', JSON.stringify([...collapsedSecs])); } catch (e) { /* без персиста */ }
+      paintSec(sec);
     });
   });
   grip.addEventListener('pointerdown', e => {
@@ -6436,15 +7890,22 @@ function commitProject(key, v) {
   if ((before || '') === (v || '')) return;
   const titles = { name: 'Наименование', code: 'Артикул', shortSign: 'Префикс', order: 'Заказ' };
   const label = kind === 'art' ? ('Параметр: ' + (titles[idx] || idx)) : kind === 'prop' ? ('Свойство: ' + ((root.props[idx] || {}).n || idx)) : kind === 'addm' ? ('Доп. материал: ' + ((root.addm[idx] || {}).n || idx)) : 'Заметки';
+  const beforeSynthetic = a._orderSynthetic;
   histOp(label, () => {
-    if (kind === 'art') a[idx] = v;
+    if (kind === 'art') {
+      a[idx] = v;
+      if (idx === 'order') delete a._orderSynthetic;   // явный заказ — пишем полем
+    }
     else if (kind === 'prop') root.props[idx].v = v;
     else if (kind === 'addm') root.addm[idx].cnt = v;
     else if (root) root.notes = v;
     saveArticleCache();
     showProject(document.getElementById('info'));
   }, () => {
-    if (kind === 'art') a[idx] = before;
+    if (kind === 'art') {
+      a[idx] = before;
+      if (beforeSynthetic) a._orderSynthetic = true; else delete a._orderSynthetic;
+    }
     else if (kind === 'prop') root.props[idx].v = before;
     else if (kind === 'addm') root.addm[idx].cnt = before;
     else if (root) root.notes = before;
@@ -6506,6 +7967,7 @@ function loadModel(model, name, b3dBytes) {
   brepByUid.clear();
   st.brepErrors = [];
   objByUid.clear();
+  brepAbortBusy(); // занятый воркер с очередью прошлой модели не ждём — перезапуск
   brepClear(); // чистим Parts в воркере (без ожидания)
   hist.clear(); // новая модель — новая история
   for (const c of [...hiddenBoxGroup.children]) { hiddenBoxGroup.remove(c); c.geometry.dispose(); }
@@ -6525,7 +7987,7 @@ function loadModel(model, name, b3dBytes) {
       const hadName = !!a.name;
       if (base) {
         if (!a.name) a.name = base;
-        if (!a.order) a.order = a.name;
+        if (!a.order) { a.order = a.name; a._orderSynthetic = true; }
         // обозначение/префикс из имени файла — только когда header не дал
         // вообще ничего (иначе выдуманный код хуже пустого поля).
         if (!hadName && !a.code) a.code = (root.desig && root.desig !== '00') ? root.desig : base;
@@ -6538,7 +8000,9 @@ function loadModel(model, name, b3dBytes) {
       }
     }
   }
+  normalizePanelFields(model.root);
   validateFurniture(model.root);
+  if (selPanel) selPanel.refresh();   // списки фильтра — по новой модели
   st.modelGroup = buildScene(model, scene);
   st.modelGroup.traverse(o => { if (o.userData.node && o.userData.node.uid && !objByUid.has(uk(o.userData.node.uid))) objByUid.set(uk(o.userData.node.uid), o); });
   stampSceneSignatures(st.modelGroup);
@@ -6576,6 +8040,7 @@ function loadModel(model, name, b3dBytes) {
   setStats(`парсинг ${tParse | 0} мс · сборка ${tBuild | 0} мс`);
   // BREP сразу: модель живёт в движке smlibwasm, three.js — только рендер тесселляции
   buildAllBrep(true);
+  registerTabOnLoad(name);   // вкладка проекта + автосейв (при восстановлении — suppress)
   openSketchFromLink();
 }
 
@@ -7329,15 +8794,32 @@ function renderFrame() {
   // ПЕРЕСЧЁТ видимости граней (до препрохода: он читает z-буфер, а материалы
   // уже должны быть с правильной прозрачностью) — только в рентгене.
   if (viewMode === 'xray') { try { xrayFacets.update(cam, performance.now()); } catch (e) { /* не ломаем рендер */ } }
+  // Скрытые/технические меши (тела сверлений holeBody, невидимые зоны выбора
+  // fastenerAnchor, оверлеи операций/ошибок) НЕ должны писать глубину в
+  // препасс: иначе в рентгене/ч-б (два прохода, панели с depthTest) они
+  // вырезают в z-буфере «чёрные» силуэты фурнитуры поверх панелей.
   const hiddenLines = [];
   st.modelGroup.traverse(o => {
-    if (o.isLine && o.visible && !o.userData.op) {
+    const ud = o.userData || {};
+    if (!o.visible) return;
+    if (o.isLine && !ud.op) { hiddenLines.push(o); o.visible = false; return; }
+    if ((ud.holeBody || ud.fastenerAnchor || ud.op || ud.issue) && (o.isMesh || o.isLine || o.isPoints || o.isSprite)) {
       hiddenLines.push(o);
       o.visible = false;
     }
   });
   const prevOverride = scene.overrideMaterial;
   scene.overrideMaterial = depthPrepassMat;
+  // В препасс глубины идёт ТОЛЬКО модель: иначе ручки gumball/контуров тоже
+  // пишут глубину (overrideMaterial действует на всю сцену), и скрытые рёбра
+  // за ними не проходят z-тест — вокруг ручек появляется «тень»/дырка в
+  // пунктире в рентгене и техническом (ч/б) режимах.
+  const auxVis = [];
+  for (const c of scene.children) {
+    if (c.isLight || c === st.modelGroup) continue;
+    auxVis.push([c, c.visible]);
+    c.visible = false;
+  }
   renderer.autoClear = false;
   // renderer.clear() здесь НЕ нужен: scene.background — Color, three принудительно
   // чистит цвет+глубину в начале КАЖДОГО render() (forceClear). На WebGPU же
@@ -7352,6 +8834,7 @@ function renderFrame() {
   } finally {
     scene.overrideMaterial = prevOverride;
     for (const o of hiddenLines) o.visible = true;
+    for (const [c, v] of auxVis) c.visible = v;
   }
   // ОСНОВНОЙ КАДР: глубину очищать НЕЛЬЗЯ — в ней лежит z-буфер препрохода.
   // Причина: у сцены есть scene.background (Color) ⇒ three.js принудительно
@@ -7704,6 +9187,8 @@ function buildViewerApi() {
     debugMove: handleElasticMove,
 
     get xrayFacets() { return xrayFacets; },    get viewMode() { return viewMode; },
+    get moveToolOn() { return moveTool.on; },
+    setMoveTool: (on) => moveToolSetOn(!!on),
     get gumballOn() { return gumballState.on; },
     setGumball: on => setGumballOn(on),
     setGumballAnchor: a => setGumballAnchor(a),
@@ -7772,4 +9257,12 @@ function buildViewerApi() {
 }
 // от старта, один раз (см. buildViewerApi)
 window.__viewer = buildViewerApi();
+
+// Восстановление сессии: вкладки проектов поднимаются из IndexedDB
+// (активная — сразу, остальные — лениво при переключении).
+restoreSession().catch(() => {});
+addEventListener('pagehide', () => { saveActiveTab().catch(() => {}); persistTabsMeta(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveActiveTab().catch(() => {});
+});
 

@@ -1005,3 +1005,15 @@ test('РЕСАЙЗ ПАНЕЛИ ПРИ ±90°: мировые сторона и 
   // +90° Z: local X → world +Y — знак delta уже не инвертируется.
   check({ quat: { x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2 }, axis: 1, side: 1, delta: 50, expected0: 0, expected1: 150, label: '+90° max наружу' });
 });
+
+test('РЕСАЙЗ ПАНЕЛИ ОТ ЦЕНТРА: обе грани едут симметрично (length = целевой габарит)', () => {
+  const p = panel(1, 'Панель', { x: 0, y: 0, z: 0 }, rect(0, 0, 100, 40));
+  const root = node({ type: 'model', uid: 100, children: [p] });
+  const plan = planPanelResizeModel(root, { uid: 1, axis: 0, center: true, length: 150 });
+  assert.ok(plan, 'план от центра построен');
+  applyElasticPlanModel(root, plan);
+  const bb = contourBBox(root.children[0].panel.contour);
+  assert.ok(Math.abs(bb.x0 - -25) < 1e-6, `min=${bb.x0} (центр 50 сохранён)`);
+  assert.ok(Math.abs(bb.x1 - 125) < 1e-6, `max=${bb.x1}`);
+  assert.ok(Math.abs(bb.y0 - 0) < 1e-6 && Math.abs(bb.y1 - 40) < 1e-6, 'другая ось не тронута');
+});

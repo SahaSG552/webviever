@@ -979,7 +979,7 @@ export function writeTemplateB3d(model, template, opts = {}) {
   const header = parseHeader(template, c);
   const headerBefore = template.subarray(c.headerStart, c.headerEnd);
   let headerChanged = patchHeaderName(header.roots, opts.headerName);
-  headerChanged = patchHeaderArticle(header.roots, model.article) || headerChanged;
+  headerChanged = patchHeaderArticle(header.roots, model.article, (c.fileFields || []).indexOf('OrderName')) || headerChanged;
   const headerBytes = headerChanged ? serializeHeader(header.roots, header.tail) : headerBefore;
 
   const pool = parsePool(inf.data);

@@ -117,6 +117,11 @@ export function nestingPart(part, opts = {}) {
   const panel = part.panel || {};
   const size = part.size && part.size.w > 0 ? part.size : panelSize(panel);
   const box = size.box || null;
+  // Выходной size/blank — ГЕОМЕТРИЧЕСКИЕ (w = X контура): part.size из
+  // collectDrawing показной (tex=2: w вдоль Y), геометрию восстанавливаем из box.
+  const geo = box
+    ? { w: Math.round((box.x1 - box.x0) * 10) / 10, h: Math.round((box.y1 - box.y0) * 10) / 10 }
+    : size;
   // Нормализация солверов: bbox min в (0,0) (normalize_part в wm-nesting).
   const dx = box ? box.x0 : 0;
   const dy = box ? box.y0 : 0;
@@ -143,8 +148,8 @@ export function nestingPart(part, opts = {}) {
     tex,
     grain: GRAIN_OF_TEX[tex] || 'default',
     rotation_allow: rotationAllowOfTex(tex),
-    size: { w: size.w, h: size.h },
-    blank: blankDims(panel, size),
+    size: { w: geo.w, h: geo.h },
+    blank: blankDims(panel, geo),
     origin: { x: r3(dx), y: r3(dy) },
     contours: [{ outer, holes: [] }],
     contour: { ccw: panel.contour?.ccw ?? null, elems },

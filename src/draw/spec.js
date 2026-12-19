@@ -120,7 +120,8 @@ const clean = v => String(v == null ? '' : v).split(/[\r\n]/)[0].trim();
 const uniq = list => [...new Set(list.filter(Boolean))];
 const sum = (list, fn) => list.reduce((acc, item) => acc + (Number(fn(item)) || 0), 0);
 
-const SIDE_LABEL = { 0: 'обратная', 1: 'лицевая', 2: 'по умолчанию' };
+// Домен FrontFace (замер DXF_to_CNC.js:4406): 0 — лицевая HighZ, 1 — обратная LowZ, 2 — не назначена.
+const SIDE_LABEL = { 0: 'лицевая', 1: 'обратная', 2: 'по умолчанию' };
 // Домен Базиса: вертикальная = 2, горизонтальная = 1 (AGENTS.md §«Ориентация текстуры»).
 const TEX_LABEL = { 0: 'по умолчанию', 1: 'горизонтально', 2: 'вертикально', 3: 'произвольное' };
 
@@ -295,7 +296,15 @@ function panelInfo(part) {
     groovesFace, groovesBack, groovesEnd, grooveNames,
     // длина/число кромок — ИТОГО по всем деталям позиции (для закупки кромки)
     edgeMaterials, edgeCount: butts.length * qty, edgeLength: sum(butts, b => b.length ?? b.len ?? 0) * qty,
-    ...blankDims(panel, part?.size),
+    // part.size — ПОКАЗНОЙ (tex=2: w вдоль Y); blankDims считает геометрически
+    // (w = X), поэтому на входе/выходе разворачиваем обратно к контуру.
+    ...(() => {
+      const s = part?.size;
+      const bd = Number(panel.tex) === 2 && s
+        ? blankDims(panel, { w: s.h, h: s.w })
+        : blankDims(panel, s);
+      return Number(panel.tex) === 2 ? { blankW: bd.blankH, blankH: bd.blankW } : bd;
+    })(),
     coatingFace, coatingBack
   };
 }

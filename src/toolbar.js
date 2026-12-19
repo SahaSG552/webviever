@@ -913,6 +913,13 @@ export function mountEditToolbar() {
       },
       { sep: 1 },
       {
+        id: 'moveToolBtn',
+        title: 'Перемещение выделенного (Ctrl+D): стартовая точка → смещение со снапом к углам/граням/центрам, Tab — ввод Δ числами',
+        icon: 'move',
+        cur: () => (window.__viewer && window.__viewer.moveToolOn) ? 'moveOn' : 'move',
+        onClick: () => ops().moveTool(),
+      },
+      {
         id: 'measure3dBtn',
         title: 'Измерение 3D: две точки (снап к углам/серединам/центрам) → линия с подписью; Esc — выход',
         icon: 'dim3d',

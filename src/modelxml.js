@@ -11,7 +11,7 @@ const v3 = p => p ? f(p.x) + ';' + f(p.y) + ';' + f(p.z) : null;
 const v2 = p => p ? f(p.x) + ';' + f(p.y) : null;
 
 // производные ключи parse.js — в атрибуты не пишутся (собираются вручную)
-const DERIVED = new Set(['pos', 'quat', 'gmin', 'gmax', 'gsize', 'gabmin', 'gabmax', 'children', 'panel', 'fast', 'body', 'mesh', 'notes', 'props', 'addm', 'contour', 'bend', 'butts', 'cuts', 'plastics', 'holes', 'elastic', 'extra', 'sketch']);
+const DERIVED = new Set(['pos', 'quat', 'gmin', 'gmax', 'gsize', 'gabmin', 'gabmax', 'children', 'panel', 'fast', 'body', 'mesh', 'notes', 'props', 'addm', 'contour', 'bend', 'butts', 'cuts', 'plastics', 'holes', 'elastic', 'extra', 'sketch', '_orderSynthetic']);
 
 function passthrough(o) {
   let s = '';

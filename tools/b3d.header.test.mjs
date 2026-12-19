@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { readB3dSync } from '../src/b3d/readb3d.js';
 import { parseContainer } from '../src/b3d/container.js';
-import { parseHeader, serializeHeader, readHeaderArticle } from '../src/b3d/header.js';
+import { parseHeader, serializeHeader, readHeaderArticle, patchHeaderArticle } from '../src/b3d/header.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -26,7 +26,8 @@ test('header: Test.b3d отдаёт имя и заказ изделия', () => 
   if (!src) return;
   const c = parseContainer(src);
   assert.ok(c.headerStart < c.payloadStart, 'header между превью и payload');
-  assert.deepEqual(readHeaderArticle(src, c), { name: 'АР243', order: 'АР243', fileType: '1' });
+  assert.deepEqual(readHeaderArticle(src, c), { name: 'АР243', order: 'АР243', fileType: '1', _orderSynthetic: true });
+  // readB3dSync идёт нативным ридером: там OrderName есть полем — без флага
   assert.deepEqual(readB3dSync(src).model.article, { name: 'АР243', order: 'АР243', fileType: '1' });
 });
 
@@ -36,7 +37,7 @@ test('header: MEBCOM1221.b3d отдаёт имя, код, префикс и за
   const c = parseContainer(src);
   assert.deepEqual(readHeaderArticle(src, c), {
     name: 'MEBCOM1221', code: 'MEBCOM1221', shortSign: 'MEBCOM1221',
-    order: 'MEBCOM1221', fileType: '1',
+    order: 'MEBCOM1221', fileType: '1', _orderSynthetic: true,
   });
 });
 
@@ -45,8 +46,54 @@ test('header: СРБ209.b3d — имя и артикул различаются'
   if (!src) return;
   const c = parseContainer(src);
   assert.deepEqual(readHeaderArticle(src, c), {
-    name: 'СРБ209', code: '3867', order: 'СРБ209', fileType: '1',
+    name: 'СРБ209', code: '3867', order: 'СРБ209', fileType: '1', _orderSynthetic: true,
   });
+});
+
+test('header: настоящий заказ дописывается, когда поля OrderName в файле нет', () => {
+  const src = bytes('public/samples/Test.b3d');
+  if (!src) return;
+  const c = parseContainer(src);
+  const h = parseHeader(src, c);
+  const idx = c.fileFields.indexOf('OrderName');
+  assert.ok(idx >= 0, 'OrderName есть в таблице имён контейнера');
+  assert.equal(patchHeaderArticle(h.roots, { name: 'АР243', order: 'ЗАКАЗ-9' }, idx), true);
+  const head = serializeHeader(h.roots, h.tail);
+  const joined = new Uint8Array(c.headerStart + head.length + (src.length - c.headerEnd));
+  joined.set(src.subarray(0, c.headerStart), 0);
+  joined.set(head, c.headerStart);
+  joined.set(src.subarray(c.headerEnd), c.headerStart + head.length);
+  const back = readHeaderArticle(joined, parseContainer(joined));
+  assert.equal(back.order, 'ЗАКАЗ-9', 'заказ переживает запись/чтение header');
+  assert.equal(back.name, 'АР243');
+});
+
+test('header: заказ = имени тоже пишется (Фасады_мастер ставит Заказ = Наименование)', () => {
+  const src = bytes('public/samples/Test.b3d');
+  if (!src) return;
+  const c = parseContainer(src);
+  const h = parseHeader(src, c);
+  assert.equal(patchHeaderArticle(h.roots, { name: 'АР243', order: 'АР243' }, c.fileFields.indexOf('OrderName')), true);
+  const head = serializeHeader(h.roots, h.tail);
+  const joined = new Uint8Array(c.headerStart + head.length + (src.length - c.headerEnd));
+  joined.set(src.subarray(0, c.headerStart), 0);
+  joined.set(head, c.headerStart);
+  joined.set(src.subarray(c.headerEnd), c.headerStart + head.length);
+  assert.equal(readHeaderArticle(joined, parseContainer(joined)).order, 'АР243');
+});
+
+test('header: заказ из алиаса orderNumber (скрипты) пишется в OrderName', () => {
+  const src = bytes('public/samples/Test.b3d');
+  if (!src) return;
+  const c = parseContainer(src);
+  const h = parseHeader(src, c);
+  patchHeaderArticle(h.roots, { name: 'АР243', orderNumber: 'Заказ-77' }, c.fileFields.indexOf('OrderName'));
+  const head = serializeHeader(h.roots, h.tail);
+  const joined = new Uint8Array(c.headerStart + head.length + (src.length - c.headerEnd));
+  joined.set(src.subarray(0, c.headerStart), 0);
+  joined.set(head, c.headerStart);
+  joined.set(src.subarray(c.headerEnd), c.headerStart + head.length);
+  assert.equal(readHeaderArticle(joined, parseContainer(joined)).order, 'Заказ-77');
 });
 
 test('header: сериализация без правок байт-в-байт', () => {

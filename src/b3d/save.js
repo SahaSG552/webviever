@@ -418,7 +418,7 @@ export function verifyB3dRoundTrip(model, bytes, opts = {}) {
   if (an && bn && an !== bn) errors.push(`article.name «${an}» → «${bn}»`);
   const ac = String(aa.code || ''), bc = String(ba.code || '');
   if (ac && ac !== bc) errors.push(`article.code «${ac}» → «${bc}»`);
-  const ao = String(aa.order || ''), bo = String(ba.order || '');
+  const ao = String(aa.order || aa.orderName || aa.OrderName || aa.orderNumber || aa.OrderNumber || aa.Order || ''), bo = String(ba.order || '');
   if (ao && ao !== an && ao !== bo) errors.push(`article.order «${ao}» → «${bo}»`);
   const af = String(aa.fileType || ''), bf = String(ba.fileType || '');
   if (af && bf && af !== bf) errors.push(`article.fileType «${af}» → «${bf}»`);

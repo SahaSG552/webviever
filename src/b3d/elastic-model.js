@@ -1124,7 +1124,7 @@ export function planPanelResizeModel(root, opts = {}) {
   const axis = axisIndex(opts.axis);
   const delta = Number(opts.delta || 0);
   const side = opts.side === 0 ? 0 : 1;
-  if (!delta) return null;
+  if (!delta && !opts.center) return null;
   const tree = collectElasticModelTree(root, opts.uid, { autoPlanes: false });
   const item = tree && tree.nodes.find(n => String(n.uid) === String(opts.uid));
   if (!item || !isPanelNode(item) || !item.bbox) return null;
@@ -1140,6 +1140,21 @@ export function planPanelResizeModel(root, opts = {}) {
   if (li === 2) return null;
   const localLen = li === 0 ? cb.x1 - cb.x0 : cb.y1 - cb.y0;
   if (!(localLen > 1e-6)) return null;
+  // Режим «от центра» (правки из свойств при привязке манипулятора в центр):
+  // length — целевая локальная длина, контур растёт симметрично от середины.
+  if (opts.center) {
+    const target = Number(opts.length);
+    if (!(target > 1e-6)) return null;
+    const sc = panelScaleAboutCenter(item, axis, target / localLen);
+    if (!sc) return null;
+    return {
+      axis, delta, side, planes: [],
+      scale: new Map([[String(item.uid), sc]]),
+      shift: new Map(),
+      grow: new Map(), disp: new Map(), tree: { ...tree, nodes: [item] },
+      panel: true, uid: item.uid,
+    };
+  }
   // side от манипулятора — МИРОВАЯ сторона; контуру нужна ЛОКАЛЬНАЯ.
   const axisSign = a[li] >= 0 ? 1 : -1;
   const localSide = axisSign > 0 ? side : 1 - side;
@@ -1407,6 +1422,27 @@ function panelScaleAboutEdge(item, axis, k, side) {
     ? (u) => u0 + (u - u0) * k          // min fixed, max moves
     : (u) => u1 - (u1 - u) * k;         // max fixed, min moves
   return { u: useU, sign, mode: 'scale', mapU, delta: 0, originShift: 0 };
+}
+
+/** Масштабирование панели относительно центра контура (обе грани едут). */
+function panelScaleAboutCenter(item, axis, k) {
+  const e = [0, 0, 0]; e[axis] = 1;
+  const a = quatRot(item.wquatInv, e);
+  const li = dominantAxisIndex(a);
+  if (li === 2) return null;
+  const panel = item.node && item.node.panel;
+  if (!panel || !panel.contour) return null;
+  const bb = contourBBox(panel.contour);
+  const u0 = li === 0 ? bb.x0 : bb.y0;
+  const u1 = li === 0 ? bb.x1 : bb.y1;
+  const c = (u0 + u1) / 2;
+  return {
+    u: li === 0 ? 'x' : 'y',
+    sign: a[li] >= 0 ? 1 : -1,
+    mode: 'scale',
+    mapU: (u) => c + (u - c) * k,
+    delta: 0, originShift: 0,
+  };
 }
 
 /** Масштабирование габарита limits по ближней грани: размеры × k. */

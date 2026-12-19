@@ -61,11 +61,11 @@ const AXES = [
 
 // Rhino Gumball: размер манипулятора НЕ зависит от объекта и зума —
 // постоянные ЭКРАННЫЕ пиксели (k = мм/пиксель на глубине якоря, см. show()).
-// Стрелки 62px, кольца R40px, ручки 7–10px, толщина стержня ~2px.
+// Стрелки 62px, кольца R40px, ручки 3–10px, толщина стержня/кольца ~1.6px.
 const AXIS_LEN_PX = 62;    // длина стрелки оси, px
 const AXIS_MOVE_LEN_PX = 56; // длина стрелок манипулятора операции, px
 const RING_R_PX = 40;      // радиус кольца поворота, px
-const RING_TUBE_PX = 1.7;  // толщина видимого кольца, px
+const RING_TUBE_PX = 0.8;  // толщина видимого кольца, px (тонко, как в Rhino)
 const RING_GRAB_PX = 5;    // «хват» кольца (невидимая зона захвата), px
 
 /**
@@ -273,8 +273,10 @@ export class ElasticHandles {
     const u = this._worldPerPx(cam, new THREE.Vector3(this.anchor[0], this.anchor[1], this.anchor[2]));
     const k0 = this.handleScale || 0;
     if (!(u > 0) || !(k0 > 0)) return false;
+    // Порог ~0.8% (≈0.5px на стрелке 62px): перестроение почти каждый кадр
+    // зума незаметно по шагу размера (раньше 25% давало рывки).
     const r = u / k0;
-    if (r > 0.8 && r < 1.25) return false;
+    if (r > 0.992 && r < 1.008) return false;
     this.show(this.node, this.info);
     return true;
   }
@@ -344,6 +346,14 @@ export class ElasticHandles {
       ? { min: localBox.min.slice(), max: localBox.max.slice() }
       : { min: info.bbox.min.slice(), max: info.bbox.max.slice() };
     const { min, max } = box;
+    // Панель: локальный габарит из subtreeBBoxLocal идёт только по контуру
+    // (z вырожден в 0) — толщину добавляем здесь, иначе ручки висят в
+    // средней плоскости z=0 и не выходят на front-плоскость панели.
+    if (node.panel && this.localFrame) {
+      const t = Number(node.panel.thickness) || 0;
+      min[2] = Math.min(min[2], Math.min(0, t));
+      max[2] = Math.max(max[2], Math.max(0, t));
+    }
     this.baseBox = { min: min.slice(), max: max.slice() };
     const c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
     const size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
@@ -414,10 +424,10 @@ export class ElasticHandles {
         const len = AXIS_MOVE_LEN_PX * k;
         const tipOff = 6 * k;
         const qq = new THREE.Quaternion().setFromUnitVectors(up, dir);
-        const m = new THREE.Mesh(new THREE.CylinderGeometry(1.7 * k, 1.7 * k, len, 10), mat(a.color));
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.8 * k, 0.8 * k, len, 10), mat(a.color));
         m.renderOrder = 999;
         m.quaternion.copy(qq);
-        const tip = new THREE.Mesh(new THREE.ConeGeometry(4.5 * k, 11 * k, 12), mat(a.color));
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(2.5 * k, 10 * k, 12), mat(a.color));
         tip.renderOrder = 999;
         tip.quaternion.copy(qq);
         const start = new THREE.Vector3(anchor[0], anchor[1], anchor[2]);
@@ -456,10 +466,10 @@ export class ElasticHandles {
       const len = AXIS_LEN_PX * k;
       const tipOff = 6 * k;
       const qq = new THREE.Quaternion().setFromUnitVectors(up, dir);
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(1.7 * k, 1.7 * k, len, 10), mat(a.color));
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.8 * k, 0.8 * k, len, 10), mat(a.color));
       m.renderOrder = 999;
       m.quaternion.copy(qq);
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(4.5 * k, 11 * k, 12), mat(a.color));
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(2.5 * k, 10 * k, 12), mat(a.color));
       tip.renderOrder = 999;
       tip.quaternion.copy(qq);
       const start = new THREE.Vector3(anchor[0], anchor[1], anchor[2]);
@@ -528,15 +538,16 @@ export class ElasticHandles {
       for (const side of [0, 1]) {
         const pos = [c[0], c[1], c[2]];
         pos[ax] = side ? max[ax] : min[ax];
-        const face = this.makeFace(ax, pos, size);
+        const face = this.makeFace(ax, pos, size, 0x9fb4d8, 0.07, side);
         this.group.add(face.mesh);
         this.group.add(face.handle);      // ручка обязана быть в сцене — иначе её не видно
-        this.faceHandles.push({ mesh: face.handle, axis: ax, side });
+        if (face.hit) this.group.add(face.hit);
+        this.faceHandles.push({ mesh: face.handle, hit: face.hit || null, axis: ax, side });
         const dir = this.localAxes[ax];
         const wAxis = dominantAxisOf(dir.toArray());
         const wSign = dir.getComponent(wAxis) >= 0 ? 1 : -1;
         this.items.push({
-          kind: 'face', mesh: face.handle, quad: face.mesh,
+          kind: 'face', mesh: face.handle, hitMesh: face.hit || null, quad: face.mesh,
           axis: ax, side, base: pos[ax], pos: pos.slice(),
           localAxis: ax, worldAxis: wAxis, sign: wSign,
         });
@@ -545,13 +556,16 @@ export class ElasticHandles {
 
     // 4. Угловые точки (нет осей ресайза — нет углов: у комплектов фурнитуры
     //    остаётся только перенос/поворот, тянуть не за что)
-    const cornerCount = 1 << resizeAxes.length;
-    for (let i = 0; cornerCount > 1 && i < cornerCount; i++) {
-      const p = [c[0], c[1], c[2]];
-      resizeAxes.forEach((ax, bit) => { p[ax] = ((i >> bit) & 1) ? max[ax] : min[ax]; });
-      const m = new THREE.Mesh(new THREE.BoxGeometry(7 * k, 7 * k, 7 * k), mat(0xffc857));
+    const cornerCount = resizeAxes.length ? 8 : 0;
+    // угловые ручки — маленькие кубики на ВСЕХ 8 углах габарита (у панели
+    // раньше были только 4 в средней плоскости толщины — «один угол»);
+    // depthTest off, чтобы дальние углы не прятались за телом объекта
+    const cornerMat = new THREE.MeshBasicMaterial({ color: 0xffc857, depthTest: false, transparent: true });
+    for (let i = 0; i < cornerCount; i++) {
+      const p = [0, 1, 2].map((ax) => ((i >> ax) & 1) ? max[ax] : min[ax]);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(4 * k, 4 * k, 4 * k), cornerMat);
       m.position.set(p[0], p[1], p[2]);
-      m.renderOrder = 999;
+      m.renderOrder = 1002;
       this.group.add(m);
       this.cornerMeshes.push({ mesh: m, corner: p });
       this.items.push({ kind: 'corner', mesh: m, corner: p, axes: resizeAxes.slice(), sides: [
@@ -577,7 +591,7 @@ export class ElasticHandles {
           const p = [c[0], c[1], c[2]];
           p[a] = sa ? max[a] : min[a];
           p[b] = sb ? max[b] : min[b];
-          const dims = [4 * k, 4 * k, 4 * k];
+          const dims = [2 * k, 2 * k, 2 * k];
           dims[t] = lenT;
           const m = new THREE.Mesh(new THREE.BoxGeometry(dims[0], dims[1], dims[2]), barMat);
           m.position.set(p[0], p[1], p[2]);
@@ -649,12 +663,12 @@ export class ElasticHandles {
    * Геометрия строится ОТНОСИТЕЛЬНО центра грани (mesh.position = центр) —
    * иначе позиция ручки недоступна для перетаскивания и проверок.
    */
-  makeFace(axis, pos, size, color = 0x9fb4d8, opacity = 0.07) {
+  makeFace(axis, pos, size, color = 0x9fb4d8, opacity = 0.07, side = 1) {
+    // квад и ручка — В СВОЕЙ плоскости грани, в её центре; квад не выходит
+    // за края грани (половина ≤ половины размера грани)
     const u = (axis + 1) % 3, v = (axis + 2) % 3;
-    // полупрозрачный квад — не от габарита (иначе накрывает всю грань), а
-    // компактный экранный, максимум ~56px; ручка — 10px квадрат
     const cap = 28 * (this.handleScale || 1);
-    const hu = Math.min(size[u] * 0.12, cap), hv2 = Math.min(size[v] * 0.12, cap);
+    const hu = Math.min(size[u] * 0.5, cap), hv2 = Math.min(size[v] * 0.5, cap);
     const local = [
       [-hu, -hv2], [hu, -hv2],
       [hu, hv2], [-hu, hv2],
@@ -670,22 +684,19 @@ export class ElasticHandles {
     const mesh = new THREE.Mesh(g, mat(color, opacity));
     mesh.renderOrder = 997;
     mesh.position.set(pos[0], pos[1], pos[2]);
-    // манипулятор грани: ЗАЛИТЫЙ квадрат в плоскости грани (как scale-handles
-    // в Rhino) — контур LineLoop луч ловил только по порогу 1мм, а залитый
-    // квад и виден, и цепляется напрямую. Размер — в экранных px (k = мм/пиксель).
-    const s = 5 * (this.handleScale || 1);
-    const hv = [];
-    for (const q of [[-s, -s], [s, -s], [s, s], [-s, -s], [s, s], [-s, s]]) {
-      const p = [0, 0, 0];
-      p[u] = q[0]; p[v] = q[1];
-      hv.push(p[0], p[1], p[2]);
-    }
-    const hg = new THREE.BufferGeometry();
-    hg.setAttribute('position', new THREE.Float32BufferAttribute(hv, 3));
-    const handle = new THREE.Mesh(hg, mat(0xffffff, 0.85));
+    // манипулятор грани: маленькая сфера точно в центре плоскости грани
+    // (видна с любого ракурса, в отличие от плоского квада ребром),
+    // размер — экранные px; невидимая сфера больше — зона захвата.
+    const k = this.handleScale || 1;
+    const handle = new THREE.Mesh(
+      new THREE.SphereGeometry(3.2 * k, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.9 }));
     handle.renderOrder = 1000;
     handle.position.set(pos[0], pos[1], pos[2]);
-    return { mesh, handle };
+    const hit = new THREE.Mesh(new THREE.SphereGeometry(9 * k, 10, 8), mat(0xffffff, 0));
+    hit.renderOrder = 1000;
+    hit.position.set(pos[0], pos[1], pos[2]);
+    return { mesh, handle, hit };
   }
 
   /**
@@ -823,13 +834,14 @@ export class ElasticHandles {
       ];
       cm.mesh.position.set(p[0], p[1], p[2]);
     }
-    // ручки граней — на новые центры граней
+    // ручки граней — на новые центры своих плоскостей
     for (const fh of this.faceHandles) {
       const p = [
         (min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2,
       ];
       p[fh.axis] = fh.side ? max[fh.axis] : min[fh.axis];
       fh.mesh.position.set(p[0], p[1], p[2]);
+      if (fh.hit) fh.hit.position.set(p[0], p[1], p[2]);
     }
   }
 
@@ -872,7 +884,7 @@ export class ElasticHandles {
       // фантом не должен тащить служебные overlay-операции/ошибки выделения
       const drop = [];
       c.traverse((o) => {
-        if (o.userData && (o.userData.op || o.userData.issue || o.userData.panelSel || o.userData.furnitureEdge)) drop.push(o);
+        if (o.userData && (o.userData.op || o.userData.issue || o.userData.panelSel || o.userData.furnitureEdge || o.userData.fastenerAnchor)) drop.push(o);
         if (o.isMesh) o.material = fill;
         else if (o.isLine || o.isLineSegments || o.isLineLoop) o.material = edge;
       });

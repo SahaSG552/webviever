@@ -9,6 +9,7 @@ export const SHORTCUTS = [
   { group: 'Правка', keys: 'Delete', desc: 'Удалить выделенное' },
   { group: 'Правка', keys: 'Ctrl+↑ / Ctrl+↓', desc: 'Порядок в структуре' },
   { group: 'Правка', keys: 'Ctrl+Z / Ctrl+Shift+Z', desc: 'Отменить / вернуть' },
+  { group: 'Правка', keys: 'Ctrl+D', desc: 'Перемещение выделенного: стартовая точка → смещение (снап к объектам, Tab — числа, Enter — применить, Esc — отмена)' },
   { group: 'Файл', keys: 'Ctrl+S', desc: 'Сохранить в файл' },
   { group: 'Вид', keys: 'СКМ-клик', desc: 'Меню проекций' },
   { group: 'Вид', keys: 'ПКМ-клик', desc: 'Скрыть/показать' },

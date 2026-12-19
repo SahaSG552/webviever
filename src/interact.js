@@ -56,8 +56,93 @@ export function projectNodeBounds(obj, camera, w, h) {
 }
 
 /**
+ * Выпуклая оболочка 2D-точек (монотонная цепь) — проекция бокса на экран
+ * выпукла, поэтому оболочки достаточно для точного теста «рамка ∩ фигура».
+ */
+export function convexHull2D(points) {
+  const pts = points.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (pts.length <= 2) return pts;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [];
+  for (const p of pts) {
+    while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop();
+    lo.push(p);
+  }
+  const hi = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], p) <= 0) hi.pop();
+    hi.push(p);
+  }
+  lo.pop(); hi.pop();
+  return lo.concat(hi);
+}
+
+/** Пересечение выпуклого многоугольника и AABB-рамки (SAT). */
+export function polyIntersectsRect(poly, rect) {
+  if (!poly || poly.length < 3) return false;
+  const rectPts = [[rect.x0, rect.y0], [rect.x1, rect.y0], [rect.x1, rect.y1], [rect.x0, rect.y1]];
+  const axes = [[1, 0], [0, 1]];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const nx = b[1] - a[1], ny = a[0] - b[0];
+    const len = Math.hypot(nx, ny);
+    if (len > 1e-9) axes.push([nx / len, ny / len]);
+  }
+  for (const [ax, ay] of axes) {
+    let pMin = Infinity, pMax = -Infinity, rMin = Infinity, rMax = -Infinity;
+    for (const [x, y] of poly) { const v = x * ax + y * ay; if (v < pMin) pMin = v; if (v > pMax) pMax = v; }
+    for (const [x, y] of rectPts) { const v = x * ax + y * ay; if (v < rMin) rMin = v; if (v > rMax) rMax = v; }
+    if (pMax < rMin || rMax < pMin) return false;
+  }
+  return true;
+}
+
+/** Все точки многоугольника внутри рамки (режим «окно»). */
+function polyInsideRect(poly, rect) {
+  for (const [x, y] of poly) {
+    if (x < rect.x0 || x > rect.x1 || y < rect.y0 || y > rect.y1) return false;
+  }
+  return true;
+}
+
+/**
+ * Экранная проекция узла ЦЕЛИКОМ В 3D: для каждого меша/линии узла берём
+ * углы его ЛОКАЛЬНОГО boundingBox, переводим в мир (matrixWorld) и на экран,
+ * строим выпуклую оболочку. Раньше брался мировой AABB всего поддерева:
+ * у повёрнутой/тонкой панели и у группы он давал огромный экранный
+ * прямоугольник ⇒ рамка «пересечение» ловила объекты в пустоте.
+ * @param {Array|Object} objs объект или массив объектов three с geometry
+ * @returns {Array<Array<[number,number]>>} многоугольники в CSS-пикселях
+ */
+export function projectObjectsPolys(objs, camera, w, h) {
+  if (!_Vector3) return [];
+  const list = Array.isArray(objs) ? objs : [objs];
+  const v = new _Vector3();
+  const polys = [];
+  for (const o of list) {
+    if (!o || !o.geometry) continue;
+    const g = o.geometry;
+    if (!g.boundingBox && typeof g.computeBoundingBox === 'function') g.computeBoundingBox();
+    const bb = g.boundingBox;
+    if (!bb || bb.isEmpty()) continue;
+    if (typeof o.updateWorldMatrix === 'function') o.updateWorldMatrix(true, false);
+    const pts = [];
+    for (let i = 0; i < 8; i++) {
+      v.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z);
+      v.applyMatrix4(o.matrixWorld);
+      v.project(camera);
+      if (!Number.isFinite(v.x) || !Number.isFinite(v.y)) continue;
+      pts.push([(v.x * 0.5 + 0.5) * w, (-v.y * 0.5 + 0.5) * h]);
+    }
+    if (pts.length >= 3) polys.push(convexHull2D(pts));
+  }
+  return polys;
+}
+
+/**
  * Выбрать uid'ы по рамке.
- * @param {Array<{uid:string, b:{minX,minY,maxX,maxY}}>} entries экранная геометрия узлов
+ * @param {Array<{uid:string, b?:{minX,minY,maxX,maxY}, polys?:number[][][]}>} entries
  * @param {{x0,y0,x1,y1,window}} rect рамка (marqueeRect)
  * @param {boolean} additive добавлять к уже выбранному (Ctrl/Shift)
  * @param {Array<string>} current текущий выбор
@@ -66,11 +151,18 @@ export function projectNodeBounds(obj, camera, w, h) {
 export function selectByMarquee(entries, rect, additive, current) {
   const picked = [];
   for (const e of entries) {
-    const b = e.b;
-    if (!b) continue;
-    const inside = b.minX >= rect.x0 && b.maxX <= rect.x1 && b.minY >= rect.y0 && b.maxY <= rect.y1;
-    const intersects = b.minX <= rect.x1 && b.maxX >= rect.x0 && b.minY <= rect.y1 && b.maxY >= rect.y0;
-    const hit = rect.window ? inside : intersects;
+    let hit = false;
+    if (Array.isArray(e.polys) && e.polys.length) {
+      hit = rect.window
+        ? e.polys.every((p) => polyInsideRect(p, rect))
+        : e.polys.some((p) => polyIntersectsRect(p, rect));
+    } else {
+      const b = e.b;
+      if (!b) continue;
+      const inside = b.minX >= rect.x0 && b.maxX <= rect.x1 && b.minY >= rect.y0 && b.maxY <= rect.y1;
+      const intersects = b.minX <= rect.x1 && b.maxX >= rect.x0 && b.minY <= rect.y1 && b.maxY >= rect.y0;
+      hit = rect.window ? inside : intersects;
+    }
     if (hit) picked.push(e.uid);
   }
   if (!additive) return picked;

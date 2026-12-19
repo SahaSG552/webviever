@@ -85,7 +85,13 @@ test('no drills: marker is a body, not a hole', () => {
   });
   const parts = partsOf(frame);
   assert.equal(parts.length, 1);
+  // Часть-группа: невидимая зона выбора (holeBody) + видимый крестик-маркер.
+  // Сам крепёж НЕ отверстие: его нельзя красить как holeBody.
   assert.equal(parts[0].hole, false, 'marker is not a hole body');
   assert.equal(parts[0].visible, true);
-  assert.notEqual(parts[0].mesh.material.opacity, 0, 'marker body stays visible');
+  // Видимость обеспечивает крестик (LineSegments), а не куб-зона выбора.
+  assert.ok(parts[0].edges, 'cross marker present');
+  assert.ok(parts[0].mesh, 'invisible pick box present');
+  assert.equal(parts[0].mesh.material.opacity, 0, 'pick box stays invisible');
+  assert.notEqual(parts[0].edges.material.opacity, 0, 'cross marker stays visible');
 });

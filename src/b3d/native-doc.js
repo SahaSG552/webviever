@@ -726,15 +726,20 @@ export function buildNativeDocument(model, opts = {}) {
 
   // Параметры изделия (§b3d-native-research: класс TFurnArticleB в DLL несёт
   // FCode/FShortSign/FOrderName/FOrderCode/FAuthor/…): Name — наименование,
-  // Code — артикул, ShortSign — префикс обозначения, OrderName — заказ
-  // (пишем только настоящий заказ, не синтетический «= имени» из ридера),
-  // FileType — тип файла. Поля добавляются только при наличии значения —
-  // эталонный поток fixture (без article) не меняется.
+  // Code — артикул, ShortSign — префикс обозначения, OrderName — заказ.
+  // Заказ ПИШЕМ всегда, когда он задан (в т.ч. равный имени: Фасады_мастер
+  // ставит Заказ = Наименование осознанно, а отсутствующее поле Базис
+  // показывает пустым — жалоба пользователя на «не сохраняется Заказ»).
+  // Скрипты задают заказ разными именами (OrderName/OrderNumber/Order —
+  // Фасады_мастер пишет все три) — разрешаем алиасы в канонический order.
+  const orderVal = art && typeof art === 'object' && !art._orderSynthetic
+    ? [art.order, art.orderName, art.OrderName, art.orderNumber, art.OrderNumber, art.Order]
+      .find((v) => typeof v === 'string' && v !== '') : null;
   const article = g('Article',
     s('Name', name),
     ...(art && art.code ? [s('Code', String(art.code))] : []),
     ...(art && art.shortSign ? [s('ShortSign', String(art.shortSign))] : []),
-    ...(art && art.order && art.order !== name ? [s('OrderName', String(art.order))] : []),
+    ...(orderVal ? [s('OrderName', orderVal)] : []),
     i('ID', 0),
     g('Params'),
     n5('LDistance', 0),
@@ -911,20 +916,33 @@ export function readNativeB3d(buf) {
     break;
   }
   if (mark < 0) throw new Error('native: нет маркера тела');
-  const tail = buf.length - 64;
-  if (tail < mark) throw new Error('native: файл обрезан');
-  // сверка хвоста: sha512(всё_до_хвоста ‖ SALT85)
-  const withSalt = new Uint8Array(tail + SALT85.length);
-  withSalt.set(buf.subarray(0, tail), 0);
-  withSalt.set(new Uint8Array(SALT85), tail);
-  const expect = sha512(withSalt);
-  for (let ix = 0; ix < 64; ix++) {
-    if (buf[tail + ix] !== expect[ix]) throw new Error('native: хвост SHA-512 не сошёлся');
+  // Граница payload — конец zlib-потока, а НЕ buf.length-64: хвост у Базиса
+  // бывает 64 байта, 128 байт (с мета-секцией) или отсутствует вовсе (3 файла
+  // корпуса: LCHKH1077, LRAYF924, MEBCOM1035Б2 — поток идёт до EOF).
+  // Раньше хвост считался обязательным ⇒ эти файлы падали с «хвост SHA-512 не
+  // сошёлся», хотя payload цел и читается.
+  const info = inflateSync(buf, mark + BODY_MARKER.length, buf.length);
+  const streamEnd = info.streamEnd >= 0 ? info.streamEnd : buf.length;
+  if (streamEnd < mark) throw new Error('native: файл обрезан');
+  // Хвост: 64 байта = sha512(всё_до_хвоста ‖ SALT85); 128 байт = мета-секция
+  // (64 байта) + sha512(всё_до_хвоста ‖ SALT85). Хвоста может не быть вовсе.
+  const tailLen = buf.length - streamEnd;
+  if (tailLen >= 64) {
+    const hashAt = tailLen >= 128 ? streamEnd + 64 : streamEnd;
+    const withSalt = new Uint8Array(hashAt + SALT85.length);
+    withSalt.set(buf.subarray(0, hashAt), 0);
+    withSalt.set(new Uint8Array(SALT85), hashAt);
+    const expect = sha512(withSalt);
+    let ok = true;
+    for (let ix = 0; ix < 64; ix++) {
+      if (buf[hashAt + ix] !== expect[ix]) { ok = false; break; }
+    }
+    if (!ok) throw new Error('native: хвост SHA-512 не сошёлся');
   }
   const hr = new BzReader(buf.subarray(NATIVE_MAGIC.length, mark));
   const hk = hr.dictionary();
   const header = hr.node(hk);
-  const dr = new BzReader(inflateSync(buf, mark + BODY_MARKER.length, tail).data);
+  const dr = new BzReader(info.data);
   const dk = dr.dictionary();
   const document = dr.node(dk);
   return { header, document };
@@ -1651,6 +1669,8 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document 
     article: {
       name,
       order,
+      // поля OrderName в файле не было — order синтезирован из имени
+      ...(!(article && kidv(article, 'OrderName')) ? { _orderSynthetic: true } : {}),
       fileType: ftype === undefined || ftype === null ? '1' : String(ftype),
       ...(artCode ? { code: String(artCode) } : {}),
       ...(artSign ? { shortSign: String(artSign) } : {}),

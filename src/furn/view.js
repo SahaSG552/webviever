@@ -88,6 +88,24 @@ function sharedPair(key, makeGeo) {
   }
   return rec;
 }
+const anchorGeo = new Map();
+/** Невидимая зона выбора + крестик-маркер для фурнитуры без сверлений. */
+function anchorBoxGeo(size) {
+  const k = 'box:' + size;
+  if (!anchorGeo.has(k)) anchorGeo.set(k, new THREE.BoxGeometry(size, size, size));
+  return anchorGeo.get(k);
+}
+function anchorCrossGeo(size) {
+  const k = 'cross:' + size;
+  if (!anchorGeo.has(k)) {
+    const s = size / 2;
+    const a = new Float32Array([-s, 0, 0, s, 0, 0, 0, -s, 0, 0, s, 0, 0, 0, -s, 0, 0, s]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(a, 3));
+    anchorGeo.set(k, g);
+  }
+  return anchorGeo.get(k);
+}
 function drillPair(r, depth) {
   return sharedPair(`cyl20:${r}:${depth}`, () => {
     const geo = new THREE.CylinderGeometry(r, r, depth, 20, 1, false);
@@ -199,8 +217,20 @@ export function buildFastenerFrame(node) {
     drew++;
   }
   if (!drew) {
+    // Нет сверлений и нет опубликованного меша (фиксаторы/уголки/направляющие):
+    // сплошной серый куб выглядел чужеродным. Показываем тонкий крестик-маркер,
+    // а клик/рамку обеспечивает невидимая зона выбора (holeBody → не красится
+    // выделением и режимами: highlight/viewstate её пропускают).
     const size = 8;
-    addPart(sharedPair('box8', () => new THREE.BoxGeometry(size, size, size)), new THREE.Vector3(0, 0, 0), new THREE.Quaternion());
+    const hit = new THREE.Mesh(anchorBoxGeo(size), holeBodyMaterial());
+    hit.userData.furnitureFrame = true;
+    hit.userData.holeBody = true;
+    hit.userData.fastenerAnchor = true;   // не клонировать в ghost-предпросмотр
+    hit.userData.node = node;
+    const cross = new THREE.LineSegments(anchorCrossGeo(size), edgeMat);
+    const part = new THREE.Group();
+    part.add(hit, cross);
+    g.add(part);
   }
   return g;
 }

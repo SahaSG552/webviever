@@ -100,13 +100,25 @@ test('native: параметры изделия (Article Name/Code/ShortSign/Ord
   const check = verifyB3dRoundTrip(model, res.bytes);
   assert.equal(check.ok, true, 'verify: ' + (check.errors || []).join('; '));
 
-  // синтетический «order = имени» из ридера не пишется обратно как заказ
+  // заказ = имени ПИШЕТСЯ полем OrderName (Фасады_мастер ставит Заказ =
+  // Наименование; без поля Базис показывает пустой заказ)
   const m2 = testModel();
   m2.article = { name: 'Полка', order: 'Полка', fileType: '1' };
+  const doc2 = buildNativeDocument(m2, { name: 'Полка.b3d' });
+  const artKid = doc2.header.kids.find((k) => k.key === 'Article');
+  assert.equal(artKid.kids.find((k) => k.key === 'OrderName')?.v, 'Полка', 'OrderName записан даже при order===name');
   const r2 = saveB3dBytes(m2, { name: 'Полка.b3d', dirty: true, template: null });
   const { model: b2 } = nativeToViewerModel(r2.bytes);
   assert.equal(b2.article.name, 'Полка');
-  assert.equal(b2.article.order, 'Полка');   // ридер восстанавливает order=name
+  assert.equal(b2.article.order, 'Полка');
+
+  // заказ задан алиасом orderNumber (скрипты пишут OrderNumber/Order) — пишется в OrderName
+  const m4 = testModel();
+  m4.article = { name: 'Стол', orderNumber: 'Заказ-5', fileType: '1' };
+  const r4 = saveB3dBytes(m4, { name: 'Стол.b3d', dirty: true, template: null });
+  const { model: b4 } = nativeToViewerModel(r4.bytes);
+  assert.equal(b4.article.order, 'Заказ-5', 'алиас orderNumber разрешён в OrderName');
+  assert.equal(verifyB3dRoundTrip(m4, r4.bytes).ok, true, 'verify с алиасом заказа');
 
   // без article — имя файла без расширения (раньше в Name попадало «model.b3d»)
   const m3 = testModel();
@@ -432,4 +444,51 @@ test('native: чертёжные и служебные тела (9000/8100/6000/
   assert.equal(ly.children.length, 1);
   assert.equal(ly.children[0].type, 'size3d');
   assert.equal(ly.children[0].name, 'Размер слоя');
+});
+
+// --- хвост контейнера: 64 байта / 128 байт (мета+хеш) / отсутствует -------
+// Измерено по корпусу «В РАБОТУ» (19.12.2026): 48 файлов с хвостом-64,
+// 8 с хвостом-128, 3 вообще без хвоста (LCHKH1077, LRAYF924, MEBCOM1035Б2).
+// Раньше хвост считался обязательным ⇒ эти файлы падали с «хвост SHA-512 не сошёлся».
+import { readNativeB3d } from '../src/b3d/native-doc.js';
+import { sha512 } from '../src/b3d/writer.js';
+
+const SALT85 = [0x8d, 0xba, 0x57, 0x08, 0xcc, 0x5e, 0x4d, 0xfe];
+
+test('native: хвост 64 — читается и сверяется', () => {
+  const { bytes } = writeNativeB3d(testModel(), { name: 'ТЕСТ-ХВОСТ' });
+  const { document } = readNativeB3d(bytes);
+  assert.ok(document, 'документ прочитан');
+});
+
+test('native: файл без хвоста (поток до EOF) — читается, это не ошибка', () => {
+  const { bytes } = writeNativeB3d(testModel(), { name: 'ТЕСТ-БЕЗ-ХВОСТА' });
+  const noTail = bytes.subarray(0, bytes.length - 64);
+  const { document } = readNativeB3d(noTail);
+  assert.ok(document, 'документ прочитан без хвоста');
+});
+
+test('native: хвост 128 (64 мета + 64 хеш от body+мета) — читается', () => {
+  const { bytes } = writeNativeB3d(testModel(), { name: 'ТЕСТ-ХВОСТ-128' });
+  const prefix = bytes.subarray(0, bytes.length - 64);
+  const meta = new Uint8Array(64).fill(0xab);
+  const withMeta = new Uint8Array(prefix.length + meta.length);
+  withMeta.set(prefix, 0);
+  withMeta.set(meta, prefix.length);
+  const salted = new Uint8Array(withMeta.length + SALT85.length);
+  salted.set(withMeta, 0);
+  salted.set(new Uint8Array(SALT85), withMeta.length);
+  const hash = sha512(salted);
+  const out = new Uint8Array(withMeta.length + 64);
+  out.set(withMeta, 0);
+  out.set(hash, withMeta.length);
+  const { document } = readNativeB3d(out);
+  assert.ok(document, 'документ прочитан с хвостом-128');
+});
+
+test('native: испорченный хвост (хеш не сходится) — честная ошибка', () => {
+  const { bytes } = writeNativeB3d(testModel(), { name: 'ТЕСТ-ХВОСТ-БИТЫЙ' });
+  const bad = new Uint8Array(bytes);
+  bad[bad.length - 1] ^= 0xff;
+  assert.throws(() => readNativeB3d(bad), /хвост SHA-512/);
 });

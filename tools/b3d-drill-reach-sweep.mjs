@@ -15,6 +15,7 @@ const mod = (p) => pathToFileURL(path.join(PROJECT, 'src', 'b3d', p)).href;
 const { parseContainer, inflatePayload } = await import(mod('container.js'));
 const { parseRecords } = await import(mod('records.js'));
 const { toViewerModel } = await import(mod('adapter.js'));
+const { serializeModel } = await import(pathToFileURL(path.join(PROJECT, 'src', 'modelxml.js')).href);
 
 const argv = process.argv.slice(2);
 const arg = (name, dflt) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : dflt);
@@ -74,6 +75,9 @@ const nearFace = (part, rel, dir, th, R) => {
 
 /** Варианты правил: minReach — минимальная досягаемость, flip — разворот. */
 const VARIANTS = [
+  // Текущее поведение движка (правила по умолчанию) — первый вариант, чтобы
+  // сверка показывала состояние, а не только экспериментальные правила.
+  { name: 'по умолчанию', rules: {} },
   { name: 'старое epsOut=4', rules: { faceHole: legacyFace, faceEpsOut: 4, faceEpsIn: 0.25 } },
   { name: 'отрезок без зеркала', rules: { minReach: 0.9, flip: false, nearFace: false, mirrorMax: 0 } },
   { name: 'flip зеркало≤60', rules: { minReach: 0.9, flip: true, mirrorMax: 60, mirrorAcross: false } },
@@ -93,7 +97,10 @@ const attrsOf = (s) => {
 
 /** Панели эталона с отверстиями. */
 function refPanels(xml) {
-  const out = [];
+  // Map: panel key (name+pos) -> holes. Key by name+pos, NOT by index: panel
+  // order in the viewer export differs from the Bazis reference, and index
+  // matching reported false differences with identical drilling.
+  const out = new Map();
   const parentNodeAt = (pos) => {
     let best = null;
     const re = /<node\b([^>]*?)(\/?)>/g;
@@ -109,18 +116,67 @@ function refPanels(xml) {
   while ((pm = panelRe.exec(xml))) {
     const inner = pm[2];
     const holes = [...inner.matchAll(/<h\b([^>]*)\/>/g)].map((b) => attrsOf(b[1]));
-    out.push({ uid: parentNodeAt(pm.index).uid || '', holes });
+    const pa = parentNodeAt(pm.index);
+    const pos = String(pa.pos || '0;0;0').split(';').map(Number);
+    out.set(pkey(pa.name, pos[0], pos[1], pos[2]), holes);
   }
   return out;
 }
 
-function ourPanels(node, acc = []) {
-  if (node.panel) acc.push(node);
-  for (const c of node.children || []) ourPanels(c, acc);
-  return acc;
+// Ключ панели: имя + позиция с округлением до 0.001 (как в эталоне Базиса).
+// Без округления «16.499999999999996» не совпадало с «16.5» — панель
+// выпадала из сверки, и её отверстия считались «не найденными».
+const r3 = (v) => {
+  const n = Math.round(Number(v) * 1000) / 1000;
+  return n === 0 ? 0 : n;
+};
+const pkey = (name, x, y, z) => `${name || ''}@${r3(x)};${r3(y)};${r3(z)}`;
+
+/**
+ * Наши панели — из XML-выгрузки вьювера (тот же источник, что эталон):
+ * сверка «выгрузка против выгрузки» не зависит от внутреннего представления
+ * модели и от округления float в памяти.
+ */
+function ourPanelsFromXml(xml) {
+  const out = new Map();
+  for (const pm of xml.matchAll(/<node type="panel"([^>]*)>([\s\S]*?)<\/node>/g)) {
+    const a = attrsOf(pm[1]);
+    const holes = [...pm[2].matchAll(/<h\b([^>]*)\/>/g)].map((b) => attrsOf(b[1]));
+    const pos = String(a.pos || '0;0;0').split(';').map(Number);
+    out.set(pkey(a.name, pos[0], pos[1], pos[2]), holes);
+  }
+  return out;
 }
 
-const hkey = (h) => `${Number(h.x).toFixed(1)},${Number(h.y).toFixed(1)},${Number(h.d).toFixed(1)}`;
+// Допуск по координате отверстия, мм: у Базиса координаты записаны с
+// точностью 0.001, у нас — полная точность float. Сравнение по ключу
+// «округлённое число» ловило границы вида 40.0499999 vs 40.05 и давало
+// «нет такого отверстия / лишнее» при полном совпадении геометрии.
+const HOLE_TOL = 0.05;
+
+/** Диаметры отверстия (с допуском 0.05 мм) — для группировки. */
+const holeD = (h) => Math.round(Number(h.d) * 20) / 20;
+
+/** Есть ли в списке отверстие, совпадающее с h по координатам и диаметру. */
+function holeNear(list, h, used) {
+  const d = holeD(h);
+  const dz = Number(h.dz);
+  for (const r of list) {
+    // Одно отверстие эталона сопоставляется ОДНОМУ нашему: два отверстия с
+    // одинаковыми x,y,z (разный fast) иначе спаривались друг с другом, и
+    // второе «не находилось».
+    if (used && used.has(r)) continue;
+    if (holeD(r) !== d) continue;
+    if (Math.abs(Number(r.x) - Number(h.x)) > HOLE_TOL) continue;
+    if (Math.abs(Number(r.y) - Number(h.y)) > HOLE_TOL) continue;
+    // z и знак направления — тоже: два отверстия с одинаковыми x,y (с двух
+    // граней панели) иначе спаривались друг с другом.
+    if (Math.abs(Number(r.z) - Number(h.z)) > HOLE_TOL) continue;
+    if (dz !== 0 && Number(r.dz) !== 0 && Math.sign(Number(r.dz)) !== Math.sign(dz)) continue;
+    return r;
+  }
+  return null;
+}
 
 const stats = VARIANTS.map(() => ({ hit: 0, miss: 0, spur: 0, ref: 0 }));
 const perFile = new Map();
@@ -141,16 +197,17 @@ for (const file of files) {
 
   for (let vi = 0; vi < VARIANTS.length; vi++) {
     const v = VARIANTS[vi];
-    const ours = ourPanels(toViewerModel(roots, { drillRules: v.rules }).root);
-    const n = Math.min(ours.length, refs.length);
+    const ours = ourPanelsFromXml(serializeModel(toViewerModel(roots, { drillRules: v.rules })));
     let hit = 0, miss = 0, spur = 0, refN = 0;
-    for (let i = 0; i < n; i++) {
-      const refH = new Map();
-      for (const h of refs[i].holes) refH.set(hkey(h), h);
-      const ourH = new Set((ours[i].panel.holes || []).map(hkey));
-      for (const k of ourH) if (refH.has(k)) hit++; else spur++;
-      for (const k of refH.keys()) if (!ourH.has(k)) miss++;
-      refN += refH.size;
+    for (const [key, refHoles] of refs) {
+      const ourHoles = ours.get(key) || [];
+      const used = new Set();
+      for (const h of ourHoles) {
+        const r = holeNear(refHoles, h, used);
+        if (r) { hit++; used.add(r); } else spur++;
+      }
+      for (const r of refHoles) if (!used.has(r)) miss++;
+      refN += refHoles.length;
     }
     const s = stats[vi];
     s.hit += hit; s.miss += miss; s.spur += spur; s.ref += refN;

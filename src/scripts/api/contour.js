@@ -783,6 +783,19 @@ export function createContourFactory(host = {}) {
         for (const e of ringToElems(off)) raw.elems.push(e);
         return methods.Count;
       },
+      /**
+       * `DistanceToPoint(P)` — расстояние от точки до КОНТУРА (d.ts:547,
+       * TContour): минимум по элементам контура. На элементах метод был
+       * (`TLine/TCircle/TArc.DistanceToPoint`), на самом контуре — нет;
+       * без него падал Lite_Check_7.3.6_by_kaban21.js.
+       */
+      DistanceToPoint: (P) => {
+        const p = pointArg(P, P);
+        if (!raw.elems.length) return Infinity;
+        let best = Infinity;
+        for (const e of raw.elems) best = Math.min(best, wrapElem(e).DistanceToPoint(p));
+        return best;
+      },
       ObjLength: () => raw.elems.reduce((s, e) => s + (wrapElem(e).ObjLength()), 0),
       Size: () => {
         let lo = null, hi = null;

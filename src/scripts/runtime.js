@@ -1222,6 +1222,9 @@ export function createScriptRuntime(opts = {}) {
     realm.set('DeleteNewObjects', writing.panelHelpers.DeleteNewObjects);
     // `AddExtrusion()` — тоже свободный глобал Базиса («Двери купе.js»:234).
     realm.set('AddExtrusion', writing.panelHelpers.AddExtrusion);
+    // `AddAssembly(name)` — свободный глобал Базиса: создаёт сборочную единицу
+    // («Двери купе Я.js»:412). В API нет — есть `objects3d.NewAssembly`.
+    realm.set('AddAssembly', (name) => writing.objects3d.NewAssembly(name));
     realm.set('modelIOOperations', writing.modelIOOperations);
     realm.set('historyOperations', writing.historyOperations);
     realm.set('materialData', writing.materialData);

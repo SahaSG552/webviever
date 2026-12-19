@@ -41,20 +41,30 @@ const files = fs.readdirSync(DIR)
 
 /** Отверстиния панелей из XML: [{fast, x, y, z}] по панелям (массив массивов). */
 function holesByPanel(xml) {
-  const panels = [];
-  const panelRe = /<panel\b([^>]*)>([\s\S]*?)<\/panel>/g;
+  // Map: panel (name+pos) -> holes. The key is name+pos, NOT the index: panel
+  // order in the viewer export differs from the Bazis reference, and index
+  // matching reported false differences (938 of 2641 panels) with identical
+  // drilling geometry.
+  const panels = new Map();
+  const panelRe = /<node type="panel"([^>]*)>([\s\S]*?)<\/node>/g;
   let pm;
   while ((pm = panelRe.exec(xml))) {
+    const nm = / name="([^"]*)"/.exec(pm[1]);
+    const ps = / pos="([^"]*)"/.exec(pm[1]);
+    if (!nm || !ps) continue;
     const holes = [];
     for (const hm of pm[2].matchAll(/<h\b([^>]*)\/>/g)) {
       const a = {};
       for (const m of hm[1].matchAll(/([\w-]+)="([^"]*)"/g)) a[m[1]] = m[2];
       holes.push(a);
     }
-    panels.push(holes);
+    panels.set(`${nm[1]}@${ps[1]}`, holes);
   }
   return panels;
 }
+
+/** Отверстий во всех панелях карты. */
+function oursReduce(m) { let n = 0; for (const h of m.values()) n += h.length; return n; }
 
 /** UID крепежей файла (узлы типа fastener). */
 function fastenerUids(root) {
@@ -91,26 +101,27 @@ for (const file of files) {
   const uids = fastenerUids(model.root);
 
   let noFast = 0; let unknown = 0; let panelsDiff = 0;
-  for (const holes of ours) {
+  for (const holes of ours.values()) {
     for (const h of holes) {
       tOurs++;
       if (h.fast === undefined) { noFast++; tNoFast++; continue; }
       if (!uids.has(String(h.fast))) { unknown++; tUnknown++; }
     }
   }
-  for (const holes of ref) tRef += holes.length;
-  for (let i = 0; i < Math.max(ours.length, ref.length); i++) {
-    const a = (ours[i] || []).map((h) => String(h.fast ?? '')).sort();
-    const b = (ref[i] || []).map((h) => String(h.fast ?? '')).sort();
-    if (a.join(',') !== b.join(',')) panelsDiff++;
+  for (const holes of ref.values()) tRef += holes.length;
+  for (const [key, holes] of ref) {
+    const mine = ours.get(key) || [];
+    const a = mine.map((h) => `${h.fast ?? ''}@${h.x ?? ''};${h.y ?? ''};${h.z ?? ''};${h.d ?? ''}`).sort();
+    const b = holes.map((h) => `${h.fast ?? ''}@${h.x ?? ''};${h.y ?? ''};${h.z ?? ''};${h.d ?? ''}`).sort();
+    if (a.join(',') !== b.join(',')) { panelsDiff++; if (shown < 3) console.log(`    mismatch: ${key}`); }
   }
-  tPanels += Math.max(ours.length, ref.length);
+  tPanels += ref.size;
   tPanelsDiff += panelsDiff;
   const bad = noFast > 0;
   if (bad) badFiles.push(base);
   if (shown < LIMIT || bad) {
     shown++;
-    console.log(`  ${base}: отверстий наши ${tOurs === 0 ? 0 : ours.reduce((s, h) => s + h.length, 0)} / эталон ${ref.reduce((s, h) => s + h.length, 0)}; без fast ${noFast}; fast не найден среди крепежа ${unknown}; панелей с отличием fast ${panelsDiff} ${bad ? '❌' : '✅'}`);
+    console.log(`  ${base}: отверстий наши ${oursReduce(ours)} / эталон ${oursReduce(ref)}; без fast ${noFast}; fast не найден среди крепежа ${unknown}; панелей с отличием fast ${panelsDiff} ${bad ? '❌' : '✅'}`);
   }
 }
 

@@ -136,6 +136,12 @@ const BAZIS_CLASS = {
   csg: 'TCSGOperation',
   auxline: 'TAuxLine3D',
 };
+/** Цвет материала по умолчанию в Базисе (выгрузка: matColor=«7fb6f6»). */
+const DEFAULT_MATERIAL_COLOR = 0x7fb6f6;
+/** Синтетический материал габаритной рамки в Базисе. */
+const LIMITS_MATERIAL = '~$$$ModelLimits';
+const LIMITS_MATERIAL_COLOR = 0xff00;
+
 function bazisClass(node) {
   return BAZIS_CLASS[node && node.type] || 'TObject3D';
 }
@@ -433,6 +439,19 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
         max: { x: num(node.body.w), y: num(node.body.h), z: num(node.body.d) },
       };
     }
+    // Крепёж: локальный габарит = габарит ТЕЛА ФОРМЫ (Min/Max справочника) —
+    // в Базисе это gmin/gmax крепежа (выгрузка: «0;-4;-4»..«50;4;4»).
+    const fb = node.fast && node.fast.box;
+    if (fb) return { min: { x: num(fb.min && fb.min.x), y: num(fb.min && fb.min.y), z: num(fb.min && fb.min.z) }, max: { x: num(fb.max && fb.max.x), y: num(fb.max && fb.max.y), z: num(fb.max && fb.max.z) } };
+    // ТЕЛО ПО ТРАЕКТОРИИ/ЭКСТРУЗИЯ: контур сечения лежит в body.contour, а
+    // высота — толщина тела (выгрузка Базиса: gmin=«25;1911;428» gmax=«1754;1911.5;441»).
+    const bodyC = node.body && node.body.contour;
+    if (bodyC) {
+      const cb = contourBBox(bodyC);
+      const th = num(node.body.thick);
+      if (!cb) return { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: th } };
+      return { min: { x: cb.min.x, y: cb.min.y, z: 0 }, max: { x: cb.max.x, y: cb.max.y, z: th } };
+    }
     const bb = contourBBox((node.panel || {}).contour);
     const lo = zLow(node), hi = zHigh(node);
     if (!bb) return { min: { x: 0, y: 0, z: lo }, max: { x: 0, y: 0, z: hi } };
@@ -535,6 +554,16 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
      * заголовка), и выгрузка пишет его каждому узлу. Поэтому берём из статьи,
      * а из записи узла — только если он там есть.
      */
+    /**
+     * Флаги использования объекта (в Базисе по умолчанию включены; в выгрузке
+     * это cutting/docs/estimate/cnc). Отдельного поля в `.b3d` нет ⇒ истина.
+     */
+    // Скрытый объект (Vis=0 — детали внутри «Присадки») в Базисе выключен из
+    // раскроя/ЧПУ/документации/сметы ⇒ cutting=0, docs=0, estimate=0, cnc=0.
+    get UseInCutting() { return node.visible !== 0 && node.useInCutting !== false; },
+    get UseInDocs() { return node.visible !== 0 && node.useInDocs !== false; },
+    get UseInEstimate() { return node.visible !== 0 && node.useInEstimate !== false; },
+    get UseInCNC() { return node.visible !== 0 && node.useInCnc !== false; },
     get FurnType() {
       const a = state().article || {};
       return str(node.furnType) || str(a.furnType);
@@ -961,15 +990,28 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       /* `Material.Name` — наименование БЕЗ артикула (DXF_to_CNC.js:3220),
          `Material.MaterialName` — полное имя (d.ts `TMaterial`:8473-8486;
          fallback Lite_Check:1212-1217). */
+      /**
+       * `Material` панели — имя, артикул, толщина и ЦВЕТ материала.
+       *
+       * В Базисе цвет материала по умолчанию — 0x7FB6F6 (выгрузка пишет
+       * matColor=«7fb6f6»); в самом `.b3d` цвета нет, кроме локального
+       * `panel.matColor` панели (он важнее, если задан). Ширины листа в Базисе
+       * тут нет ⇒ 0.
+       */
       get Material() {
         const m = materialParts(p);
+        const local = p.matColor ? parseInt(String(p.matColor), 16) : NaN;
         return {
           Name: m.name,
           Article: m.art,
           Thickness: thicknessOf(node),
           MaterialName: materialNameOf(p),
+          DiffuseColor: Number.isFinite(local) && local !== 0 ? local : DEFAULT_MATERIAL_COLOR,
+          Width: 0,
         };
       },
+      /** Ширина материала в Базисе не заполнена (matWidth=0 в выгрузке). */
+      get MaterialWidth() { return 0; },
       get Thickness() { return thicknessOf(node); },
       set Thickness(v) { p.thickness = num(v); },
       get ZThickness() { const v = num(p.zthick, 0); return v > 0 ? v : thicknessOf(node); },
@@ -1179,10 +1221,14 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
         get Width() { return num(body.w); },
         get Height() { return num(body.h); },
         get Depth() { return num(body.d); },
-        get Thickness() { return num(body.d); },
-        get MaterialName() { return str(body.mat); },
-        get Material() { return body.mat ? { Name: str(body.mat), Article: '' } : null; },
-        get MaterialWidth() { return 0; },
+        // У рамки в Базисе НЕТ толщины и ширины материала (выгрузка пишет
+        // только mat/matColor/w/h/d) ⇒ эти свойства не заданы.
+        get Thickness() { return undefined; },
+        // Габаритная рамка в Базисе — СИНТЕТИЧЕСКИЙ материал «~$$$ModelLimits»
+        // зелёного цвета (выгрузка: mat=«~$$$ModelLimits» matColor=«ff00»).
+        get MaterialName() { return LIMITS_MATERIAL; },
+        get Material() { return { Name: LIMITS_MATERIAL, Article: '', DiffuseColor: LIMITS_MATERIAL_COLOR }; },
+        get MaterialWidth() { return undefined; },
       });
     }
     if (node.type === 'size3d') {

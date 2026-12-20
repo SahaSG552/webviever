@@ -164,6 +164,17 @@ const DEFAULT_COLOR = 536870911;
 
 const isBlockType = (t) => t === 'block' || t === 'asm' || t === 'asmkit';
 
+/**
+ * Видимость объекта — поле `Vis` записи (в Базисе 1 — виден, 0 — скрыт;
+ * у деталей фурнитуры внутри «Присадки» оно 0 ⇒ выгрузка пишет visible=«0»).
+ * Поля нет ⇒ видим.
+ */
+const visOf = (obj) => {
+  const v = kidv(obj, 'Vis');
+  if (v === undefined) return 1;          // поля нет ⇒ объект виден
+  return num(v) ? 1 : 0;                 // поле есть (null/false) ⇒ объект СКРЫТ
+};
+
 /** Типы узлов, у которых в Базисе есть «салонный тип» (salonType). */
 const SALON_TYPES = new Set(['block', 'asm', 'asmkit', 'fastener']);
 const isPanelNode = (n) => n.type === 'panel' && n.panel && n.panel.contour;
@@ -1060,12 +1071,14 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
       // «тип изделия» объекта (FurnType) — в Базисе он СВОЙ у каждого объекта
       ...(kidv(obj, 'FurnType') ? { furnType: String(kidv(obj, 'FurnType')) } : {}),
       gsize: { x: 0, y: 0, z: num(kidv(obj, 'Thick'), 16) },
-      visible: 1,
+      visible: visOf(obj),
       panel: {
         thickness: num(kidv(obj, 'Thick'), 16),
         mat: (kidv(obj, 'Mat') || '').split('\r')[0] || undefined,
         matArt: (kidv(obj, 'Mat') || '').split('\r')[1] || undefined,
-        front: num(kidv(obj, 'FrontFace')),
+        // FrontFace в Базисе: 0 — HighZ, 1 — LowZ, 2 — «не назначено».
+        // Поля нет ⇒ 2 (выгрузка Базиса пишет front=«2»).
+        front: num(kidv(obj, 'FrontFace'), 2),
         // TexDir (0 none/1 horiz/2 vert/3 custom, домен fto*); Базис не пишет
         // поле при None — отсутствие читаем как 0 (рендер без поворота, как
         // и tex=1: u вдоль X панели).
@@ -1171,11 +1184,18 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
       color: num(kidv(obj, 'Color'), DEFAULT_COLOR),
       ...(kidv(obj, 'FurnType') ? { furnType: String(kidv(obj, 'FurnType')) } : {}),
       salonType: num(kidv(obj, 'SalonType'), 0),
-      visible: 1,
+      visible: visOf(obj),
       children: [],
     };
     // DatumMode крепежа — из справочника формы (FurnList): 1/2/3 (Базис).
     if (def) node.fastDatum = num(kidv(def, 'DatumMode'), 1);
+    // Габарит ТЕЛА ФОРМЫ (Min/Max справочника) — в СК крепежа: это и есть
+    // локальный габарит крепежа (выгрузка Базиса: gmin=«0;-4;-4» gmax=«50;4;4»).
+    if (def) {
+      const mn = { x: num(kidv(def, 'MinX')), y: num(kidv(def, 'MinY')), z: num(kidv(def, 'MinZ')) };
+      const mx = { x: num(kidv(def, 'MaxX')), y: num(kidv(def, 'MaxY')), z: num(kidv(def, 'MaxZ')) };
+      node.fastBox = { min: mn, max: mx };
+    }
     const holes = [];
     if (def) {
       const hg = kid(def, 'Holes');
@@ -1212,7 +1232,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         pos: posOfTrans(tr),
         quat: quatOfTrans(tr),
         animRaw: kid(obj, 'Anim') || null,
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       const world = { pos: node.pos, quat: node.quat };
@@ -1270,7 +1290,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         body,
         gmin: ext ? ext.gmin : undefined,
         gsize: ext ? ext.gsize : undefined,
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       stats.nodes++;
@@ -1290,6 +1310,8 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         // на 'undefined' — нативные блоки без uid подвешивали перенос фурнитуры
         uid: num(kidv(obj, 'ID')),
         name: kidv(obj, 'Name') || '',
+        ...(kidv(obj, 'ArtPos') !== undefined ? { artPos: kidv(obj, 'ArtPos') } : {}),
+        ...(kidv(obj, 'Des') ? { desig: kidv(obj, 'Des') } : {}),
         pos: posOfTrans(kid(obj, 'Trans')),
         quat: quatOfTrans(kid(obj, 'Trans')),
         color: num(kidv(obj, 'Color'), DEFAULT_COLOR),
@@ -1299,7 +1321,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         // Тип берём из кода записи: `node` тут ещё в литерале (TDZ).
         salonType: SALON_TYPES.has(t === 1005 ? 'block' : t === 4001 ? 'asm' : t === 4004 ? 'asmkit' : 'layer')
           ? num(kidv(obj, 'SalonType'), 0) : '',
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       const world = {
@@ -1351,7 +1373,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         pos: posOfTrans(tr),
         quat: quatOfTrans(tr),
         body,
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       stats.nodes++;
@@ -1372,7 +1394,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         quat: quatOfTrans(tr),
         csgType: kidv(obj, 'CSGType') ? 1 : 0,
         paramsRaw: kid(obj, 'Params') || null,
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       const world = { pos: node.pos, quat: node.quat };
@@ -1411,7 +1433,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         draft: 'limits',
         // цвет рамки (косметика) — переживает round-trip
         color: num(kidv(obj, 'Color'), DEFAULT_COLOR),
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       stats.nodes++;
@@ -1435,7 +1457,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
           val: num(kidv(obj, 'Value'), num(kidv(obj, 'Size'))),
         },
         draft: 'size3d',
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       if (kid(obj, 'TextOffset')) node.body.textOffset = num(kidv(obj, 'TextOffset'));
@@ -1458,7 +1480,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         color: num(kidv(obj, 'Color'), 48751),
         body: { line: { p1: pt('Pos1'), p2: pt('Pos2') } },
         draft: 'line3d',
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       stats.nodes++;
@@ -1480,7 +1502,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         color: num(kidv(obj, 'Color'), DEFAULT_COLOR),
         body: { contour },
         draft: 'contour3d',
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       stats.nodes++;
@@ -1496,7 +1518,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         pos: posOfTrans(kid(obj, 'Trans')),
         quat: quatOfTrans(kid(obj, 'Trans')),
         color: num(kidv(obj, 'Color'), DEFAULT_COLOR),
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       stats.nodes++;
@@ -1522,7 +1544,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         quat: quatOfTrans(kid(obj, 'Trans')),
         body,
         typeCode: 2002,
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       stats.nodes++;
@@ -1547,7 +1569,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
           mat: kidv(obj, 'Mat') || '',
         },
         draft: 'hole',
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       stats.nodes++;
@@ -1564,7 +1586,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         color: num(kidv(obj, 'Color'), 8388608),
         body: { r: num(kidv(obj, 'Radius')) },
         draft: 'holedes',
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       stats.nodes++;
@@ -1593,7 +1615,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         quat: quatOfTrans(kid(obj, 'Trans')),
         body,
         typeCode: 999,
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       stats.nodes++;
@@ -1623,7 +1645,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         quat: quatOfTrans(kid(obj, 'Trans')),
         body,
         typeCode: 4006,
-        visible: 1,
+        visible: visOf(obj),
         children: [],
       };
       stats.nodes++;
@@ -1698,6 +1720,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
       }
     });
     holder.fast = { mat: holder.name, art: '', drill };
+    if (holder.fastBox) holder.fast.box = holder.fastBox;
     delete holder._defHoles;
   }
   if (fastParts.length && panelList.length) {

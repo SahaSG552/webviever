@@ -22,6 +22,13 @@ export async function loadMaterials() {
 /** Сбросить кэш после правки локального слоя. */
 export function invalidateMaterials() { cache = null; }
 
+/**
+ * Загруженная БД материалов (или null — ещё не грузили).
+ * Нужен СИНХРОННО: движок скриптов синхронен, а база грузится асинхронно
+ * при старте приложения.
+ */
+export function materialsCache() { return cache; }
+
 /** Есть ли локальные правки материалов (для бейджа/меню). */
 export function hasLocalMaterials() {
   const c = readMaterialCatalog();

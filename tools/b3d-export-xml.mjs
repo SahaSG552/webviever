@@ -14,6 +14,7 @@ import vm from 'node:vm';
 import { createScriptRuntime } from '../src/scripts/runtime.js';
 import { readB3d } from '../src/b3d/readb3d.js';
 
+
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 

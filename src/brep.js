@@ -10,10 +10,12 @@ import { planarUv } from './geom/uv.js';
 // (десятки МБ на слот × на каждую вкладку). Воркеры поднимаются по факту
 // первой сборки (см. callSlot) — не при старте страницы.
 // Замер (20.12, MEBCOM1169: 281 панель): сборка BREP — самая длинная фаза
-// открытия, и она ПАРАЛЛЕЛЬНА ⇒ потолок поднят до 4 слотов на 8+ ядрах
-// (на 4 ядрах — 3 слота). Потолок 4: каждый слот — своё wasm-ядро.
+// открытия, и она ПАРАЛЛЕЛЬНА. Но воркеры занимают ядра, а на большой модели
+// это ровно то, из-за чего «тормозит даже после полной загрузки» ⇒ потолок 2
+// (на 4+ ядрах), сборка идёт в фоне (модель на экране уже через 3 с) и
+// встаёт на паузу, пока пользователь крутит сцену.
 const CORES = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
-const POOL_SIZE = Math.max(1, Math.min(4, CORES - 1));
+const POOL_SIZE = Math.max(1, Math.min(2, CORES - 1));
 const slots = Array.from({ length: POOL_SIZE }, (_, idx) => ({
   idx,
   worker: null,
@@ -397,7 +399,20 @@ export async function buildCsgMesh(csgType, ops) {
 
 export function partGeometry(verts, tris, tol) {
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3));
+  // Санитарная проверка тесселляции: smlibwasm на вырожденных телах
+  // (нулевая толщина/вырожденный контур) отдаёт NaN в вершинах ⇒ three.js
+  // ругается на computeBoundingBox, а геометрия ломает отсечение. Невозможные
+  // значения заменяем нулём и считаем их — в журнал диагностики.
+  const pos = new Float32Array(verts);
+  let bad = 0;
+  for (let i = 0; i < pos.length; i++) {
+    if (!Number.isFinite(pos[i])) { pos[i] = 0; bad++; }
+  }
+  if (bad) {
+    console.warn(`[brep] тесселляция: ${bad} нечисловых значений заменено нулём`);
+    diagAdd('brep', 'warn', 'BREP', `тесселляция: ${bad} нечисловых значений`);
+  }
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setIndex(new THREE.BufferAttribute(new Uint32Array(tris), 1));
   // чёткие CAD-грани: рёбра жёстче 30° не сглаживаются (скругления R5/ogee остаются гладкими).
   // Один проход при сборке, на рендер не влияет.

@@ -26,5 +26,6 @@ for (let i = 0; i < repeat; i++) {
     if (n.type === 'panel') { panels++; holes += ((n.panel || {}).holes || []).length; }
     for (const c of n.children || []) w(c);
   })(model.root);
-  console.log(`  чтение+разбор: ${(t1 - t0).toFixed(0)} мс | узлов ${nodes}, панелей ${panels}, отверстий ${holes}, предупреждений ${(warnings || []).length}`);
+  const mem = process.memoryUsage();
+  console.log(`  чтение+разбор: ${(t1 - t0).toFixed(0)} мс | узлов ${nodes}, панелей ${panels}, отверстий ${holes}, предупреждений ${(warnings || []).length} | RSS ${(mem.rss / 1048576).toFixed(0)} МБ, heap ${(mem.heapUsed / 1048576).toFixed(0)} МБ`);
 }

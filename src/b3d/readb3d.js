@@ -15,6 +15,7 @@ import { toViewerModel } from './adapter.js';
 import { readHeaderArticle } from './header.js';
 import { isNativeContainer, nativeToViewerModel, verifyTailAsync } from './native-doc.js';
 import { createUnknownLog } from './unknowns.js';
+import { MODEL_ROOT_INDEX } from './roles.js';
 
 export { isB3d };
 
@@ -112,7 +113,11 @@ export async function readB3d(buf, opts = {}) {
     const c = parseContainer(buf);
     const info = await inflatePayloadInfo(buf, c.payloadStart, c.payloadEnd);
     const payload = info.data;
-    const tree = parseRecords(payload);
+    // Оставляем ТОЛЬКО модельную ветку (ребёнок корня № 4): копии журнала —
+    // это ~99 % записей файла (на MEBCOM1169 — 2 млн записей, ≈300 МБ объектов),
+    // а нужны меньше десяти тысяч. Копии читаются, но объекты для них не
+    // создаются (src/b3d/records.js → parseRecords(…, { keepRootChild })).
+    const tree = parseRecords(payload, undefined, { keepRootChild: MODEL_ROOT_INDEX });
     const { root, extras } = toViewerModel(tree.roots, io);
     const model = modelFromTree(root, extras, readHeaderArticle(buf, c));
     const stats = countersFromExtras(extras);
@@ -157,7 +162,7 @@ export function readB3dSync(buf, opts = {}) {
     const c = parseContainer(buf);
     const info = inflateSync(buf, c.payloadStart, c.payloadEnd);
     const payload = info.data;
-    const tree = parseRecords(payload);
+    const tree = parseRecords(payload, undefined, { keepRootChild: MODEL_ROOT_INDEX });
     const { root, extras } = toViewerModel(tree.roots, io);
     const model = modelFromTree(root, extras, readHeaderArticle(buf, c));
     const stats = countersFromExtras(extras);

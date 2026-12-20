@@ -59,7 +59,12 @@ export function parsePool(payload) {
  * Типы: 1|2 → boolean; 3 → u8; 4 → int32; 5|10 → f64; 6 → string (UTF-16LE);
  * 7 → блоб (raw); 9 → BigInt; 0|8 → null.
  */
-export function parseRecords(payload, limit = LIMIT_DEF) {
+export function parseRecords(payload, limit = LIMIT_DEF, opts = {}) {
+  // opts.keepRootChild — индекс ребёнка КОРНЯ, чью ветку нужно оставить
+  // (модельная ветка). Остальные ветки (копии журнала) читаются, но объекты
+  // для них НЕ создаются: на MEBCOM1169 это ~2 млн объектов записей (≈300 МБ),
+  // из которых нужны меньше десяти тысяч (замер 20.12).
+  const keepRootChild = opts.keepRootChild;
   const pool = parsePool(payload);
   const names = pool.names;
   const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
@@ -71,7 +76,7 @@ export function parseRecords(payload, limit = LIMIT_DEF) {
   let stopped = false;
 
   /** Одна запись с позиции p; возвращает узел или null (стоп). */
-  function readOne(parent, depth) {
+  function readOne(parent, depth, dry) {
     if (p + 9 > payload.length) return null;
     const at = p;
     const idx = view.getUint32(p, true);            // прямой индекс в словарь payload'а
@@ -111,6 +116,14 @@ export function parseRecords(payload, limit = LIMIT_DEF) {
     }
     count++;
     if (count > limit || childCount > COUNT_MAX) return null;
+    // Ветка, которую не оставляем: объект не создаём — детей считаем, байты
+    // читаем, но в дерево они не попадают (память под модель).
+    if (dry) {
+      const stub = { at, idx, name: idx < names.length ? names[idx] : null, type, v, raw: raw || null, kids: [], dry: true };
+      if (parent) parent.kids.push(stub); else roots.push(stub);
+      if (childCount > 0) stack.push({ node: stub, remaining: childCount, depth: depth + 1, dry: true });
+      return stub;
+    }
     const rec = {
       at, idx,
       name: idx < names.length ? names[idx] : null,
@@ -124,11 +137,18 @@ export function parseRecords(payload, limit = LIMIT_DEF) {
 
   const stack = [];
   readOne(null, 0);
+  let rootChildIndex = -1;
   while (stack.length && !stopped) {
     const top = stack[stack.length - 1];
     if (top.remaining <= 0) { stack.pop(); continue; }
     top.remaining--;
-    if (!readOne(top.node, top.depth)) stopped = true;
+    // Ребёнок КОРНЯ: индекс считаем — по нему решаем, какую ветку оставить.
+    let dry = false;
+    if (keepRootChild !== undefined && top.node === roots[0]) {
+      rootChildIndex++;
+      dry = rootChildIndex !== keepRootChild;
+    }
+    if (!readOne(top.node, top.depth, dry || top.dry)) stopped = true;
   }
 
   return { roots, count, maxDepth, unparsedTail: payload.length - p, truncated: stopped };

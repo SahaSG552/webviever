@@ -865,7 +865,15 @@ class BzReader {
     }
     return keys;
   }
-  node(keys) {
+  /**
+   * node(keys, skipKeys) — разбор узла.
+   *
+   * skipKeys — множество ИМЕН веток, которые читать не надо: байты читаются
+   * (поток надо пройти), но ОБЪЕКТЫ для них не создаются. В нативном файле
+   * ветка Undo — это ~1.3 млн узлов из 2 млн (замер 20.12, MEBCOM1169): без
+   * пропуска разбор держал ~940 МБ кучи и вкладка падала.
+   */
+  node(keys, skipKeys) {
     const ki = this.u32();
     const nchild = this.u32();
     const tag = this.d[this.p++];
@@ -883,14 +891,24 @@ class BzReader {
       v = t;
     } else if (tag === TAG_BLOB) {
       const ln = this.u32();
-      v = this.take(ln).slice();
+      // Без копии: take() — это view в поток. Копия каждого блоба удваивала
+      // память (только контуры панелей — ~400 МБ на MEBCOM1169).
+      v = this.take(ln);
     } else if (tag === 8) v = '';
     else throw new Error('native: неизвестный тег ' + tag);
     const kids = [];
-    for (let ix = 0; ix < nchild; ix++) kids.push(this.node(keys));
+    if (skipKeys && skipKeys.has(key)) {
+      // сухая ветка: дети читаются (поток идёт), но объекты не создаются
+      for (let ix = 0; ix < nchild; ix++) this.node(keys, skipKeys);
+      return { key, tag, v: null, kids: [] };
+    }
+    for (let ix = 0; ix < nchild; ix++) kids.push(this.node(keys, skipKeys));
     return { key, tag, v, kids };
   }
 }
+
+/** Ветки нативного документа, которые не нужны модели (Undo — журнал отмен). */
+const SKIP_BRANCHES = new Set(['Undo']);
 
 const kid = (nd, key) => (nd.kids || []).find((k) => k.key === key) || null;
 const kidv = (nd, key, d = undefined) => {
@@ -973,7 +991,9 @@ export function readNativeB3d(buf, opts = {}) {
   const header = hr.node(hk);
   const dr = new BzReader(info.data);
   const dk = dr.dictionary();
-  const document = dr.node(dk);
+  // Ветка Undo (журнал отмен) — ~1.3 млн узлов из 2 млн: читаем байты, но
+  // объекты не создаём (память: было ~940 МБ кучи ⇒ вкладка падала).
+  const document = dr.node(dk, SKIP_BRANCHES);
   return { header, document, tail: region };
 }
 

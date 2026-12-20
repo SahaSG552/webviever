@@ -108,7 +108,7 @@ import {
 } from './app/tree.js';
 import {
   buildPanelPartCached, partGeometry, worldMatrixArray, exportStepWorld, exportMeshWorld,
-  brepDispose, brepClear, brepClearCache, brepCacheBytes, brepAbortBusy, warmWorker, brepPoolSize, cutDebug, panelDebug,
+  brepDispose, brepClear, brepClearCache, brepCacheBytes, brepAbortBusy, warmWorker, warmKernel, brepSlots, brepPoolSize, cutDebug, panelDebug,
   planElasticResizeModel, planElasticMinResizeModel, applyElasticPlanModel,
   modelElasticPlanes, modelWorldBBox, modelWorldFrame, planDrivingDimensionResize,
   drivingDimensionOwner, planNodeRotate, axisIndex, planeWeight, AUTO_PLANE_GAP,
@@ -1559,6 +1559,15 @@ async function buildAllBrep(auto) {
   st.modelGroup.traverse(o => { if (o.isMesh && o.userData.node && o.userData.node.panel && !o.userData.edge && !o.userData.edgeLayer && !o.userData.brep) meshes.push(o); });
   console.log('[brep] start: meshes=' + meshes.length + ' auto=' + auto + ' load=' + myLoad);
   if (!meshes.length) { if (!auto) setStats('BREP: все панели уже точные'); return; }
+  // Прогрев ядра воркеров ПАРАЛЛЕЛЬНО (инициализация smlibwasm ≈ 15 с — замер
+  // 20.12 на MEBCOM1217: первые 10 панелей 17 с, дальше ~40 мс на панель).
+  // Без прогрева эту плату платит первая панель каждого слота — пользователь
+  // ждёт её уже после открытия файла.
+  if (meshes.length >= 60) {
+    // ОДИН слот: четыре wasm-ядра в памяти (десятки МБ каждый) — на большой
+    // модели это лишний расход, а выигрыш даёт прогрев одного слота.
+    try { await warmKernel(brepSlots()[0]); } catch (e) { /* не критично */ }
+  }
   const endProgress = progressBegin('BREP: построение');
   const t0 = performance.now();
   try {
@@ -1589,6 +1598,11 @@ async function buildAllBrep(auto) {
         st.brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message });
       }
       progressSet(done, meshes.length, `BREP ${done}/${meshes.length}`);
+      // Темп сборки BREP в консоль: видно стоимость одной панели (на большой
+      // модели это и есть длинная фаза открытия).
+      if (done % 10 === 0 || done === meshes.length) {
+        console.log(`[brep] ${done}/${meshes.length} · ${((performance.now() - t0) / Math.max(done, 1)).toFixed(0)} мс на панель`);
+      }
       if (done % 10 === 0 || done === meshes.length) setStats(`BREP ${done}/${meshes.length}...`);
       // Уступаем кадру только в видимой вкладке: в скрытой setTimeout(0)
       // браузер клэмпит до 1 с ⇒ модель «BREP 1/137» висела бы минутами.

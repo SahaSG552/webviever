@@ -165,11 +165,42 @@ export async function warmWorker() {
 
 export function brepPoolSize() { return activeSlots().length; }
 
+/** Слоты пула (для прогрева ядра всех воркеров сразу). */
+export function brepSlots() { return activeSlots(); }
+
+/**
+ * Прогреть ГЕОМЕТРИЧЕСКОЕ ЯДРО воркера: первый настоящий boolean-cut инициализирует
+ * smlibwasm (замер 20.12, MEBCOM1217: первые 10 панелей — 17 с, дальше ~40 мс
+ * на панель ⇒ инициализация ядра ≈ 15 с).
+ *
+ * Если не прогревать заранее, эти 15 с платятся ПЕРВОЙ панелью модели — то
+ * есть пользователь ждёт их после открытия файла. Прогрев делаем на пустой
+ * плите 1×1 мм: ядро инициализируется, панель не страдает.
+ */
+export async function warmKernel(slot) {
+  const s0 = slot || activeSlots()[0];
+  const panel = {
+    thickness: 1,
+    contour: { ccw: true, elems: [{ t: 'line', p1: { x: 0, y: 0 }, p2: { x: 1, y: 0 } }, { t: 'line', p1: { x: 1, y: 0 }, p2: { x: 1, y: 1 } }, { t: 'line', p1: { x: 1, y: 1 }, p2: { x: 0, y: 1 } }, { t: 'line', p1: { x: 0, y: 1 }, p2: { x: 0, y: 0 } }] },
+    holes: [], cuts: [], butts: [],
+  };
+  const t0 = Date.now();
+  try {
+    await callSlot(s0, 'buildPanel', { uid: null, panel });
+    console.log(`[brep] ядро прогрето за ${Date.now() - t0} мс`);
+  } catch (e) {
+    console.warn('[brep] прогрев ядра не удался:', e && e.message);
+  }
+  return true;
+}
+
 // Старт прогрева сразу при загрузке приложения: загрузка smlibwasm идёт
 // параллельно с инициализацией рендерера и загрузкой модели, а не ждёт
 // buildAllBrep в самом конце loadModel. Ошибка здесь не фатальна —
 // buildAllBrep повторит warmWorker() перед сборкой.
-warmWorker().catch(() => {});
+warmWorker()
+  .then(() => warmKernel(activeSlots()[0]))
+  .catch(() => {});
 
 // panel -> {verts: Float64Array, tris: Uint32Array, volume} (панельная ЛСК)
 export async function buildPanelPart(uid, panel) {

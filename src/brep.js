@@ -7,11 +7,13 @@ import { diagAdd } from './diag.js';
 import { planarUv } from './geom/uv.js';
 
 // Пул слотов: BREP-ядро (wasm) живёт в каждом воркере и это дорого по памяти
-// (десятки МБ на слот × на каждую вкладку). Держим максимум два, второй
-// поднимается по факту первой сборки (см. callSlot) — не при старте страницы.
-// ponytail: потолок 2; поднимать, только если замер покажет упор в CPU.
+// (десятки МБ на слот × на каждую вкладку). Воркеры поднимаются по факту
+// первой сборки (см. callSlot) — не при старте страницы.
+// Замер (20.12, MEBCOM1169: 281 панель): сборка BREP — самая длинная фаза
+// открытия, и она ПАРАЛЛЕЛЬНА ⇒ потолок поднят до 4 слотов на 8+ ядрах
+// (на 4 ядрах — 3 слота). Потолок 4: каждый слот — своё wasm-ядро.
 const CORES = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
-const POOL_SIZE = Math.max(1, Math.min(2, CORES - 1));
+const POOL_SIZE = Math.max(1, Math.min(4, CORES - 1));
 const slots = Array.from({ length: POOL_SIZE }, (_, idx) => ({
   idx,
   worker: null,
@@ -332,6 +334,20 @@ export async function brepDispose(uid) {
     try { await callSlot(slots[0], 'dispose', { uid }); } catch (e) {}
   }
 }
+
+/**
+ * Очистить кэш тесселляции BREP (панельные меши в памяти страницы).
+ *
+ * Нужен при закрытии вкладки: кэш живёт 96 МБ и держит меши ЗАКРЫТОЙ модели —
+ * без очистки память не освобождается (жалоба владельца, 20.12).
+ */
+export function brepClearCache() {
+  panelCache.clear();
+  panelCacheBytes = 0;
+}
+
+/** Сколько байт занимает кэш тесселляции (диагностика). */
+export function brepCacheBytes() { return panelCacheBytes; }
 
 export async function brepClear() {
   lastPanelByUid.clear();

@@ -108,7 +108,7 @@ import {
 } from './app/tree.js';
 import {
   buildPanelPartCached, partGeometry, worldMatrixArray, exportStepWorld, exportMeshWorld,
-  brepDispose, brepClear, brepAbortBusy, warmWorker, brepPoolSize, cutDebug, panelDebug,
+  brepDispose, brepClear, brepClearCache, brepCacheBytes, brepAbortBusy, warmWorker, brepPoolSize, cutDebug, panelDebug,
   planElasticResizeModel, planElasticMinResizeModel, applyElasticPlanModel,
   modelElasticPlanes, modelWorldBBox, modelWorldFrame, planDrivingDimensionResize,
   drivingDimensionOwner, planNodeRotate, axisIndex, planeWeight, AUTO_PLANE_GAP,
@@ -1598,6 +1598,7 @@ async function buildAllBrep(auto) {
   await Promise.all(Array.from({ length: workers }, runOne));
   if (myLoad !== st.loadSeq) return;
   setStats(`BREP готово: ${done} панелей, ошибок ${failed}, ${(performance.now() - t0).toFixed(0)} мс`);
+  console.log(`[brep] готово: ${done}/${meshes.length} панелей, ошибок ${failed}, ${(performance.now() - t0).toFixed(0)} мс`);
   if (st.brepErrors.length) console.warn('BREP ошибки:', st.brepErrors);
   } finally {
     endProgress();
@@ -2339,6 +2340,9 @@ async function closeTab(id) {
   projTabs.splice(idx, 1);
   await snapDrop(tabKey(id)).catch(() => {});
   await snapDrop(tabKey(id) + ':tpl').catch(() => {});
+  // Память закрытой вкладки: кэш тесселляции BREP (до 96 МБ) держит меши этой
+  // модели — без сброса она не освобождается (жалоба владельца, 20.12).
+  brepClearCache();
   if (!projTabs.length) {
     projTabs = [{ id: newTabId(), title: 'Новый проект', file: '', empty: true }];
     activeTabId = projTabs[0].id;
@@ -4694,6 +4698,26 @@ if (!renderer.isWebGPURenderer) {
     markRenderDirty();
   });
 }
+
+/**
+ * Во время жеста (орбита/зум/панорама) прячем МЕЛОЧЬ: рёбра, тела фурнитуры,
+ * чертёжные линии.
+ *
+ * Замер (20.12, MEBCOM1169: 281 панель, 800 крепежей): в сцене 4388 объектов,
+ * и каждая мелочь — отдельный объект (LineSegments на модель). На кадре это
+ * сотни вызовов отрисовки ⇒ орбита тормозит даже после полной загрузки.
+ * Прячем мелочь на время жеста — картинка чуть беднее, зато жест плавный.
+ */
+function setGestureDetail(hidden) {
+  if (!st.modelGroup) return;
+  st.modelGroup.traverse((o) => {
+    const u = o.userData || {};
+    if (u.edges || u.edgesDash || u.furnitureMesh || u.draft || u.holeBody) o.visible = !hidden;
+  });
+  markRenderDirty();
+}
+controls.addEventListener('start', () => setGestureDetail(true));
+controls.addEventListener('end', () => setGestureDetail(false));
 renderer.domElement.addEventListener('pointerdown', () => markRenderDirty());
 renderer.domElement.addEventListener('pointermove', () => markRenderDirty());
 renderer.domElement.addEventListener('wheel', () => markRenderDirty(), { passive: true });
@@ -8038,6 +8062,9 @@ function loadModel(model, name, b3dBytes) {
   let meshes = 0;
   st.modelGroup.traverse(o => { if (o.isMesh) meshes++; });
   setStats(`парсинг ${tParse | 0} мс · сборка ${tBuild | 0} мс`);
+  // Замер фаз открытия — в консоль: по большой модели видно, где уходит время
+  // (парсинг .b3d / сборка сцены / сборка BREP).
+  console.log(`[load] ${name || ''}: парсинг ${tParse | 0} мс · сборка сцены ${tBuild | 0} мс · мешей ${meshes}`);
   // BREP сразу: модель живёт в движке smlibwasm, three.js — только рендер тесселляции
   buildAllBrep(true);
   registerTabOnLoad(name);   // вкладка проекта + автосейв (при восстановлении — suppress)
@@ -8098,7 +8125,11 @@ async function openUploaded(buf, name) {
   if (isB3d(buf)) {
     setStats('читаю .b3d (' + Math.round(buf.byteLength / 1048576) + ' МБ)…');
     try {
+      const tRead = performance.now();
       const r = await readB3dSmart(buf);
+      // Замер чтения .b3d (распаковка + разбор записей) — в консоль: по
+      // большой модели видно, сколько стоит открытие до сборки сцены.
+      console.log(`[load] ${name}: чтение .b3d ${(performance.now() - tRead).toFixed(0)} мс (${(buf.byteLength / 1048576).toFixed(1)} МБ)`);
       loadModel(r.model, name, buf);
       // журнал диагностики — нового документа: импорт-сводка (неизвестные
       // сущности + предупреждения читателя) вместо хвоста прошлого файла

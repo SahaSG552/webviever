@@ -171,13 +171,16 @@ test('meta: запись меты в payload единственная (заме�
   patchViewerMeta(rootRec, model);
   patchViewerMeta(rootRec, model); // повторно — дублей быть не должно
   const meta = scanViewerMeta(rootRec);
-  assert.equal(meta.length, 1, 'одна запись');
-  assert.equal(meta[0].uid, Number(panel.uid));
-  assert.equal(meta[0].suppressed, 'cut:0');
-  // старая запись удалена — маркерных записей в корне ровно одна
+  // Запись ПАТЧЕННОГО объекта — ровно одна (повторный patch не должен дублировать).
+  // Прочие записи меты — законные: у объектов с полем Vis=null (скрытые детали
+  // внутри «Присадки») в мете лежит их Visible=0.
+  const mine = meta.filter((m) => m.uid === Number(panel.uid));
+  assert.equal(mine.length, 1, 'одна запись на объект');
+  assert.equal(mine[0].suppressed, 'cut:0');
+  // маркерная запись в корне — одна (вся мета в одной группе)
   const markers = (rootRec.kids || []).filter((k) => k && k.type === 0
     && (k.kids || []).some((x) => x.name === 'Meta' && x.v === 'WebviewerMeta1'));
-  assert.equal(markers.length, 1);
+  assert.equal(markers.length, 1, 'маркерная запись одна');
 });
 
 test('meta: снятие подавления стирает запись меты', () => {

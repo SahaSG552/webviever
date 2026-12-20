@@ -107,12 +107,17 @@ test('Direction — мировая (только поворот, без пере
   nearVec(H[3].Position, { x: 60, y: 70, z: 16 }, 'направление не сдвигается точкой (nToGlobal — без переноса)');
 });
 
-test('panel.Holes (Ф1) — ЛОКАЛЬНЫЕ, HoleDrilling (Ф2) — МИРОВЫЕ: одна запись, две выдачи', () => {
+test('panel.Holes (Ф1) — СВОИ отверстия, ЛОКАЛЬНЫЕ; HoleDrilling (Ф2) — МИРОВЫЕ', () => {
   const fx = makeFixture();
   const api = makeApi(fx);
   const local = api.model.objectOf(fx.panel).Holes;
   const world = drilled(api, fx.panel);
-  assert.deepEqual(local[0].Position, { x: 5, y: 8, z: 16 }, 'Ф1 отдаёт запись как есть (так её хранит панель)');
+  // Ф1 = СВОИ отверстия панели (как в Базисе: в панели лежит запись
+  // сверления, а отверстия фурнитуры из файла даёт движок сверления).
+  // Отверстия движка (src="engine") в Ф1 не попадают — иначе выгрузка Базиса
+  // писала каждое отверстие дважды.
+  assert.equal(local.Count, 3, 'Ф1: свои отверстия (furn + без src + src="")');
+  assert.deepEqual(local[1].Position, { x: 50, y: 20, z: 16 }, 'Ф1 отдаёт запись как есть (так её хранит панель)');
   nearVec(world[0].Position, { x: 72, y: 15, z: 16 }, 'Ф2 переводит в мир (так делает Базис)');
   assert.deepEqual(world[0].OldHole.Position, { x: 5, y: 8, z: 16 },
     'OldHole — та же запись панели ⇒ ЛОКАЛЬНАЯ (доказательство: appendFastenerWorldHoles зовёт owner.ToGlobal, то есть там локальные)');
@@ -190,9 +195,10 @@ test('Ф1 и Ф2 РАЗНЫЕ соглашения о DrillMode — это не 
   const api = makeApi(fx);
   const f1 = api.model.objectOf(fx.panel).Holes;
   const f2 = drilled(api, fx.panel);
-  assert.equal(f1[3].DrillMode, '', 'Ф1 (holeObject) отдаёт СЫРОЕ значение: без поля — ""');
+  // Ф1 — свои отверстия панели (без src="engine"): [furn, без src, src=""].
+  assert.equal(f1[0].DrillMode, '', 'Ф1 (holeObject) отдаёт СЫРОЕ значение: без поля — ""');
   assert.equal(f2[2].DrillMode, 0, 'Ф2 — число 0');
-  assert.equal(f1[4].DrillMode, '1', 'Ф1 не трогает строку из model.xml');
+  assert.equal(f1[2].DrillMode, '1', 'Ф1 не трогает строку из model.xml');
   assert.equal(f2[3].DrillMode, 1, 'Ф2 приводит её к числу');
 });
 

@@ -93,6 +93,15 @@ export function redrillFastener(root, uid) {
   }
   // append: не затираем отверстия ДРУГИХ крепежей на тех же панелях
   drillHoles(out.panels, out.parts, { append: true });
+  // Отверстия УСТАНОВЛЕННОЙ скриптом фурнитуры — «свои» отверстия панели:
+  // в Базисе запись сверления живёт в панели, а отверстия фурнитуры из файла
+  // даёт движок сверления. Без этой метки выгрузка Базиса писала каждое
+  // отверстие дважды (движок + «свои»).
+  for (const pl of out.panels) {
+    for (const h of pl.node.panel.holes || []) {
+      if (h.src === 'engine' && h.fast != null && String(h.fast) === id) delete h.src;
+    }
+  }
   const afterParts = new Set();
   for (const pl of out.panels) {
     for (const h of pl.node.panel.holes || []) if (h.fast != null && String(h.fast) === id) afterParts.add(h._part);
@@ -119,6 +128,14 @@ export function drillCreated(nodes) {
   if (!out.panels.length || !out.parts.length) return 0;
   const before = out.panels.map((pl) => (pl.node.panel.holes || []).length);
   drillHoles(out.panels, out.parts);
+  // Отверстия фурнитуры, созданной скриптом, — «свои» отверстия панели
+  // (как в Базисе: запись сверления живёт в панели).
+  const ownUids = new Set(out.parts.map((p) => String(p.uid)));
+  for (const pl of out.panels) {
+    for (const h of pl.node.panel.holes || []) {
+      if (h.src === 'engine' && h.fast != null && ownUids.has(String(h.fast))) delete h.src;
+    }
+  }
   let count = 0;
   out.panels.forEach((pl, i) => {
     const n = (pl.node.panel.holes || []).length;

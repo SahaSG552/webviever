@@ -384,7 +384,12 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
   function localBox(node) {
     if (node.gmin && node.gmax) return { min: point(node.gmin), max: point(node.gmax) };
     // Блок: объединяем габариты детей, преобразуя их в ЛСК блока
-    if (node.type === 'block' && node.children && node.children.length) {
+    // Контейнеры ЛЮБОГО типа (блок, слой, сборка, сама модель): габарит —
+    // объединение локальных габаритов детей в СК узла. Раньше ветка была
+    // только для `type === 'block'`, и у слоёв (TLayer3D) габарит выходил
+    // пустым (0;0;0..0;0;16) ⇒ мировые габариты модели и её габариты в
+    // выгрузке Базиса не совпадали.
+    if (node.children && node.children.length) {
       let min = { x: Infinity, y: Infinity, z: Infinity };
       let max = { x: -Infinity, y: -Infinity, z: -Infinity };
       let hasAny = false;
@@ -417,6 +422,16 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       }
       if (hasAny) return { min, max };
       return { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+    }
+    // Габаритная рамка (TModelLimits): её размеры — w/h/d из тела, а не
+    // «толщина 16» из общего откакта. Раньше рамка давала пустой габарит
+    // 0;0;0..0;0;16 ⇒ мировые габариты рамки и её владельцев не совпадали
+    // с выгрузкой Базиса.
+    if (node.type === 'limits' && node.body) {
+      return {
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: num(node.body.w), y: num(node.body.h), z: num(node.body.d) },
+      };
     }
     const bb = contourBBox((node.panel || {}).contour);
     const lo = zLow(node), hi = zHigh(node);
@@ -675,6 +690,17 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
      */
     get GMin() { return localBox(node).min; },
     get GMax() { return localBox(node).max; },
+    /**
+     * `GSize` — размер габарита в ЛСК (d.ts: TModel3D.GSize). У панели и
+     * блока своё (по контуру / по детям), у остальных — из локального
+     * габарита. Раньше GSize был только у панели и блока ⇒ в выгрузке Базиса
+     * у слоёв и рамки пропадали gmin/gmax/gsize (скрипт пишет их одной строкой
+     * в try/catch — ошибка по GSize убирала и gmin с gmax).
+     */
+    get GSize() {
+      const b = localBox(node);
+      return { x: b.max.x - b.min.x, y: b.max.y - b.min.y, z: b.max.z - b.min.z };
+    },
     get GabMin() { return worldBox(node).min; },
     get GabMax() { return worldBox(node).max; },
     /** `Position` — точка ЛСК объекта (d.ts). «Двери купе.js»:241. */
@@ -943,7 +969,16 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       get GabMin() { return worldBox(node).min; },
       get GabMax() { return worldBox(node).max; },
       get Cuts() { return coll(node, 'Cuts', () => p.cuts, cutObject, addCut); },
-      get Holes() { return coll(node, 'Holes', () => p.holes, holeObject); },
+      /**
+       * `Holes` — СВОИ отверстия панели (запись в панели), как в Базисе:
+       * там `p.Holes` не содержит отверстий движка сверления (их отдаёт
+       * `FindBodyInfo`), и выгрузка Базиса пишет их двумя списками. У нас
+       * движок кладёт свои отверстия в `p.holes` ⇒ без фильтра выгрузка
+       * писала каждое отверстие дважды (1782 лишних тегов в MEBCOM1217).
+       */
+      get Holes() {
+        return coll(node, 'Holes', () => (p.holes || []).filter((h) => !h || h.src !== 'engine'), holeObject);
+      },
       get Butts() { return coll(node, 'Butts', () => p.butts, buttObject, addButt); },
       /**
        * `IsButtVisible(elemIndex, distance)` — видна ли облицовка на ЭЛЕМЕНТЕ
@@ -1100,6 +1135,42 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
         set MaterialName(v) { body.mat = str(v); },
         get MaterialWidth() { return num(body.matWidth); },
         set MaterialWidth(v) { body.matWidth = num(v); },
+      });
+    }
+    // Чертёжные тела: габаритная рамка (limits), размер (size3d), линия
+    // (line3d) — экспорт Базиса пишет для них <body w/h/d, size/val/len, p1/p2>.
+    const body = node.body || (node.body = {});
+    if (node.type === 'limits') {
+      return merge(base, {
+        get Width() { return num(body.w); },
+        get Height() { return num(body.h); },
+        get Depth() { return num(body.d); },
+        get Thickness() { return num(body.d); },
+        get MaterialName() { return str(body.mat); },
+        get Material() { return body.mat ? { Name: str(body.mat), Article: '' } : null; },
+        get MaterialWidth() { return 0; },
+      });
+    }
+    if (node.type === 'size3d') {
+      return merge(base, {
+        get Size() { return num(body.size); },
+        get Value() { return num(body.val); },
+        get Length() { return num(body.len); },
+        get Thickness() { return 0; },
+        get MaterialName() { return str(body.mat); },
+        get Material() { return null; },
+        get MaterialWidth() { return 0; },
+      });
+    }
+    if (node.type === 'line3d') {
+      const ln = body.line || { p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 } };
+      return merge(base, {
+        get Pos1() { return { x: num(ln.p1.x), y: num(ln.p1.y), z: num(ln.p1.z) }; },
+        get Pos2() { return { x: num(ln.p2.x), y: num(ln.p2.y), z: num(ln.p2.z) }; },
+        get Thickness() { return 0; },
+        get MaterialName() { return str(body.mat); },
+        get Material() { return null; },
+        get MaterialWidth() { return 0; },
       });
     }
     if (node.type === 'trajbody') {
@@ -1493,6 +1564,17 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     get Name() { return 'Model'; },
     get Type() { return 'model'; },
     get Visible() { return true; },
+    /** Модель — сборочная единица (asmUnit=1 в выгрузке Базиса). */
+    get IsAssemblyUnit() { return true; },
+    /** Обозначение модели: код заказа + «.00.00» (как у Базиса). */
+    get Designation() {
+      const a = state().article || {};
+      const code = str(a.code || a.name || '');
+      return code ? `${code}.00.00` : '';
+    },
+    get ArtPos() { return ''; },
+    /** Цвет модели — 0 (в Базисе цвет объекта; у нас цвета в .b3d нет). */
+    get Color() { return 0; },
     get Transformation() {
       const r = root();
       const p = (r && r.pos) || { x: 0, y: 0, z: 0 };

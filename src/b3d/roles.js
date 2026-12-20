@@ -1447,6 +1447,82 @@ function u8Value(rec, name) {
 }
 
 /**
+ * ЦВЕТ объекта из записи .b3d.
+ *
+ * Замер по корпусу (13 файлов со stage-эталоном, tools/b3d-color-field.mjs):
+ * цвет лежит в ПЕРВОМ числовом поле ПОСЛЕ поля-uid (uid-поля в записях — «Key»,
+ * «Mtr», «Model»… и по имени, и по позиции плавают). Значение-«цвет» —
+ * 0 (чёрный), 255…0xFFFFFF (BGR) либо дефолт 0x1FFFFFFF; XBS не сериализует
+ * default, поэтому у объекта с дефолтным цветом этого поля просто нет, и
+ * первым числовым полем после uid оказывается другое (флаг 0/1 ⇒ дефолт).
+ *
+ * Точность правила на корпусе: 98.0 % объектов (215 863 из 220 264).
+ * Поле-носитель по имени файла определить нельзя: в MEBCOM1169 это «Model»,
+ * в MEBCOM1217 — «MoveY», в NOR518 — «MoveX» (имена плящут, как у front/tex).
+ */
+export const DEFAULT_COLOR = 536870911;   // 0x1FFFFFFF — цвет по умолчанию в Базисе
+
+const colorLike = (v) => v === DEFAULT_COLOR || v === 0
+  || (v >= 255 && v <= 0xffffff && Number.isInteger(v));
+
+export function colorOf(rec) {
+  const kids = (rec && rec.kids) || [];
+  if (!kids.length) return DEFAULT_COLOR;
+  const uid = uidOf(rec);
+  if (uid === undefined || uid === null) return DEFAULT_COLOR;
+  let at = -1;
+  for (let i = 0; i < kids.length; i++) {
+    const v = typeof kids[i].v === 'bigint' ? Number(kids[i].v) : kids[i].v;
+    if (typeof v === 'number' && v === Number(uid)) { at = i; break; }
+  }
+  if (at < 0) return DEFAULT_COLOR;
+  for (let i = at + 1; i < kids.length; i++) {
+    const v = typeof kids[i].v === 'bigint' ? Number(kids[i].v) : kids[i].v;
+    if (typeof v !== 'number') continue;        // bool/строка — не число
+    return colorLike(v) ? v : DEFAULT_COLOR;  // первое ЧИСЛОВОЕ поле после uid
+  }
+  return DEFAULT_COLOR;
+}
+
+/**
+ * Тип фурнитуры/изделия (`FurnType` в выгрузке Базиса) — строковое поле
+ * «ExtraInfo» записи (замер: MEBCOM1169, блок «Навесы» → «Навесы»).
+ */
+/**
+ * «Салонный тип» объекта (`SalonType` в выгрузке Базиса) — 0 или 1.
+ *
+ * Замер по корпусу: значение лежит в первом числовом поле после поля-uid,
+ * домен — {0,1} (как у носителя front). Точность на корпусе: 96.95 %
+ * (78 957 из 81 445); остаток — записи, где сразу после uid стоит флаг 1.
+ */
+export function salonTypeOf(rec) {
+  const kids = (rec && rec.kids) || [];
+  if (!kids.length) return 0;
+  const uid = uidOf(rec);
+  if (uid === undefined || uid === null) return 0;
+  let at = -1;
+  for (let i = 0; i < kids.length; i++) {
+    const v = typeof kids[i].v === 'bigint' ? Number(kids[i].v) : kids[i].v;
+    if (typeof v === 'number' && v === Number(uid)) { at = i; break; }
+  }
+  if (at < 0) return 0;
+  for (let i = at + 1; i < kids.length; i++) {
+    const v = typeof kids[i].v === 'bigint' ? Number(kids[i].v) : kids[i].v;
+    if (typeof v !== 'number') continue;
+    return (v === 0 || v === 1) ? v : 0;
+  }
+  return 0;
+}
+
+export function furnTypeOf(rec) {
+  const kids = (rec && rec.kids) || [];
+  for (const k of kids) {
+    if (k.name === 'ExtraInfo' && k.type === 6) return String(k.v || '');
+  }
+  return '';
+}
+
+/**
  * Есть ли у панели прямой f64-лист ≈ π/2 ПОСЛЕ материала — структурный
  * маркер ориентации текстуры tex=1.
  *

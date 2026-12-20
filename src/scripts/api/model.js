@@ -524,6 +524,35 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     },
     get Designation() { return str(node.desig); },
     set Designation(v) { node.desig = str(v); },
+    /**
+     * Цвет объекта (из записи .b3d). Базис: 0x1FFFFFFF (536870911) — дефолт.
+     * Раньше цвета в модели не было ⇒ выгрузка Базиса писала у всех узлов
+     * «color=0», а сцена красилась одним цветом.
+     */
+    get Color() { return num(node.color, 536870911); },
+    /**
+     * Тип изделия (`FurnType`) — в Базисе он ОБЩИЙ для модели (поле ExtraInfo
+     * заголовка), и выгрузка пишет его каждому узлу. Поэтому берём из статьи,
+     * а из записи узла — только если он там есть.
+     */
+    get FurnType() {
+      const a = state().article || {};
+      return str(node.furnType) || str(a.furnType);
+    },
+    /**
+     * `DatumMode` крепежа — в Базисе это «система отсчёта присадки» (1/2).
+     * В .b3d её нет ⇒ пустая строка, и выгрузка Базиса атрибут datum не пишет
+     * (иначе скрипт писал бы «datum="undefined"»).
+     */
+    get DatumMode() {
+      const d = node.fastDatum !== undefined ? node.fastDatum : (node.fast && node.fast.datum);
+      return d === undefined || d === null ? '' : String(d);
+    },
+    /**
+     * «Салонный тип» объекта: 0 или 1 (из записи .b3d); у панелей и тел его
+     * нет — пустая строка, и выгрузка Базиса такой атрибут не пишет.
+     */
+    get SalonType() { return node.salonType === undefined ? '' : num(node.salonType); },
     get Owner() { const parent = sceneRoot() ? findParentOf(sceneRoot(), node) : null; return parent ? objectOf(parent) : null; },
     /**
      * `OwnerIndex` — индекс объекта внутри структурного объекта (d.ts:723).
@@ -1068,7 +1097,12 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
         return c;
       },
       get Type() { return str(node.type); },
-      get MaterialName() { return str(f.mat); },
+      /**
+       * `MaterialName` крепежа — в Базисе ПУСТОЙ: материал крепежа лежит в
+       * каталоге форм, а имя объекта — это название крепежа. Поэтому выгрузка
+       * Базиса пишет в `<fast>` только `datum`, без `mat`/`matArt`.
+       */
+      get MaterialName() { return ''; },
       set MaterialName(v) { f.mat = str(v); },
       get ArtPos() { return node.artPos === undefined ? str(f.art) : node.artPos; },
       get UseInCNC() { return f.useInCnc !== false; },
@@ -1573,8 +1607,8 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       return code ? `${code}.00.00` : '';
     },
     get ArtPos() { return ''; },
-    /** Цвет модели — 0 (в Базисе цвет объекта; у нас цвета в .b3d нет). */
-    get Color() { return 0; },
+    /** Цвет модели — дефолт Базиса (0x1FFFFFFF). */
+    get Color() { return 536870911; },
     get Transformation() {
       const r = root();
       const p = (r && r.pos) || { x: 0, y: 0, z: 0 };

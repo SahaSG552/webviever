@@ -159,7 +159,13 @@ function poseIn(parentWorld, world) {
   return { pos: { x: p[0], y: p[1], z: p[2] }, quat: { x: q[0], y: q[1], z: q[2], w: q[3] } };
 }
 
+/** Цвет объекта по умолчанию в Базисе (0x1FFFFFFF) — как в выгрузке Базиса. */
+const DEFAULT_COLOR = 536870911;
+
 const isBlockType = (t) => t === 'block' || t === 'asm' || t === 'asmkit';
+
+/** Типы узлов, у которых в Базисе есть «салонный тип» (salonType). */
+const SALON_TYPES = new Set(['block', 'asm', 'asmkit', 'fastener']);
 const isPanelNode = (n) => n.type === 'panel' && n.panel && n.panel.contour;
 const isFastNode = (n) => n.type === 'fastener' || (n.fast && n.fast.drill);
 
@@ -402,7 +408,7 @@ export function buildNativeDocument(model, opts = {}) {
       i('Type', 1001),
       s('Name', node.name || 'Габаритная рамка'),
       i('ID', allocId(node)),
-      i('Color', num(node.color, 65280)),
+      i('Color', num(node.color, DEFAULT_COLOR)),
       g('Params'),
       transNode(pose),
       n5('Width', w), n5('Height', h), n5('Depth', d),
@@ -520,9 +526,9 @@ export function buildNativeDocument(model, opts = {}) {
       : node.type === 'contour3d' ? 8100 : node.type === 'auxline' ? 6000
       : node.type === 'hole' ? 3000 : 8002;
     const kids = [i('Type', code)];
-    if (node.type !== 'hole') kids.push(i('Color', num(node.color, 65280)));
+    if (node.type !== 'hole') kids.push(i('Color', num(node.color, DEFAULT_COLOR)));
     kids.push(s('Name', node.name || ''), i('ID', allocId(node)));
-    if (node.type === 'hole') kids.push(i('Color', num(node.color, 65280)));
+    if (node.type === 'hole') kids.push(i('Color', num(node.color, DEFAULT_COLOR)));
     kids.push(transNode(pose), g('Params'));
     if (node.type === 'size3d') {
       kids.push(
@@ -747,7 +753,9 @@ export function buildNativeDocument(model, opts = {}) {
     n5('LDistance.Max', 0),
     b3('Furniture', false),
     i('FileType', num(art && art.fileType, 1)),
-    g('ExtraInfo'),
+    // «Тип изделия» (ExtraInfo заголовка) — в Базисе он общий для модели, и
+    // выгрузка пишет его КАЖДОМУ узлу (furnType=«Корпус верхний»).
+    ...(art && art.furnType ? [s('ExtraInfo', String(art.furnType))] : [g('ExtraInfo')]),
     g('RotationList'));
 
   // Мета вьюера (suppressed/эскизы/эластичность/схемы/видимость/matColor) —
@@ -1047,6 +1055,10 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
       desig: kidv(obj, 'Des') || undefined,
       pos: posOfTrans(kid(obj, 'Trans')),
       quat: quatOfTrans(kid(obj, 'Trans')),
+      // цвет объекта — поле Color записи (в Базисе дефолт 0x1FFFFFFF)
+      color: num(kidv(obj, 'Color'), DEFAULT_COLOR),
+      // «тип изделия» объекта (FurnType) — в Базисе он СВОЙ у каждого объекта
+      ...(kidv(obj, 'FurnType') ? { furnType: String(kidv(obj, 'FurnType')) } : {}),
       gsize: { x: 0, y: 0, z: num(kidv(obj, 'Thick'), 16) },
       visible: 1,
       panel: {
@@ -1156,9 +1168,14 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
       pos: posOfTrans(kid(obj, 'Trans')),
       quat: quatOfTrans(kid(obj, 'Trans')),
       uid: num(kidv(obj, 'ID')),
+      color: num(kidv(obj, 'Color'), DEFAULT_COLOR),
+      ...(kidv(obj, 'FurnType') ? { furnType: String(kidv(obj, 'FurnType')) } : {}),
+      salonType: num(kidv(obj, 'SalonType'), 0),
       visible: 1,
       children: [],
     };
+    // DatumMode крепежа — из справочника формы (FurnList): 1/2/3 (Базис).
+    if (def) node.fastDatum = num(kidv(def, 'DatumMode'), 1);
     const holes = [];
     if (def) {
       const hg = kid(def, 'Holes');
@@ -1275,6 +1292,13 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         name: kidv(obj, 'Name') || '',
         pos: posOfTrans(kid(obj, 'Trans')),
         quat: quatOfTrans(kid(obj, 'Trans')),
+        color: num(kidv(obj, 'Color'), DEFAULT_COLOR),
+        ...(kidv(obj, 'FurnType') ? { furnType: String(kidv(obj, 'FurnType')) } : {}),
+        // salonType — только у структурных и фурнитурных узлов (в Базисе у
+        // слоёв и рамок такого признака нет, и выгрузка его не пишет).
+        // Тип берём из кода записи: `node` тут ещё в литерале (TDZ).
+        salonType: SALON_TYPES.has(t === 1005 ? 'block' : t === 4001 ? 'asm' : t === 4004 ? 'asmkit' : 'layer')
+          ? num(kidv(obj, 'SalonType'), 0) : '',
         visible: 1,
         children: [],
       };
@@ -1386,7 +1410,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         },
         draft: 'limits',
         // цвет рамки (косметика) — переживает round-trip
-        color: num(kidv(obj, 'Color'), 65280),
+        color: num(kidv(obj, 'Color'), DEFAULT_COLOR),
         visible: 1,
         children: [],
       };
@@ -1453,7 +1477,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         uid: num(kidv(obj, 'ID')),
         pos: posOfTrans(kid(obj, 'Trans')),
         quat: quatOfTrans(kid(obj, 'Trans')),
-        color: num(kidv(obj, 'Color'), 16776960),
+        color: num(kidv(obj, 'Color'), DEFAULT_COLOR),
         body: { contour },
         draft: 'contour3d',
         visible: 1,
@@ -1471,7 +1495,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         uid: num(kidv(obj, 'ID')),
         pos: posOfTrans(kid(obj, 'Trans')),
         quat: quatOfTrans(kid(obj, 'Trans')),
-        color: num(kidv(obj, 'Color'), 65280),
+        color: num(kidv(obj, 'Color'), DEFAULT_COLOR),
         visible: 1,
         children: [],
       };
@@ -1698,6 +1722,8 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
     article: {
       name,
       order,
+      // тип изделия — из ExtraInfo заголовка (в Базисе общий для модели)
+      ...(article && kidv(article, 'ExtraInfo') ? { furnType: String(kidv(article, 'ExtraInfo')) } : {}),
       // поля OrderName в файле не было — order синтезирован из имени
       ...(!(article && kidv(article, 'OrderName')) ? { _orderSynthetic: true } : {}),
       fileType: ftype === undefined || ftype === null ? '1' : String(ftype),

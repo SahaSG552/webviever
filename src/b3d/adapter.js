@@ -50,7 +50,7 @@ import {
   modelRootIndex, buildPanel, modelMeta, PANEL_CLASS_CODE, NON_MODEL_ROOTS,
   fastenerCatalog, formPartsOf, weightOf, FASTENER_CLASS_CODE, bodyOf, trajBodyOf,
   limitsDims, sizeDims, linePoints, visibleAttr, contourBlobOf,
-  frontTexCarriers, frontTexOf, materialKid,
+  frontTexCarriers, frontTexOf, materialKid, colorOf, furnTypeOf, salonTypeOf,
 } from './roles.js';
 import { arcXmlAngles, arcSweepRad, chainElems, contourArea } from '../contour.js';
 import { applyPanelScale, localBBox, elasticPlanesOf } from './elastic.js';
@@ -253,6 +253,8 @@ function panelNode(rec, panel, classmap, children, carriers) {
     name: nameOf(rec, 'panel'),
     pos: { x: round3(panel.pos.x), y: round3(panel.pos.y), z: round3(panel.pos.z) },
     quat: quatOf(rec),
+    color: colorOf(rec),
+    salonType: SALON_TYPES.has('panel') ? salonTypeOf(rec) : '',
     gsize,
     panel: {
       thickness,
@@ -311,6 +313,14 @@ function panelNode(rec, panel, classmap, children, carriers) {
   }
   const uid = uidOf(rec);
   if (uid !== undefined) node.uid = uid;
+  // Цвет объекта и тип фурнитуры — из записи (см. roles.js → colorOf/furnTypeOf).
+  node.color = colorOf(rec);
+  // salonType — признак СТРУКТУРНЫХ и фурнитурных объектов (блок, сборка,
+  // набор крепежа, крепёж). У панелей/рамок/тел его нет — в выгрузке Базиса
+  // атрибута salonType у них тоже нет (замер по корпусу: MEBCOM1217, MEBCOM1169).
+  node.salonType = SALON_TYPES.has(node.type) ? salonTypeOf(rec) : '';
+  const ftype = furnTypeOf(rec);
+  if (ftype) node.furnType = ftype;
   // front/tex панели — носители полей найдены по ФАЙЛУ (roles.frontTexCarriers):
   // u8-листья после строки материала, front ⊆{0,1} самое позднее, tex ⊆{1,2}
   // самое раннее; отсутствие поля = default (XBS default не сериализует) ⇒ 2 / 0.
@@ -1190,6 +1200,9 @@ function fastenerFast(node, parts) {
   }
   return out;
 }
+
+/** Типы узлов, у которых в Базисе есть «салонный тип» (salonType). */
+const SALON_TYPES = new Set(['block', 'asm', 'asmkit', 'fastener']);
 
 /**
  * Общий узел дерева (не панель): тип по коду класса, локальные pos/quat,

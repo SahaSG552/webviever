@@ -82,7 +82,7 @@ import { arrangePositions, checkPositions, fixPositionConflicts, arrangeHierarch
 import { evalNumericField } from './numexpr.js';
 import { openEdgeMenu } from './edge-menu.js';
 import { mountAgentPanel } from './agentpanel.js';
-import { createScriptRuntime } from './scripts/runtime.js';
+import { createScriptRuntime, stateArticleOf } from './scripts/runtime.js';
 import { createPropertyPanel } from './scripts/ui/property-panel.js';
 import { mountScriptPanel } from './scripts/panel.js';
 import { createScriptSettings } from './scripts/script-settings.js';
@@ -625,7 +625,10 @@ const scriptsRt = createScriptRuntime({
   getModelState: () => ({
     root: st.currentModel && st.currentModel.root,
     file: st.currentModel && st.currentModel.file,
-    article: st.currentModel && st.currentModel.article,
+    // Флаг asmUnit корня (model.rootAsmUnit из header'а .b3d) — внутрь
+    // article как _rootAsmUnit: setModel копирует article целиком, другие
+    // ключи состояния отбрасывает (stateArticleOf, src/scripts/runtime.js).
+    article: stateArticleOf(st.currentModel),
     selected: getSelected(),
   }),
   // Ф7: скрипт может загрузить модель из файла (`modelIOOperations.

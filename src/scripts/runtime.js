@@ -58,6 +58,21 @@ function zipName(p) {
   return normalizePath(p).replace(/^[A-Za-z]:\//, '').replace(/^\/+/, '');
 }
 
+/**
+ * article для состояния модели скриптов. Флаг сборочной единицы корня
+ * (`model.rootAsmUnit` из src/b3d/native-doc.js — Article → ExtraInfo →
+ * Drawings в нативном header'е .b3d) пробрасывается ВНУТРЬ article как
+ * `_rootAsmUnit`: `setModel` копирует article целиком, а другие ключи
+ * состояния отбрасывает, поэтому отдельным ключом флаг не проходит;
+ * `Model.IsAssemblyUnit` (src/scripts/api/model.js) читает
+ * `article._rootAsmUnit`. Без флага (модель из XML, старый читатель)
+ * article отдаётся как есть — дефолт IsAssemblyUnit=true сохраняется.
+ */
+export function stateArticleOf(model) {
+  if (!model || model.rootAsmUnit === undefined) return (model && model.article) || null;
+  return { ...(model.article || {}), _rootAsmUnit: model.rootAsmUnit };
+}
+
 export function createScriptRuntime(opts = {}) {
   const realm = createRealm(opts);
   const vfs = createVfs();
@@ -163,7 +178,10 @@ export function createScriptRuntime(opts = {}) {
       // Байты .b3d (третий аргумент) — дальше в хост: он ставит их шаблоном
       // сохранения (b3dBuf), иначе SaveModelToFile уходит в seed-схему.
       opts.loadModel(model, path, b3dBytes);
-      setModel({ root: model.root, file: model.file || path, article: model.article || null });
+      // Флаг asmUnit корня (`model.rootAsmUnit`) — внутрь article как
+      // `_rootAsmUnit` (stateArticleOf), иначе Model.IsAssemblyUnit после
+      // LoadModelFromFile видел бы дефолт, а не флаг из header'а .b3d.
+      setModel({ root: model.root, file: model.file || path, article: stateArticleOf(model) });
     },
   };
 

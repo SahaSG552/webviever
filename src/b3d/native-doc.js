@@ -42,6 +42,7 @@
 
 import { ByteWriter, deflateSync, sha512, sha512Async, encodeBlob, elemsToPrims } from './writer.js';
 import { decodeBlob } from './geom.js';
+import { chainElems, contourArea } from '../geom/contour.js';
 import { inflateSync, adler32 } from './inflate.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
 import { drillHoles } from './adapter.js';
@@ -986,7 +987,6 @@ function primsToContour(blobBytes) {
   // Направление контура из окружностей — в тегах блоба (REA 21.12:
   // MEBCOM1169 202/202, LERCOM1059 6/6, MEBCOM1222 10/10 без противоречий:
   // 0x14 → ccw=1, 0x11 → ccw=0; теги в контуре одинаковые, 0x13 не бывает).
-  // Иначе area=0 → ccw всегда true.
   if (elems.length && elems.every((e) => e.t === 'circle' && e.tag)) {
     const tag = elems[0].tag;
     if (elems.every((e) => e.tag === tag)) {
@@ -994,15 +994,20 @@ function primsToContour(blobBytes) {
       if (tag === 0x11) return { ccw: false, elems };
     }
   }
-  // ccw — по знаку площади полилинии (замкнутый внешний ход)
-  let area = 0;
-  const poly = elems.filter((e) => e.t === 'line');
-  for (let ix = 0; ix < poly.length; ix++) {
-    const a = poly[ix].p1, bq = poly[(ix + 1) % poly.length].p2;
-    if (poly[(ix + 1) % poly.length].p1 !== a) break;   // не полилиния — знак приблизительный
-    area += a.x * bq.y - bq.x * a.y;
+  // ccw — по знаку ориентированной площади ПО ЦЕПОЧКЕ (правило adapter.js → ccwOf,
+  // тот же расчёт, что API IsCounterClockWise через closedChains): элементы в
+  // blob'е могут лежать не по обходу, поэтому цепочки собираются chainElems по
+  // концам с допуском (с разворотом сегментов), дуги считаются точно
+  // (contourArea); берём цепь с максимумом |площади| — внешний контур.
+  // Раньше сумма шла по порядку blob'а со сравнением по identity
+  // (`next.p1 !== a` — всегда true для разных объектов) ⇒ цепочка рвалась
+  // сразу на первом сегменте, area=0, ccw для line-контуров был всегда true.
+  let best = 0;
+  for (const ch of chainElems(elems)) {
+    const a = contourArea(ch.elems);
+    if (Math.abs(a) > Math.abs(best)) best = a;
   }
-  return { ccw: area >= 0, elems };
+  return { ccw: best >= 0, elems };
 }
 
 /** Прочитать нативный .b3d (BZ85) → модель вьюера + warnings. */

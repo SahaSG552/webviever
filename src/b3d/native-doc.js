@@ -1673,6 +1673,23 @@ function nativeModelFromParts(header, document, tail, opts) {
       const artPos = kidv(obj, 'ArtPos');
       const desig = kidv(obj, 'Des');
       const color = kidv(obj, 'Color');
+      // ccw line-профилей extrusion (REA 21.12, поле исправлено): инверсия
+      // детерминирована полем ArtPos, НЕ «Scheme» — «Scheme» в первом отчёте
+      // REA — артефакт сдвига имён +10 при разборе BZ85-потока через
+      // parseRecords (records.js), где ArtPos (словарь idx 74) читается как
+      // «Scheme» (idx 84). Правило по 12 эталонным файлам: ArtPos="3"/"4"
+      // И контур line-only (все элементы — линии) → ccw = ИНВЕРСИЯ знака
+      // площади (TP=12/12 на LPPF012OBR, FP=0). Line+arc записи с ArtPos 3/4
+      // инверсию НЕ делают (LMRF191D1 16 + NOR475 4 — 20/20 совпадают без
+      // инверсии). Контуры-окружности решены тегами блоба — условие line-only
+      // их исключает. Флаг ccwInverted нужен API IsCounterClockWise
+      // (src/scripts/api/contour.js), который считает ориентацию заново
+      // по closedChains и не читает raw.ccw.
+      if (t === 2004 && body.contour && (String(artPos) === '3' || String(artPos) === '4')
+        && body.contour.elems.every((e) => e.t === 'line')) {
+        body.contour.ccw = !body.contour.ccw;
+        body.contour.ccwInverted = true;
+      }
       const node = {
         type: t === 2004 ? 'extrusion' : 'trajbody',
         name: kidv(obj, 'Name') || '',

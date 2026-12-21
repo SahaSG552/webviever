@@ -50,7 +50,10 @@ function dupElem(e) {
 
 /** Глубокая копия контура — MakeCopy() и AddList() работают на копиях. */
 export function dupContour(c) {
-  return { ccw: !c || c.ccw !== false, elems: (((c || {}).elems) || []).map(dupElem) };
+  return { ccw: !c || c.ccw !== false, elems: (((c || {}).elems) || []).map(dupElem),
+    // флаг инверсии ccw (ArtPos 3/4, native-doc.js) переживает копию,
+    // иначе IsCounterClockWise у копии даст ответ, отличный от оригинала
+    ...(c && c.ccwInverted ? { ccwInverted: true } : {}) };
 }
 
 /** Обход всех точек элемента (вложенные списки — рекурсивно), m — (pt) => pt. */
@@ -736,11 +739,12 @@ export function createContourFactory(host = {}) {
         // Контур из окружностей: направление в тегах блоба (REA 21.12:
         // 0x14 → ccw=1, 0x11 → ccw=0; 218/218 по MEBCOM1169/LERCOM1059/MEBCOM1222).
         const ce = raw.elems || [];
+        let res;
         if (ce.length && ce.every((e) => e.t === 'circle' && e.tag)) {
           const tag = ce[0].tag;
           if (ce.every((e) => e.tag === tag)) {
-            if (tag === 0x14) return true;
-            if (tag === 0x11) return false;
+            if (tag === 0x14) res = true;
+            else if (tag === 0x11) res = false;
           }
         }
         // Ориентация по внешнему замкнутому ходу: элементы в файле не
@@ -748,9 +752,16 @@ export function createContourFactory(host = {}) {
         // неверный знак. closedChains собирает цепь с разворотом сегментов
         // и сортирует по |площадь| — первая цепь это внешний контур.
         // Без замкнутой цепи (открытый контур, одни окружности) — старый путь.
-        const chains = closedChains(raw.elems);
-        if (chains.length) return chains[0].area > 0;
-        return contourArea(raw.elems) > 0;
+        if (res === undefined) {
+          const chains = closedChains(raw.elems);
+          res = chains.length ? chains[0].area > 0 : contourArea(raw.elems) > 0;
+        }
+        // ArtPos="3"/"4" + line-only контур extrusion (REA 21.12): нативный
+        // ридер (src/b3d/native-doc.js) инвертирует ccw и ставит флаг
+        // ccwInverted — API отражает ту же инверсию, иначе выгрузка скриптом
+        // (export_model_xml.js использует IsCounterClockWise) расходится
+        // с эталоном Базиса на рамочных профилях.
+        return raw.ccwInverted ? !res : res;
       },
       IsList: () => true,
       IsArc: () => false, IsLine: () => false, IsCircle: () => false,

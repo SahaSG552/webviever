@@ -69,7 +69,9 @@ commit/edit с `hist.sync()` и grips.
      для point-based tmp; entity-based tmp даёт preview=null вместо NaN. Тесты
      `tools/sketch.tmp-entity-preview.test.mjs` (8/8). **Остаток для P1:** полноценный ghost
      по геометрии entity для auxParallel/auxNormal/bisector/circle2tan пока отсутствует.
-  4. `hist.sync()` в Delete и `placeAutoDims/clearAutoDims`.
+  4. **Выполнено 4529e18:** `hist.sync()` в Delete (pointer.js key), ctxmenu «Удалить выделенное»
+     и `placeAutoDims/clearAutoDims` (вынесены в `ui/autodim-actions.js`). Тесты K16 + A1–A5;
+     база 2305/2303. **P0 завершён.**
 - **P1 — миграция на единый контракт:** dim → сессии с ghost и правильными промптами;
   onDynamic для chamfer/connect/offsetMultiple; union/join/explode → единый ops-контракт;
   rubber params/ghost; selecttools получает cmd; сброс nodeEdit в setTool.

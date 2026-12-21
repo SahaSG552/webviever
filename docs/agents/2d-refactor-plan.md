@@ -50,7 +50,8 @@ curvetools, optools, geomtools, drawtools и selecttools.
 Аудит: `docs/agents/2d-tool-audit.md`. **P0-1 выполнен (b000e28)**: мост
 `session.preview* → state.preview*`. **P0-2 выполнен (3c3593f)**: TOOL_INFO покрывает
 реестр 42/42. **P0-3 выполнен (e656a90)**: гард `tmpAllPoints` устранил NaN. Следующий шаг —
-**P0-4**: `hist.sync()` в Delete и `placeAutoDims/clearAutoDims`.
+**P0-4**: `hist.sync()` в Delete и `placeAutoDims/clearAutoDims` — выполнен (4529e18), P0 завершён.
+Следующий этап — **P1-1**: `dim linear/aligned` → сессии с ghost preview и корректными подсказками.
 
 ## 2. Диагноз (факты аудита)
 

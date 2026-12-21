@@ -130,13 +130,34 @@ function parseSingleScan(dv, L) {
  *                                   B (в корпусе (0,0,1) — направление) +
  *                                   n точек полилинии
  *   точка = 3 × f64 (мм, СК узла)
+ *
+ * Гейты (кontrol experiments на корпусе, 2026-12):
+ *   • N ограничен не константой, а длиной блоба: каждая запись занимает ≥ 8
+ *     байт (u32 type + u32 n), поэтому N ≤ (L−4)/8 — необходимое условие.
+ *     Жёсткий cap N>100000 резал реальные блобы «Шкаф сушка» (N=113 266 /
+ *     177 416 / 104 424): стандартный разбор таких блобов сёлится ровно до
+ *     конца (все типы 1, n=2, все точки внутри габарита меша ±2 мм).
+ *   • Края с числом точек < 2 (degenerate: одноточечные «ломаные» n=1) не
+ *     эмитируются — сегментов они всё равно не дают (edgeSegments отбрасывает
+ *     pts.length<2), а их «точки» в вариантных блобах не являются 3D-данными
+ *     меша (см. ниже). Посадка off===L при этом остаётся строгой.
+ *
+ * Вариант t=0 (MEBCOM1005.b3d, DID1048-3.b3d, 2025): блобы [u32 N][N × 32 байт:
+ * u32 0, u32 1, u32 1, f64 x, f64 y, f32 z] — стандартный разбор [type][n]
+ * [point@+8] сёлится ровно, но даёт мусорные точки (денормалы ~1e-154), потому
+ * что реальная точка начинается на +12 (лишние u32 перед ней). Все записи
+ * вариантных блобов имеют n=1 — одноточечные (degenerate) края без сегментов;
+ * x/y совпадают с углами габарита меша, z (f32) ≈ 0/мусор и не всегда лежит в
+ * диапазоне z меша. Такие края обрабатываются явно: не эмитируются (см. выше).
  */
 export function parseTriEdges(blob) {
   if (!blob || blob.length < 4) return null;
   const dv = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
-  const N = dv.getUint32(0, true);
-  if (N > 100000) return null;
   const L = blob.length;
+  const N = dv.getUint32(0, true);
+  // N ≤ (L−4)/8: каждая запись занимает ≥ 8 байт (u32 type + u32 n).
+  // Жёсткий cap резал реальные блобы с N>100000 (§док comment выше).
+  if (N > (L - 4) / 8) return null;
   let off = 4;
   const edges = [];
   for (let i = 0; i < N; i++) {
@@ -147,13 +168,15 @@ export function parseTriEdges(blob) {
       off += 48;                                    // A + B
       const n = dv.getUint32(off, true); off += 4;
       if (n > 2000 || off + n * 24 > L) return null;
-      edges.push({ t, pts: readPts(dv, off, n) });
+      const pts = readPts(dv, off, n);
+      if (pts.length >= 2) edges.push({ t, pts });  // degenerate n<2 — без сегментов
       off += n * 24;
     } else {
       if (off + 4 > L) return null;
       const n = dv.getUint32(off, true); off += 4;
       if (n > 100000 || off + n * 24 > L) return null;
-      edges.push({ t, pts: readPts(dv, off, n) });
+      const pts = readPts(dv, off, n);
+      if (pts.length >= 2) edges.push({ t, pts });  // degenerate n<2 — без сегментов
       off += n * 24;
     }
   }

@@ -58,6 +58,7 @@ export function decodeBlob(raw) {
       if (p + 25 > raw.length) return null;
       prims.push({
         t: 'circle',
+        tag,                                                     // направление: 0x14 → ccw=1, 0x11 → ccw=0 (REA 21.12)
         cx: view.getFloat64(p + 1, true), cy: view.getFloat64(p + 9, true),
         r: view.getFloat64(p + 17, true),
       });

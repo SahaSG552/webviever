@@ -733,6 +733,16 @@ export function createContourFactory(host = {}) {
       IsClosedContour: () => closedChains(raw.elems).length > 0 || raw.elems.some((e) => e.t === 'circle'),
       IsContourRectangle: () => isRectangle(raw.elems),
       IsCounterClockWise: () => {
+        // Контур из окружностей: направление в тегах блоба (REA 21.12:
+        // 0x14 → ccw=1, 0x11 → ccw=0; 218/218 по MEBCOM1169/LERCOM1059/MEBCOM1222).
+        const ce = raw.elems || [];
+        if (ce.length && ce.every((e) => e.t === 'circle' && e.tag)) {
+          const tag = ce[0].tag;
+          if (ce.every((e) => e.tag === tag)) {
+            if (tag === 0x14) return true;
+            if (tag === 0x11) return false;
+          }
+        }
         // Ориентация по внешнему замкнутому ходу: элементы в файле не
         // упорядочены (MEBCOM1217 uid 18955), наивный contourArea по ним даёт
         // неверный знак. closedChains собирает цепь с разворотом сегментов

@@ -936,8 +936,19 @@ function primsToContour(blobBytes) {
   const elems = prims.map((p) => {
     if (p.t === 'line') return { t: 'line', p1: { x: p.x1, y: p.y1 }, p2: { x: p.x2, y: p.y2 } };
     if (p.t === 'arc') return { t: 'arc', c: { x: p.cx, y: p.cy }, p1: { x: p.x1, y: p.y1 }, p2: { x: p.x2, y: p.y2 }, dir: !!p.dir, r: p.r };
-    return { t: 'circle', c: { x: p.cx, y: p.cy }, r: p.r };
+    return { t: 'circle', c: { x: p.cx, y: p.cy }, r: p.r, tag: p.tag };
   });
+  // Направление контура из окружностей — в тегах блоба (REA 21.12:
+  // MEBCOM1169 202/202, LERCOM1059 6/6, MEBCOM1222 10/10 без противоречий:
+  // 0x14 → ccw=1, 0x11 → ccw=0; теги в контуре одинаковые, 0x13 не бывает).
+  // Иначе area=0 → ccw всегда true.
+  if (elems.length && elems.every((e) => e.t === 'circle' && e.tag)) {
+    const tag = elems[0].tag;
+    if (elems.every((e) => e.tag === tag)) {
+      if (tag === 0x14) return { ccw: true, elems };
+      if (tag === 0x11) return { ccw: false, elems };
+    }
+  }
   // ccw — по знаку площади полилинии (замкнутый внешний ход)
   let area = 0;
   const poly = elems.filter((e) => e.t === 'line');

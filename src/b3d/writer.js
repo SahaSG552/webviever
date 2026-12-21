@@ -297,7 +297,7 @@ export function encodeBlob(prims) {
       out.f64(p.cx); out.f64(p.cy); out.f64(p.x1); out.f64(p.y1); out.f64(p.x2); out.f64(p.y2);
       out.u8(p.dir ? 1 : 0);
     } else if (p.t === 'circle') {
-      out.u8(0x11);
+      out.u8(p.tag === 0x13 || p.tag === 0x14 ? p.tag : 0x11);   // тег направления сохраняем, дефолт 0x11
       out.f64(p.cx); out.f64(p.cy); out.f64(p.r);
     }
   }
@@ -318,7 +318,7 @@ export function elemsToPrims(elems) {
     } else if (e.t === 'arc' && e.c && e.p1 && e.p2) {
       out.push({ t: 'arc', cx: e.c.x, cy: e.c.y, x1: e.p1.x, y1: e.p1.y, x2: e.p2.x, y2: e.p2.y, dir: !!e.dir });
     } else if (e.t === 'circle' && e.c) {
-      out.push({ t: 'circle', cx: e.c.x, cy: e.c.y, r: e.r });
+      out.push({ t: 'circle', cx: e.c.x, cy: e.c.y, r: e.r, tag: e.tag });
     }
   }
   return out;

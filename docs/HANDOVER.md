@@ -93,7 +93,7 @@
 ## 3. Проверка (всё зелёное на момент передачи)
 
 ```bash
-node --test 'tools/*.test.mjs'                      # 2182 теста / 2180 pass / 0 fail (2 skipped)
+node --test 'tools/*.test.mjs'                      # 2189 тестов / 2187 pass / 0 fail (2 skipped)
 npm run build                                        # сборка проходит
 node tools/b3d-corpus.mjs                            # 10 файлов с эталоном: 817/817 панелей, полнота 100 %
 node tools/b3d-corpus-tree.mjs                       # 12 файлов: 22 988 узлов, расхождений 0
@@ -187,10 +187,10 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
       материала (0 или 10000), панель «Коврик противоскользящий» matWidth=480.
     * **size3d C** = gsize.y−|len| ∈ {50…111.474} — параметр стиля размера,
       в .b3d не хранится (ownGeomBox 6258801 реализовал выводимое).
-12. **Follow-up 21.12**: в `primsToContour` баг сравнения по identity
-    (`p1 !== a` всегда true → area=0 → raw.ccw всегда true для line-контуров) —
-    экспорт его не использует (идёт через API), исправление в процессе
-    (сессия 04138162). NOR518 AreaStep — отдельное исследование (сессия 4aaa7f11).
+12. **Follow-up 21.12**: identity-баг в `primsToContour` исправлен (261590a):
+    area по цепочке координат (chainElems + contourArea, внешний контур);
+    правила тегов окружностей и ArtPos инверсии сохранены, экспорт не изменился.
+    NOR518 AreaStep — отдельное исследование (сессия 4aaa7f11).
 
 ## 5. Ростер агентов
 

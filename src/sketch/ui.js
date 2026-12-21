@@ -5025,13 +5025,14 @@ export function openSketchMode(node, deps) {
     return { x, y, r: Math.hypot(a.x - x, a.y - y) };
   }
 
-  /* Обработчики pointer-событий (ввод-машина per-tool) вынесены в
+  /* Обработчики ввод-событий (ввод-машина per-tool) вынесены в
      ui/pointer.js (Ф1 декомпозиция): createPointerHandlers(deps) собирает
-     up(ev) и move(ev) по явному deps-интерфейсу хоста. Живой sk читается
-     через getter в каждом месте использования, rw/rh — через getter'ы
-     (let, меняются на resize); screenOf оборачивается в arrow, т.к. объявлен
-     const ниже места создания (TDZ). Регистрация событий
-     (pointermove/pointerup) и порядок вызовов не изменились. */
+     up(ev), move(ev) и key(ev) по явному deps-интерфейсу хоста. Живой sk
+     читается через getter в каждом месте использования, rw/rh/area/face —
+     через getter'ы (let, меняются на resize/смену стороны); screenOf
+     оборачивается в arrow, т.к. объявлен const ниже места создания (TDZ).
+     Регистрация событий (pointermove/pointerup/keydown) и порядок вызовов
+     не изменились. */
   const pointer = createPointerHandlers({
     sk: () => sk, rw: () => rw, rh: () => rh, state, hist, M,
     project, selectInBoxLocal, openCtxMenuAt, snapPoints, solveNow,
@@ -5044,262 +5045,22 @@ export function openSketchMode(node, deps) {
     updateOffsetPreview, updateFilletPreview, previewMove, previewRotate,
     updateModPreview, updateSplitPreview, filletCornerPoint, filletPreviewArc,
     removedPartByBoundary, extendPreview, MOD_TOOLS,
+    // key(ev): editable + host-функции keyboard handling (hoisted declarations)
+    editable, entryForHotkey, area: () => area, face: () => face,
+    setTool, applyConstraint, openSketchPanel, applyTangency,
+    removeConstraintsOnSelection, placeAutoDims, togglePanel,
+    selectAll, saveModel, cancelStep, exitNodeEdit, cancelCommand,
+    setActiveEntity, cancel, setFace, applyJoin, circleToArc, resetSplit2,
+    clearNonDriving, refreshPanel, modPrompt, setupPatternParams,
+    buildDimChain, commitCutout, fitAll, removeSelectedNodes, finishChain,
   });
   const up = pointer.up;
   const move = pointer.move;
+  const key = pointer.key;
 
   /** Отбор сущностей рамкой: 'window' — целиком внутри, 'crossing' — пересекает. */
   function selectInBoxLocal(box, mode) {
     return selectInBox(sk, box, mode, e => isSolid(e));
-  }
-
-  /* Хоткеи инструментов/ограничений/действий/панелей — из единого реестра
-     (commands.js: hotkeyIndex). Раньше здесь были три таблицы (TOOL_KEYS,
-     SHIFT_TOOLS, CONS_KEYS), расходившиеся с подписями палитры. */
-
-  /* Символы, которыми вводят ЧИСЛО в поле параметра (цифры и десятичный
-     разделитель — «,» в русской раскладке). */
-  const NUM_KEY = /^[0-9.,]$/;
-  const CYR = {
-    a: 'ф', b: 'и', c: 'с', d: 'в', e: 'у', f: 'а', g: 'п', h: 'р', i: 'ш', j: 'о',
-    k: 'л', l: 'д', m: 'ь', n: 'т', o: 'щ', p: 'з', q: 'й', r: 'к', s: 'ы', t: 'е',
-    u: 'г', v: 'м', w: 'ц', x: 'ч', y: 'н', z: 'я'
-  };
-  /** Клавиша совпадает с латинской буквой или с её аналогом в русской раскладке. */
-  const keyIs = (ev, letter) => {
-    const k = String(ev.key || '').toLowerCase();
-    return k === letter || k === CYR[letter];
-  };
-  /** Латинская буква нажатой клавиши (учёт русской раскладки) или null. */
-  const letterOf = ev => {
-    for (const letter of Object.keys(CYR)) if (keyIs(ev, letter)) return letter;
-    return null;
-  };
-  /** Нормализованный хоткей события: 'x' / 'shift+x' ( commands.js: entryForHotkey ). */
-  const hotkeyOf = ev => {
-    const letter = letterOf(ev);
-    if (!letter) return null;
-    return ev.shiftKey ? 'shift+' + letter : letter;
-  };
-
-  /**
-   * Диспетчер по реестру: инструмент / ограничение / действие / панель.
-   * @returns {boolean} событие обработано
-   */
-  function runRegistryEntry(e) {
-    if (!e) return false;
-    if (e.kind === 'tool') { setTool(e.tool || e.id); return true; }
-    if (e.kind === 'constraint') { applyConstraint(e.id, e.arity); return true; }
-    if (e.kind === 'panel') { openSketchPanel(e.id); return true; }
-    if (e.kind === 'action') {
-      if (e.id === 'tangent') applyTangency();
-      else if (e.id === 'unconstrain') removeConstraintsOnSelection();
-      else if (e.id === 'dims') {
-        const n = placeAutoDims();
-        toast(n ? 'Размеров поставлено: ' + n : 'Размеры не поставлены', n ? 'ok' : 'info');
-        togglePanel('dims');
-      }
-      return true;
-    }
-    return false;
-  }
-
-  function key(ev) {
-    if (!editable) return;
-    // поля ввода перехватывают клавиши первыми — иначе Esc закрыл бы весь режим
-    const tg = ev.target;
-    const isField = !!(tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.isContentEditable));
-    /* Цифровой ввод при активном параметре уходит В ПОЛЕ параметра, а не в
-       командную строку и не в палитру команд 3D (AutoCAD: цифра задаёт текущий
-       параметр). Без этого «10» превращалось в команду и значение ввести было
-       невозможно. */
-    if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && NUM_KEY.test(ev.key || '')) {
-      const inCmdLine = !!(tg && tg.classList && tg.classList.contains('rcad-cmd-line'));
-      if (!isField || inCmdLine) {
-        if (cmdBar.insertParam(ev.key)) {
-          ev.stopPropagation();
-          ev.preventDefault();
-          return;
-        }
-      }
-    }
-    if (isField) return;
-    /* TAB / SHIFT+TAB — переход по ОПЦИЯМ КОМАНДЫ (AutoCAD: опции команды
-       перебираются клавишей Tab; Shift+Tab — обратно). Работает, когда фокус
-       на холсте: поля параметров (R, сторона, режим, …) подхватывают фокус по
-       очереди. */
-    if (ev.key === 'Tab' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
-      ev.stopPropagation(); ev.preventDefault();
-      cmdBar.cycleParams(ev.shiftKey ? -1 : 1);
-      return;
-    }
-    // история: Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z)
-    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
-      const hk = String(ev.key || '').toLowerCase();
-      if (hk === 'z') { ev.stopPropagation(); ev.preventDefault(); if (ev.shiftKey) hist.redo(); else hist.undo(); return; }
-      if (hk === 'y') { ev.stopPropagation(); ev.preventDefault(); hist.redo(); return; }
-      // Ctrl+A — «выделить всё» (БАЗИС §5.9)
-      if (hk === 'a' && !ev.shiftKey) { ev.stopPropagation(); ev.preventDefault(); selectAll(); return; }
-      // Ctrl+S в 2D-режиме: ПРАВКИ ПРИМЕНЯЮТСЯ к детали, редактор закрывается.
-      // ФАЙЛ НЕ ПИШЕТСЯ — выгрузка model.xml это отдельное действие в 3D-режиме
-      // (Ctrl+S / «Сохранить в файл»). Раньше кнопка/хоткей чертежа выбрасывали
-      // файл без спроса (жалоба пользователя).
-      if (hk === 's' && !ev.shiftKey) {
-        ev.stopPropagation(); ev.preventDefault();
-        saveModel();
-        return;
-      }
-    }
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-
-    if (ev.key === 'Escape') {
-      ev.stopPropagation(); ev.preventDefault();
-      // Esc: сначала отменяем текущий шаг команды, потом — инструмент,
-      // потом — выделение, и только затем закрываем редактор.
-      if (state.tmp.length || state.pick != null || state.rubber || state.drag
-        || (state.session && state.session.idx > 0)
-        || (state.moveState && state.moveState.phase === 1)
-        || (state.mod && state.mod.phase > 0)) {
-        cancelStep();
-        toast('Шаг отменён');
-        return;
-      }
-      if (state.nodeEdit) {
-        exitNodeEdit();
-        toast('Режим узлов выключен', 'ok');
-        return;
-      }
-      if (state.tool !== 'select') {
-        cancelCommand();
-        toast('Команда отменена', 'ok');
-        return;
-      }
-      if (state.sel.size) {
-        state.sel.clear();
-        state.selGranular = false;
-        setActiveEntity('contour:0');   // снятие выделения — возврат к контуру детали
-        draw(); refreshSelectionInfo(); toast('Выделение снято', 'ok'); return;
-      }
-      cancel();
-      return;
-    }
-    // SPACE — переключить сторону (лицевая ↔ обратная): данные те же, меняется камера и набор правки
-    if (ev.key === ' ' || ev.code === 'Space') {
-      ev.stopPropagation(); ev.preventDefault();
-      setFace(face === 'top' ? 'bottom' : 'top');
-      return;
-    }
-    if (ev.key === 'Enter' && state.tool === 'join') {
-      ev.stopPropagation();
-      applyJoin();
-      return;
-    }
-    if (ev.key === 'Enter' && state.tool === 'split2' && state.split2 && state.split2.phase === 3) {
-      ev.stopPropagation();
-      const S = state.split2;
-      const e = M.entityOf(sk, S.ent);
-      const arc = S.arcs ? S.arcs.list[S.arcs.hot] : null;
-      if (!e || !arc) { fail('Укажите дугу окружности'); return; }
-      const nid = circleToArc(sk, e, arc);
-      resetSplit2();
-      clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel();
-      toast(nid ? 'Окружность заменена дугой' : 'Не удалось заменить окружность дугой', nid ? 'ok' : 'err');
-      return;
-    }
-    /* Enter — завершить многошаговый ввод сессии (ломаная/сплайн). */
-    if (ev.key === 'Enter' && state.session && state.session.enter()) {
-      ev.stopPropagation();
-      draw();
-      return;
-    }
-    if (ev.key === 'Enter' && (state.tool === 'polyline' || state.tool === 'spline') && state.tmp.length > 1) {
-      ev.stopPropagation();
-      finishChain();
-      draw();
-      return;
-    }
-    /* Enter в modify-операции: конец выбора объектов; для прямоугольного
-       массива — направление по умолчанию (ось X скетча). */
-    if (ev.key === 'Enter' && MOD_TOOLS.has(state.tool) && state.mod) {
-      const MS = state.mod;
-      if (MS.phase === 0) {
-        MS.ids = [...state.sel];
-        if (!MS.ids.length) { fail('Сначала выберите объекты'); return; }
-        MS.phase = 1;
-        cmd.set(1, modPrompt(MS));
-        draw(); return;
-      }
-      if (MS.phase === 1 && state.tool === 'pattern' && state.variant !== 'patternCirc') {
-        MS.p2 = { x: MS.base.x + 1, y: MS.base.y };
-        MS.phase = 3;
-        setupPatternParams(MS);
-        draw(); return;
-      }
-    }
-    if (ev.key === 'Enter' && state.tool === 'dim' && state.dimChainMode && state.dimChainMode !== 'single' && state.tmp.length > 1) {
-      ev.stopPropagation();
-      buildDimChain();
-      draw();
-      return;
-    }
-    if (ev.key === 'Enter' && state.tool === 'cutout' && state.cutState && state.cutState.pts.length >= 3) {
-      ev.stopPropagation();
-      commitCutout(state.cutState.pts);
-      draw();
-      return;
-    }
-    // --- навигация вида ---
-    if (ev.key === 'Home') { ev.stopPropagation(); fitAll(); return; }
-    if (ev.key === '+' || ev.key === '=' || ev.code === 'NumpadAdd') {
-      ev.stopPropagation();
-      view3d.zoomAt(area.x + area.w / 2, area.y + area.h / 2, 1 / 1.25, rw, rh);
-      draw();
-      return;
-    }
-    if (ev.key === '-' || ev.code === 'NumpadSubtract') {
-      ev.stopPropagation();
-      view3d.zoomAt(area.x + area.w / 2, area.y + area.h / 2, 1.25, rw, rh);
-      draw();
-      return;
-    }
-    if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight' || ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
-      ev.stopPropagation();
-      const step = ev.shiftKey ? 120 : 40;
-      const dx = ev.key === 'ArrowLeft' ? step : ev.key === 'ArrowRight' ? -step : 0;
-      const dy = ev.key === 'ArrowUp' ? step : ev.key === 'ArrowDown' ? -step : 0;
-      view3d.pan(dx, dy, rw, rh);
-      draw();
-      return;
-    }
-    if ((ev.key === 'Delete' || ev.key === 'Backspace') && state.nodeEdit && state.nodeEdit.sel.size) {
-      ev.stopPropagation();
-      removeSelectedNodes();
-      return;
-    }
-    if ((ev.key === 'Delete' || ev.key === 'Backspace') && state.sel.size) {
-      ev.stopPropagation();
-      for (const id of state.sel) M.removeEntity(sk, id);
-      state.sel.clear();
-      state.selGranular = false;
-      refreshSelectionInfo();
-      solveNow();
-      draw();
-      return;
-    }
-    // Shift+H — показывать глифы ограничений всегда
-    if (ev.shiftKey && keyIs(ev, 'h')) {
-      ev.stopPropagation();
-      state.showConstr = !state.showConstr;
-      draw();
-      return;
-    }
-    /* Хоткеи — из единого реестра (commands.js): инструменты, ограничения,
-       действия, панели. Один индекс для Shift- и без-Shift веток. */
-    const hk = hotkeyOf(ev);
-    if (hk && runRegistryEntry(entryForHotkey(hk))) {
-      ev.stopPropagation();
-      return;
-    }
   }
 
   function finishChain(ptsIn) {

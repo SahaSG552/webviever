@@ -23,6 +23,12 @@
  *          рамка selBox, rubber-band preview + paramValue расстояния,
  *          solveDrag по смещению + syncArcDeriveds с живым sk (getter на
  *          каждый вызов move), pickGrip с живым sk и GRIP_PX.
+ *  K1–K18 (key) — document keydown: гейт editable, цифровой ввод в поле
+ *          параметра, гейт поля ввода, Tab-опции, Ctrl+Z/Y/A/S, каскад Esc
+ *          (шаг → узлы → команда → выделение → закрытие), Space со сменой
+ *          стороны через getter face(), Enter (join/split2/mod), навигация
+ *          (Home/±/стрелки с getter'ами area/rw/rh), Del (узлы/выделение с
+ *          живым sk), Shift+H, хоткей-реестр (entryForHotkey → runRegistryEntry).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -385,4 +391,332 @@ test('M7: подсветка узла под курсором — pickGrip с ж
   assert.equal(picks[0][1].id, 'sk-A');
   assert.equal(picks[1][1].id, 'sk-B');
   assert.equal(picks[0][2], 10, 'GRIP_PX проброшен');
+});
+
+/* --- key(ev) (Ф1, третий инкремент): document keydown, те же deps-паттерны --- */
+
+function makeKeyHarness(overrides = {}) {
+  const calls = [];
+  const state = {
+    tmp: [], pick: null, rubber: null, drag: null, session: null,
+    moveState: null, mod: null, nodeEdit: null, tool: 'select',
+    sel: new Set(), selGranular: false, split2: null, showConstr: false,
+  };
+  const target = { _sk: { id: 'sk-A' }, _face: 'top', _area: { x: 0, y: 0, w: 800, h: 600 } };
+  const kev = (key, opts = {}) => ({
+    key, target: null, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    code: '', stopPropagation: () => calls.push(['stopPropagation', key]),
+    preventDefault: () => calls.push(['preventDefault', key]),
+    ...opts,
+  });
+  const deps = {
+    sk: () => target._sk,
+    rw: () => 800, rh: () => 600,
+    area: () => target._area,
+    face: () => target._face,
+    editable: overrides.editable ?? true,
+    state,
+    hist: {
+      undo: () => calls.push('hist.undo'),
+      redo: () => calls.push('hist.redo'),
+      sync: () => calls.push('hist.sync'),
+    },
+    M: {
+      entityOf: (sk, id) => { calls.push(['M.entityOf', sk, id]); return overrides.entity ?? { id }; },
+      removeEntity: (sk, id) => calls.push(['M.removeEntity', sk, id]),
+    },
+    cmdBar: {
+      insertParam: k => { calls.push(['cmdBar.insertParam', k]); return overrides.insertParam ?? false; },
+      cycleParams: d => calls.push(['cmdBar.cycleParams', d]),
+    },
+    cmd: { set: (i, v) => calls.push(['cmd.set', i, v]) },
+    view3d: {
+      zoomAt: (x, y, f, w, h) => calls.push(['view3d.zoomAt', x, y, f, w, h]),
+      pan: (dx, dy, w, h) => calls.push(['view3d.pan', dx, dy, w, h]),
+    },
+    toast: (msg, kind) => calls.push(['toast', msg, kind]),
+    draw: () => calls.push('draw'),
+    refreshSelectionInfo: () => calls.push('refreshSelectionInfo'),
+    fail: msg => calls.push(['fail', msg]),
+    solveNow: () => { calls.push('solveNow'); return { ok: true }; },
+    MOD_TOOLS: new Set(['mirror', 'pattern']),
+    entryForHotkey: hk => { calls.push(['entryForHotkey', hk]); return { kind: 'tool', id: hk }; },
+    setTool: id => calls.push(['setTool', id]),
+    applyConstraint: (id, arity) => calls.push(['applyConstraint', id, arity]),
+    openSketchPanel: id => calls.push(['openSketchPanel', id]),
+    applyTangency: () => calls.push('applyTangency'),
+    removeConstraintsOnSelection: () => calls.push('removeConstraintsOnSelection'),
+    placeAutoDims: () => { calls.push('placeAutoDims'); return 3; },
+    togglePanel: id => calls.push(['togglePanel', id]),
+    selectAll: () => calls.push('selectAll'),
+    saveModel: () => calls.push('saveModel'),
+    cancelStep: () => calls.push('cancelStep'),
+    exitNodeEdit: () => calls.push('exitNodeEdit'),
+    cancelCommand: () => calls.push('cancelCommand'),
+    setActiveEntity: id => calls.push(['setActiveEntity', id]),
+    cancel: () => calls.push('cancel'),
+    setFace: f => calls.push(['setFace', f]),
+    applyJoin: () => calls.push('applyJoin'),
+    circleToArc: (sk, e, arc) => { calls.push(['circleToArc', sk, e, arc]); return 42; },
+    resetSplit2: () => calls.push('resetSplit2'),
+    clearNonDriving: () => calls.push('clearNonDriving'),
+    refreshPanel: () => calls.push('refreshPanel'),
+    modPrompt: () => 'prompt',
+    setupPatternParams: () => calls.push('setupPatternParams'),
+    buildDimChain: () => calls.push('buildDimChain'),
+    commitCutout: pts => calls.push(['commitCutout', pts]),
+    fitAll: () => calls.push('fitAll'),
+    removeSelectedNodes: () => calls.push('removeSelectedNodes'),
+    finishChain: () => calls.push('finishChain'),
+    ...(overrides.deps || {}),
+  };
+  const handlers = createPointerHandlers(deps);
+  return { calls, state, target, deps, key: handlers.key, kev };
+}
+
+test('K1: editable=false — ключ игнорируется, ни один dep не вызван', () => {
+  const h = makeKeyHarness({ editable: false });
+  h.key(h.kev('Escape'));
+  assert.deepEqual(h.calls, []);
+});
+
+test('K2: цифра при активном параметре уходит в поле (insertParam=true)', () => {
+  const h = makeKeyHarness({ insertParam: true });
+  h.key(h.kev('5'));
+  assert.deepEqual(h.calls, [
+    ['cmdBar.insertParam', '5'],
+    ['stopPropagation', '5'],
+    ['preventDefault', '5'],
+  ]);
+});
+
+test('K3: цифра, insertParam=false — проваливается в хоткей-реестр молча', () => {
+  const h = makeKeyHarness({ insertParam: false });
+  h.key(h.kev('5'));
+  assert.deepEqual(h.calls, [['cmdBar.insertParam', '5']]);
+});
+
+test('K4: фокус в INPUT — клавиши не перехватываются (гейт поля)', () => {
+  const h = makeKeyHarness({ insertParam: true });
+  h.key(h.kev('5', { target: { tagName: 'INPUT' } }));
+  h.key(h.kev('Escape', { target: { tagName: 'TEXTAREA' } }));
+  assert.deepEqual(h.calls, [], 'ни insertParam, ни Esc не сработали в поле');
+});
+
+test('K5: Tab / Shift+Tab — цикл опций команды', () => {
+  const h = makeKeyHarness();
+  h.key(h.kev('Tab'));
+  h.key(h.kev('Tab', { shiftKey: true }));
+  assert.deepEqual(h.calls, [
+    ['stopPropagation', 'Tab'], ['preventDefault', 'Tab'], ['cmdBar.cycleParams', 1],
+    ['stopPropagation', 'Tab'], ['preventDefault', 'Tab'], ['cmdBar.cycleParams', -1],
+  ]);
+});
+
+test('K6: Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y — undo/redo истории', () => {
+  const h = makeKeyHarness();
+  h.key(h.kev('z', { ctrlKey: true }));
+  h.key(h.kev('Z', { ctrlKey: true, shiftKey: true }));
+  h.key(h.kev('y', { metaKey: true }));
+  assert.deepEqual(h.calls.filter(c => typeof c === 'string'),
+    ['hist.undo', 'hist.redo', 'hist.redo']);
+});
+
+test('K7: Ctrl+A — selectAll; Ctrl+S — saveModel (правки к детали, файл не пишется)', () => {
+  const h = makeKeyHarness();
+  h.key(h.kev('a', { ctrlKey: true }));
+  h.key(h.kev('s', { ctrlKey: true }));
+  assert.ok(h.calls.includes('selectAll'));
+  assert.ok(h.calls.includes('saveModel'));
+});
+
+test('K8: Esc каскад — шаг команды имеет приоритет', () => {
+  const h = makeKeyHarness();
+  h.state.tmp = [{ x: 1, y: 1 }];
+  h.key(h.kev('Escape'));
+  assert.deepEqual(h.calls, [
+    ['stopPropagation', 'Escape'], ['preventDefault', 'Escape'],
+    'cancelStep', ['toast', 'Шаг отменён', undefined],
+  ]);
+});
+
+test('K9: Esc каскад — режим узлов → команда → выделение → закрытие', () => {
+  // узлы
+  let h = makeKeyHarness();
+  h.state.nodeEdit = { sel: new Set() };
+  h.key(h.kev('Escape'));
+  assert.ok(h.calls.includes('exitNodeEdit'));
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'toast' && c[1] === 'Режим узлов выключен'));
+  // команда (не select)
+  h = makeKeyHarness();
+  h.state.tool = 'line';
+  h.key(h.kev('Escape'));
+  assert.ok(h.calls.includes('cancelCommand'));
+  // выделение
+  h = makeKeyHarness();
+  h.state.sel = new Set([7]);
+  h.state.selGranular = true;
+  h.key(h.kev('Escape'));
+  assert.equal(h.state.sel.size, 0);
+  assert.equal(h.state.selGranular, false);
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'setActiveEntity' && c[1] === 'contour:0'));
+  assert.ok(h.calls.includes('refreshSelectionInfo'));
+  // пусто — закрытие редактора
+  h = makeKeyHarness();
+  h.key(h.kev('Escape'));
+  assert.deepEqual(h.calls.at(-1), 'cancel');
+});
+
+test('K10: Space — смена стороны через getter face() (top↔bottom)', () => {
+  const h = makeKeyHarness();
+  h.key(h.kev(' '));
+  assert.deepEqual(h.calls.find(c => Array.isArray(c) && c[0] === 'setFace'), ['setFace', 'bottom']);
+  h.target._face = 'bottom';
+  h.key(h.kev(' ', { code: 'Space' }));
+  const faces = h.calls.filter(c => Array.isArray(c) && c[0] === 'setFace');
+  assert.deepEqual(faces[1], ['setFace', 'top'], 'face читается getter\'ом на каждый вызов');
+});
+
+test('K11: Enter — join завершается applyJoin', () => {
+  const h = makeKeyHarness();
+  h.state.tool = 'join';
+  h.key(h.kev('Enter'));
+  assert.ok(h.calls.includes('applyJoin'));
+});
+
+test('K12: Enter split2 phase=3 — окружность заменяется дугой (circleToArc с живым sk)', () => {
+  const h = makeKeyHarness();
+  h.state.tool = 'split2';
+  h.state.split2 = { ent: 5, phase: 3, arcs: { list: [{ id: 'arc1' }], hot: 0 } };
+  h.key(h.kev('Enter'));
+  const e = h.calls.find(c => Array.isArray(c) && c[0] === 'M.entityOf');
+  assert.equal(e[1].id, 'sk-A', 'M.entityOf получил живой sk');
+  const ca = h.calls.find(c => Array.isArray(c) && c[0] === 'circleToArc');
+  assert.equal(ca[1].id, 'sk-A');
+  assert.deepEqual(ca[2], { id: 5 });
+  assert.deepEqual(ca[3], { id: 'arc1' });
+  for (const step of ['resetSplit2', 'clearNonDriving', 'solveNow', 'hist.sync', 'draw', 'refreshPanel']) {
+    assert.ok(h.calls.includes(step), step + ' вызван');
+  }
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'toast' && c[2] === 'ok'));
+});
+
+test('K13: Enter — сессия команды, цепочка polyline, mod-фазы', () => {
+  // сессия
+  let h = makeKeyHarness();
+  h.state.session = { enter: () => { h.calls.push('session.enter'); return true; } };
+  h.key(h.kev('Enter'));
+  assert.ok(h.calls.includes('session.enter'));
+  // цепочка
+  h = makeKeyHarness();
+  h.state.tool = 'polyline';
+  h.state.tmp = [{ x: 0, y: 0 }, { x: 1, y: 1 }];
+  h.key(h.kev('Enter'));
+  assert.ok(h.calls.includes('finishChain'));
+  // mod phase 0: ids из выделения, phase → 1, промпт
+  h = makeKeyHarness();
+  h.state.tool = 'pattern';
+  h.state.mod = { phase: 0 };
+  h.state.sel = new Set([3, 4]);
+  h.key(h.kev('Enter'));
+  assert.equal(h.state.mod.phase, 1);
+  assert.deepEqual(h.state.mod.ids, [3, 4]);
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'cmd.set' && c[1] === 1 && c[2] === 'prompt'));
+  // mod phase 0 без выделения — fail
+  h = makeKeyHarness();
+  h.state.tool = 'pattern';
+  h.state.mod = { phase: 0 };
+  h.key(h.kev('Enter'));
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'fail' && c[1] === 'Сначала выберите объекты'));
+  // mod phase 1 + pattern (не patternCirc) → p2, phase 3, setupPatternParams
+  h = makeKeyHarness();
+  h.state.tool = 'pattern';
+  h.state.variant = 'patternGrid';
+  h.state.mod = { phase: 1, base: { x: 10, y: 20 } };
+  h.key(h.kev('Enter'));
+  assert.equal(h.state.mod.phase, 3);
+  assert.deepEqual(h.state.mod.p2, { x: 11, y: 20 });
+  assert.ok(h.calls.includes('setupPatternParams'));
+});
+
+test('K14: навигация — Home, +/− (zoomAt с getter area/rw/rh), стрелки (pan)', () => {
+  const h = makeKeyHarness();
+  h.key(h.kev('Home'));
+  assert.ok(h.calls.includes('fitAll'));
+  h.key(h.kev('+'));
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'view3d.zoomAt'
+    && c[1] === 400 && c[2] === 300 && c[3] === 0.8 && c[4] === 800 && c[5] === 600));
+  h.key(h.kev('-'));
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'view3d.zoomAt' && c[3] === 1.25));
+  h.key(h.kev('ArrowLeft'));
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'view3d.pan'
+    && c[1] === 40 && c[2] === 0 && c[3] === 800 && c[4] === 600));
+  h.key(h.kev('ArrowUp', { shiftKey: true }));
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'view3d.pan'
+    && c[1] === 0 && c[2] === 120), 'shift — шаг 120');
+  // area — getter: меняем зону чертежа
+  h.target._area = { x: 10, y: 20, w: 400, h: 200 };
+  h.key(h.kev('+'));
+  const zooms = h.calls.filter(c => Array.isArray(c) && c[0] === 'view3d.zoomAt');
+  assert.deepEqual(zooms.at(-1).slice(1, 3), [210, 120], 'area читается getter\'ом');
+});
+
+test('K15: Del — узлы режима nodeEdit → removeSelectedNodes', () => {
+  const h = makeKeyHarness();
+  h.state.nodeEdit = { sel: new Set(['n1']) };
+  h.key(h.kev('Delete'));
+  assert.ok(h.calls.includes('removeSelectedNodes'));
+  assert.ok(!h.calls.some(c => Array.isArray(c) && c[0] === 'M.removeEntity'));
+});
+
+test('K16: Del — выделение сущностей: removeEntity по каждому id с живым sk', () => {
+  const h = makeKeyHarness();
+  h.state.sel = new Set([3, 4]);
+  h.key(h.kev('Delete'));
+  const rm = h.calls.filter(c => Array.isArray(c) && c[0] === 'M.removeEntity');
+  assert.equal(rm.length, 2);
+  assert.equal(rm[0][1].id, 'sk-A');
+  assert.deepEqual(rm.map(c => c[2]), [3, 4]);
+  assert.equal(h.state.sel.size, 0);
+  assert.ok(h.calls.includes('solveNow'));
+  assert.equal(h.calls.at(-1), 'draw');
+  // getter liveness: новый sk на следующий вызов
+  h.target._sk = { id: 'sk-B' };
+  h.state.sel = new Set([5]);
+  h.key(h.kev('Backspace'));
+  const rm2 = h.calls.filter(c => Array.isArray(c) && c[0] === 'M.removeEntity');
+  assert.equal(rm2.at(-1)[1].id, 'sk-B', 'sk читается getter\'ом на каждый вызов key');
+});
+
+test('K17: Shift+H — глифы ограничений (учёт русской раскладки)', () => {
+  const h = makeKeyHarness();
+  h.key(h.kev('h', { shiftKey: true }));
+  assert.equal(h.state.showConstr, true);
+  // кириллица «р» — аналог латинской h
+  h.key(h.kev('р', { shiftKey: true }));
+  assert.equal(h.state.showConstr, false);
+});
+
+test('K18: хоткей-реестр — hotkeyOf → entryForHotkey → runRegistryEntry (tool/constraint/panel/action)', () => {
+  // tool
+  let h = makeKeyHarness();
+  h.key(h.kev('l'));
+  assert.deepEqual(h.calls, [
+    ['entryForHotkey', 'l'], ['setTool', 'l'], ['stopPropagation', 'l'],
+  ]);
+  // constraint + panel + action 'dims' через переопределённый entryForHotkey
+  h = makeKeyHarness({ deps: {
+    entryForHotkey: hk => ({
+      kind: hk === 'c' ? 'constraint' : hk === 'p' ? 'panel' : 'action',
+      id: hk === 'd' ? 'dims' : hk, arity: 2,
+    }),
+  } });
+  h.key(h.kev('c'));
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'applyConstraint' && c[1] === 'c' && c[2] === 2));
+  h.key(h.kev('p'));
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'openSketchPanel' && c[1] === 'p'));
+  h.key(h.kev('d'));
+  assert.ok(h.calls.includes('placeAutoDims'));
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'toast' && c[1] === 'Размеров поставлено: 3'));
+  assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'togglePanel' && c[1] === 'dims'));
 });

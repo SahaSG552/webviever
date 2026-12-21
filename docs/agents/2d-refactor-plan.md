@@ -48,7 +48,8 @@ consts 14 ok/2 FAIL — эти падения существовали до ре
 curvetools, optools, geomtools, drawtools и selecttools.
 
 Аудит: `docs/agents/2d-tool-audit.md`. **P0-1 выполнен (b000e28)**: мост
-`session.preview* → state.preview*`. Следующий шаг — **P0-2**: покрытие `TOOL_INFO` реестра.
+`session.preview* → state.preview*`. **P0-2 выполнен (3c3593f)**: TOOL_INFO покрывает
+реестр 42/42. Следующий шаг — **P0-3**: generic preview NaN при entity в `state.tmp`.
 
 ## 2. Диагноз (факты аудита)
 

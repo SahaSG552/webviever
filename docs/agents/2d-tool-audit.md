@@ -62,7 +62,9 @@ commit/edit с `hist.sync()` и grips.
   1. **Выполнено b000e28:** `syncSessionPreview(state)` + вызовы в pointer/down/cancelStep/key;
      SP1–SP5 зелёные; база 2286/2284. Доп. minor: numeric input в sessions stepUi не вызывает
      draw — ghost обновится на следующем mousemove.
-  2. Полное покрытие `TOOL_INFO` реестра + unit-тест покрытия.
+  2. **Выполнено 3c3593f:** покрытие TOOL_INFO реестра 26/42 → **42/42**;
+     unit-тест `tools/sketch.toolinfo.test.mjs` (5 тестов) ловит отсутствие записей
+     и несоответствие вариантов. `dim` без несуществующего 4-го шага.
   3. Исправление generic preview при entity в `state.tmp` (NaN).
   4. `hist.sync()` в Delete и `placeAutoDims/clearAutoDims`.
 - **P1 — миграция на единый контракт:** dim → сессии с ghost и правильными промптами;

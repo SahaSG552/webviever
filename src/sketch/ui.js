@@ -29,6 +29,7 @@ import { openCtxMenu, closeCtxMenu } from './ui/ctxmenu.js';
 import { buildStandardPanel } from './ui/panelbuild.js';
 import { createSectionPanelController } from './ui/sectionpanel.js';
 import { createPanelCtx } from './ui/session-context.js';
+import { createPointerHandlers } from './ui/pointer.js';
 import { worldKeyOf, worldMapOfPoints, WORLD_FREE } from '../ops/world-rules.js';
 import { entityTree } from '../ops/entity-tree.js';
 // Операции детали, профили и параметры — одним входом (фасад П4).
@@ -5369,89 +5370,18 @@ export function openSketchMode(node, deps) {
     draw();
   }
 
-  function up(ev) {
-    if (state.pan) {
-      // ПКМ-клик (без перетаскивания) — контекстное меню (итерация 45);
-      // ПКМ-перетаскивание — панорама (как в CAD).
-      const p = state.pan;
-      state.pan = null;
-      if (p.btn === 2 && Math.hypot(ev.clientX - p.x, ev.clientY - p.y) < 4) {
-        openCtxMenuAt(ev.clientX, ev.clientY);
-      }
-      return;
-    }
-    if (!state.drag) return;
-    if (state.drag.box) {
-      const d = state.drag;
-      const b = state.selBox;
-      state.drag = null;
-      state.snapExclude = null;
-      state.selBox = null;
-      if (b) {
-        const w = Math.abs(b.x1 - b.x0), h = Math.abs(b.y1 - b.y0);
-        if (d.grips && state.nodeEdit) {
-          // рамка в режиме узлов выбирает УЗЛЫ (узлы — точки: «в окне» и «через» совпадают)
-          const gs = gripsInBox(sk, [...state.nodeEdit.ids], b);
-          const ne = state.nodeEdit;
-          if (d.ctrl) for (const g of gs) ne.sel.delete(gripId(g));
-          else if (d.shift) for (const g of gs) ne.sel.add(gripId(g));
-          else { ne.sel.clear(); for (const g of gs) ne.sel.add(gripId(g)); }
-        } else if (w < 1e-6 && h < 1e-6) {
-          // клик по пустому месту без рамки — снять выделение
-          if (!d.shift && !d.ctrl) { state.sel.clear(); state.selGranular = false; }
-    refreshSelectionInfo();
-        } else {
-          const a = project({ x: b.x0, y: b.y0 }), c = project({ x: b.x1, y: b.y1 });
-          const mode = c.x >= a.x ? 'window' : 'crossing';
-          /* РАМКА ПО ЕДИНИЦАМ (итерация 44): по умолчанию выбирается сущность
-             (контур/операция/цепочка) целиком; Ctrl+Shift — посегментно,
-             рамка по элементам. */
-          const granular = !!(d.ctrl && d.shift);
-          state.selGranular = granular;
-          const ids = granular
-            ? selectInBoxLocal(b, mode)
-            : boxSelectUnits(sk, b, mode).filter(e => isSolid(e)).map(e => e.id);
-          state.sel = applyBoxSelection(state.sel, ids,
-            d.ctrl && !d.shift ? 'remove' : d.shift && !d.ctrl ? 'add' : 'replace');
-        }
-      }
-      hist.sync();
-      draw();
-      return;
-    }
-    const moved = state.drag.moved;
-    const folded = state.drag.folded || [];
-    const dragIds = state.drag.ids && state.drag.ids.length
-      ? state.drag.ids.slice()
-      : (state.drag.point != null ? [state.drag.point] : []);
-    state.drag = null;
-    state.snapExclude = null;
-    /* СКЛЕЙКА совпавших точек (FluidCAD §4.14): узел, опущенный на другой узел,
-       становится с ним ОДНОЙ точкой — контур без «шва». Склеиваются только
-       кластеры, которых касается перенесённый узел. */
-    let welded = 0;
-    if (moved && dragIds.length) {
-      welded = M.weldPoints(sk, undefined, new Set(dragIds)).merged;
-    }
-    /* Финальный расчёт после перетаскивания (F3): решатель прогоняется ещё
-       раз и может сдвинуть дуги — тогда вершины надо пересчитать, иначе
-       они остались бы на старых местах (решатель про вершину не знает). */
-    /* Финальный расчёт после перетаскивания: снимок позиций ДО расчёта —
-       по нему поймём, у каких дуг сдвинулись параметры. */
-    const before = snapPoints();
-    const rs = solveNow([], { silent: true });
-    M.syncArcDeriveds(sk, before);
-    if (welded) toast('Склеено совпавших точек: ' + welded, 'ok');
-    // ограничения не выполнены — говорим об этом, а не теряем правку молча
-    // (сообщение о сложении важнее склейки — идёт последним)
-    if (moved && folded && folded.length) {
-      toast('Угол сложился — перемещение отменено: ' + conflictNames(folded), 'err');
-    } else if (moved && rs && !rs.ok) {
-      toast('Ограничения конфликтуют — узел перемещён частично: ' + conflictNames(rs.conflicts), 'info');
-    }
-    hist.sync();
-    draw();
-  }
+  /* Обработчики pointer-событий (ввод-машина per-tool) вынесены в
+     ui/pointer.js (Ф1 декомпозиция): createPointerHandlers(deps) собирает
+     up(ev) по явному deps-интерфейсу хоста. Живой sk читается через getter
+     в каждом месте использования, как в inline-версии; регистрация событий
+     (pointerup) и порядок вызовов не изменились. Поведение не меняется. */
+  const pointer = createPointerHandlers({
+    sk: () => sk, state, hist, M,
+    project, selectInBoxLocal, openCtxMenuAt, snapPoints, solveNow,
+    conflictNames, refreshSelectionInfo, toast, draw,
+    gripsInBox, gripId, boxSelectUnits, isSolid, applyBoxSelection,
+  });
+  const up = pointer.up;
 
   /** Отбор сущностей рамкой: 'window' — целиком внутри, 'crossing' — пересекает. */
   function selectInBoxLocal(box, mode) {

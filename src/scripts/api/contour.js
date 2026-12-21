@@ -26,7 +26,8 @@
 //
 // Модуль — чистый ESM без node:-API: работает в браузере и в node-тестах.
 
-import { D2R, arcSweepRad, arcXmlAngles, chainElems, contourArea, isCcw, near } from '../../contour.js';
+import { D2R, arcSweepRad, arcXmlAngles, contourArea, isCcw, near } from '../../contour.js';
+import { closedChains, contourCcw } from '../../geom/contour.js';
 import { parseFrw } from '../../geom/frw.js';
 import { pointInPolygon } from '../../b3d/xform.js';
 import polygonClipping from 'polygon-clipping';
@@ -108,32 +109,12 @@ function chainPolygon(ch) {
 }
 
 /**
- * Примитивы контура «плоско»: вложенные {t:'list'} (вырезы, острова) разворачиваются
- * в свои элементы — иначе цепь выреза не попала бы в closedChains и IsPointInside()
- * считала бы деталь сплошной.
+ * Замкнутые цепи контура (closedChains) и универсальное правило ccw
+ * (contourCcw) живут в src/geom/contour.js — там же их использует
+ * primsToContour (src/b3d/native-doc.js), поэтому API и ридер согласованы:
+ * цепь собирается по CHAIN_JOIN_TOL со ВСЕМИ сегментами, включая микросегменты
+ * <0.25 мм (REA NOR518), вложенные {t:'list'} разворачиваются.
  */
-function flatPrims(elems) {
-  const out = [];
-  for (const e of elems || []) {
-    if (!e) continue;
-    if (e.t === 'list') out.push(...flatPrims(e.contour && e.contour.elems));
-    else out.push(e);
-  }
-  return out;
-}
-
-/** Замкнутые цепи контура, по убыванию |площади|: первая — наружный контур. */
-function closedChains(elems) {
-  const out = [];
-  for (const ch of chainElems(flatPrims(elems))) {
-    if (ch.circle || ch.elems.length < 3) continue;
-    const first = ch.elems[0], last = ch.elems[ch.elems.length - 1];
-    if (!near(elemEnd(last), elemStart(first))) continue;   // незамкнутая цепь — не контур
-    out.push({ ch, area: contourArea(ch.elems) });
-  }
-  out.sort((a, b) => Math.abs(b.area) - Math.abs(a.area));
-  return out;
-}
 
 /**
  * Прямоугольный контур: одна замкнутая цепь из 4 прямых, соседние — взаимно
@@ -736,31 +717,19 @@ export function createContourFactory(host = {}) {
       IsClosedContour: () => closedChains(raw.elems).length > 0 || raw.elems.some((e) => e.t === 'circle'),
       IsContourRectangle: () => isRectangle(raw.elems),
       IsCounterClockWise: () => {
-        // Контур из окружностей: направление в тегах блоба (REA 21.12:
-        // 0x14 → ccw=1, 0x11 → ccw=0; 218/218 по MEBCOM1169/LERCOM1059/MEBCOM1222).
-        const ce = raw.elems || [];
-        let res;
-        if (ce.length && ce.every((e) => e.t === 'circle' && e.tag)) {
-          const tag = ce[0].tag;
-          if (ce.every((e) => e.tag === tag)) {
-            if (tag === 0x14) res = true;
-            else if (tag === 0x11) res = false;
-          }
-        }
-        // Ориентация по внешнему замкнутому ходу: элементы в файле не
-        // упорядочены (MEBCOM1217 uid 18955), наивный contourArea по ним даёт
-        // неверный знак. closedChains собирает цепь с разворотом сегментов
-        // и сортирует по |площадь| — первая цепь это внешний контур.
-        // Без замкнутой цепи (открытый контур, одни окружности) — старый путь.
-        if (res === undefined) {
-          const chains = closedChains(raw.elems);
-          res = chains.length ? chains[0].area > 0 : contourArea(raw.elems) > 0;
-        }
+        // Универсальное правило contourCcw (src/geom/contour.js, то же, что
+        // primsToContour в нативном ридере): окружности — по тегам блоба
+        // (0x14 → true, 0x11 → false), иначе знак площади ИСТИННОЙ замкнутой
+        // цепи со ВСЕМИ сегментами, включая микросегменты <0.25 мм (REA NOR518);
+        // внешний контур — цепь с максимумом |площади|.
+        const res = contourCcw(raw.elems);
         // ArtPos="3"/"4" + line-only контур extrusion (REA 21.12): нативный
         // ридер (src/b3d/native-doc.js) инвертирует ccw и ставит флаг
-        // ccwInverted — API отражает ту же инверсию, иначе выгрузка скриптом
+        // ccwInverted. Флаг XOR-ится с ИСТИННЫМ знаком (contourCcw выше),
+        // а не с наивной суммой по порядку blob'а, — иначе выгрузка скриптом
         // (export_model_xml.js использует IsCounterClockWise) расходится
-        // с эталоном Базиса на рамочных профилях.
+        // с эталоном Базиса на рамочных профилях (LPPF012OBR) и микроконтурах
+        // (NOR518). line+arc записи инверсию НЕ получают (правило line-only).
         return raw.ccwInverted ? !res : res;
       },
       IsList: () => true,

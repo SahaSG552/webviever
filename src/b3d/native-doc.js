@@ -42,7 +42,7 @@
 
 import { ByteWriter, deflateSync, sha512, sha512Async, encodeBlob, elemsToPrims } from './writer.js';
 import { decodeBlob } from './geom.js';
-import { chainElems, contourArea } from '../geom/contour.js';
+import { contourCcw } from '../geom/contour.js';
 import { inflateSync, adler32 } from './inflate.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
 import { drillHoles } from './adapter.js';
@@ -984,30 +984,16 @@ function primsToContour(blobBytes) {
     if (p.t === 'arc') return { t: 'arc', c: { x: p.cx, y: p.cy }, p1: { x: p.x1, y: p.y1 }, p2: { x: p.x2, y: p.y2 }, dir: !!p.dir, r: p.r };
     return { t: 'circle', c: { x: p.cx, y: p.cy }, r: p.r, tag: p.tag };
   });
-  // Направление контура из окружностей — в тегах блоба (REA 21.12:
+  // ccw — универсальное правило contourCcw (src/geom/contour.js, то же, что
+  // API IsCounterClockWise): окружности — по тегам блоба (REA 21.12:
   // MEBCOM1169 202/202, LERCOM1059 6/6, MEBCOM1222 10/10 без противоречий:
-  // 0x14 → ccw=1, 0x11 → ccw=0; теги в контуре одинаковые, 0x13 не бывает).
-  if (elems.length && elems.every((e) => e.t === 'circle' && e.tag)) {
-    const tag = elems[0].tag;
-    if (elems.every((e) => e.tag === tag)) {
-      if (tag === 0x14) return { ccw: true, elems };
-      if (tag === 0x11) return { ccw: false, elems };
-    }
-  }
-  // ccw — по знаку ориентированной площади ПО ЦЕПОЧКЕ (правило adapter.js → ccwOf,
-  // тот же расчёт, что API IsCounterClockWise через closedChains): элементы в
-  // blob'е могут лежать не по обходу, поэтому цепочки собираются chainElems по
-  // концам с допуском (с разворотом сегментов), дуги считаются точно
-  // (contourArea); берём цепь с максимумом |площади| — внешний контур.
-  // Раньше сумма шла по порядку blob'а со сравнением по identity
-  // (`next.p1 !== a` — всегда true для разных объектов) ⇒ цепочка рвалась
-  // сразу на первом сегменте, area=0, ccw для line-контуров был всегда true.
-  let best = 0;
-  for (const ch of chainElems(elems)) {
-    const a = contourArea(ch.elems);
-    if (Math.abs(a) > Math.abs(best)) best = a;
-  }
-  return { ccw: best >= 0, elems };
+  // 0x14 → ccw=1, 0x11 → ccw=0; теги в контуре одинаковые, 0x13 не бывает),
+  // иначе знак площади
+  // ИСТИННОЙ замкнутой цепи со ВСЕМИ сегментами, включая микросегменты <0.25 мм
+  // (REA NOR518: chainElems больше не отбрасывает их, стыковка концов — по
+  // CHAIN_JOIN_TOL); внешний контур — цепь с максимумом |площади|. Элементы в
+  // blob'е могут лежать не по обходу — цепь собирается по концам с разворотом.
+  return { ccw: contourCcw(elems), elems };
 }
 
 /** Прочитать нативный .b3d (BZ85) → модель вьюера + warnings. */
@@ -1687,9 +1673,12 @@ function nativeModelFromParts(header, document, tail, opts) {
       // площади (TP=12/12 на LPPF012OBR, FP=0). Line+arc записи с ArtPos 3/4
       // инверсию НЕ делают (LMRF191D1 16 + NOR475 4 — 20/20 совпадают без
       // инверсии). Контуры-окружности решены тегами блоба — условие line-only
-      // их исключает. Флаг ccwInverted нужен API IsCounterClockWise
-      // (src/scripts/api/contour.js), который считает ориентацию заново
-      // по closedChains и не читает raw.ccw.
+      // их исключает. Инверсия применяется к ИСТИННОМУ знаку — body.contour.ccw
+      // только что посчитан contourCcw по true chain (со всеми микросегментами).
+      // Флаг ccwInverted нужен API IsCounterClockWise
+      // (src/scripts/api/contour.js): тот считает ориентацию заново тем же
+      // contourCcw и XOR-ит флаг с ИСТИННЫМ знаком, а не с наивным — поэтому
+      // ридер и API дают одинаковый ответ и на микроконтурах (NOR518).
       if (t === 2004 && body.contour && (String(artPos) === '3' || String(artPos) === '4')
         && body.contour.elems.every((e) => e.t === 'line')) {
         body.contour.ccw = !body.contour.ccw;

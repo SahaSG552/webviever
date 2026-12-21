@@ -12,7 +12,7 @@ import { parseRecords } from './records.js';
 import { toViewerModel } from './adapter.js';
 import { modelFromTree, countersFromExtras } from './readb3d.js';
 import { readHeaderArticle } from './header.js';
-import { isNativeContainer, nativeToViewerModel, verifyTailAsync } from './native-doc.js';
+import { isNativeContainer, nativeToViewerModelAsync, verifyTailAsync } from './native-doc.js';
 import { createUnknownLog } from './unknowns.js';
 
 self.onmessage = async (ev) => {
@@ -31,8 +31,8 @@ self.onmessage = async (ev) => {
     if (io.native !== false && isNativeContainer(buf)) {
       try {
         // Хвост — через WebCrypto (воркер умеет): JS-SHA-512 тормозила открытие
-        // крупных файлов на десятки секунд.
-        const nat = nativeToViewerModel(buf, { ...io, deferTail: true });
+        // крупных файлов на десятки секунд. Инфлейт payload — нативный DS.
+        const nat = await nativeToViewerModelAsync(buf, { ...io, deferTail: true });
         await verifyTailAsync(nat.tail);
         return void self.postMessage({ id, ok: true, result: { model: nat.model, stats: nat.model.stats, warnings: nat.warnings, unknown: ulog.summarize() } });
       } catch (e) {

@@ -42,7 +42,7 @@
 
 import { ByteWriter, deflateSync, sha512, sha512Async, encodeBlob, elemsToPrims } from './writer.js';
 import { decodeBlob } from './geom.js';
-import { inflateSync } from './inflate.js';
+import { inflateSync, adler32 } from './inflate.js';
 import { quatMul, quatRot, quatArr } from './xform.js';
 import { drillHoles } from './adapter.js';
 import { collectViewerMeta, applyMetaEntries } from './viewer-meta.js';
@@ -1065,6 +1065,184 @@ export function readNativeB3d(buf, opts = {}) {
   return { header, document, tail: region };
 }
 
+// ------------------------------------------- асинхронный инфлейт (DS) ----
+// Асинхронный путь чтения (readB3d / b3d-worker) раньше шёл через readNativeB3d
+// ⇒ JS-инфлейт inflateSync: на MEBCOM1169 (463 МиБ payload) ~2,8 с из ~2,9 с
+// всего открытия. Здесь тот же разбор, но распаковка — нативный
+// DecompressionStream('deflate') (~1,2 с в Node, в браузере ещё быстрее).
+// Синхронный путь (readB3dSync, движок скриптов) остаётся на inflateSync.
+//
+// Конечная точка zlib-потока (streamEnd) нужна для tailRegion (хвост SHA-512).
+// DecompressionStream её не отдаёт, поэтому:
+//   tier 1 — кормим поток ровно до кандидата на конец (len-64 / len-128) одним
+//            куском: мусора нет ⇒ Chromium не теряет вывод; чистое закрытие +
+//            совпадение SHA-512 хвоста ⇒ streamEnd найден И хвост проверен;
+//   tier 2 — полный диапазон порциями по 4096 Б (как container.js inflateSoft:
+//            Chromium при мусоре после потока иначе теряет накопленный вывод),
+//            конец потока — по Adler-32 распакованных данных (backward-поиск);
+//   при обрыве/потерях вывода (Adler не найден) — возврат к inflateSync:
+//   байт-в-байт как в readNativeB3d.
+
+/** Порция входа DecompressionStream (как container.js INFLATE_STEP). */
+const DS_INFLATE_STEP = 4096;
+
+/**
+ * Распаковать [start, end) через DecompressionStream.
+ * @param {number} step порция подачи входа; 0 — одним куском (только когда
+ *   мусора после потока быть не должно).
+ * @returns {Promise<{data: Uint8Array|null, writeErr: any, readErr: any}>}
+ *   data=null — вывода нет. Ошибки «мусор после потока» не бросаем: вывод,
+ *   успевший отдаться, сохраняется (Node отдаёт поток целиком, Chromium —
+ *   при порционной подаче, §workers.md).
+ */
+async function dsInflateRange(buf, start, end, step) {
+  const chunks = [];
+  let out = 0, readErr = null, writeErr = null;
+  const ds = new DecompressionStream('deflate');
+  const writer = ds.writable.getWriter();
+  const reader = ds.readable.getReader();
+  const pump = (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) { chunks.push(value); out += value.length; }
+      }
+    } catch (e) { readErr = e; }
+  })();
+  try {
+    if (step > 0) {
+      for (let i = start; i < end; i += step) await writer.write(buf.subarray(i, Math.min(i + step, end)));
+    } else {
+      await writer.write(buf.subarray(start, end));
+    }
+    await writer.close();
+  } catch (e) { writeErr = e; }
+  await pump;
+  if (!out) return { data: null, writeErr, readErr };
+  const data = new Uint8Array(out);
+  let o = 0;
+  for (const c of chunks) { data.set(c, o); o += c.length; }
+  return { data, writeErr, readErr };
+}
+
+/** Позиция 4-байтового окна (big-endian) со значением sum, ищем с конца. */
+function findSumBack(buf, from, limit, sum) {
+  const b0 = (sum >>> 24) & 0xff, b1 = (sum >>> 16) & 0xff;
+  const b2 = (sum >>> 8) & 0xff, b3 = sum & 0xff;
+  for (let i = limit - 4; i >= from; i--) {
+    if (buf[i] === b0 && buf[i + 1] === b1 && buf[i + 2] === b2 && buf[i + 3] === b3) return i;
+  }
+  return -1;
+}
+
+/**
+ * Tier 1: кормим поток ровно [start, len-feedTailLen) одним куском.
+ * Успех (чистое закрытие БЕЗ ошибок + SHA-512 хвоста сошёлся) означает:
+ * поток кончился ровно в end, вывод полный, хвост проверен ⇒ region с
+ * checked=true (verifyTailAsync пропустит повторную проверку).
+ * Хвост всегда в конце файла: hashAt = len-64 — для 64-Б хвоста это
+ * streamEnd, для 128-Б (мета-секция + SHA-512) это streamEnd+64; регион
+ * tailRegion даёт одинаковый в обоих случаях.
+ * @returns {Promise<{data?, region?, junk?}>} junk=true — в поданном куске
+ *   оказался мусор после потока (возможно хвост 128 Б ⇒ пробуем len-128).
+ */
+async function tryTailCandidate(buf, start, feedTailLen) {
+  const end = buf.length - feedTailLen;
+  if (end <= start + 2) return {};
+  const r = await dsInflateRange(buf, start, end, 0);
+  if (!r.data || r.writeErr || r.readErr) return { junk: true };
+  const hashAt = buf.length - 64;
+  const withSalt = new Uint8Array(hashAt + SALT85.length);
+  withSalt.set(buf.subarray(0, hashAt), 0);
+  withSalt.set(new Uint8Array(SALT85), hashAt);
+  const expect = await sha512Async(withSalt);
+  const tail = buf.subarray(hashAt, hashAt + 64);
+  let ok = tail.length === 64;
+  for (let ix = 0; ok && ix < 64; ix++) if (tail[ix] !== expect[ix]) ok = false;
+  if (!ok) return {};   // обрыв потока / нет хвоста / хвост повреждён ⇒ tier 2
+  const region = { withSalt, tail };
+  // checked — служебный флаг для verifyTailAsync; non-enumerable, чтобы форма
+  // возврата читателя совпадала с синхронным readNativeB3d.
+  Object.defineProperty(region, 'checked', { value: true, enumerable: false });
+  return { data: r.data, region };
+}
+
+/**
+ * Tier 2: полный диапазон порциями + Adler-32 распакованных данных.
+ * Adler-32 = последние 4 байта zlib-потока ⇒ backward-поиск даёт streamEnd.
+ * Не найден (обрыв, потерян вывод Chromium) ⇒ inflateSync: байт-в-байт
+ * поведение readNativeB3d, в том числе частичные данные обрезанных файлов.
+ * Замечание: поиск с конца может промахнуться (~10^-8 на файл), если мусор
+ * после потока содержит те же 4 байта Adler — тогда хвост не сошётся и файл
+ * упадёт с «хвост SHA-512 не сошёлся» вместо разбора; на боевом корпусе
+ * не встречалось.
+ */
+async function inflateNativeFull(buf, start) {
+  const r = await dsInflateRange(buf, start, buf.length, DS_INFLATE_STEP);
+  if (r.data) {
+    const pos = findSumBack(buf, start, buf.length, adler32(r.data));
+    if (pos >= 0) return { data: r.data, streamEnd: pos + 4 };
+  }
+  const info = inflateSync(buf, start, buf.length);
+  return { data: info.data, streamEnd: info.streamEnd };
+}
+
+/** Собрать { header, document, tail } из уже распакованных data/region. */
+function assembleNative(buf, mark, data, region, opts) {
+  if (region && !region.checked && !opts.deferTail) {
+    const expect = sha512(region.withSalt);
+    let ok = true;
+    for (let ix = 0; ix < 64; ix++) {
+      if (region.tail[ix] !== expect[ix]) { ok = false; break; }
+    }
+    if (!ok) throw new Error('native: хвост SHA-512 не сошёлся');
+  }
+  const hr = new BzReader(buf.subarray(NATIVE_MAGIC.length, mark));
+  const header = hr.node(hr.dictionary());
+  const dr = new BzReader(data);
+  // Ветка Undo — читаем байты, но объекты не создаём (как в readNativeB3d).
+  const document = dr.node(dr.dictionary(), SKIP_BRANCHES);
+  return { header, document, tail: region };
+}
+
+/**
+ * Асинхронный вариант readNativeB3d: инфлейт payload через
+ * DecompressionStream вместо JS-инфлейта. Контракт тот же
+ * ({ header, document, tail }); без DecompressionStream — fallback на
+ * синхронный readNativeB3d (inflateSync).
+ */
+export async function readNativeB3dAsync(buf, opts = {}) {
+  buf = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  for (let ix = 0; ix < NATIVE_MAGIC.length; ix++) {
+    if (buf[ix] !== NATIVE_MAGIC[ix]) throw new Error('native: это не BZ85-файл');
+  }
+  let mark = -1;
+  outer: for (let ix = NATIVE_MAGIC.length; ix <= buf.length - BODY_MARKER.length; ix++) {
+    for (let j = 0; j < BODY_MARKER.length; j++) {
+      if (buf[ix + j] !== BODY_MARKER[j]) continue outer;
+    }
+    mark = ix;
+    break;
+  }
+  if (mark < 0) throw new Error('native: нет маркера тела');
+  if (typeof DecompressionStream !== 'function') return readNativeB3d(buf, opts);
+  const start = mark + BODY_MARKER.length;
+  // Tier 1: хвост 64 Б ( бо́льшая часть корпуса ), затем 128 Б после мусорной
+  // ошибки подачи до len-64 (мета-секция попадает в кусок ⇒ «junk»).
+  const t1 = await tryTailCandidate(buf, start, 64);
+  if (t1.region) return assembleNative(buf, mark, t1.data, t1.region, opts);
+  if (t1.junk) {
+    const t1b = await tryTailCandidate(buf, start, 128);
+    if (t1b.region) return assembleNative(buf, mark, t1b.data, t1b.region, opts);
+  }
+  // Tier 2: общий путь — Adler-32 по выходу DS.
+  const info = await inflateNativeFull(buf, start);
+  const streamEnd = info.streamEnd >= 0 ? info.streamEnd : buf.length;
+  if (streamEnd < mark) throw new Error('native: файл обрезан');
+  return assembleNative(buf, mark, info.data, tailRegion(buf, streamEnd), opts);
+}
+
 /** Мета вьюера из документа нативного потока — записи в форме scanViewerMeta. */
 function nativeMetaEntries(document) {
   const mg = kid(document, 'ViewerMeta');
@@ -1101,6 +1279,7 @@ function nativeMetaEntries(document) {
  */
 export async function verifyTailAsync(region) {
   if (!region) return true;
+  if (region.checked) return true;   // хвост уже проверен при поиске streamEnd (§tryTailCandidate)
   const expect = await sha512Async(region.withSalt);
   for (let ix = 0; ix < 64; ix++) {
     if (region.tail[ix] !== expect[ix]) {
@@ -1112,7 +1291,18 @@ export async function verifyTailAsync(region) {
   return true;
 }
 
-export function nativeToViewerModel(buf, opts = {}) {  const { header, document, tail } = readNativeB3d(buf, opts);
+export function nativeToViewerModel(buf, opts = {}) {
+  const { header, document, tail } = readNativeB3d(buf, opts);
+  return nativeModelFromParts(header, document, tail, opts);
+}
+
+/** Асинхронный вариант nativeToViewerModel (§readNativeB3dAsync, инфлейт DS). */
+export async function nativeToViewerModelAsync(buf, opts = {}) {
+  const { header, document, tail } = await readNativeB3dAsync(buf, opts);
+  return nativeModelFromParts(header, document, tail, opts);
+}
+
+function nativeModelFromParts(header, document, tail, opts) {
   const warnings = [];
   const ulog = opts.unknownLog || null;      // журнал неизвестных сущностей
   const fileName = opts.fileName || '';

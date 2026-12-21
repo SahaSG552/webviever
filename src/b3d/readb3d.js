@@ -13,7 +13,7 @@ import { inflateSync } from './inflate.js';
 import { parseRecords } from './records.js';
 import { toViewerModel } from './adapter.js';
 import { readHeaderArticle } from './header.js';
-import { isNativeContainer, nativeToViewerModel, verifyTailAsync } from './native-doc.js';
+import { isNativeContainer, nativeToViewerModel, nativeToViewerModelAsync, verifyTailAsync } from './native-doc.js';
 import { createUnknownLog } from './unknowns.js';
 import { MODEL_ROOT_INDEX } from './roles.js';
 
@@ -100,7 +100,8 @@ export async function readB3d(buf, opts = {}) {
     try {
       // Хвост проверяем ОТЛОЖЕННО и через WebCrypto: JS-SHA-512 на файле в
       // 80 МБ считалась ~28 с (тормозила открытие крупных проектов).
-      const nat = nativeToViewerModel(buf, { ...io, deferTail: true });
+      // Инфлейт payload — нативный DecompressionStream (§native-doc.js).
+      const nat = await nativeToViewerModelAsync(buf, { ...io, deferTail: true });
       await verifyTailAsync(nat.tail);
       // контракт readB3d: { model, stats }; model.stats уже в форме вьюера
       return { model: nat.model, stats: nat.model.stats, warnings: nat.warnings, unknown: ulog.summarize() };

@@ -33,6 +33,7 @@ import { createPointerHandlers } from './ui/pointer.js';
 import { createDrawToolsHandler } from './ui/drawtools.js';
 import { createSelectToolsHandler } from './ui/selecttools.js';
 import { createCurveToolsHandler } from './ui/curvetools.js';
+import { createOpToolsHandler } from './ui/optools.js';
 import { worldKeyOf, worldMapOfPoints, WORLD_FREE } from '../ops/world-rules.js';
 import { entityTree } from '../ops/entity-tree.js';
 // Операции детали, профили и параметры — одним входом (фасад П4).
@@ -2574,6 +2575,24 @@ export function openSketchMode(node, deps) {
     explodeLoop, circleToArc, trimByBoundary, extendEntity,
   });
 
+  // Ф1 декомпозиция: operation-tool ветки downInner (edge, offset,
+  // union/subtract/intersect, fillet, loop) вынесены в ui/optools.js.
+  // Фабрика вызывается здесь — все const deps (state, cmd, toast, fail)
+  // уже объявлены; function declarations хоста (hoisted) и импорты
+  // передаются по ссылке без TDZ-проблем. sk — let хоста: читается
+  // через getSk в месте использования.
+  const opTools = createOpToolsHandler({
+    state, cmd,
+    getSk: () => sk,
+    pickEntity, fail, draw, toast, refreshPanel, clearNonDriving, solveNow,
+    livePanel, commitButts,
+    pickEdgeAt, facesOfPanel, buttAt, removeButt, assignButt,
+    loopsOf, applyBoolean,
+    setupOffsetParams, updateOffsetPreview, commitOffset,
+    withDimRebind,
+    filletCandidates, filletCornerPoint, setupFilletParams, commitFillet, filletOpts,
+  });
+
   function downInner(ev) {
     state.osnapHeld = null;   // новый жест — гистерезис привязки начинается заново
     // панорамирование: средняя или правая кнопка мыши (как в CAD)
@@ -2616,136 +2635,11 @@ export function openSketchMode(node, deps) {
     // делегируются ui/curvetools.js. Если ни одна ветка не подошла —
     // handler вернёт false, downInner падает в конец (как inline).
     if (curveTools(ev, raw, p)) return;
+    // Ф1 декомпозиция: operation-tool ветки (edge/offset/boolean/fillet/loop)
+    // делегируются ui/optools.js. Если ни одна ветка не подошла — handler
+    // вернёт false, downInner падает в конец (как inline).
+    if (opTools(ev, raw, p, s)) return;
 
-    if (state.tool === 'edge') {
-      /* КРОМКА (облицовка): назначение и снятие на ребре контура детали.
-         Кромка принадлежит ГРАНИ детали (наружный периметр или вырез) и ребру
-         этой грани — см. §33. Клик по ребру без кромки — назначить; клик по
-         ребру с кромкой — снять. */
-      const lp = livePanel();
-      const elems = lp.contour.elems;
-      const idx = pickEdgeAt(elems, raw, 14);
-      if (idx < 0) { toast('Укажите ребро контура для кромки'); draw(); return; }
-      // грань, к которой относится ребро
-      let cutIndex = -1;
-      for (const f of facesOfPanel(lp)) {
-        if (f.idx.indexOf(idx) >= 0) { cutIndex = f.cutIndex; break; }
-      }
-      const has = buttAt(lp, idx, cutIndex);
-      const prevButts = (lp.butts || []).map(x => ({ ...x }));
-      const prevSrc = (state.buttEid || []).slice();
-      if (has) {
-        removeButt(lp, idx, cutIndex);
-        commitButts(lp, prevButts, prevSrc);
-        toast('Кромка снята с ребра', 'ok');
-      } else {
-        const mat = state.edgeMat || 'Кромка 1×19';
-        const nb = assignButt(lp, elems, idx, {
-          mat, sign: mat, matArt: mat,
-          thick: state.edgeThick || 1, width: state.edgeWidth || 19,
-          allow: state.edgeAllow != null ? state.edgeAllow : 1,
-          clip: state.edgeClip !== false,
-          over: state.edgeOver != null ? state.edgeOver : 0
-        }, cutIndex);
-        commitButts(lp, prevButts, prevSrc);
-        toast('Кромка назначена: ' + (nb ? nb.len + ' мм' : ''), 'ok');
-      }
-      draw();
-      return;
-    }
-    if (state.tool === 'offset') {
-      /* «Эквидистанта» (БАЗИС §12.4): выбираем контур, задаём расстояние (Dl),
-         сторону — курсором, строим кликом. Направление: «Свободное» —
-         перпендикулярно контуру (БАЗИС/FluidCAD), «По X»/«По Y» — сдвиг вдоль
-         координаты (наше расширение; в БАЗИС это «Сдвиг» с полями Dx/Dy). */
-      const O = state.offset || (state.offset = { idx: -1, dist: 10, mode: 'free', corners: 'round' });
-      if (O.idx < 0) {
-        const e = pickEntity(raw);
-        const loops = loopsOf(sk);
-        const idx = e ? loops.findIndex(l => l.entities.some(x => x.id === e.id)) : -1;
-        if (idx < 0) { toast('Смещение: выберите контур'); draw(); return; }
-        O.idx = idx;
-        setupOffsetParams();
-        cmd.set(1, 'Ведите мышь — сторона смещения; клик — построить');
-        updateOffsetPreview(raw);
-        draw(); return;
-      }
-      commitOffset();
-      return;
-    }
-    /* --- булевы операции над контурами: клик по первому, клик по второму --- */
-    if (state.tool === 'union' || state.tool === 'subtract' || state.tool === 'intersect') {
-      const e = pickEntity(raw);
-      const loops = loopsOf(sk);
-      const idx = e ? loops.findIndex(l => l.entities.some(x => x.id === e.id)) : -1;
-      if (idx < 0) { toast('Выберите контур (клик по его линии)'); draw(); return; }
-      if (state.pick == null) {
-        state.pick = idx;
-        toast('Выберите второй контур');
-        draw();
-        return;
-      }
-      const a = state.pick, b = idx;
-      state.pick = null;
-      if (a === b) { toast('Нужны два разных контура'); draw(); return; }
-      const op = state.tool === 'union' ? 'union' : state.tool === 'subtract' ? 'difference' : 'intersection';
-      const { res, rb } = withDimRebind(() => applyBoolean(sk, a, b, op));
-      if (!res.ok) { toast('Операция не удалась: ' + res.error); draw(); return; }
-      clearNonDriving();
-      solveNow(); draw(); refreshPanel();
-      if (rb.rebound) toast('Размеры перепривязаны: ' + rb.rebound, 'ok');
-      return;
-    }
-    /* --- скругление угла: клик по вершине контура --- */
-    if (state.tool === 'fillet') {
-      /* Сопряжение (БАЗИС §9.2.13): выбираются ДВА элемента — можно указать
-         вершину угла (тогда берутся два смежных отрезка контура) или сами
-         отрезки; далее задаётся радиус — курсором (предпросмотр дуги) или
-         числом в панели параметров. */
-      const F = state.fillet || (state.fillet = { ids: [], side: 'in', mode: 'both', which: 'a' });
-      if (F.ids.length < 2) {
-        const cand = filletCandidates(s, raw);
-        if (!cand.length) {
-          fail('Укажите отрезок или вершину угла контура');
-          draw(); return;
-        }
-        // вершина угла сразу даёт оба элемента; иначе копим по одному
-        if (cand.length === 2) F.ids = cand;
-        else F.ids.push(cand[0]);
-        if (F.ids.length === 1) {
-          cmd.set(1, 'Укажите второй элемент для сопряжения');
-        } else {
-          setupFilletParams();
-          cmd.set(2, 'Задайте радиус (R): ведите мышь или введите значение и Enter');
-        }
-        draw(); return;
-      }
-      // радиус курсором (от угла до курсора) — предпросмотр и подтверждение
-      const c0 = filletCornerPoint(F.ids);
-      const r = c0 ? Math.max(0.5, Math.hypot(p.x - c0.x, p.y - c0.y)) : 0;
-      if (r < 0.5) { draw(); return; }
-      cmd.paramValue(r.toFixed(2), 'R');
-      commitFillet(F.ids, r, filletOpts());
-      return;
-    }
-    /* --- выбор контура целиком (solidcraft: entity list) ---
-       Контур детали переносится/копируется/отражается ГРУППОЙ: сначала
-       выбираем контур целиком, потом — операция над выборкой. Размеры контура
-       переезжают вместе с ним (см. rebuildDims). */
-    if (state.tool === 'loop') {
-      const e = pickEntity(raw);
-      const loops = loopsOf(sk);
-      const L = e ? loops.find(l => l.entities.some(x => x.id === e.id)) : null;
-      if (!L) { toast('Кликните по ребру контура'); draw(); return; }
-      const ids = L.entities.map(x => x.id);
-      if (!ev.shiftKey) state.sel = new Set(ids);
-      else for (const id of ids) state.sel.add(id);
-      state.selGranular = false;
-      cmd.set(0, 'Контур выбран: рёбер ' + ids.length + ' — «Перемещение», «Зеркало», «Копия»');
-      toast('Контур выбран: ' + ids.length + ' рёбер', 'ok');
-      draw(); refreshPanel();
-      return;
-    }
     /* --- перемещение и поворот (БАЗИС §12.3 «Сдвиг и поворот», §12.2) --- */
     if (state.tool === 'move' || state.tool === 'rotate') {
       /* Поток — как в AutoCAD/БАЗИС: объекты → базовая точка → конечная точка.

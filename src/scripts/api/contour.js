@@ -732,7 +732,16 @@ export function createContourFactory(host = {}) {
 
       IsClosedContour: () => closedChains(raw.elems).length > 0 || raw.elems.some((e) => e.t === 'circle'),
       IsContourRectangle: () => isRectangle(raw.elems),
-      IsCounterClockWise: () => contourArea(raw.elems) > 0,
+      IsCounterClockWise: () => {
+        // Ориентация по внешнему замкнутому ходу: элементы в файле не
+        // упорядочены (MEBCOM1217 uid 18955), наивный contourArea по ним даёт
+        // неверный знак. closedChains собирает цепь с разворотом сегментов
+        // и сортирует по |площадь| — первая цепь это внешний контур.
+        // Без замкнутой цепи (открытый контур, одни окружности) — старый путь.
+        const chains = closedChains(raw.elems);
+        if (chains.length) return chains[0].area > 0;
+        return contourArea(raw.elems) > 0;
+      },
       IsList: () => true,
       IsArc: () => false, IsLine: () => false, IsCircle: () => false,
 

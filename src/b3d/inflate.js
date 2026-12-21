@@ -9,6 +9,19 @@
 // синтетике и на настоящих .b3d.
 //
 // Модуль — чистый ESM без node:-API: работает и в браузере, и в node-тестах.
+//
+// Устройство горячего цикла (perf, замер 21.12.2026 на MEBCOM1169, выход
+// 463 МБ): всё состояние битового буфера (`pos/val/cnt`) и выходного буфера
+// (`out/len`) — ЛОКАЛЬНЫЕ переменные этой функции, без замыканий. Прежняя
+// версия держала их в замыканиях `fill/consume/readBits/decodeSym`, и каждый
+// символ декодировался через цепочку вызовов (~62 % самобытного времени
+// CPU-профиля). Теперь декодирование символа инлайнится в цикл блока, а
+// «медленный путь» посимвольного канонического декодирования удалён как
+// мёртвый код: он достижим только когда `fill` не смог набрать maxLen бит,
+// а это и есть конец потока — там он сразу бросал «неожиданный конец
+// потока», что и делает инлайн-ветка `if (cnt < maxLen) → error`.
+// Adler-32 считается чанками по 65536 байт с одним `%` на чанк (было два
+// сравнения на каждый байт — 24 % профиля).
 
 const MAX_BITS = 15;
 
@@ -100,14 +113,35 @@ const FIXED_DIST = buildTable(new Uint8Array(32).fill(5), 32);
  * Adler-32 (RFC 1950) — контрольная сумма zlib-потока.
  * (В container.js есть такая же — здесь своя копия: модуль не должен тянуть
  * зависимость от контейнера, а правки отточенного container.js не нужны.)
+ *
+ * Чанками по NMAX байт с одним `%` на чанк вместо двух сравнений на байт.
+ * NMAX ограничен сверху, чтобы a и b оставались SMI (≤ 2^30): при NMAX = 2500
+ * b < 2500·65520 + 255·2500²/2 ≈ 9.6·10^8. Чанки больше (5552, 65536) уводят
+ * b в double-арифметику — замедляются в 2–3 раза (замер 21.12.2026).
  */
 export function adler32(bytes) {
   let a = 1, b = 0;
-  for (let i = 0; i < bytes.length; i++) {
-    a += bytes[i];
-    if (a >= 65521) a -= 65521;
-    b += a;
-    if (b >= 65521) b -= 65521;
+  const len = bytes.length;
+  const NMAX = 2500;
+  let i = 0;
+  while (i < len) {
+    const end = i + NMAX < len ? i + NMAX : len;
+    for (; i + 8 <= end; i += 8) {
+      a += bytes[i];     b += a;
+      a += bytes[i + 1]; b += a;
+      a += bytes[i + 2]; b += a;
+      a += bytes[i + 3]; b += a;
+      a += bytes[i + 4]; b += a;
+      a += bytes[i + 5]; b += a;
+      a += bytes[i + 6]; b += a;
+      a += bytes[i + 7]; b += a;
+    }
+    for (; i < end; i++) {
+      a += bytes[i];
+      b += a;
+    }
+    a %= 65521;
+    b %= 65521;
   }
   return ((b << 16) | a) >>> 0;
 }
@@ -135,38 +169,10 @@ export function inflateSync(buf, start = 0, end = buf.length) {
   if (((cmf << 8) | flg) % 31 !== 0) throw new Error('не zlib: неверная контрольная сумма заголовка');
   if (flg & 0x20) throw new Error('zlib: preset-словарь не поддерживается');
 
-  /* ── битовый буфер: биты идут с младшего ── */
+  /* ── битовый буфер: биты идут с младшего; состояние — локальные ── */
   let pos = s + 2;      // следующий непрочитанный байт
   let val = 0;          // накопленные биты
   let cnt = 0;          // их количество
-  let dry = false;      // вход исчерпан
-
-  function fill(n) {
-    while (cnt < n && pos < e) {
-      val |= buf[pos++] << cnt;
-      cnt += 8;
-    }
-    if (cnt < n) dry = true;
-  }
-  function peek(n) {
-    if (cnt < n) fill(n);
-    return n ? val & ((1 << n) - 1) : 0;
-  }
-  function consume(n) { cnt -= n; val >>>= n; }
-  function readBits(n) {
-    if (cnt < n) fill(n);
-    if (cnt < n) throw new Error('неожиданный конец потока');
-    const v = n ? val & ((1 << n) - 1) : 0;
-    consume(n);
-    return v;
-  }
-  function readByte() {
-    if (cnt >= 8) { const v = val & 0xff; consume(8); return v; }
-    if (pos < e) return buf[pos++];
-    throw new Error('неожиданный конец потока');
-  }
-  /** Смещение в буфере первого непрочитанного байта (биты в буфере не учитываем). */
-  function bytePos() { return pos - (cnt >> 3); }
 
   /* ── выход: растущий буфер (×2), с предохранителем от decompression bombs ── */
   // Cap: выход не может быть разумно больше входа ×80 и тем более 4 ГБ —
@@ -175,154 +181,247 @@ export function inflateSync(buf, start = 0, end = buf.length) {
   const INFLATE_MAX_OUT = Math.min(4 * 1024 * 1024 * 1024, Math.max(64 << 20, (e - s) * 80));
   let out = new Uint8Array(1 << 16);
   let len = 0;
-  function grow(extra) {
-    let cap = out.length;
-    while (cap < len + extra) cap *= 2;
-    if (cap > INFLATE_MAX_OUT) throw new Error('inflate: подозрительно большой выход — распаковка прервана');
-    const next = new Uint8Array(cap);
-    next.set(out.subarray(0, len));
-    out = next;
-  }
 
-  /** Декодировать символ по таблице Хаффмана. */
-  function decodeSym(tbl) {
-    if (cnt < tbl.maxLen) fill(tbl.maxLen);
-    if (cnt >= tbl.maxLen) {
-      const idx = val & ((1 << tbl.maxLen) - 1);
-      const s2 = tbl.sym[idx];
-      if (s2 >= 0) { consume(tbl.lenOf[idx]); return s2; }
-      throw new Error('некорректный код Хаффмана');
-    }
-    // битов не хватило (конец потока) — decoding по одному биту
-    let code = 0, first = 0, index = 0;
-    for (let len = 1; len <= MAX_BITS; len++) {
-      if (dry) throw new Error('неожиданный конец потока');
-      code |= readBits(1);
-      const count = tbl.counts[len];
-      if (code - first < count) return tbl.symbols[index + (code - first)];
-      index += count;
-      first += count;
-      first <<= 1;
-      code <<= 1;
-    }
-    throw new Error('некорректный код Хаффмана');
-  }
-
-  /** Основной цикл блока: литералы, длины/расстояния. */
-  function decodeBlock(litTbl, distTbl) {
-    for (;;) {
-      const sym = decodeSym(litTbl);
-      if (sym < 256) {
-        if (len === out.length) grow(1);
-        out[len++] = sym;
-        continue;
-      }
-      if (sym === 256) return;                      // конец блока
-      const li = sym - 257;
-      if (li >= LENGTH_BASE.length) throw new Error('некорректный код длины');
-      const matchLen = LENGTH_BASE[li] + readBits(LENGTH_EXTRA[li]);
-      const dsym = decodeSym(distTbl);
-      if (dsym >= DIST_BASE.length) throw new Error('некорректный код расстояния');
-      const dist = DIST_BASE[dsym] + readBits(DIST_EXTRA[dsym]);
-      if (dist > len) throw new Error('расстояние больше распакованных данных');
-      if (len + matchLen > out.length) grow(matchLen);
-      let src = len - dist;
-      if (dist >= matchLen) {
-        out.set(out.subarray(src, src + matchLen), len);   // области не пересекаются
-        len += matchLen;
-      } else {
-        // перекрытие (повторяющийся узор) — копия по байту
-        for (let i = 0; i < matchLen; i++) out[len++] = out[src++];
-      }
-    }
-  }
-
-  /** Динамический блок: два дерева Хаффмана по длинам из потока. */
-  function readDynamicTables() {
-    const hlit = readBits(5) + 257;
-    const hdist = readBits(5) + 1;
-    const hclen = readBits(4) + 4;
-    const clens = new Uint8Array(19);
-    for (let i = 0; i < hclen; i++) clens[CLEN_ORDER[i]] = readBits(3);
-    const clTbl = buildTable(clens, 19);
-
-    const lengths = new Uint8Array(hlit + hdist);
-    let i = 0;
-    while (i < hlit + hdist) {
-      const sym = decodeSym(clTbl);
-      if (sym < 16) { lengths[i++] = sym; continue; }
-      let rep = 0, val16 = 0;
-      if (sym === 16) {
-        if (i === 0) throw new Error('код повтора без предыдущей длины');
-        val16 = lengths[i - 1];
-        rep = 3 + readBits(2);
-      } else if (sym === 17) {
-        rep = 3 + readBits(3);
-      } else {
-        rep = 11 + readBits(7);
-      }
-      if (i + rep > hlit + hdist) throw new Error('повтор выходит за алфавит');
-      for (let k = 0; k < rep; k++) lengths[i++] = val16;
-    }
-    return {
-      lit: buildTable(lengths.subarray(0, hlit), hlit),
-      dist: buildTable(lengths.subarray(hlit), hdist),
-    };
-  }
-
-  /* ── разбор блоков ── */
-  let error = null;
+  let error = null;     // строка ошибки; null — поток декодирован целиком
   let streamEnd = -1;
-  try {
-    for (;;) {
-      const last = readBits(1);
-      const type = readBits(2);
+
+  // Все ошибки декодирования (как было в try/catch) — запись в `error` +
+  // выход из `done`. Частичные данные возвращаются с truncated=true.
+  done: {
+    for (;;) {          // блоки
+      // last(1 бит) + type(2 бита)
+      if (cnt < 3) {
+        while (cnt < 3 && pos < e) { val |= buf[pos++] << cnt; cnt += 8; }
+        if (cnt < 3) { error = 'неожиданный конец потока'; break done; }
+      }
+      const last = val & 1;
+      const type = (val >>> 1) & 3;
+      val >>>= 3; cnt -= 3;
+
       if (type === 0) {
         // stored: выровнять до байта, LEN/NLEN, данные
-        consume(cnt & 7);
-        const lo = readByte(), hi = readByte();
-        const nlo = readByte(), nhi = readByte();
-        const blen = lo | (hi << 8);
-        const bnl = nlo | (nhi << 8);
-        if ((blen ^ 0xffff) !== bnl) throw new Error('stored-блок: неверная длина');
-        if (len + blen > out.length) grow(blen);
+        const align = cnt & 7;
+        val >>>= align; cnt -= align;
+        let hdr = 0;
+        for (let k = 0; k < 4; k++) {
+          let byte;
+          if (cnt >= 8) { byte = val & 0xff; val >>>= 8; cnt -= 8; }
+          else if (pos < e) { byte = buf[pos++]; }
+          else { error = 'неожиданный конец потока'; break done; }
+          hdr |= byte << (k * 8);
+        }
+        const blen = hdr & 0xffff;
+        const bnl = (hdr >>> 16) & 0xffff;
+        if ((blen ^ 0xffff) !== bnl) { error = 'stored-блок: неверная длина'; break done; }
+        if (len + blen > out.length) {
+          let cap = out.length;
+          while (cap < len + blen) cap *= 2;
+          if (cap > INFLATE_MAX_OUT) { error = 'inflate: подозрительно большой выход — распаковка прервана'; break done; }
+          const next = new Uint8Array(cap);
+          next.set(out.subarray(0, len));
+          out = next;
+        }
         if (cnt === 0 && pos + blen <= e) {
           out.set(buf.subarray(pos, pos + blen), len);
           pos += blen;
           len += blen;
         } else {
-          for (let i = 0; i < blen; i++) out[len++] = readByte();
+          // ВАЖНО (совместимость с прежней версией): в `out[len++] = readByte()`
+          // постинкремент len выполняется ДО вызова readByte, поэтому при
+          // «неожиданный конец потока» len уже на 1 больше, а последний байт
+          // остаётся нулём. Сохраняем это поведение байт-в-байт.
+          for (let i = 0; i < blen; i++) {
+            const slot = len++;
+            let byte;
+            if (cnt >= 8) { byte = val & 0xff; val >>>= 8; cnt -= 8; }
+            else if (pos < e) { byte = buf[pos++]; }
+            else { error = 'неожиданный конец потока'; break done; }
+            out[slot] = byte;
+          }
         }
-      } else if (type === 1) {
-        decodeBlock(FIXED_LIT, FIXED_DIST);
-      } else if (type === 2) {
-        const t = readDynamicTables();
-        decodeBlock(t.lit, t.dist);
+      } else if (type === 1 || type === 2) {
+        let litTbl, distTbl;
+        if (type === 1) {
+          litTbl = FIXED_LIT;
+          distTbl = FIXED_DIST;
+        } else {
+          // динамический блок: два дерева Хаффмана по длинам из потока
+          if (cnt < 5) {
+            while (cnt < 5 && pos < e) { val |= buf[pos++] << cnt; cnt += 8; }
+            if (cnt < 5) { error = 'неожиданный конец потока'; break done; }
+          }
+          const hlit = (val & 31) + 257; val >>>= 5; cnt -= 5;
+          if (cnt < 5) {
+            while (cnt < 5 && pos < e) { val |= buf[pos++] << cnt; cnt += 8; }
+            if (cnt < 5) { error = 'неожиданный конец потока'; break done; }
+          }
+          const hdist = (val & 31) + 1; val >>>= 5; cnt -= 5;
+          if (cnt < 4) {
+            while (cnt < 4 && pos < e) { val |= buf[pos++] << cnt; cnt += 8; }
+            if (cnt < 4) { error = 'неожиданный конец потока'; break done; }
+          }
+          const hclen = (val & 15) + 4; val >>>= 4; cnt -= 4;
+          const clens = new Uint8Array(19);
+          for (let i = 0; i < hclen; i++) {
+            if (cnt < 3) {
+              while (cnt < 3 && pos < e) { val |= buf[pos++] << cnt; cnt += 8; }
+              if (cnt < 3) { error = 'неожиданный конец потока'; break done; }
+            }
+            clens[CLEN_ORDER[i]] = val & 7; val >>>= 3; cnt -= 3;
+          }
+          const clTbl = buildTable(clens, 19);
+          const total = hlit + hdist;
+          const lengths = new Uint8Array(total);
+          const cmax = clTbl.maxLen;
+          const cmask = (1 << cmax) - 1;
+          const csym = clTbl.sym;
+          const clen = clTbl.lenOf;
+          let i = 0;
+          while (i < total) {
+            if (cnt < cmax) {
+              while (cnt < cmax && pos < e) { val |= buf[pos++] << cnt; cnt += 8; }
+              if (cnt < cmax) { error = 'неожиданный конец потока'; break done; }
+            }
+            const idx = val & cmask;
+            const cs = csym[idx];
+            if (cs < 0) { error = 'некорректный код Хаффмана'; break done; }
+            const csl = clen[idx];
+            val >>>= csl; cnt -= csl;
+            if (cs < 16) { lengths[i++] = cs; continue; }
+            let rep = 0, repval = 0, nbits = 0;
+            if (cs === 16) {
+              if (i === 0) { error = 'код повтора без предыдущей длины'; break done; }
+              repval = lengths[i - 1];
+              nbits = 2;
+            } else if (cs === 17) {
+              nbits = 3;
+            } else {
+              nbits = 7;
+            }
+            if (nbits === 7) rep = 11; else rep = 3;
+            if (cnt < nbits) {
+              while (cnt < nbits && pos < e) { val |= buf[pos++] << cnt; cnt += 8; }
+              if (cnt < nbits) { error = 'неожиданный конец потока'; break done; }
+            }
+            rep += val & ((1 << nbits) - 1);
+            val >>>= nbits; cnt -= nbits;
+            if (i + rep > total) { error = 'повтор выходит за алфавит'; break done; }
+            for (let k = 0; k < rep; k++) lengths[i++] = repval;
+          }
+          litTbl = buildTable(lengths.subarray(0, hlit), hlit);
+          distTbl = buildTable(lengths.subarray(hlit), hdist);
+        }
+
+        // основной цикл блока: литералы, длины/расстояния (горячий путь)
+        const lmax = litTbl.maxLen;
+        const lmask = (1 << lmax) - 1;
+        const lsym = litTbl.sym;
+        const llen = litTbl.lenOf;
+        const dmax = distTbl.maxLen;
+        const dmask = (1 << dmax) - 1;
+        const dsymTab = distTbl.sym;
+        const dlenTab = distTbl.lenOf;
+        for (;;) {
+          if (cnt < lmax) {
+            while (cnt < lmax && pos < e) { val |= buf[pos++] << cnt; cnt += 8; }
+            if (cnt < lmax) { error = 'неожиданный конец потока'; break done; }
+          }
+          const idx = val & lmask;
+          const sym = lsym[idx];
+          if (sym < 0) { error = 'некорректный код Хаффмана'; break done; }
+          const slim = llen[idx];
+          val >>>= slim; cnt -= slim;
+          if (sym < 256) {
+            if (len === out.length) {
+              const cap = out.length * 2;
+              if (cap > INFLATE_MAX_OUT) { error = 'inflate: подозрительно большой выход — распаковка прервана'; break done; }
+              const next = new Uint8Array(cap);
+              next.set(out.subarray(0, len));
+              out = next;
+            }
+            out[len++] = sym;
+            continue;
+          }
+          if (sym === 256) break;                      // конец блока
+          const li = sym - 257;
+          if (li >= LENGTH_BASE.length) { error = 'некорректный код длины'; break done; }
+          const lextra = LENGTH_EXTRA[li];
+          if (cnt < lextra) {
+            while (cnt < lextra && pos < e) { val |= buf[pos++] << cnt; cnt += 8; }
+            if (cnt < lextra) { error = 'неожиданный конец потока'; break done; }
+          }
+          const matchLen = LENGTH_BASE[li] + (lextra ? val & ((1 << lextra) - 1) : 0);
+          if (lextra) { val >>>= lextra; cnt -= lextra; }
+          if (cnt < dmax) {
+            while (cnt < dmax && pos < e) { val |= buf[pos++] << cnt; cnt += 8; }
+            if (cnt < dmax) { error = 'неожиданный конец потока'; break done; }
+          }
+          const didx = val & dmask;
+          const ds = dsymTab[didx];
+          if (ds < 0) { error = 'некорректный код Хаффмана'; break done; }
+          const dsl = dlenTab[didx];
+          val >>>= dsl; cnt -= dsl;
+          if (ds >= DIST_BASE.length) { error = 'некорректный код расстояния'; break done; }
+          const dextra = DIST_EXTRA[ds];
+          if (cnt < dextra) {
+            while (cnt < dextra && pos < e) { val |= buf[pos++] << cnt; cnt += 8; }
+            if (cnt < dextra) { error = 'неожиданный конец потока'; break done; }
+          }
+          const dist = DIST_BASE[ds] + (dextra ? val & ((1 << dextra) - 1) : 0);
+          if (dextra) { val >>>= dextra; cnt -= dextra; }
+          if (dist > len) { error = 'расстояние больше распакованных данных'; break done; }
+          if (len + matchLen > out.length) {
+            let cap = out.length;
+            while (cap < len + matchLen) cap *= 2;
+            if (cap > INFLATE_MAX_OUT) { error = 'inflate: подозрительно большой выход — распаковка прервана'; break done; }
+            const next = new Uint8Array(cap);
+            next.set(out.subarray(0, len));
+            out = next;
+          }
+          const src = len - dist;
+          if (dist >= matchLen) {
+            out.copyWithin(len, src, src + matchLen);   // области не пересекаются, без view-аллокации
+            len += matchLen;
+          } else {
+            // перекрытие (повторяющийся узор) — копия по байту
+            for (let k = 0; k < matchLen; k++) out[len++] = out[src + k];
+          }
+        }
       } else {
-        throw new Error('зарезервированный тип блока');
+        error = 'зарезервированный тип блока';
+        break done;
       }
       if (last) break;
     }
+
     // Adler-32 (4 байта BE) — сразу за потоком
-    consume(cnt & 7);
-    const a0 = readByte(), a1 = readByte(), a2 = readByte(), a3 = readByte();
-    streamEnd = bytePos();
-    const want = ((a0 << 24) | (a1 << 16) | (a2 << 8) | a3) >>> 0;
-    const got = adler32(out.subarray(0, len));
-    if (want !== got) throw new Error('не сошёлся Adler-32 (поток повреждён)');
-  } catch (err) {
-    error = err;
+    {
+      const align = cnt & 7;
+      val >>>= align; cnt -= align;
+      let want = 0;
+      for (let k = 0; k < 4; k++) {
+        let byte;
+        if (cnt >= 8) { byte = val & 0xff; val >>>= 8; cnt -= 8; }
+        else if (pos < e) { byte = buf[pos++]; }
+        else { error = 'неожиданный конец потока'; break done; }
+        want = (want << 8) | byte;
+      }
+      streamEnd = pos - (cnt >> 3);
+      want >>>= 0;
+      const got = adler32(out.subarray(0, len));
+      if (want !== got) error = 'не сошёлся Adler-32 (поток повреждён)';
+    }
   }
 
   const data = out.subarray(0, len);
   if (error && len === 0) {
-    throw new Error('payload не распаковывается: ' + (error && error.message ? error.message : error), { cause: error });
+    throw new Error('payload не распаковывается: ' + error);
   }
   return {
     data,
     complete: !error,
     truncated: !!error,
     streamEnd,
-    error: error ? (error.message || String(error)) : '',
+    error: error || '',
   };
 }

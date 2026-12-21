@@ -32,6 +32,7 @@ import { createPanelCtx } from './ui/session-context.js';
 import { createPointerHandlers } from './ui/pointer.js';
 import { createDrawToolsHandler } from './ui/drawtools.js';
 import { createSelectToolsHandler } from './ui/selecttools.js';
+import { createCurveToolsHandler } from './ui/curvetools.js';
 import { worldKeyOf, worldMapOfPoints, WORLD_FREE } from '../ops/world-rules.js';
 import { entityTree } from '../ops/entity-tree.js';
 // Операции детали, профили и параметры — одним входом (фасад П4).
@@ -2557,6 +2558,22 @@ export function openSketchMode(node, deps) {
     assignPick,
   });
 
+  // Ф1 декомпозиция: curve-tool ветки downInner (join, explode, trim, extend,
+  // split2) вынесены в ui/curvetools.js. Фабрика вызывается здесь — все const
+  // deps (state, cmd, hist, M, toast, fail) уже объявлены; function declarations
+  // хоста (hoisted) и импорты передаются по ссылке без TDZ-проблем.
+  // sk — let хоста: читается через getSk, записывается через setSk (trim/extend
+  // переприсваивают sk).
+  const curveTools = createCurveToolsHandler({
+    state, cmd, hist, M,
+    getSk: () => sk, setSk: (v) => { sk = v; },
+    pickEntity, fail, draw, toast,
+    clearNonDriving, solveNow, refreshPanel,
+    boundaryIdsOf, nearestEnd,
+    resetSplit2, splitCursorPoint, splitParams, commitSplitPoint,
+    explodeLoop, circleToArc, trimByBoundary, extendEntity,
+  });
+
   function downInner(ev) {
     state.osnapHeld = null;   // новый жест — гистерезис привязки начинается заново
     // панорамирование: средняя или правая кнопка мыши (как в CAD)
@@ -2595,133 +2612,11 @@ export function openSketchMode(node, deps) {
     // Если ни одна ветка не подошла — handler вернёт false, downInner
     // падает в конец (как inline).
     if (selectTools(ev, raw, p)) return;
-    /* Соединить (JOIN): выбрать элементы → Enter → они сшиваются в контур. */
-    if (state.tool === 'join') {
-      const J = state.join || (state.join = { ids: [] });
-      const e = pickEntity(raw);
-      if (!e) { fail('Укажите элементы для соединения'); draw(); return; }
-      if (ev.shiftKey) {
-        const i = J.ids.indexOf(e.id);
-        if (i >= 0) J.ids.splice(i, 1); else J.ids.push(e.id);
-      } else {
-        J.ids = [e.id];
-      }
-      state.sel = new Set(J.ids);
-      state.selGranular = false;
-      cmd.set(1, 'Укажите элементы для соединения (Shift — добавить/снять), Enter — соединить');
-      draw(); return;
-    }
-    /* Разорвать (EXPLODE): клик по ребру контура — контур распадается на
-       отдельные элементы. */
-    if (state.tool === 'explode') {
-      const e = pickEntity(raw);
-      if (!e) { fail('Укажите контур для разрыва на отдельные элементы'); draw(); return; }
-      const lp = e.meta && e.meta.loop != null ? e.meta.loop : null;
-      if (lp == null) { fail('Это не контур — разрывать нечего'); draw(); return; }
-      const r = explodeLoop(sk, lp);
-      if (!r.ok) { fail(r.error); draw(); return; }
-      clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel();
-      toast('Контур разорван на отдельные элементы: ' + r.edges, 'ok');
-      return;
-    }
-    if (state.tool === 'trim') {
-      /* БАЗИС §9.2.14: сначала объект, задающий границу, затем — части,
-         которые должны остаться. */
-      const T = state.trim || (state.trim = { boundary: null, boundaryIds: null, keep: 'under' });
-      const e = pickEntity(raw);
-      if (!e) { fail('Укажите объект: сначала границу, затем оставляемую часть'); draw(); return; }
-      if (!T.boundary) {
-        T.boundary = e.id;
-        /* КОНТУР — замкнутый объект: клик по ребру контура задаёт границей
-           весь контур (а не одно ребро). */
-        T.boundaryIds = boundaryIdsOf(e);
-        cmd.set(1, 'Укажите части, которые должны остаться');
-        toast(T.boundaryIds.length > 1
-          ? 'Граница задана — контур, ' + T.boundaryIds.length + ' рёбер'
-          : 'Граница задана — укажите часть, которая должна остаться');
-        draw(); return;
-      }
-      if (e.id === T.boundary) { fail('Это граница — укажите обрезаемый объект'); draw(); return; }
-      /* Shift — продлить до границы вместо обрезки (Rhino TRIM: Shift
-         инвертирует операцию; конец — ближайший к точке клика). */
-      if (ev.shiftKey) {
-        const end = nearestEnd(e, p);
-        const ext = extendEntity(sk, e.id, end, T.boundary)
-          || extendEntity(sk, e.id, end ? 0 : 1, T.boundary);
-        if (!ext) { fail('Продление невозможно: нет пересечения с границей'); draw(); return; }
-        sk = ext;
-        clearNonDriving();
-        solveNow(); hist.sync(); draw(); refreshPanel();
-        toast('Продлено до границы (Shift)', 'ok');
-        return;
-      }
-      const out = trimByBoundary(sk, e.id, T.boundaryIds && T.boundaryIds.length ? T.boundaryIds : T.boundary, p, { keep: T.keep });
-      if (!out) { fail('Обрезка невозможна: объект не пересекает границу'); draw(); return; }
-      sk = out;
-      clearNonDriving();
-      solveNow(); hist.sync(); draw(); refreshPanel();
-      toast('Обрезано по границе', 'ok');
-      return;
-    }
-    if (state.tool === 'extend') {
-      if (!state.tmp.length) {
-        const e0 = pickEntity(raw);
-        if (!e0) { fail('Укажите элемент, который продлеваем'); draw(); return; }
-        state.tmp = [p, e0];
-        /* Какой конец тянем — ближайший к точке клика (AutoCAD EXTEND:
-           указывается сторона элемента). */
-        state.extendEnd = nearestEnd(e0, p);
-        cmd.set(1, 'Укажите границу (до неё продлить)');
-        draw();
-        return;
-      }
-      const e = pickEntity(raw), first = state.tmp[1];
-      if (e && first) {
-        const end = state.extendEnd;
-        const out = extendEntity(sk, first.id, end, e.id)
-          || extendEntity(sk, first.id, end ? 0 : 1, e.id);
-        if (out) sk = out; else toast('Продление: нет пересечения');
-      }
-      state.tmp = [];
-      state.extendEnd = 1;
-      solveNow();
-      draw();
-      return;
-    }
-    if (state.tool === 'split2') {
-      /* БАЗИС §9.3.7 «Разбить элемент двумя точками с удалением»: сначала
-         указывается элемент, затем две точки; часть между точками удаляется,
-         а элемент разбивается на два. */
-      const S = state.split2 || (state.split2 = { ent: null, pts: [], phase: 0, arcs: null, preview: null });
-      if (!S.ent) {
-        const e = pickEntity(raw);
-        if (!e || (e.type !== 'line' && e.type !== 'arc' && e.type !== 'circle')) {
-          fail('Укажите отрезок, дугу или окружность');
-          draw(); return;
-        }
-        S.ent = e.id; S.pts = []; S.phase = 1;
-        cmd.set(1, 'Укажите первую точку разбиения');
-        splitParams(null);
-        draw(); return;
-      }
-      const e = M.entityOf(sk, S.ent);
-      if (!e) { resetSplit2(); fail('Элемент не найден'); draw(); return; }
-      if (S.phase === 3) {
-        // окружность: выбираем нужную дугу (курсором; Enter — ближайшая)
-        const arc = S.arcs ? S.arcs.list[S.arcs.hot] : null;
-        if (!arc) { fail('Укажите дугу окружности'); draw(); return; }
-        const nid = circleToArc(sk, e, arc);
-        resetSplit2();
-        clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel();
-        toast(nid ? 'Окружность заменена дугой' : 'Не удалось заменить окружность дугой', nid ? 'ok' : 'err');
-        return;
-      }
-      const pt = splitCursorPoint(e, raw);
-      if (!pt) { fail('Точка разбиения не определена'); draw(); return; }
-      commitSplitPoint(pt);
-      draw();
-      return;
-    }
+    // Ф1 декомпозиция: curve-tool ветки (join/explode/trim/extend/split2)
+    // делегируются ui/curvetools.js. Если ни одна ветка не подошла —
+    // handler вернёт false, downInner падает в конец (как inline).
+    if (curveTools(ev, raw, p)) return;
+
     if (state.tool === 'edge') {
       /* КРОМКА (облицовка): назначение и снятие на ребре контура детали.
          Кромка принадлежит ГРАНИ детали (наружный периметр или вырез) и ребру

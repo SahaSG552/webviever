@@ -93,7 +93,7 @@
 ## 3. Проверка (всё зелёное на момент передачи)
 
 ```bash
-node --test 'tools/*.test.mjs'                      # 2162 теста / 2160 pass / 0 fail (2 skipped)
+node --test 'tools/*.test.mjs'                      # 2164 теста / 2162 pass / 0 fail (2 skipped)
 npm run build                                        # сборка проходит
 node tools/b3d-corpus.mjs                            # 10 файлов с эталоном: 817/817 панелей, полнота 100 %
 node tools/b3d-corpus-tree.mjs                       # 12 файлов: 22 988 узлов, расхождений 0
@@ -117,7 +117,7 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
    `estimate` закрыт правилом BazisFlags: бит 1 (значение 2) ⇔ estimate="0"
    (488 узлов корпуса, 0 FP/0 FN; биты 4/8/16 — cutting/cnc/docs). Закрыто 21.12: matTex/материалы
    (резолв по точному NAME), MtWidth и ArtPos/Des/Color тел, visible/asmUnit,
-   флаги CSG-потомков, материал importmesh, bbox importmesh (TriData) и CSG kid[0],
+   флаги UseIn* — биты BazisFlags (прокси CSG удалён), материал importmesh, bbox importmesh (TriData) и CSG kid[0],
    ccw (тег блоба окружности), anim (группа Anim 1005/4001/10001, HasAnimation/
    Animation, writer round-trip).
    Корпусные остатки (9 других эталонов) — §4 п.9; перф-заметка — §4 п.8.
@@ -153,7 +153,7 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
    * NOR475 371 (matColor 133, matTex 122, габариты 100, cutting 8)
    * LMRF191D1 327 (matColor 79, габариты 171, mat/matArt 10)
    * LERCOM1058 322 (matColor 74, габариты 163, matWidth/thick 18)
-   * LERCOM1059 313 (габариты 198, флаги 24×4 — замена на биты BazisFlags в процессе)
+   * LERCOM1059 217 (габариты 198, matColor 11, mat/matArt/matWidth 6, asmUnit 1, ccw — флаги закрыты битами BazisFlags)
    * NOR518 233 (matColor 106, matTex 94, ccw 3)
    * LPPF012OBR 211 (флаги cutting 44/cnc 30/docs 24, matColor 21, ccw 12)
    Топ-группы корпуса: matColor/matTex (резолв материала по точному NAME не покрывает

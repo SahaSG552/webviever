@@ -95,6 +95,7 @@ import {
 } from './ui/snaparea.js';
 import { pickOsnap, dragSuppress } from './osnap.js';
 import { startSketchSession } from './ui/sessions.js';
+import { syncSessionPreview } from './session.js';
 import '../ui/theme.css';
 
 // Цвет кромки в 2D — из каталога материалов (после загрузки); до неё — THEME.edge.
@@ -2435,7 +2436,7 @@ export function openSketchMode(node, deps) {
   function cancelStep() {
     /* Сессия команды: Esc — шаг назад (Rhino «Undo» в сессии); на первом
        шаге back() = false — сработает легаси-очистка/отмена команды. */
-    if (state.session && state.session.back()) { draw(); return; }
+    if (state.session && state.session.back()) { syncSessionPreview(state); draw(); return; }
     state.previewPolys = null;   // фантом операции — отменяем вместе с шагом
     if (state.tmp.length) { state.tmp = []; state.preview = null; }
     if (state.pick != null) state.pick = null;
@@ -2655,6 +2656,7 @@ export function openSketchMode(node, deps) {
     if (state.session && !state.session.done && state.session.accepts('object')) {
       const oe = pickEntity(raw);
       if (oe) state.session.object(oe);
+      syncSessionPreview(state);   // P0-1: ghost сессии → state.preview* для draw()
       draw();
       return;
     }
@@ -2662,6 +2664,7 @@ export function openSketchMode(node, deps) {
        кликом через fromPoint); легаси-каскад инструмента не вызывается. */
     if (state.session && !state.session.done && state.session.accepts('point')) {
       state.session.point(p);
+      syncSessionPreview(state);   // P0-1: сбросить/обновить ghost после шага
       draw();
       return;
     }

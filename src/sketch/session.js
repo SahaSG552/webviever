@@ -359,3 +359,21 @@ export function createSession(def, hooks = {}) {
   fireStep();
   return s;
 }
+
+/**
+ * Мост preview сессии → state (P0-1 аудита 2D-инструментов).
+ * onDynamic заполняет s.preview/s.previewShape/s.previewPolys, а draw() в
+ * ui.js читает ТОЛЬКО state.preview* — без этого моста ghost preview
+ * сессионных инструментов не доходит до экрана. Вызывается в точках
+ * диспетчеризации входа сессии ПЕРЕД draw(): pointer.js move()/key(),
+ * ui.js down()/cancelStep(). При неактивной (done) или отсутствующей
+ * сессии state НЕ трогаем — легаси-инструменты владеют state.preview*.
+ * Модуль остаётся чистым (без DOM).
+ */
+export function syncSessionPreview(state) {
+  const s = state.session;
+  if (!s || s.done) return;
+  state.preview = s.preview;
+  state.previewShape = s.previewShape;
+  state.previewPolys = s.previewPolys;
+}

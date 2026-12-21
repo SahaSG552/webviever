@@ -13,6 +13,8 @@
 // хоста, переданные по ссылке (function declarations хоста hoisted, поэтому
 // их можно передавать в createPointerHandlers-вызов до их текстового объявления).
 
+import { syncSessionPreview } from '../session.js';
+
 /**
  * Создать обработчики pointer-событий 2D-редактора.
  *
@@ -240,6 +242,7 @@ export function createPointerHandlers(deps) {
     if (state.session && !state.session.done) {
       state.cursor = raw;
       state.session.cursor(s);
+      syncSessionPreview(state);   // P0-1: ghost сессии → state.preview* для draw()
       draw();
       return;
     }
@@ -710,6 +713,7 @@ export function createPointerHandlers(deps) {
     /* Enter — завершить многошаговый ввод сессии (ломаная/сплайн). */
     if (ev.key === 'Enter' && state.session && state.session.enter()) {
       ev.stopPropagation();
+      syncSessionPreview(state);   // P0-1: сбросить ghost после перехода шага
       draw();
       return;
     }

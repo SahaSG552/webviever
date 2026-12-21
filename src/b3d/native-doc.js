@@ -1313,6 +1313,12 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
       if (mParts[0]) body.mat = mParts[0];
       if (mParts[1]) body.matArt = mParts[1];
       const ext = triExtent(mesh.tris);
+      // Габарит узла = bbox вершин TriData в ЛСК узла: нативная запись Obj/10000
+      // полей Min/Max не несёт (проверено uid 62266 MEBCOM1169: только Type/ID/
+      // Trans/Params/Mat/TriData/Edges), и bbox вершин совпадает с эталонными
+      // gmin/gmax Базиса на всех 84 importmesh MEBCOM1169. gmin/gmax обязаны
+      // быть ПАРОЙ: localBox в src/scripts/api/model.js использует их только
+      // при `node.gmin && node.gmax`, иначе откат к «0;0;0..0;0;16».
       const node = {
         type: 'importmesh',
         name: kidv(obj, 'Name') || '',
@@ -1321,6 +1327,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         quat: quatOfTrans(tr),
         body,
         gmin: ext ? ext.gmin : undefined,
+        gmax: ext ? { x: ext.gmin.x + ext.gsize.x, y: ext.gmin.y + ext.gsize.y, z: ext.gmin.z + ext.gsize.z } : undefined,
         gsize: ext ? ext.gsize : undefined,
         visible: visOf(obj),
         children: [],

@@ -317,6 +317,13 @@ test('native: importmesh (10000) + paramasm (10001) + csg (1004) — round-trip'
   const im = byType('importmesh')[0];
   assert.equal(im.body.blobRaw.length, blob.length);
   for (let i = 0; i < blob.length; i++) assert.equal(im.body.blobRaw[i], blob[i]);
+  // габарит узла — ПАРОЙ gmin+gmax из bbox вершин TriData (запись Obj/10000
+  // полей Min/Max не несёт): localBox в src/scripts/api/model.js использует
+  // их только при `node.gmin && node.gmax`, иначе откат к «0;0;0..0;0;16».
+  // Блоб теста: одна вершина (1.5;0;0), остальные (0;0;0).
+  assert.deepEqual(im.gmin, { x: 0, y: 0, z: 0 });
+  assert.deepEqual(im.gsize, { x: 1.5, y: 0, z: 0 });
+  assert.deepEqual(im.gmax, { x: 1.5, y: 0, z: 0 });
   const union = byType('csg').find((n) => n.name === 'Объединение тел1');
   const sub = byType('csg').find((n) => n.name === 'Вычитание тел1');
   assert.equal(union.csgType, 1);

@@ -65,7 +65,10 @@ commit/edit с `hist.sync()` и grips.
   2. **Выполнено 3c3593f:** покрытие TOOL_INFO реестра 26/42 → **42/42**;
      unit-тест `tools/sketch.toolinfo.test.mjs` (5 тестов) ловит отсутствие записей
      и несоответствие вариантов. `dim` без несуществующего 4-го шага.
-  3. Исправление generic preview при entity в `state.tmp` (NaN).
+  3. **Выполнено e656a90:** гард `tmpAllPoints(state.tmp)` — generic preview строится только
+     для point-based tmp; entity-based tmp даёт preview=null вместо NaN. Тесты
+     `tools/sketch.tmp-entity-preview.test.mjs` (8/8). **Остаток для P1:** полноценный ghost
+     по геометрии entity для auxParallel/auxNormal/bisector/circle2tan пока отсутствует.
   4. `hist.sync()` в Delete и `placeAutoDims/clearAutoDims`.
 - **P1 — миграция на единый контракт:** dim → сессии с ghost и правильными промптами;
   onDynamic для chamfer/connect/offsetMultiple; union/join/explode → единый ops-контракт;

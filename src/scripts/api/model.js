@@ -57,7 +57,8 @@
 // Модуль — чистый ESM без node:-API и без DOM: работает в браузере и в node-тестах.
 
 import { quatConj, quatRot } from '../../b3d/xform.js';
-import { arcSweepRad } from '../../contour.js';
+import { arcSweepRad, chainElems, chainArea } from '../../contour.js';
+import { sampleChain, sweep, sweepExtent } from '../../b3d/sweep.js';
 import { findParentOf, worldFrame } from '../../treeops.js';
 import { materialsCache } from '../../materials.js';
 import { createContourFactory } from './contour.js';
@@ -600,6 +601,32 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       const z0 = Math.min(0, th), z1 = Math.max(0, th);
       if (!cb) return { min: { x: 0, y: 0, z: z0 }, max: { x: 0, y: 0, z: z1 } };
       return { min: { x: cb.min.x, y: cb.min.y, z: z0 }, max: { x: cb.max.x, y: cb.max.y, z: z1 } };
+    }
+    // ТЕЛО ПО ТРАЕКТОРИИ (trajbody, класс 2001/4006): габарит — результат
+    // протяжки профиля по траектории (src/b3d/sweep.js → sweepExtent).
+    // Правило выведено по эталону LMRF191D1 «Уплотнитель» (uid 3629):
+    // профиль.x → нормаль траектории в плоскости XY, профиль.y → Z.
+    // В .b3d это два blob'а: Contour (профиль) и Trajectory.
+    if (node.type === 'trajbody' && node.body && node.body.prof && node.body.traj) {
+      const pickChain = (elems, byArea) => {
+        const chains = chainElems(elems || []);
+        if (!chains.length) return elems || [];
+        let best = chains[0];
+        for (const ch of chains) {
+          const better = byArea
+            ? Math.abs(chainArea(ch.elems)) > Math.abs(chainArea(best.elems))
+            : ch.elems.length > best.elems.length;
+          if (better) best = ch;
+        }
+        return best.elems;
+      };
+      const profPts = sampleChain(pickChain(node.body.prof.elems, true), { closed: true });
+      const trajPts = sampleChain(pickChain(node.body.traj.elems, false), { closed: false });
+      if (profPts.length >= 3 && trajPts.length >= 2) {
+        const sw = sweep(profPts, trajPts);
+        const ext = sweepExtent(sw);
+        if (ext) return { min: ext.gmin, max: ext.gmax };
+      }
     }
     const bb = contourBBox((node.panel || {}).contour);
     const lo = zLow(node), hi = zHigh(node);

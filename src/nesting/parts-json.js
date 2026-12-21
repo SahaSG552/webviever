@@ -164,9 +164,28 @@ export function nestingPart(part, opts = {}) {
   };
 }
 
+// Узел исключён из РАСКРОЯ (cutting=0 в эталоне Базиса): флаг независим от
+// visible (limits с visible=0 имеют cutting=1 — видимость ≠ производство).
+// Носители: бит 2 (значение 4) маски BazisFlags нативной записи Obj
+// (src/b3d/native-doc.js → node.bazisFlags; замер корпуса — cutting=0 ⇔ бит),
+// поле useInCutting (script API UseInCutting, src/scripts/api/model.js),
+// атрибут cutting у узлов model.xml.
+function cuttingExcludedNode(n) {
+  if (!n) return false;
+  if (n.useInCutting === false) return true;
+  if (typeof n.bazisFlags === 'number' && (n.bazisFlags & 4)) return true;
+  const c = n.cutting;
+  return c === 0 || c === '0' || c === false;
+}
+
 /**
  * Документ collectDrawing -> JSON входа раскроя (форма wm-cam /api/nesting/solve
  * плюс поля WV). Профили и фурнитура в раскрой листа не идут — только счётчик.
+ * Панели с cutting=0 (BazisFlags бит 2 / useInCutting=false) в раскрой НЕ идут:
+ * они исключены из резки в самом Базисе; попавшие в группу собираемой позиции
+ * instances снимаются с qty. Счётчик excluded — в skipped.cutting (только при
+ * ненулевом, чтобы форма skipped оставалась {profiles, hardware} при отсутствии
+ * исключений).
  * @param {object} doc результат collectDrawing
  * @param {object} [opts] {kerf, spacing, sheet_margin, materials}
  *   materials — готовые параметры групп материала (server.js materialsFromGroups);
@@ -174,7 +193,30 @@ export function nestingPart(part, opts = {}) {
  *   солвер группирует по ним), не переданы -> поля нет (обратная совместимость).
  */
 export function nestingDocument(doc, opts = {}) {
-  const parts = (doc?.parts || []).map((p) => nestingPart(p, opts));
+  const parts = [];
+  let cutting = 0;
+  for (const p of doc?.parts || []) {
+    const nodes = p && Array.isArray(p.nodes) && p.nodes.length
+      ? p.nodes
+      : (p && p.node ? [p.node] : []);
+    // Синтетическая позиция без узлов (тесты) — как было, без гейта.
+    if (!nodes.length) { parts.push(nestingPart(p, opts)); continue; }
+    const usable = nodes.filter((n) => !cuttingExcludedNode(n));
+    cutting += nodes.length - usable.length;
+    if (!usable.length) continue;                    // вся позиция cutting=0 — в skipped
+    if (usable.length !== nodes.length) {            // частично: qty и uids по оставшимся
+      const usableUids = new Set(usable.map((n) => n.uid));
+      parts.push(nestingPart({
+        ...p,
+        qty: usable.length,
+        nodes: usable,
+        node: usable[0],
+        uids: (p.uids || []).filter((u) => usableUids.has(u)),
+      }, opts));
+    } else {
+      parts.push(nestingPart(p, opts));
+    }
+  }
   const out = {
     version: 1,
     units: 'mm',
@@ -188,6 +230,7 @@ export function nestingDocument(doc, opts = {}) {
     skipped: {
       profiles: (doc?.profiles || []).length,
       hardware: (doc?.hardware || []).length,
+      ...(cutting > 0 ? { cutting } : {}),
     },
   };
   if (Array.isArray(opts.materials)) out.materials = opts.materials;

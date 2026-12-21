@@ -97,7 +97,9 @@ node --test 'tools/*.test.mjs'                      # 2161 тест / 2159 pass 
 npm run build                                        # сборка проходит
 node tools/b3d-corpus.mjs                            # 10 файлов с эталоном: 817/817 панелей, полнота 100 %
 node tools/b3d-corpus-tree.mjs                       # 12 файлов: 22 988 узлов, расхождений 0
-node tools/b3d-fast-holes.mjs                        # 3 расхождения из 997 панелей
+node tools/b3d-fast-holes.mjs                        # 3 расхождения из 1033 панелей
+                                                   # (997 было до перевыгрузки MEBCOM1169 20.12, 12:40;
+                                                   #  базовая линия подтверждена format-keeper, ветка ba134c7)
 node tools/b3d-export-diff.mjs <наша.model.xml> <эталон.model.xml>   # разница выгрузок
 node tools/bench-open.mjs <файл.b3d>                 # фазы открытия и память
 node tools/scripts.battle-all.mjs                    # 225/261 боевых скриптов, ошибок без регрессий

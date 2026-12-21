@@ -93,7 +93,7 @@
 ## 3. Проверка (всё зелёное на момент передачи)
 
 ```bash
-node --test 'tools/*.test.mjs'                      # 2197 тестов / 2195 pass / 0 fail (2 skipped)
+node --test 'tools/*.test.mjs'                      # 2203 теста / 2201 pass / 0 fail (2 skipped)
 npm run build                                        # сборка проходит
 node tools/b3d-corpus.mjs                            # 10 файлов с эталоном: 817/817 панелей, полнота 100 %
 node tools/b3d-corpus-tree.mjs                       # 12 файлов: 22 988 узлов, расхождений 0
@@ -146,11 +146,11 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
    кэш родительского lookup (script-keeper, после реализации anim).
 9. **Корпусная сверка выгрузки (11 эталонов, 21.12)** — MEBCOM1217=0, MEBCOM1169=0;
    остальные файлы (расхождения | топ-группы):
-   * LERCOM1055 495, MEBKOMS1001 577, MEBKOM1249 521, MEBCOM1222 463,
-   * NOR475 363, LMRF191D1 327, LERCOM1058 214, LERCOM1059 187,
-   * NOR518 230, LPPF012OBR 101
-   (замер 21.12 после 359edf3; правила групп — п.11; ccw закрыт во всём корпусе:
-  pipeline ридер→API→эталон 889/889)
+   * LERCOM1055 495, MEBKOMS1001 577, MEBKOM1249 495, MEBCOM1222 463,
+   * NOR475 356, LMRF191D1 327, LERCOM1058 206, LERCOM1059 186,
+   * NOR518 200, LPPF012OBR 100
+   (замер 21.12 после bbd7a47; правила групп — п.11; ccw закрыт во всём корпусе:
+  pipeline ридер→API→эталон 889/889; NOR518 остаток — ТОЛЬКО материалы)
 10. **Чертёжные сущности (draughts, 21.12)**: импорт атрибутов 100 % (limits
     3581/3581, size3d 151/151, line3d/auxline pos/quat — расхождений 0; инструмент
     tools/b3d-draft-verify.mjs усилен, коммит 40dc6a0). В экспортe неверен bbox
@@ -193,18 +193,31 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
       **Вопрос владельцу: где каталог профилей Базиса (ArtPos 3/4) — внешний
       конфиг или встроен в exe?**
     * **matWidth/thick**: только у материалосодержащих тел; trajbody matWidth из
-      материала (0 или 10000), панель «Коврик противоскользящий» matWidth=480.
+      материала (0 или 10000). **MtWidth — нативное поле записи панели** (между
+      `Mat` и `Thick`, «Коврик противоскользящий 480*1»); в каталоге материалов
+      его НЕТ — читается/пишется в native-doc.js, API `MaterialWidth` (bbd7a47).
+      Старый контейнер (adapter.js) позиционное поле ширины не захватывает —
+      MtWidth читается только нативным путём.
+    * **bbox пустого контейнера** (bbd7a47): `isEmptyContainer` в model.js —
+      структурный контейнер без детей/геометрии даёт бокс `1;1;1` и НЕ входит
+      в объединение родителя (geometries проверяем по содержимому: `otherNode`
+      создаёт `node.body={}` при обёртке).
+    * **asmUnit корня** (bbd7a47): флаг есть iff в нативном header`е
+      `Article→ExtraInfo→Drawings` (12/12 по корпусу). `model.rootAsmUnit` →
+      `_rootAsmUnit` в article → `Model.IsAssemblyUnit`; пробрасывается в
+      tools/b3d-export-xml.mjs. **В браузерном приложении (main.js getModelState)
+      `_rootAsmUnit` НЕ пробрасывается — корень всегда asmUnit=1 (follow-up).**
     * **size3d C** = gsize.y−|len| ∈ {50…111.474} — параметр стиля размера,
       в .b3d не хранится (ownGeomBox 6258801 реализовал выводимое).
 12. **Follow-up 21.12**: identity-баг в `primsToContour` исправлен (261590a):
     area по цепочке координат (chainElems + contourArea, внешний контур);
     правила тегов окружностей и ArtPos инверсии сохранены, экспорт не изменился.
-    NOR518 AreaStep разобран (сессия 4aaa7f11), ccw закрыт (359edf3): топ-группы
-    остатка 230 — **200 материалы** (matColor/matTex по активной БД, п.11),
-    **24 bbox** пустых служебных блоков «Направляющие M''Artbox»/«Присадка»
-    (эталон `1;1;1`, ours `0;0;16` — правило Basis для пустых контейнеров),
-    **5 matWidth=480** на «Коврик противоскользящий» (uid 3264/3316/3367/15049/15107),
-    **1 лишний asmUnit="1"** на корне uid 1.
+    NOR518 AreaStep разобран (сессия 4aaa7f11), всё кроме материалов закрыто
+    (359edf3 ccw, bbd7a47 bbox/matWidth/asmUnit): **остаток 200 — ТОЛЬКО
+    материалы** (matColor=106 + matTex=94, ждут активной БД владельца, п.11).
+    Follow-up: браузерный `_rootAsmUnit` не пробрасывается (main.js getModelState);
+    LMRF191D1 trajbody «Уплотнитель» — 10 узлов с fallback вместо геометрии;
+    LERCOM1059 matWidth=2 на `<body>` — пре-существующие.
 
 ## 5. Ростер агентов
 

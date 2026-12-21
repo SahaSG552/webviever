@@ -146,19 +146,10 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
    кэш родительского lookup (script-keeper, после реализации anim).
 9. **Корпусная сверка выгрузки (11 эталонов, 21.12)** — MEBCOM1217=0, MEBCOM1169=0;
    остальные файлы (расхождения | топ-группы):
-   * LERCOM1055 751 (габариты 493, matColor/matTex 90/90, matWidth/thick 41)
-   * MEBKOMS1001 979 (габариты 946, matTex 90, matWidth/thick 51)
-   * MEBKOM1249 697 (габариты 422, matColor 128, matTex 127)
-   * MEBCOM1222 607 (matColor 148, matTex 140, габариты 245, matWidth/thick 24, datum 20)
-   * NOR475 371 (matColor 133, matTex 122, габариты 100, cutting 8)
-   * LMRF191D1 327 (matColor 79, габариты 171, mat/matArt 10)
-   * LERCOM1058 322 (matColor 74, габариты 163, matWidth/thick 18)
-   * LERCOM1059 217 (габариты 198, matColor 11, mat/matArt/matWidth 6, asmUnit 1, ccw — флаги закрыты битами BazisFlags)
-   * NOR518 233 (matColor 106, matTex 94, ccw 3)
-   * LPPF012OBR 211 (флаги cutting 44/cnc 30/docs 24, matColor 21, ccw 12)
-   Топ-группы корпуса: matColor/matTex (резолв материала по точному NAME не покрывает
-   другие файлы), габариты (правило bbox не универсально), matWidth/thick парами,
-   datum (MEBCOM1222, 20 — DatumMode из справочника формы).
+   * LERCOM1055 495, MEBKOMS1001 577, MEBKOM1249 521, MEBCOM1222 463,
+   * NOR475 371, LMRF191D1 327, LERCOM1058 214, LERCOM1059 187,
+   * NOR518 233, LPPF012OBR 211
+   (числа после ownGeomBox 6258801; правила групп — п.11)
 10. **Чертёжные сущности (draughts, 21.12)**: импорт атрибутов 100 % (limits
     3581/3581, size3d 151/151, line3d/auxline pos/quat — расхождений 0; инструмент
     tools/b3d-draft-verify.mjs усилен, коммит 40dc6a0). В экспортe неверен bbox
@@ -169,6 +160,24 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
     пересчитывает геометрию размера по кромкам (gsize.y=|len|+C, C∈{50…111}) —
     соглашение требует решения. Реализация в model.js после flags-сессии.
     auxline длина: ours 0.75×габарит модели, в Базисе линия бесконечная — открыто.
+11. **Правила RE по корпусным группам (21.12, сессия исследования):**
+    * **matColor/matTex**: Базис резолвит материал по СВОЕЙ активной БД (не
+      LITE_MAIN); не найден → matColor="ff00" и нет matTex (n=329 панелей
+      ultra_LDSP16мм_8685BS — есть в LITE_MAIN, нет в активной БАЗА LITE).
+      Цвет на артикул один на корпусе (74/75 ключей); цвет = усреднение текстуры
+      в COLORREF (U899→242521, ХДФ Белый→ffffff); limits ~$$$ModelLimits —
+      исключение (ff00×3516 vs f0fbff×65); стекло/зеркало без файла → ffff00;
+      matTex root зависит от БД (MEBKOMS1001 — без «ЛАЙТ\», n=73). **Открытый
+      вопрос владельцу: какая активная БД у Базиса для резолва материалов.**
+    * **datum**: DatumMode из каталога форм Базиса, детерминирован типом
+      крепежа (record Color «Имя\rАртикул» → один datum на тип, 1033/1033;
+      0×20, 1×96, 2×443, 3×474); нашей forms-library не хватает форм → дефолт 1.
+    * **ccw line-профилей extrusion**: знак площади не универсален (1367/1716) —
+      отдельное RE (вероятно флаг в записи формы); LPPF012OBR 12, NOR518 3.
+    * **matWidth/thick**: только у материалосодержащих тел; trajbody matWidth из
+      материала (0 или 10000), панель «Коврик противоскользящий» matWidth=480.
+    * **size3d C** = gsize.y−|len| ∈ {50…111.474} — параметр стиля размера,
+      в .b3d не хранится (ownGeomBox 6258801 реализовал выводимое).
 
 ## 5. Ростер агентов
 

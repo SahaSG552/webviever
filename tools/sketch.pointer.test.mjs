@@ -1,6 +1,7 @@
 /**
  * Юнит-тесты src/sketch/ui/pointer.js (Ф1 декомпозиция ui.js):
- * createPointerHandlers(deps) — явный интерфейс для up(ev) (pointerup).
+ * createPointerHandlers(deps) — явный интерфейс для up(ev) (pointerup)
+ * и move(ev) (pointermove).
  *
  * Проверяем:
  *  P1–P3 — панорама/ПКМ: контекстное меню только по ПКМ-клику без перетаскивания
@@ -17,6 +18,11 @@
  *          point), финальный solveNow + syncArcDeriveds, тосты (склейка,
  *          сложившийся угол, конфликт ограничений); sk читается getter'ом
  *          на КАЖДЫЙ вызов up.
+ *  M1–M7 (move) — приоритет панорамы (view3d.pan с getter'ами rw/rh),
+ *          ранний return при localOf=null, сессия команды (OnDynamicDraw),
+ *          рамка selBox, rubber-band preview + paramValue расстояния,
+ *          solveDrag по смещению + syncArcDeriveds с живым sk (getter на
+ *          каждый вызов move), pickGrip с живым sk и GRIP_PX.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -259,4 +265,124 @@ test('P18: без перемещения — weldPoints не вызываетс�
   assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'solveNow'));
   assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'M.syncArcDeriveds'));
   assert.deepEqual(h.calls.slice(-2), ['hist.sync', 'draw']);
+});
+
+/* --- move(ev) (Ф1, второй инкремент): те же проверки по deps-паттерну --- */
+
+function makeMoveHarness(overrides = {}) {
+  const calls = [];
+  const state = {
+    pan: null, drag: null, selBox: null, snap: null, cursor: null,
+    session: null, tool: 'select', variant: '', tmp: [],
+    sel: new Set(), nodeEdit: null,
+  };
+  const target = { _sk: { id: 'sk-A' } };
+  const deps = {
+    sk: () => target._sk,
+    rw: () => 800, rh: () => 600,
+    state,
+    view3d: { pan: (dx, dy, w, h) => calls.push(['view3d.pan', dx, dy, w, h]) },
+    draw: () => calls.push('draw'),
+    localOf: ev => { calls.push('localOf'); return 'raw' in overrides ? overrides.raw : { x: 5, y: 5 }; },
+    isManipulating: () => overrides.manipulating ?? false,
+    snapPoint: p => { calls.push(['snapPoint', p]); return { x: 5, y: 5 }; },
+    screenOf: p => { calls.push(['screenOf', p]); return { x: p.x * 2, y: p.y * 2 }; },
+    cmdBar: { setCursor: (x, y) => calls.push(['cmdBar.setCursor', x, y]) },
+    cmd: { paramValue: (v, k) => calls.push(['cmd.paramValue', v, k]) },
+    pickGrip: (sk, sel, sp, project, px) => { calls.push(['pickGrip', sk, px]); return null; },
+    screenPos: ev => ({ x: ev.clientX, y: ev.clientY }),
+    project: p => p,
+    GRIP_PX: 10,
+    MOD_TOOLS: new Set(['mirror', 'copy', 'scale', 'pattern']),
+    M: { syncArcDeriveds: (sk, before) => calls.push(['M.syncArcDeriveds', sk, before]) },
+    solveDrag: (targets, stay0) => { calls.push(['solveDrag', targets, stay0]); return null; },
+    usDist: (a, b) => Math.hypot(b.x - a.x, b.y - a.y),
+    ...(overrides.deps || {}),
+  };
+  const handlers = createPointerHandlers(deps);
+  return { calls, state, target, deps, move: handlers.move };
+}
+
+test('M1: панорама имеет приоритет — view3d.pan с getter\'ами rw/rh, ранний return', () => {
+  const h = makeMoveHarness();
+  h.state.pan = { x: 100, y: 100 };
+  h.move(ev(110, 105));
+  assert.equal(h.state.pan.x, 110);
+  assert.equal(h.state.pan.y, 105);
+  assert.deepEqual(h.calls, [
+    ['view3d.pan', 10, 5, 800, 600],
+    'draw',
+  ]);
+  assert.ok(!h.calls.includes('localOf'), 'localOf не вызывается при панораме');
+});
+
+test('M2: localOf вернул null — мгновенный return, ни один dep не вызван', () => {
+  const h = makeMoveHarness({ raw: null });
+  h.move(ev());
+  assert.deepEqual(h.calls, ['localOf']);
+});
+
+test('M3: активная сессия команды — курсор, OnDynamicDraw, draw, return', () => {
+  const h = makeMoveHarness();
+  h.state.session = { done: false, cursor: s => h.calls.push(['session.cursor', s]) };
+  h.move(ev());
+  assert.deepEqual(h.state.cursor, { x: 5, y: 5 });
+  assert.equal(h.state.snap, null, 'на простое движение привязка не считается');
+  assert.deepEqual(h.calls, [
+    'localOf',
+    ['screenOf', { x: 5, y: 5 }],
+    ['cmdBar.setCursor', 10, 10],
+    ['session.cursor', null],
+    'draw',
+  ]);
+});
+
+test('M4: рамка выделения — selBox обновляется от start до raw, draw, return', () => {
+  const h = makeMoveHarness();
+  h.state.drag = { box: true, start: { x: 0, y: 0 } };
+  h.move(ev());
+  assert.deepEqual(h.state.selBox, { x0: 0, y0: 0, x1: 5, y1: 5 });
+  assert.equal(h.calls.at(-1), 'draw');
+  assert.ok(!h.calls.some(c => Array.isArray(c) && c[0] === 'pickGrip'),
+    'при drag узловая подсветка не считается');
+});
+
+test('M5: rubber-band для line — preview до курсора, paramValue расстояния', () => {
+  const h = makeMoveHarness({ manipulating: true });
+  h.state.tool = 'line';
+  h.state.tmp = [{ x: 1, y: 1 }];
+  h.move(ev());
+  assert.deepEqual(h.state.preview, [{ x: 1, y: 1 }, { x: 5, y: 5 }]);
+  const pv = h.calls.find(c => Array.isArray(c) && c[0] === 'cmd.paramValue');
+  assert.equal(pv[1], Math.hypot(4, 4).toFixed(2));
+  assert.equal(h.calls.at(-1), 'draw');
+});
+
+test('M6: перетаскивание узла — solveDrag по смещению, syncArcDeriveds с живым sk', () => {
+  const h = makeMoveHarness({ manipulating: true });
+  const drag = () => ({ start: { x: 0, y: 0 }, ids: [3], orig: [{ x: 1, y: 1 }], stay0: { a: 1 } });
+  h.state.drag = drag();
+  h.move(ev());
+  h.target._sk = { id: 'sk-B' };
+  h.state.drag = drag();
+  h.move(ev());
+  const sd = h.calls.filter(c => Array.isArray(c) && c[0] === 'solveDrag');
+  assert.deepEqual(sd[0][1], [{ id: 3, x: 6, y: 6 }], 'смещение от orig + (s - start)');
+  assert.deepEqual(sd[0][2], { a: 1 }, 'stay0 проброшен');
+  const syncs = h.calls.filter(c => Array.isArray(c) && c[0] === 'M.syncArcDeriveds');
+  assert.equal(syncs[0][1].id, 'sk-A');
+  assert.equal(syncs[1][1].id, 'sk-B', 'sk читается getter\'ом на каждый вызов move');
+  assert.equal(h.state.drag.moved, true);
+});
+
+test('M7: подсветка узла под курсором — pickGrip с живым sk через getter', () => {
+  const h = makeMoveHarness();
+  h.move(ev());
+  h.target._sk = { id: 'sk-B' };
+  h.move(ev());
+  const picks = h.calls.filter(c => Array.isArray(c) && c[0] === 'pickGrip');
+  assert.equal(picks.length, 2);
+  assert.equal(picks[0][1].id, 'sk-A');
+  assert.equal(picks[1][1].id, 'sk-B');
+  assert.equal(picks[0][2], 10, 'GRIP_PX проброшен');
 });

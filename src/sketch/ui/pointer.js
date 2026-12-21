@@ -15,6 +15,17 @@
 
 import { syncSessionPreview } from '../session.js';
 
+/** ALL entries of state.tmp are sketch points (finite numeric x/y).
+ *  В state.tmp могут лежать НЕ точки: сущности (auxParallel/auxNormal/bisector —
+ *  pickEntity, geomtools.js), стороны {lineId,a,b} (circle2tan/circle3tan —
+ *  lineOf, drawtools.js), [point, entity] (extend), id вершины (dim chain).
+ *  Generic preview ниже проецирует каждую запись (draw → project в ui.js) —
+ *  у не-точки x/y undefined → NaN на холсте. Поэтому ghost строится только
+ *  когда tmp целиком из точек; иначе preview остаётся запрещённым (null). */
+function tmpAllPoints(tmp) {
+  return tmp.every(p => p && Number.isFinite(p.x) && Number.isFinite(p.y));
+}
+
 /**
  * Создать обработчики pointer-событий 2D-редактора.
  *
@@ -455,7 +466,7 @@ export function createPointerHandlers(deps) {
       state.extendGhost = (e && first && e.id !== first.id)
         ? (extendPreview(deps.sk(), first.id, end, e.id) || extendPreview(deps.sk(), first.id, end ? 0 : 1, e.id))
         : null;
-    } else if (state.tmp.length) {
+    } else if (state.tmp.length && tmpAllPoints(state.tmp)) {
       const a = state.tmp[state.tmp.length - 1];
       const cur = { x: s.x, y: s.y };
       const T = state.tool, V = state.variant || '';

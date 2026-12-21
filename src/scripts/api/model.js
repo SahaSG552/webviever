@@ -59,6 +59,7 @@
 import { quatConj, quatRot } from '../../b3d/xform.js';
 import { arcSweepRad } from '../../contour.js';
 import { findParentOf, worldFrame } from '../../treeops.js';
+import { materialsCache } from '../../materials.js';
 import { createContourFactory } from './contour.js';
 import { throwIfCancelled } from './execution.js';
 
@@ -141,6 +142,39 @@ const DEFAULT_MATERIAL_COLOR = 0x7fb6f6;
 /** Синтетический материал габаритной рамки в Базисе. */
 const LIMITS_MATERIAL = '~$$$ModelLimits';
 const LIMITS_MATERIAL_COLOR = 0xff00;
+/** Цвет материала тела (extrusion) в Базисе: выгрузка пишет у ВСЕХ тел matColor=«ff00». */
+const BODY_MATERIAL_COLOR = 0xff00;
+
+/**
+ * Корень каталога текстур на диске — ОДНА константа (решение владельца 21.12.2026).
+ * Правило сопоставления префиксов: поле TEXTURE в БД материалов
+ * («ЛАЙТ\<путь>» или «Текстура\<путь>») → диск «…\Кабанизм\#_Текстуры Материалов\ЛАЙТ\<путь>».
+ * Сверено с `public/materials-tex.json` (карта, которую строит tools/mat-tex.mjs
+ * из LITE_MAIN.FDB): 4216 из 4297 строк с текстурой дают ровно тот же абсолютный
+ * путь (остаток — специальные случаи зеркал, где файл найден в другом каталоге).
+ * Переопределить корень можно через `createScriptRuntime({ textureRoot })`.
+ */
+const TEXTURE_DISK_ROOT = 'E:\\Работа\\YandexDisk\\Bazis8\\Кабанизм\\#_Текстуры Материалов\\ЛАЙТ\\';
+
+/** Относительный путь текстуры материала из БД (поле TEXTURE), '' если текстуры нет. */
+function materialTextureRel(db, art, name) {
+  if (!db || !db.rows || !db.F) return '';
+  const F = db.F;
+  const artS = str(art), nameS = str(name).toLowerCase();
+  let row = null;
+  if (artS && F.ARTICLE !== undefined) row = db.rows.find((r) => str(r[F.ARTICLE]) === artS);
+  if (!row && nameS && F.NAME !== undefined) row = db.rows.find((r) => str(r[F.NAME]).toLowerCase() === nameS);
+  if (!row || F.TEXTURE === undefined) return '';
+  return str(row[F.TEXTURE]);
+}
+
+/** Абсолютный путь текстуры: префикс БД («ЛАЙТ\»/`«Текстура\») заменяется корнем диска. */
+function materialTextureAbs(db, art, name, root) {
+  const rel = materialTextureRel(db, art, name);
+  if (!rel) return '';
+  const base = root || TEXTURE_DISK_ROOT;
+  return base + rel.replace(/^(Текстура|ЛАЙТ)\\/i, '');
+}
 
 function bazisClass(node) {
   return BAZIS_CLASS[node && node.type] || 'TObject3D';
@@ -242,6 +276,10 @@ function contourBBox(c) {
 export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = null) {
   const contours = createContourFactory(host);
   const wrap = contours.wrap;
+
+  /** БД материалов для API текстур: инъекция из `createScriptRuntime({materialDb})`,
+   *  иначе кэш, загруженный приложением (`src/materials.js → loadMaterials()`). */
+  const scriptMaterialsDb = () => host.materialDb || materialsCache() || null;
 
   const cache = new Map();          // узел → обёртка (идентичность, см. шапку)
   /* Обратная карта: обёртка → узел. Нужна для объектов, которых НЕТ в дереве
@@ -445,12 +483,16 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     if (fb) return { min: { x: num(fb.min && fb.min.x), y: num(fb.min && fb.min.y), z: num(fb.min && fb.min.z) }, max: { x: num(fb.max && fb.max.x), y: num(fb.max && fb.max.y), z: num(fb.max && fb.max.z) } };
     // ТЕЛО ПО ТРАЕКТОРИИ/ЭКСТРУЗИЯ: контур сечения лежит в body.contour, а
     // высота — толщина тела (выгрузка Базиса: gmin=«25;1911;428» gmax=«1754;1911.5;441»).
+    // Толщина может быть ОТРИЦАТЕЛЬНОЙ (выдавливание вниз, thick=-720):
+    // тогда габарит по Z — [th, 0], а не [0, th] (иначе gmin.z > gmax.z
+    // и gsize.z отрицательный — расхождение с эталоном Базиса).
     const bodyC = node.body && node.body.contour;
     if (bodyC) {
       const cb = contourBBox(bodyC);
       const th = num(node.body.thick);
-      if (!cb) return { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: th } };
-      return { min: { x: cb.min.x, y: cb.min.y, z: 0 }, max: { x: cb.max.x, y: cb.max.y, z: th } };
+      const z0 = Math.min(0, th), z1 = Math.max(0, th);
+      if (!cb) return { min: { x: 0, y: 0, z: z0 }, max: { x: 0, y: 0, z: z1 } };
+      return { min: { x: cb.min.x, y: cb.min.y, z: z0 }, max: { x: cb.max.x, y: cb.max.y, z: z1 } };
     }
     const bb = contourBBox((node.panel || {}).contour);
     const lo = zLow(node), hi = zHigh(node);
@@ -544,6 +586,25 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     get Designation() { return str(node.desig); },
     set Designation(v) { node.desig = str(v); },
     /**
+     * `Visible` — видимость узла (d.ts). Раньше геттера не было вовсе ⇒
+     * `o.Visible` был `undefined`, и выгрузка Базиса писала visible="1" у ВСЕХ
+     * узлов, включая скрытые (limits с Vis-полем записи ⇒ visible="0" в эталоне).
+     * Признак видимости — поле записи: число 0 / строка «0» / false ⇒ скрыт.
+     */
+    get Visible() {
+      const v = node.visible;
+      return !(v === 0 || v === '0' || v === false);
+    },
+    /**
+     * Сборочная единица (asmUnit=1 в выгрузке Базиса). Замер по MEBCOM1217:
+     * asmUnit="1" стоит ровно у 9 блоков, У КОТОРЫХ есть обозначение (desig,
+     * «MEBCOM1217.NN.00»); у панелей desig есть, но asmUnit нет — признак
+     * относятся к СТРУКТУРНЫМ объектам с обозначением СЕ, не к типу узла.
+     */
+    get IsAssemblyUnit() {
+      return (node.type === 'block' || node.type === 'asm' || node.type === 'asmkit') && !!str(node.desig);
+    },
+    /**
      * Цвет объекта (из записи .b3d). Базис: 0x1FFFFFFF (536870911) — дефолт.
      * Раньше цвета в модели не было ⇒ выгрузка Базиса писала у всех узлов
      * «color=0», а сцена красилась одним цветом.
@@ -557,13 +618,18 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     /**
      * Флаги использования объекта (в Базисе по умолчанию включены; в выгрузке
      * это cutting/docs/estimate/cnc). Отдельного поля в `.b3d` нет ⇒ истина.
+     *
+     * Раньше геттеры ИЛИ с `node.visible !== 0`: скрытый объект (limits с Vis=0)
+     * выключался из cutting/docs/estimate/cnc. Но эталон Базиса (MEBCOM1217)
+     * показывает обратное для limits: visible="0" при cutting/docs/estimate="1"
+     * и без атрибута cnc (UseInCNC=true). Флаги независимы от видимости —
+     * условие по visible убраны (у не-limits узлов visible всегда 1, поведение
+     * не меняется).
      */
-    // Скрытый объект (Vis=0 — детали внутри «Присадки») в Базисе выключен из
-    // раскроя/ЧПУ/документации/сметы ⇒ cutting=0, docs=0, estimate=0, cnc=0.
-    get UseInCutting() { return node.visible !== 0 && node.useInCutting !== false; },
-    get UseInDocs() { return node.visible !== 0 && node.useInDocs !== false; },
-    get UseInEstimate() { return node.visible !== 0 && node.useInEstimate !== false; },
-    get UseInCNC() { return node.visible !== 0 && node.useInCnc !== false; },
+    get UseInCutting() { return node.useInCutting !== false; },
+    get UseInDocs() { return node.useInDocs !== false; },
+    get UseInEstimate() { return node.useInEstimate !== false; },
+    get UseInCNC() { return node.useInCnc !== false; },
     get FurnType() {
       const a = state().article || {};
       return str(node.furnType) || str(a.furnType);
@@ -578,10 +644,14 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       return d === undefined || d === null ? '' : String(d);
     },
     /**
-     * «Салонный тип» объекта: 0 или 1 (из записи .b3d); у панелей и тел его
-     * нет — пустая строка, и выгрузка Базиса такой атрибут не пишет.
+     * «Салонный тип» объекта: 0 или 1 (из записи .b3d); у панелей, тел и СЛОЁВ
+     * его нет — пустая строка, и выгрузка Базиса такой атрибут не пишет.
+     * Раньше `num('')` давал 0 ⇒ у слоёв писалось лишнее salonType="0".
      */
-    get SalonType() { return node.salonType === undefined ? '' : num(node.salonType); },
+    get SalonType() {
+      const v = node.salonType;
+      return v === undefined || v === null || v === '' ? '' : num(v);
+    },
     get Owner() { const parent = sceneRoot() ? findParentOf(sceneRoot(), node) : null; return parent ? objectOf(parent) : null; },
     /**
      * `OwnerIndex` — индекс объекта внутри структурного объекта (d.ts:723).
@@ -942,14 +1012,14 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
 
   function panelNode(node) {
     const p = node.panel || (node.panel = { contour: null, cuts: [], butts: [], holes: [], plastics: [] });
-    /* Синтетическая «пласть» для панели без `<plastics>` в файле: элемент
-       создаётся ОДИН раз — иначе `mkCollection` каждый раз видит новый `raw`
-       и перевыпускает обёртку, а скрипт держит её как ключ. Толщина читается
-       геттером, поэтому не устаревает при правке. */
-    let synthPlastic = null;
-    const plasticsItems = () => (p.plastics && p.plastics.length)
-      ? p.plastics
-      : (synthPlastic || (synthPlastic = [{ get thickness() { return thicknessOf(node); }, side: 1 }]));
+    /* `Plastics` — ТОЛЬКО реальные записи панели. Раньше для панели без
+       `<plastics>` в файле создавалась СИНТЕТИЧЕСКАЯ пласть ⇒ Count был 1 у
+       каждой панели: выгрузка Базиса писала `<plastics>` у всех 137 панелей
+       MEBCOM1217 (в эталоне — ни одного), а скрипт «Выделение панелей с
+       облицовкой пласти.js» (`obj.Plastics.Count > 0`) считал пласть у всех.
+       В Базисе у панели без пласти Count = 0. `Add()` по-прежнему создаёт
+       запись (addPlastic). */
+    const plasticsItems = () => (Array.isArray(p.plastics) ? p.plastics : []);
     /* Новые записи для `Add()` — те же поля, что читает .b3d-ридер
        (roles.js → buildPanel: панель → пазы/кромки/пластины). */
     const addCut = () => {
@@ -1008,6 +1078,13 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
           MaterialName: materialNameOf(p),
           DiffuseColor: Number.isFinite(local) && local !== 0 ? local : DEFAULT_MATERIAL_COLOR,
           Width: 0,
+          /* Путь к текстуре материала (BД материалов → диск). В Базисе
+             `Material.Path` — относительный путь из БД (TEXTURE), а
+             `PathAbsolute()` — абсолютный: префикс БД («ЛАЙТ\»/`«Текстура\»)
+             заменяется корнем каталога текстур на диске (TEXTURE_DISK_ROOT,
+             переопределяется opts.textureRoot). Без БД/текстуры — ''. */
+          Path() { return materialTextureRel(scriptMaterialsDb(), m.art, m.name); },
+          PathAbsolute() { return materialTextureAbs(scriptMaterialsDb(), m.art, m.name, host.textureRoot); },
         };
       },
       /** Ширина материала в Базисе не заполнена (matWidth=0 в выгрузке). */
@@ -1207,8 +1284,28 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
         },
         get Thickness() { return num(body.thick); },
         set Thickness(v) { body.thick = num(v); },
-        get MaterialName() { return str(body.mat); },
-        set MaterialName(v) { body.mat = str(v); },
+        /* Материал тела — ПОЛНОЕ имя «Имя\rАртикул» (артикул читается из записи
+           .b3d в `body.matArt`, native-doc.js). Раньше отдавалось только `body.mat`
+           ⇒ matArt тела терялся в выгрузке Базиса. */
+        get MaterialName() { return materialNameOf(body); },
+        set MaterialName(v) { const m = splitMaterialName(v); body.mat = m.name; body.matArt = m.art; },
+        /* `Material` тела: имя, артикул, толщина, цвет и путь текстуры из записи
+           .b3d. Цвет материала тела в Базисе — 0xFF00 (выгрузка пишет matColor=«ff00»
+           у ВСЕХ тел); если в записи появится свое поле цвета — оно важнее дефолта.
+           Ширина профиля (`body.matWidth`) читается format-keeper из .b3d. */
+        get Material() {
+          const m = materialParts(body);
+          return {
+            Name: m.name,
+            Article: m.art,
+            Thickness: num(body.thick),
+            MaterialName: materialNameOf(body),
+            DiffuseColor: body.color !== undefined && body.color !== null ? num(body.color) : BODY_MATERIAL_COLOR,
+            Width: body.matWidth === undefined ? 0 : num(body.matWidth),
+            Path() { return materialTextureRel(scriptMaterialsDb(), m.art, m.name); },
+            PathAbsolute() { return materialTextureAbs(scriptMaterialsDb(), m.art, m.name, host.textureRoot); },
+          };
+        },
         get MaterialWidth() { return num(body.matWidth); },
         set MaterialWidth(v) { body.matWidth = num(v); },
       });
@@ -1453,10 +1550,13 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       set ClipPanel(v) { b.clip = !!v; },
       get Clip() { return !!b.clip; },
       set Clip(v) { b.clip = !!v; },
-      get Material() { return str(b.mat); },                          // записываемый (Фасады_мастер.js:284)
-      set Material(v) { b.mat = str(v); },
-      get MaterialName() { return str(b.mat); },
-      set MaterialName(v) { b.mat = str(v); },
+      /* Материал кромки — ПОЛНОЕ имя «Имя\rАртикул» (как в Базисе: выгрузка
+         разбирает его matSplit'ом на mat/matArt; артикул лежит в записи `b.matArt`).
+         Раньше отдавалось только `b.mat` ⇒ matArt кромки терялся в выгрузке. */
+      get Material() { return materialNameOf(b); },
+      set Material(v) { const m = splitMaterialName(v); b.mat = m.name; b.matArt = m.art; },
+      get MaterialName() { return materialNameOf(b); },
+      set MaterialName(v) { const m = splitMaterialName(v); b.mat = m.name; b.matArt = m.art; },
       get Sign() { return str(b.sign); },
       set Sign(v) { b.sign = str(v); },
     };
@@ -1469,6 +1569,15 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       set Thickness(v) { pl.thickness = num(v); },
       get Side() { return num(pl.side, 1); },
       set Side(v) { pl.side = num(v); },
+      /* Материал пласти — полное имя «Имя\rАртикул» (как у остальных обёрток);
+         выгрузка Базиса разбирает его matSplit'ом на mat/matArt. */
+      get Material() { return materialNameOf(pl); },
+      set Material(v) { const m = splitMaterialName(v); pl.mat = m.name; pl.matArt = m.art; },
+      /* Ширина/ориентация текстуры: если поля в записи нет — undefined/'',
+         чтобы выгрузка АTRИБУТ НЕ ПИСАЛА (иначе `'' + undefined` даёт
+         tex="undefined" — было у всех синтетических пластей). */
+      get MaterialWidth() { return pl.matWidth === undefined ? undefined : num(pl.matWidth); },
+      get TextureOrientation() { return pl.tex === undefined ? '' : enumVal(pl.tex, 0); },
     };
     return merge(Object.create(null), src);
   }

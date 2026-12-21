@@ -101,6 +101,11 @@ export function createScriptRuntime(opts = {}) {
       try { return opts.modelTemplate ? opts.modelTemplate() : null; }
       catch (e) { return null; }
     },
+    /** БД материалов для API текстур (`Material.Path/PathAbsolute`);
+     *  фолбэк — кэш `src/materials.js`, загруженный приложением. */
+    materialDb: opts.materialDb || null,
+    /** Корень каталога текстур на диске (переопределение TEXTURE_DISK_ROOT). */
+    textureRoot: opts.textureRoot || null,
     includeScript(path) { includePath(path); },
 
     /**

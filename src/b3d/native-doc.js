@@ -373,6 +373,14 @@ export function buildNativeDocument(model, opts = {}) {
       b7('Transform', new Uint8Array(IDENTITY)));
   };
 
+  /** BazisFlags — битовая маска флагов использования (estimate/cutting/cnc/
+   *  docs, см. buildObj). Пишем ТОЛЬКО когда поле прочитано из исходной
+   *  записи (node.bazisFlags !== undefined), иначе round-trip теряет флаги
+   *  (fastener=2, extrusion/trajbody=30, panel=4/6, блок=1/64/96/…).
+   *  Позиция в записи — сразу после ID (замер всего корпуса: у всех типов
+   *  Obj поле стоит между ID и Trans/Params). */
+  const bazisFlagsField = (node) => (node.bazisFlags !== undefined ? [i('BazisFlags', node.bazisFlags)] : []);
+
   /** Панель. */
   const panelNode = (node, world, hostWorld) => {
     const p = node.panel;
@@ -394,6 +402,7 @@ export function buildNativeDocument(model, opts = {}) {
       s('ArtPos', node.artPos !== undefined && node.artPos !== null ? String(node.artPos) : ''),
       s('Des', node.desig || ''),
       i('ID', allocId(node)),
+      ...bazisFlagsField(node),
       transNode(pose),
       propsNode({}),
       s('Mat', MAT_FULL(p.mat, p.matArt)),
@@ -420,6 +429,7 @@ export function buildNativeDocument(model, opts = {}) {
       s('Name', node.name || 'Габаритная рамка'),
       i('ID', allocId(node)),
       i('Color', num(node.color, DEFAULT_COLOR)),
+      ...bazisFlagsField(node),
       g('Params'),
       transNode(pose),
       n5('Width', w), n5('Height', h), n5('Depth', d),
@@ -444,6 +454,7 @@ export function buildNativeDocument(model, opts = {}) {
       ...(node.artPos !== undefined && node.artPos !== null ? [s('ArtPos', String(node.artPos))] : []),
       ...(node.desig ? [s('Des', node.desig)] : []),
       i('ID', allocId(node)),
+      ...bazisFlagsField(node),
       transNode(pose),
       g('Params'),
       ...(node.color !== undefined ? [i('Color', num(node.color))] : []),
@@ -474,7 +485,7 @@ export function buildNativeDocument(model, opts = {}) {
         i('Type', 4006),
         s('Name', node.name || ''),
         i('ID', allocId(node)),
-        i('BazisFlags', 30),
+        i('BazisFlags', node.bazisFlags !== undefined ? node.bazisFlags : 30),
         transNode(pose),
         g('Params'),
         s('Mat', MAT_FULL(b.mat, b.matArt)),
@@ -486,7 +497,7 @@ export function buildNativeDocument(model, opts = {}) {
       ...(node.artPos !== undefined && node.artPos !== null ? [s('ArtPos', String(node.artPos))] : []),
       ...(node.desig ? [s('Des', node.desig)] : []),
       i('ID', allocId(node)),
-      i('BazisFlags', 0),
+      i('BazisFlags', node.bazisFlags !== undefined ? node.bazisFlags : 0),
       transNode(pose),
       g('Params'),
       ...(node.color !== undefined ? [i('Color', num(node.color))] : []),
@@ -507,6 +518,7 @@ export function buildNativeDocument(model, opts = {}) {
       i('Type', 10000),
       s('Name', node.name || ''),
       i('ID', allocId(node)),
+      ...bazisFlagsField(node),
       transNode(pose),
       g('Params'),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
@@ -529,6 +541,7 @@ export function buildNativeDocument(model, opts = {}) {
       i('Type', 10001),
       s('Name', node.name || ''),
       i('ID', allocId(node)),
+      ...bazisFlagsField(node),
       transNode(pose),
       g('Params'),
     ];
@@ -551,6 +564,7 @@ export function buildNativeDocument(model, opts = {}) {
     const kids = [i('Type', code)];
     if (node.type !== 'hole') kids.push(i('Color', num(node.color, DEFAULT_COLOR)));
     kids.push(s('Name', node.name || ''), i('ID', allocId(node)));
+    kids.push(...bazisFlagsField(node));
     if (node.type === 'hole') kids.push(i('Color', num(node.color, DEFAULT_COLOR)));
     kids.push(transNode(pose), g('Params'));
     if (node.type === 'size3d') {
@@ -590,6 +604,7 @@ export function buildNativeDocument(model, opts = {}) {
       i('Type', 2002),
       s('Name', node.name || ''),
       i('ID', allocId(node)),
+      ...bazisFlagsField(node),
       transNode(pose),
       g('Params'),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
@@ -617,6 +632,7 @@ export function buildNativeDocument(model, opts = {}) {
       i('Type', 1004),
       s('Name', node.name || ''),
       i('ID', allocId(node)),
+      ...bazisFlagsField(node),
       transNode(pose),
       node.paramsRaw || g('Params'),
     ];
@@ -643,6 +659,7 @@ export function buildNativeDocument(model, opts = {}) {
       i('Type', 3001),
       s('Name', fname),
       i('ID', oid),
+      ...bazisFlagsField(node),
       i('FastID', fastid),
       i('SalonType', 0),
       transNode(pose),
@@ -686,6 +703,7 @@ export function buildNativeDocument(model, opts = {}) {
       s('Name', node.name || ''),
       s('Des', node.name || ''),
       i('ID', oid),
+      ...bazisFlagsField(node),
       propsNode({}),
     ];
     // Anim (анимация дверей) — сырым поддеревом, как в исходной записи
@@ -1766,16 +1784,16 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
     return null;
   };
 
-  // Флаги Базиса — поле BazisFlags записи Obj (битовая маска). Бит 1 (значение 2)
-  // исключает узел из СМЕТЫ: в выгрузке Базиса estimate="0" (script API
-  // UseInEstimate ← node.useInEstimate, src/scripts/api/model.js). Замер корпуса
-  // (все .b3d со stage model.xml, нативный ридер): BazisFlags&2 ⇔ estimate=0
-  // без исключений — 488 узлов TP / 0 FP / 0 FN (fastener=2 ×277, extrusion/trajbody=30
-  // ×208, panel=6 ×3); у est=1 узлов бит 1 не стоит никогда (блоки несут 1/64/96/97/108).
-  // Остальные биты маски (замер того же корпуса): 4 — cutting=0, 8 — cnc=0,
-  // 16 — docs=0; пока cutting/docs/cnc идут прокси «потомок CSG» в api/model.js —
-  // замена прокси на биты — следующий шаг. Сырое значение храним в node.bazisFlags
-  // (нативный writer его пока не пишет; патч-путь сохранения держит verbatim).
+  // Флаги Базиса — поле BazisFlags записи Obj (битовая маска). Замер корпуса
+  // (все .b3d со stage model.xml, нативный ридер, REA): бит 1 (значение 2)
+  // ⇔ estimate=0, бит 2 (4) ⇔ cutting=0, бит 3 (8) ⇔ cnc=0, бит 4 (16) ⇔
+  // docs=0 — 488 узлов TP / 0 FP / 0 FN (fastener=2 ×277, extrusion/trajbody=30
+  // ×208, panel=4/6, блок=1/64/96/97/98/108/110/…; у est=1 узлов бит 1 не стоит никогда). Геттеры UseIn* в src/scripts/api/model.js читают те же биты
+  // (прокси «потомок CSG» удалён: он давал 0 там, где в эталоне флаги 1 —
+  // LERCOM1059, операнды CSG без поля BazisFlags). Узел БЕЗ поля BazisFlags
+  // ⇒ флаги true (дефолт Базиса). Сырое значение храним в node.bazisFlags —
+  // нативный writer пишет его обратно (см. bazisFlagsField), патч-путь
+  // сохранения держит verbatim.
   const buildObj = (obj, blockWorld) => {
     const node = buildObjImpl(obj, blockWorld);
     if (node) {
@@ -1783,6 +1801,9 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
       if (bf) {
         node.bazisFlags = num(bf.v, 0);
         if (node.bazisFlags & 2) node.useInEstimate = false;
+        if (node.bazisFlags & 4) node.useInCutting = false;
+        if (node.bazisFlags & 8) node.useInCnc = false;
+        if (node.bazisFlags & 16) node.useInDocs = false;
       }
     }
     return node;

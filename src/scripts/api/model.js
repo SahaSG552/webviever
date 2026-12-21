@@ -291,20 +291,6 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
    *  иначе кэш, загруженный приложением (`src/materials.js → loadMaterials()`). */
   const scriptMaterialsDb = () => host.materialDb || materialsCache() || null;
 
-  /** Потомок CSG-узла (операнд булевой операции или его содержимое):
-   *  в Базисе исключён из раскроя/ЧПУ/документации/сметы — cutting/docs/
-   *  estimate=0, cnc="0" (MEBCOM1169: extrusion с parent=csg и fastener
-   *  внутри блоков CSG). Сам CSG-узел флаги сохраняет; видимость на флаги
-   *  не влияет (limits visible=0 с флагами 1 — в обоих эталонах). */
-  const inCsgAncestor = (n) => {
-    let p = sceneRoot() ? findParentOf(sceneRoot(), n) : null;
-    while (p) {
-      if (p.type === 'csg') return true;
-      p = findParentOf(sceneRoot(), p);
-    }
-    return false;
-  };
-
   const cache = new Map();          // узел → обёртка (идентичность, см. шапку)
   /* Обратная карта: обёртка → узел. Нужна для объектов, которых НЕТ в дереве
      модели (панель/крепёж, созданные скриптом: `objects3d.NewPanel`): их uid
@@ -705,7 +691,14 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
      */
     /**
      * Флаги использования объекта (в Базисе по умолчанию включены; в выгрузке
-     * это cutting/docs/estimate/cnc). Отдельного поля в `.b3d` нет ⇒ истина.
+     * это cutting/docs/estimate/cnc). Носитель — поле `BazisFlags` нативной
+     * записи Obj (src/b3d/native-doc.js → node.bazisFlags), битовая маска:
+     * бит 1 (2) ⇔ estimate=0, бит 2 (4) ⇔ cutting=0, бит 3 (8) ⇔ cnc=0,
+     * бит 4 (16) ⇔ docs=0. Замер корпуса (REA, все .b3d со stage model.xml):
+     * 488 узлов TP / 0 FP / 0 FN. Узел БЕЗ bazisFlags (поля нет в записи,
+     * напр. операнды CSG в LERCOM1059) ⇒ флаги true — дефолт Базиса.
+     * Явный `node.useInX === false` (ридер ставит его по тем же битам)
+     * сохраняется.
      *
      * Раньше геттеры ИЛИ с `node.visible !== 0`: скрытый объект (limits с Vis=0)
      * выключался из cutting/docs/estimate/cnc. Но эталон Базиса (MEBCOM1217)
@@ -713,11 +706,14 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
      * и без атрибута cnc (UseInCNC=true). Флаги независимы от видимости —
      * условие по visible убраны (у не-limits узлов visible всегда 1, поведение
      * не меняется).
+     *
+     * Прокси «потомок CSG» (inCsgAncestor) удалён: он давал 0 там, где в
+     * эталоне флаги 1 (LERCOM1059: 14 узлов CSG/операндов без BazisFlags).
      */
-    get UseInCutting() { return !inCsgAncestor(node) && node.useInCutting !== false; },
-    get UseInDocs() { return !inCsgAncestor(node) && node.useInDocs !== false; },
-    get UseInEstimate() { return !inCsgAncestor(node) && node.useInEstimate !== false; },
-    get UseInCNC() { return !inCsgAncestor(node) && node.useInCnc !== false; },
+    get UseInCutting() { return !(node.bazisFlags & 4) && node.useInCutting !== false; },
+    get UseInDocs() { return !(node.bazisFlags & 16) && node.useInDocs !== false; },
+    get UseInEstimate() { return !(node.bazisFlags & 2) && node.useInEstimate !== false; },
+    get UseInCNC() { return !(node.bazisFlags & 8) && node.useInCnc !== false; },
     get FurnType() {
       const a = state().article || {};
       return str(node.furnType) || str(a.furnType);

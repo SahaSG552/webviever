@@ -112,23 +112,18 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
 
 ## 4. Что осталось (по убыванию цены)
 
-1. **Остаток расхождений выгрузки** (`tools/b3d-export-diff.mjs`, замер 21.12 после
-   правок API): **MEBCOM1217 — 16** (было 742; остаток — только `anim` 16),
-   **MEBCOM1169 — 2 986** (было 9 641). Закрыто: matTex, matWidth/matArt/matColor
-   панелей, visible, asmUnit, artPos/desig/color тел, ccw на MEBCOM1217, флаги
-   CSG-потомков, материал importmesh «Noname»/ff00.
-   Остаток MEBCOM1169 по группам и причинам:
-   * габариты `gsize/gabmin/gmax/gmin/gabmax` — 2 388 строк (по типам: importmesh
-     420/84 uid, asm 727/63, block 417/24, csg 304/76, extrusion 304/76, asmkit 210/14,
-     model 6). importmesh — нулевой bbox в модели (bbox из TriData, задача
-     format-keeper). CSG-операнды: в эталоне gsize операнда = gsize контейнера,
-     а gmin/gmax = контейнерный bbox ⊕ Trans операнда (гипотеза; проверить на
-     quat≠identity). Контейнеры asm/block/asmkit — объединение детей, наследуют
-     ошибки bbox операндов; часть — граница округления 0.001;
-   * `anim` — 420 (на MEBCOM1217 — 16): анимация дверей в нативном формате,
-     формат записи не разобран;
-   * `ccw` — 154: контуры-окружности; у эталона ccw бывает и 0, и 1 — направление,
-     вероятно, в тегах блоба окружности (0x11/0x13/0x14), decodeBlob их не различает;
+1. **Остаток расхождений выгрузки** (`tools/b3d-export-diff.mjs`, замер 21.12):
+   **MEBCOM1217 — 16** (все `anim`), **MEBCOM1169 — 444** (`anim` 420, `estimate` 24).
+   Закрыто 21.12: matTex/материалы (резолв по точному NAME), MtWidth и ArtPos/Des/Color
+   тел, visible/asmUnit, флаги CSG-потомков, материал importmesh «Noname»/ff00,
+   bbox importmesh (TriData, 84/84), bbox CSG-операнда kid[0] (bbox контейнера
+   в его ЛСК, 76/76; kid[i>0] свои), ccw контуров-окружностей (тег блоба
+   0x14→1 / 0x11→0, 218/218; тег сохраняется в round-trip).
+   Остаток:
+   * `anim` — группа `Anim` узлов 1005/4001/10001 разобрана (REA на 12 файлах:
+     ax1=AxisStart, ax2=AxisEnd, door=Limit??75, shift=Shift??18, dur=1;
+     HasAnimation=false без AnimType или при AxisStart==AxisEnd) — реализация
+     в процессе (сессия script-keeper);
    * `estimate` — 24 (12 узлов × дубли): дубли веток elastic/journal.
 2. **Ленивый BREP** — одобрен, но **не сделан**: по замерам модель и так появляется за 3 с,
    а выигрыш ленивости — ~11 с фоновой работы; полностью ленивый BREP означает плоские
@@ -150,6 +145,9 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
    правки не внесены.
 7. **Шаблоны дизайна** — вопрос открыт: что за шаблоны, где брать (в репозитории папки
    `templates/` нет; в коде только `src/b3d/template-save.js` — патч шаблона `.b3d`).
+8. **Перфоманс экспорта после CSG-правок**: обходы дерева в `csgOperandContainer`
+   замедлили экспорт MEBCOM1169 со ~34 с до 50–66 с — если критично, добавить
+   кэш родительского lookup (script-keeper, после реализации anim).
 
 ## 5. Ростер агентов
 

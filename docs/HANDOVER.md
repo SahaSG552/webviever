@@ -93,7 +93,7 @@
 ## 3. Проверка (всё зелёное на момент передачи)
 
 ```bash
-node --test 'tools/*.test.mjs'                      # 2203 теста / 2201 pass / 0 fail (2 skipped)
+node --test 'tools/*.test.mjs'                      # 2209 тестов / 2207 pass / 0 fail (2 skipped)
 npm run build                                        # сборка проходит
 node tools/b3d-corpus.mjs                            # 10 файлов с эталоном: 817/817 панелей, полнота 100 %
 node tools/b3d-corpus-tree.mjs                       # 12 файлов: 22 988 узлов, расхождений 0
@@ -205,8 +205,10 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
     * **asmUnit корня** (bbd7a47): флаг есть iff в нативном header`е
       `Article→ExtraInfo→Drawings` (12/12 по корпусу). `model.rootAsmUnit` →
       `_rootAsmUnit` в article → `Model.IsAssemblyUnit`; пробрасывается в
-      tools/b3d-export-xml.mjs. **В браузерном приложении (main.js getModelState)
-      `_rootAsmUnit` НЕ пробрасывается — корень всегда asmUnit=1 (follow-up).**
+      tools/b3d-export-xml.mjs. **Браузерное приложение также пробрасывает флаг
+      (71c9412)**: `stateArticleOf(model)` в runtime.js кладёт `rootAsmUnit` в
+      article как `_rootAsmUnit`, main.js getModelState отдаёт его; тест
+      tools/b3d.asmunit-browser.test.mjs (6/6).
     * **size3d C** = gsize.y−|len| ∈ {50…111.474} — параметр стиля размера,
       в .b3d не хранится (ownGeomBox 6258801 реализовал выводимое).
 12. **Follow-up 21.12**: identity-баг в `primsToContour` исправлен (261590a):
@@ -215,9 +217,8 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
     NOR518 AreaStep разобран (сессия 4aaa7f11), всё кроме материалов закрыто
     (359edf3 ccw, bbd7a47 bbox/matWidth/asmUnit): **остаток 200 — ТОЛЬКО
     материалы** (matColor=106 + matTex=94, ждут активной БД владельца, п.11).
-    Follow-up: браузерный `_rootAsmUnit` не пробрасывается (main.js getModelState);
-    LMRF191D1 trajbody «Уплотнитель» — 10 узлов с fallback вместо геометрии;
-    LERCOM1059 matWidth=2 на `<body>` — пре-существующие.
+    Follow-up: LMRF191D1 trajbody «Уплотнитель» — 10 узлов с fallback вместо
+    геометрии (в работе); LERCOM1059 matWidth=2 на `<body>` — пре-существующие.
 
 ## 5. Ростер агентов
 

@@ -125,7 +125,7 @@ function sceneBg() {
   catch { return new THREE.Color(0x14161a); }
 }
 scene.background = sceneBg();
-window.addEventListener('bv-theme', () => { scene.background = sceneBg(); });
+window.addEventListener('bv-theme', () => { scene.background = sceneBg(); markRenderDirty(); });
 scene.add(new THREE.HemisphereLight(0xffffff, 0x555a66, 1.15));
 const dir = new THREE.DirectionalLight(0xffffff, 1.6);
 dir.position.set(1, 2, 1.5);

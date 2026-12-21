@@ -1,0 +1,62 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://bazis-webviewer/src/mcp/briefs/brief.schema.json",
+  "title": "Бриф агента ростера Bazis WebViewer",
+  "description": "Самодостаточный бриф для подъёма живого агента по docs/agents/team.md §2. Рендерится из src/mcp/briefs/zones/<id>.md + docs/agents/roster.json командой node src/mcp/briefs/render-briefs.mjs --format json.",
+  "type": "object",
+  "required": ["agent_id", "model", "area", "goal", "barrier", "sample", "criterion", "task", "rules", "context", "report"],
+  "properties": {
+    "agent_id": { "type": "string", "description": "id агента из docs/agents/roster.json" },
+    "model": { "type": "string", "description": "модель агента (не менять при 429)" },
+    "area": { "type": "string", "description": "зона ответственности" },
+    "goal": { "type": "string", "description": "цель: какая ценность" },
+    "barrier": { "type": "string", "description": "порог/барьер: что должно превзойти" },
+    "sample": { "type": "string", "description": "выборка: данных, которых хватит" },
+    "criterion": { "type": "string", "description": "критерий готовности: чем проверяем" },
+    "task": { "type": "string", "description": "конкретное задание (first_task из ростера или --task)" },
+    "owns": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "свои пути: правки и коммит только здесь"
+    },
+    "docs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "доктрины зоны docs/agents/*.md"
+    },
+    "rules": {
+      "type": "object",
+      "required": ["max_words", "live_agents", "own_paths_only", "rate_limit_429"],
+      "properties": {
+        "max_words": { "type": "integer", "const": 700 },
+        "assertions": { "type": "integer", "maximum": 2 },
+        "live_agents": { "type": "boolean", "const": true, "description": "работа идёт живым агентам; субагент — только чтение/поиск" },
+        "own_paths_only": { "type": "boolean", "const": true },
+        "rate_limit_429": {
+          "type": "object",
+          "properties": {
+            "waits_s": { "type": "array", "items": { "type": "integer" } },
+            "max_attempts": { "type": "integer" },
+            "never": { "type": "string" }
+          }
+        }
+      }
+    },
+    "context": {
+      "type": "object",
+      "required": ["repo", "branch", "corpus"],
+      "properties": {
+        "repo": { "type": "string" },
+        "branch": { "type": "string" },
+        "corpus": { "type": "string" },
+        "baseline_tests": { "type": "string" },
+        "baseline_corpus": { "type": "string" }
+      }
+    },
+    "report": {
+      "type": "string",
+      "const": "8 строк по-русски: что измерено, числа с интервалом и n, решение, что дальше.",
+      "description": "форма отчёта владельцу"
+    }
+  }
+}

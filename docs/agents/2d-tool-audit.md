@@ -59,8 +59,9 @@ commit/edit с `hist.sync()` и grips.
 ## План фаз
 
 - **P0 — инфраструктура:**
-  1. Мост `session.preview* → state.preview*` в `pointer.js move()` + отрисовка в `draw()`;
-     регрессионный e2e ghost для активной сессии line/circle.
+  1. **Выполнено b000e28:** `syncSessionPreview(state)` + вызовы в pointer/down/cancelStep/key;
+     SP1–SP5 зелёные; база 2286/2284. Доп. minor: numeric input в sessions stepUi не вызывает
+     draw — ghost обновится на следующем mousemove.
   2. Полное покрытие `TOOL_INFO` реестра + unit-тест покрытия.
   3. Исправление generic preview при entity в `state.tmp` (NaN).
   4. `hist.sync()` в Delete и `placeAutoDims/clearAutoDims`.

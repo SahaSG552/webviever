@@ -47,8 +47,8 @@ consts 14 ok/2 FAIL — эти падения существовали до ре
 Это критерий готовности для всех текущих и будущих tool-модулей, включая dimtools,
 curvetools, optools, geomtools, drawtools и selecttools.
 
-Аудит: `docs/agents/2d-tool-audit.md`. Следующий шаг — **P0-1**: мост
-`session.preview* → state.preview*` + регрессионный тест ghost preview.
+Аудит: `docs/agents/2d-tool-audit.md`. **P0-1 выполнен (b000e28)**: мост
+`session.preview* → state.preview*`. Следующий шаг — **P0-2**: покрытие `TOOL_INFO` реестра.
 
 ## 2. Диагноз (факты аудита)
 

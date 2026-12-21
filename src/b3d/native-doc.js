@@ -1286,7 +1286,7 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
     return node;
   };
 
-  const buildObj = (obj, blockWorld) => {
+  const buildObjImpl = (obj, blockWorld) => {
     const t = num(kidv(obj, 'Type'));
     if (t === 4002) return buildPanel(obj, blockWorld);
     if (t === 3001) return buildHolder(obj, blockWorld);
@@ -1764,6 +1764,28 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
       });
     }
     return null;
+  };
+
+  // Флаги Базиса — поле BazisFlags записи Obj (битовая маска). Бит 1 (значение 2)
+  // исключает узел из СМЕТЫ: в выгрузке Базиса estimate="0" (script API
+  // UseInEstimate ← node.useInEstimate, src/scripts/api/model.js). Замер корпуса
+  // (все .b3d со stage model.xml, нативный ридер): BazisFlags&2 ⇔ estimate=0
+  // без исключений — 488 узлов TP / 0 FP / 0 FN (fastener=2 ×277, extrusion/trajbody=30
+  // ×208, panel=6 ×3); у est=1 узлов бит 1 не стоит никогда (блоки несут 1/64/96/97/108).
+  // Остальные биты маски (замер того же корпуса): 4 — cutting=0, 8 — cnc=0,
+  // 16 — docs=0; пока cutting/docs/cnc идут прокси «потомок CSG» в api/model.js —
+  // замена прокси на биты — следующий шаг. Сырое значение храним в node.bazisFlags
+  // (нативный writer его пока не пишет; патч-путь сохранения держит verbatim).
+  const buildObj = (obj, blockWorld) => {
+    const node = buildObjImpl(obj, blockWorld);
+    if (node) {
+      const bf = kid(obj, 'BazisFlags');
+      if (bf) {
+        node.bazisFlags = num(bf.v, 0);
+        if (node.bazisFlags & 2) node.useInEstimate = false;
+      }
+    }
+    return node;
   };
 
   for (const c of modelNode.kids) {

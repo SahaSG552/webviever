@@ -82,6 +82,7 @@ import {
   looksLikeExpr, evaluate,
   openInlineEditor,
 } from './ui/dimsarea.js';
+import { createAutoDimActions } from './ui/autodim-actions.js';
 // Привязки и выделение — одним входом (фасад П4).
 import {
   snapCandidates, orthoPoint, polarPoint, nearestOnEntity,
@@ -4164,35 +4165,17 @@ export function openSketchMode(node, deps) {
 
   const autoDimOpts = { ...AUTO_DIM_DEFAULTS };
 
-  /**
-   * Проставить размеры по БАЗИС. Прежние авторазмеры заменяются.
-   * Цепочки к отверстиям — ближе к детали, габаритные — внешним уровнем.
-   */
-  function placeAutoDims() {
-    const res = autoDims(sk, { ...autoDimOpts, face });
-    if (!res.dims.length) { toast('Нет отверстий — цепочки строить нечего'); return 0; }
-    sk.dims = (sk.dims || []).filter(d => !d || !d.auto);
-    let maxId = 0;
-    for (const d of sk.dims) if (d && d.id > maxId) maxId = d.id;
-    for (const d of res.dims) { d.id = ++maxId; sk.dims.push(d); }
-    draw();
-    refreshPanel();
-    return res.dims.length;
-  }
-
-  /** Убрать авторазмеры (обычные размеры остаются). */
-  function clearAutoDims() {
-    const before = (sk.dims || []).length;
-    sk.dims = (sk.dims || []).filter(d => !d || !d.auto);
-    const n = before - sk.dims.length;
-    draw();
-    refreshPanel();
-    return n;
-  }
-
-  function autoDimCount() {
-    return (sk.dims || []).filter(d => d && d.auto).length;
-  }
+  // P0-4 (gap #8): действия авторазмеров вынесены в модуль с hist.sync().
+  const { placeAutoDims, clearAutoDims, autoDimCount } = createAutoDimActions({
+    sk: () => sk,
+    hist,
+    autoDims,
+    autoDimOpts,
+    face: () => face,
+    draw,
+    refreshPanel,
+    toast,
+  });
 
   /**
    * Авторазмер: ведущий размер между двумя точками; если значение совпадает
@@ -5695,6 +5678,8 @@ export function openSketchMode(node, deps) {
         for (const id of state.sel) M.removeEntity(sk, id);
         state.sel.clear();
         state.selGranular = false;
+        solveNow();
+        hist.sync();
         draw();
         refreshPanel();
       }

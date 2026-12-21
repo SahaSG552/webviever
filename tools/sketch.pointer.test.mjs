@@ -679,6 +679,13 @@ test('K16: Del — выделение сущностей: removeEntity по ка
   assert.deepEqual(rm.map(c => c[2]), [3, 4]);
   assert.equal(h.state.sel.size, 0);
   assert.ok(h.calls.includes('solveNow'));
+  // P0-4: Delete фиксирует снимок истории (hist.sync) после solveNow, до draw
+  const syncIdx = h.calls.indexOf('hist.sync');
+  const solveIdx = h.calls.indexOf('solveNow');
+  const drawIdx = h.calls.lastIndexOf('draw');
+  assert.ok(syncIdx > -1, 'hist.sync должен быть вызван после Delete');
+  assert.ok(syncIdx > solveIdx, 'hist.sync должен быть после solveNow');
+  assert.ok(syncIdx < drawIdx, 'hist.sync должен быть до draw');
   assert.equal(h.calls.at(-1), 'draw');
   // getter liveness: новый sk на следующий вызов
   h.target._sk = { id: 'sk-B' };
@@ -686,6 +693,9 @@ test('K16: Del — выделение сущностей: removeEntity по ка
   h.key(h.kev('Backspace'));
   const rm2 = h.calls.filter(c => Array.isArray(c) && c[0] === 'M.removeEntity');
   assert.equal(rm2.at(-1)[1].id, 'sk-B', 'sk читается getter\'ом на каждый вызов key');
+  // второй Delete (Backspace) также фиксирует историю
+  const syncCount = h.calls.filter(c => c === 'hist.sync').length;
+  assert.equal(syncCount, 2, 'каждый Delete/Backspace вызывает hist.sync');
 });
 
 test('K17: Shift+H — глифы ограничений (учёт русской раскладки)', () => {

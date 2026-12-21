@@ -801,6 +801,7 @@ export function createPointerHandlers(deps) {
       state.selGranular = false;
       refreshSelectionInfo();
       solveNow();
+      hist.sync();
       draw();
       return;
     }

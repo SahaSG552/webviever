@@ -49,7 +49,7 @@
     "node tools/scripts.battle-all.mjs"
   ],
   "baseline": {
-    "tests": "2249 всего / 2247 pass / 0 fail (2 skipped)",
+    "tests": "2256 всего / 2254 pass / 0 fail (2 skipped)",
     "corpus_panels": "817/817, полнота 100 %",
     "corpus_tree": "12 файлов, 22 988 узлов, расхождений 0",
     "export_diff": {

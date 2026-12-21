@@ -2440,9 +2440,14 @@ export function openSketchMode(node, deps) {
 
   /** Отменить текущий шаг команды (вернуться на шаг назад / сбросить ввод). */
   function cancelStep() {
-    /* Сессия команды: Esc — шаг назад (Rhino «Undo» в сессии); на первом
-       шаге back() = false — сработает легаси-очистка/отмена команды. */
-    if (state.session && state.session.back()) { syncSessionPreview(state); draw(); return; }
+    /* Сессия команды: Esc — шаг назад (Rhino «Undo» в сессии). На первом
+       шаге back() = false: не оставляем активную сессию перехватывать клики,
+       а отменяем команду целиком (иначе после Esc инструмент «зависает»). */
+    if (state.session) {
+      if (state.session.back()) { syncSessionPreview(state); draw(); return; }
+      cancelCommand();
+      return;
+    }
     state.previewPolys = null;   // фантом операции — отменяем вместе с шагом
     if (state.tmp.length) { state.tmp = []; state.preview = null; }
     if (state.pick != null) state.pick = null;
@@ -3716,13 +3721,23 @@ export function openSketchMode(node, deps) {
   /** Поставить цепочку размеров (последовательная или от базы). */
   function buildDimChain() {
     const mode = state.dimChainMode === 'base' ? 'base' : 'chain';
-    const axis = state.dimAxis || 'x';
+    const axis = state.dimType === 'aligned' ? 'aligned' : (state.dimAxis || 'x');
     const res = dimChain(sk, state.tmp, { mode, axis, offset: 20, side: 1 });
     state.tmp = [];
     state.dimChainMode = 'single';
-    cmd.set(0, 'Укажите первую точку');
-    if (!res.ok) { fail('Цепочка: ' + res.error); draw(); return; }
-    solveNow(); hist.sync(); draw(); refreshPanel();
+    if (!res.ok) {
+      // После завершения попытки не оставляем dim без сессии: клики снова
+      // должны попадать в единичный размер, а не молчать.
+      setTool('dim');
+      fail('Цепочка: ' + res.error);
+      draw();
+      return;
+    }
+    solveNow(); hist.sync();
+    // setTool перезапускает единичный dim-linear сессионный контракт;
+    // без него после Enter цепочка оставляла инструмент без реакции на клики.
+    setTool('dim');
+    refreshPanel();
     toast('Поставлено размеров: ' + res.dims.length, 'ok');
   }
 
@@ -4520,7 +4535,15 @@ export function openSketchMode(node, deps) {
     }
   }
 
-  function setTool(t, variantId) {
+  function setTool(t, variantId, options = {}) {
+    /* chain mode — явное состояние dim-инструмента, а не побочный эффект
+       порядка вызовов. startDimChain передаёт его через options; при смене
+       варианта linear/aligned можно сохранить уже набранные точки цепочки. */
+    const requestedChainMode = options.dimChainMode
+      || (options.keepDimChain && state.dimChainMode) || 'single';
+    const keepChainPoints = t === 'dim' && options.keepDimChain
+      && requestedChainMode !== 'single';
+    const dimChainMode = t === 'dim' ? requestedChainMode : 'single';
     // открытое поле значения закрываем — иначе оно «съедает» следующие клики
     if (activeEditor && activeEditor.input && activeEditor.input.isConnected) {
       activeEditor.cancel();
@@ -4540,7 +4563,11 @@ export function openSketchMode(node, deps) {
         : (mem && list.some(v => v.id === mem) ? mem : list[0].id);
       state.variant = cur;
       rememberVariant(t, cur);
-      cmd.setVariants(list.map(v => ({ id: v.id, title: v.title })), cur, id => setTool(t, id));
+      cmd.setVariants(list.map(v => ({ id: v.id, title: v.title })), cur, id => {
+        const chain = t === 'dim' && state.dimChainMode !== 'single' ? state.dimChainMode : null;
+        const keep = chain && (id === 'dimlinear' || id === 'dimaligned');
+        setTool(t, id, keep ? { dimChainMode: chain, keepDimChain: true } : undefined);
+      });
     } else {
       cmd.setVariants(null);
     }
@@ -4549,7 +4576,7 @@ export function openSketchMode(node, deps) {
       const byVariant = { dimlinear: 'linear', dimaligned: 'aligned', dimradius: 'radius', dimdiameter: 'diameter', dimangle: 'angle' };
       state.dimType = byVariant[state.variant] || state.dimType || 'linear';
     }
-    state.tmp = [];
+    if (!keepChainPoints) state.tmp = [];
     state.preview = null;
     state.previewPolys = null;
     state.pick = null;          // первый контур булевой операции — с новым инструментом сбрасывается
@@ -4559,7 +4586,7 @@ export function openSketchMode(node, deps) {
     state.join = { ids: [] };   // элементы для соединения (JOIN)
     state.explode = null;       // контур для разрыва (EXPLODE)
     state.dimState = { picks: [] };// параметричный размер — выбор объектов
-    state.dimChainMode = 'single';// единичный размер / цепочка / от базы
+    state.dimChainMode = dimChainMode;// единичный размер / цепочка / от базы
     state.previewShape = null;  // предпросмотр фигуры
     state.arcRadius = 0;
     state.hoverTrim = null;     // подсветка элемента в режиме обрезки
@@ -4579,7 +4606,14 @@ export function openSketchMode(node, deps) {
     cmd.begin(t, 0);
     /* Сессия команды (Ф5а): migrated-инструменты получают очередь промптов
        GetPoint; для остальных startSketchSession вернёт null (легаси-путь). */
-    state.session = startSketchSession(t, state.variant, sketchSessionCtx());
+    state.session = state.dimChainMode === 'single'
+      ? startSketchSession(t, state.variant, sketchSessionCtx())
+      : null; // chain mode — легаси-коллектор точек, сессия не перехватывает клики
+    if (t === 'dim' && state.dimChainMode !== 'single') {
+      cmd.set(state.tmp.length, state.tmp.length
+        ? 'Укажите следующую точку цепочки (Enter — построить)'
+        : 'Укажите первую точку цепочки (Enter — построить)');
+    }
     if (MOD_TOOLS.has(t)) {
       // modify-операция (solidcraft Mod): предустановленная выборка — с неё начинаем
       state.mod = newModState();
@@ -4631,9 +4665,8 @@ export function openSketchMode(node, deps) {
     }
     if (t === 'dim') {
       // выбор типа размера — в панели параметров (БАЗИС: тип задаётся параметром команды).
-      // Все типы размера ведут сессионный контракт (P1-1/P1-2): сессия уже запущена,
-      // тип задаёт вариант команды — панель «Тип» показывается только когда сессии
-      // нет (chain mode, см. баг startDimChain в аудите 2D-инструментов).
+      // В единичном режиме сессия уже запущена, тип задаёт вариант команды;
+      // в chain mode сессии нет, поэтому панель «Тип» остаётся доступной.
       state.dimType = state.dimType || 'linear';
       if (!state.session) {
         cmd.param({
@@ -4641,13 +4674,19 @@ export function openSketchMode(node, deps) {
           options: Object.keys(DIM_TYPES).map(k => ({ v: k, t: DIM_TYPES[k] })),
           onChange: v => {
             state.dimState = { picks: [] };
-            // тип размера = вариант команды: перезапуск сессии варианта
-            // (промпты + ghost); setTool сбрасывает chain mode в 'single'
             const byType = {
               linear: 'dimlinear', aligned: 'dimaligned', radius: 'dimradius',
               diameter: 'dimdiameter', angle: 'dimangle'
             };
-            setTool('dim', byType[v] || 'dimlinear');
+            const next = byType[v] || 'dimlinear';
+            const chain = state.dimChainMode !== 'single' ? state.dimChainMode : null;
+            // Chain collector поддерживает линейные размеры; при смене на
+            // radius/diameter/angle явно возвращаемся к единичному сессионному режиму.
+            const keep = chain && (next === 'dimlinear' || next === 'dimaligned');
+            setTool('dim', next, keep
+              ? { dimChainMode: chain, keepDimChain: true }
+              : { dimChainMode: 'single' });
+            if (chain && !keep) toast('Цепочка доступна для линейного и параллельного размера', 'info');
           }
         });
       }

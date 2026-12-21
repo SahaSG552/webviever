@@ -272,13 +272,22 @@ export function createPanelCtx(deps) {
         return res;
       },
       startDimChain: mode => {
-        state.dimChainMode = mode;
+        const chainMode = mode === 'base' || mode === 'chain' ? mode : 'single';
+        // Передаём режим в setTool ЯВНО: иначе setTool сбрасывает его в
+        // 'single' и запускает dimlinear-сессию, которая перехватывает клики
+        // легаси-коллектора цепочки.
+        setTool('dim', null, { dimChainMode: chainMode });
+        // Для hosts с лёгким setTool (и для панельного контекста) режим
+        // фиксируем и здесь; в реальном ui.js это то же значение.
+        state.dimChainMode = chainMode;
         state.tmp = [];
         state.dimState = { picks: [] };
-        setTool('dim');
-        deps.cmd().set(0, mode === 'base'
-          ? 'Укажите точки цепочки «от базы» (Enter — построить)'
-          : 'Укажите точки последовательной цепочки (Enter — построить)');
+        if (chainMode !== 'single') {
+          deps.cmd().set(0, chainMode === 'base'
+            ? 'Укажите точки цепочки «от базы» (Enter — построить)'
+            : 'Укажите точки последовательной цепочки (Enter — построить)');
+        }
+        // для 'single' промпт уже показала запущенная dim-сессия
         draw();
       },
       dimChainMode: () => state.dimChainMode || 'single',

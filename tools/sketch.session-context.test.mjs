@@ -65,7 +65,7 @@ function makeHarness() {
     grooveInfo: () => ({}),
     edgeRows: () => [], edgeSummary: () => ({}), edgeFaces: () => [],
     livePanel: () => target.panel,
-    setTool: t => calls.push(['setTool', t]),
+    setTool: (...args) => calls.push(['setTool', ...args]),
     loadUser: () => { calls.push('loadUser'); return ['p1']; },
     renameProfileInLibrary: (...a) => calls.push(['renameProfile', ...a]),
     deleteProfileInLibrary: (...a) => calls.push(['removeProfile', ...a]),
@@ -165,10 +165,24 @@ test('K3/K4: startDimChain — cmd(getter), setTool, state.dimChainMode', () => 
   calls.length = 0;
   ctx.startDimChain('base');
   assert.equal(state.dimChainMode, 'base');
-  assert.deepEqual(calls.find(c => c[0] === 'setTool'), ['setTool', 'dim']);
+  const setToolCall = calls.find(c => c[0] === 'setTool');
+  assert.deepEqual(setToolCall.slice(0, 2), ['setTool', 'dim']);
+  assert.deepEqual(setToolCall[3], { dimChainMode: 'base' },
+    'режим передаётся в setTool явно, а не теряется его сбросом');
   const cmdCall = calls.find(c => c[0] === 'cmd.set');
   assert.equal(cmdCall[1], 0);
   assert.match(cmdCall[2], /от базы/);
+});
+
+test('K3/K4: startDimChain(single) не перезаписывает промпт запущенной сессии', () => {
+  const { deps, state, calls } = makeHarness();
+  const ctx = createPanelCtx(deps)();
+  calls.length = 0;
+  ctx.startDimChain('single');
+  assert.equal(state.dimChainMode, 'single');
+  assert.deepEqual(calls.find(c => c[0] === 'setTool')[3], { dimChainMode: 'single' });
+  assert.equal(calls.some(c => c[0] === 'cmd.set'), false,
+    'для единичного режима промпт принадлежит сессии');
 });
 
 test('K4: profileLib делегирует в библиотечные функции хоста', () => {

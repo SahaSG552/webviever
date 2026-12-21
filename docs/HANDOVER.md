@@ -93,7 +93,7 @@
 ## 3. Проверка (всё зелёное на момент передачи)
 
 ```bash
-node --test 'tools/*.test.mjs'                      # 2161 тест / 2159 pass / 0 fail
+node --test 'tools/*.test.mjs'                      # 2162 теста / 2160 pass / 0 fail (2 skipped)
 npm run build                                        # сборка проходит
 node tools/b3d-corpus.mjs                            # 10 файлов с эталоном: 817/817 панелей, полнота 100 %
 node tools/b3d-corpus-tree.mjs                       # 12 файлов: 22 988 узлов, расхождений 0
@@ -112,19 +112,17 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
 
 ## 4. Что осталось (по убыванию цены)
 
-1. **Остаток расхождений выгрузки** (`tools/b3d-export-diff.mjs`, замер 21.12):
-   **MEBCOM1217 — 16** (все `anim`), **MEBCOM1169 — 444** (`anim` 420, `estimate` 24).
-   Закрыто 21.12: matTex/материалы (резолв по точному NAME), MtWidth и ArtPos/Des/Color
-   тел, visible/asmUnit, флаги CSG-потомков, материал importmesh «Noname»/ff00,
-   bbox importmesh (TriData, 84/84), bbox CSG-операнда kid[0] (bbox контейнера
-   в его ЛСК, 76/76; kid[i>0] свои), ccw контуров-окружностей (тег блоба
-   0x14→1 / 0x11→0, 218/218; тег сохраняется в round-trip).
-   Остаток:
-   * `anim` — группа `Anim` узлов 1005/4001/10001 разобрана (REA на 12 файлах:
-     ax1=AxisStart, ax2=AxisEnd, door=Limit??75, shift=Shift??18, dur=1;
-     HasAnimation=false без AnimType или при AxisStart==AxisEnd) — реализация
-     в процессе (сессия script-keeper);
-   * `estimate` — 24 (12 узлов × дубли): дубли веток elastic/journal.
+1. **Остаток расхождений выгрузки** (`tools/b3d-export-diff.mjs`, замер 21.12 после
+   anim): **MEBCOM1217 — 0** (полное совпадение с эталоном, 1531 узел),
+   **MEBCOM1169 — 24** (все `estimate`: ours «1» ≠ эталон «0»; 16 уникальных uid —
+   55869, 68030, 73884, 74267, 86328–86339). Закрыто 21.12: matTex/материалы
+   (резолв по точному NAME), MtWidth и ArtPos/Des/Color тел, visible/asmUnit,
+   флаги CSG-потомков, материал importmesh, bbox importmesh (TriData) и CSG kid[0],
+   ccw (тег блоба окружности), anim (группа Anim 1005/4001/10001, HasAnimation/
+   Animation, writer round-trip).
+   Остаток: `estimate` — правило исключения из сметы (вероятно ветка elastic: в
+   эталоне MEBCOM1169 есть `<elastic>` с вложенными блоками, напр. block 74267) —
+   разбирается сессией; перф-заметка — §4 п.8.
 2. **Ленивый BREP** — одобрен, но **не сделан**: по замерам модель и так появляется за 3 с,
    а выигрыш ленивости — ~11 с фоновой работы; полностью ленивый BREP означает плоские
    панели (без толщины) до первого касания. Сделано вместо этого: пул воркеров 2,

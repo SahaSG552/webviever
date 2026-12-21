@@ -49,17 +49,17 @@
     "node tools/scripts.battle-all.mjs"
   ],
   "baseline": {
-    "tests": "2161 всего / 2159 pass / 0 fail",
+    "tests": "2162 всего / 2160 pass / 0 fail (2 skipped)",
     "corpus_panels": "817/817, полнота 100 %",
     "corpus_tree": "12 файлов, 22 988 узлов, расхождений 0",
     "export_diff": {
-      "MEBCOM1217": 16,
-      "MEBCOM1169": 444,
+      "MEBCOM1217": 0,
+      "MEBCOM1169": 24,
       "was": {
-        "MEBCOM1217": 742,
-        "MEBCOM1169": 2986
+        "MEBCOM1217": 16,
+        "MEBCOM1169": 444
       },
-      "note": "21.12: закрыт ccw (тег блоба окружности) и все габариты (importmesh TriData, CSG kid[0]); остаток — anim (реализация) и estimate (дубли elastic)"
+      "note": "21.12: anim закрыт (MEBCOM1217 — 0); остаток MEBCOM1169 — estimate 24 (ветка elastic)"
     },
     "battle": "225/261 боевых скриптов; недостающих глобалов 17 → 15",
     "open": "модель на экране ~3 с; сборка BREP ~40 мс/панель; нативный документ 674 680 узлов (было 1 986 620)"

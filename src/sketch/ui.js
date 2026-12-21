@@ -2400,6 +2400,9 @@ export function openSketchMode(node, deps) {
       commitCircle, commitCircle2, commitCircle3, finishChain,
       parseRadius, parseWH, FAM, circumcircle3,
       applyChamferBetween, applyConnect, applyOffset, loopsOf,
+      // dim-сессия (P1-1): коммит через createDim хоста (hist.sync внутри),
+      // вершины резолвятся тем же nearestPointId (6 px), что в легаси-потоке
+      createDim, nearestPointId: pt => nearestPointId(pt, 6),
       selIds: () => [...state.sel]
     };
   }
@@ -4634,18 +4637,27 @@ export function openSketchMode(node, deps) {
       cmd.set(0, 'Укажите ребро контура: назначить кромку (повторный клик — снять)');
     }
     if (t === 'dim') {
-      // выбор типа размера — в панели параметров (БАЗИС: тип задаётся параметром команды)
+      // выбор типа размера — в панели параметров (БАЗИС: тип задаётся параметром команды).
+      // linear/aligned ведут сессионный контракт (P1-1): сессия уже запущена, тип
+      // задаёт вариант команды — панель «Тип» показывается только для легаси-типов.
       state.dimType = state.dimType || 'linear';
-      cmd.param({
-        label: 'Тип', value: state.dimType,
-        options: Object.keys(DIM_TYPES).map(k => ({ v: k, t: DIM_TYPES[k] })),
-        onChange: v => {
-          state.dimType = v;
-          state.dimState = { picks: [] };
-          cmd.set(0, toolStep('dim', 0));
-          draw();
-        }
-      });
+      if (!state.session) {
+        cmd.param({
+          label: 'Тип', value: state.dimType,
+          options: Object.keys(DIM_TYPES).map(k => ({ v: k, t: DIM_TYPES[k] })),
+          onChange: v => {
+            state.dimState = { picks: [] };
+            if (v === 'linear' || v === 'aligned') {
+              // сессионный контракт: перезапуск команды варианта (промпты + ghost сессии)
+              setTool('dim', v === 'linear' ? 'dimlinear' : 'dimaligned');
+              return;
+            }
+            state.dimType = v;
+            cmd.set(0, toolStep('dim', 0));
+            draw();
+          }
+        });
+      }
     }
     draw();
   }

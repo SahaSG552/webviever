@@ -7,7 +7,9 @@
  * RhinoMCP/research/rhino_2d_param_map.md).
  *
  * Пилотный набор Ф5а: line, polyline, spline, rect (все варианты),
- * circle (CR/2pt/3pt). Остальные команды переходят на сессии в Ф5б–Ф5г.
+ * circle (CR/2pt/3pt). P1-1 аудита 2D-инструментов: dim linear/aligned
+ * (две вершины → положение размерной линии → createDim). Остальные команды
+ * переходят на сессии в Ф5б–Ф5г.
  */
 import { createSession, GET } from '../session.js';
 import { alignEntities, distributeEntities, setPointAxis } from '../modify.js';
@@ -98,6 +100,30 @@ export function startSketchSession(tool, variant, ctx) {
     },
     onCancel: () => { state.session = null; }
   });
+}
+
+/**
+ * Ghost размерной линии для onDynamic dim-сессии: выносные линии из вершин
+ * к курсору и размерная линия между их проекциями — та же геометрия offset,
+ * что в makeLinearDim (src/sketch/dims.js). Возвращает полилини
+ * [выносная p1, выносная p2, размерная линия] или null (вырожденный отрезок).
+ */
+function dimGhostPolys(p1, p2, cursor, axis) {
+  const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+  let a1, a2;
+  if (axis === 'x') {
+    a1 = { x: p1.x, y: cursor.y }; a2 = { x: p2.x, y: cursor.y };
+  } else if (axis === 'y') {
+    a1 = { x: cursor.x, y: p1.y }; a2 = { x: cursor.x, y: p2.y };
+  } else {
+    const dx = p2.x - p1.x, dy = p2.y - p1.y, len = Math.hypot(dx, dy);
+    if (len < 1e-9) return null;
+    const nx = -dy / len, ny = dx / len;
+    const off = (cursor.x - mid.x) * nx + (cursor.y - mid.y) * ny;
+    a1 = { x: p1.x + nx * off, y: p1.y + ny * off };
+    a2 = { x: p2.x + nx * off, y: p2.y + ny * off };
+  }
+  return [[p1, a1], [p2, a2], [a1, a2]];
 }
 
 /** Описание сессии по инструменту/варианту (или null — легаси-путь). */
@@ -285,6 +311,41 @@ function buildDef(tool, variant, ctx) {
           { x: a.x, y: a.y }, { x: b.x, y: a.y }, { x: b.x, y: b.y },
           { x: a.x, y: b.y }, { x: a.x, y: a.y }
         ];
+      }
+    };
+  }
+
+  /* --- Параметричный размер linear/aligned (P1-1 аудита 2D-инструментов):
+     две вершины → положение размерной линии → createDim. radius/diameter/angle
+     и chain mode остаются на легаси-пути (ui/dimtools.js + inline downInner). --- */
+  if (tool === 'dim') {
+    const type = { dimlinear: 'linear', dimaligned: 'aligned' }[variant || 'dimlinear'];
+    if (!type) return null;   // легаси-типы размера (radius/diameter/angle)
+    if (ctx.state.dimChainMode && ctx.state.dimChainMode !== 'single') return null;  // chain — легаси
+    return {
+      steps: [
+        { get: GET.POINT, key: 'p1', prompt: 'Укажите первую точку (вершину детали)' },
+        { get: GET.POINT, key: 'p2', prompt: 'Укажите вторую точку (вершину детали)' },
+        { get: GET.POINT, key: 'at', prompt: 'Укажите положение размера (размерная линия)' }
+      ],
+      onDynamic: s => {
+        const c = s.cursorPt, p1 = s.results.p1, p2 = s.results.p2;
+        if (!c || !p1) return;
+        if (!p2) { s.preview = [p1, c]; s.previewPolys = null; return; }
+        const axis = type === 'aligned' ? 'aligned' : (ctx.state.dimAxis || 'x');
+        const polys = dimGhostPolys(p1, p2, c, axis);
+        if (polys) { s.previewPolys = polys; s.preview = null; }
+      },
+      onDone: s => {
+        /* Вершины резолвятся по координатам (ctx.nearestPointId — тот же
+           nearestPointId хоста, 6 px: оснап попал ровно в вершину, свободный
+           клик — в пределах pickbox, как в легаси-потоке dimtools.js). */
+        const id1 = ctx.nearestPointId(s.results.p1);
+        const id2 = ctx.nearestPointId(s.results.p2);
+        if (id1 == null || id2 == null) { fail('Укажите точку (вершину) детали — привяжитесь к ней'); return; }
+        /* createDim хоста выполняет solveNow + hist.sync + draw + refreshPanel
+           + toast — undo/redo и dim editing helpers сохраняются. */
+        ctx.createDim(type, { picks: [id1, id2] }, s.results.at);
       }
     };
   }

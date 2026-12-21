@@ -1,7 +1,10 @@
 /**
- * Тесты ui/dimtools.js — input flow dim-веток downInner (Ф1 декомпозиция):
- * linear/aligned (вершины) и radius/diameter/angle (выбор сущности),
- * chain mode passthrough, сообщения cmd/fail.
+ * Тесты ui/dimtools.js — легаси input flow dim-веток downInner (Ф1 декомпозиция):
+ * radius/diameter/angle (выбор сущности), chain mode passthrough, сообщения cmd/fail.
+ *
+ * linear/aligned migrated на сессионный контракт (P1-1, ui/sessions.js):
+ * активная сессия перехватывает клики в downInner раньше этого обработчика,
+ * поэтому обработчик для них возвращает false.
  *
  * Запуск: node --test tools/sketch.dimtools.test.mjs
  */
@@ -22,7 +25,7 @@ function makeDeps(over = {}) {
   const calls = { cmd: [], fail: [], createDim: [], draw: 0 };
   const state = {
     tool: 'dim',
-    dimType: 'linear',
+    dimType: 'radius',
     dimState: { picks: [] },
     dimChainMode: 'single',
     ...over.state,
@@ -30,7 +33,6 @@ function makeDeps(over = {}) {
   const deps = {
     state,
     cmd: { set: (...a) => calls.cmd.push(a) },
-    nearestPointId: over.nearestPointId || (() => 11),
     pickEntity: over.pickEntity || (() => null),
     createDim: (type, D, p) => calls.createDim.push({ type, picks: [...D.picks], p }),
     fail: m => calls.fail.push(m),
@@ -55,35 +57,14 @@ test('dimtools: chain mode — false (inline downInner)', () => {
   eq(h(ev, raw, p), false);
 });
 
-test('dimtools: linear — две вершины → createDim', () => {
-  const { deps, state, calls } = makeDeps();
-  const h = createDimToolsHandler(deps);
-  eq(h(ev, raw, p), true, 'первый клик отработан');
-  eq(state.dimState.picks.length, 1, 'первая вершина');
-  eq(calls.cmd.at(-1)[0], 1, 'шаг 1');
-  eq(h(ev, raw, p), true, 'второй клик отработан');
-  eq(state.dimState.picks.length, 2, 'вторая вершина');
-  eq(calls.cmd.at(-1)[0], 2, 'шаг 2');
-  eq(h(ev, raw, p), true, 'третий клик отработан');
-  eq(calls.createDim.length, 1, 'createDim вызван');
-  eq(calls.createDim[0].type, 'linear');
-  eq(calls.createDim[0].picks.length, 2, 'picks переданы');
-});
-
-test('dimtools: aligned — как linear', () => {
-  const { deps, calls } = makeDeps({ state: { dimType: 'aligned' } });
-  const h = createDimToolsHandler(deps);
-  h(ev, raw, p); h(ev, raw, p); h(ev, raw, p);
-  eq(calls.createDim.length, 1);
-  eq(calls.createDim[0].type, 'aligned');
-});
-
-test('dimtools: linear — промах по вершине даёт fail', () => {
-  const { deps, calls } = makeDeps({ nearestPointId: () => null });
-  const h = createDimToolsHandler(deps);
-  eq(h(ev, raw, p), true);
-  eq(calls.fail.length, 1, 'fail вызван');
-  eq(calls.createDim.length, 0, 'createDim не вызван');
+test('dimtools: linear/aligned migrated на сессию — false (клики перехвачены сессией)', () => {
+  for (const dimType of ['linear', 'aligned']) {
+    const { deps, calls } = makeDeps({ state: { dimType } });
+    const h = createDimToolsHandler(deps);
+    eq(h(ev, raw, p), false, dimType + ': ветка не отработала');
+    eq(calls.createDim.length, 0, dimType + ': createDim не вызван');
+    eq(calls.fail.length, 0, dimType + ': fail не вызван');
+  }
 });
 
 test('dimtools: radius — выбор окружности/дуги → createDim', () => {
@@ -152,10 +133,10 @@ test('dimtools: angle — не отрезок даёт fail', () => {
 });
 
 test('dimtools: dimState создаётся, если отсутствует', () => {
-  const { deps, state } = makeDeps({ state: { dimState: null } });
+  const { deps, state } = makeDeps({ state: { dimType: 'radius', dimState: null } });
   const h = createDimToolsHandler(deps);
-  eq(h(ev, raw, p), true);
-  assert(state.dimState && state.dimState.picks.length === 1, 'dimState инициализирован');
+  h(ev, raw, p);
+  assert(state.dimState && Array.isArray(state.dimState.picks), 'dimState инициализирован');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

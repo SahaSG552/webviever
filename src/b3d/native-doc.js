@@ -443,6 +443,10 @@ export function buildNativeDocument(model, opts = {}) {
       transNode(pose),
       g('Params'),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
+      // MtWidth — ширина материала профиля (читается в buildObj →
+      // body.matWidth). Пишем только если задана, в порядке полей эталона
+      // MEBCOM1217: Mat, MtWidth, Thickness, Contour.
+      ...(b.matWidth !== undefined ? [n5('MtWidth', num(b.matWidth))] : []),
       n5('Thickness', num(b.thick, 16)),
       b7('Contour', contourBlobOf(b.contour)),
     ];
@@ -1374,6 +1378,14 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         }
         body.contour = contour;
         body.thick = num(kidv(obj, 'Thickness'), 16);
+        // Ширина материала профиля (MtWidth → body.matWidth; выгрузка
+        // matWidth идёт через API MaterialWidth → src/scripts/api/model.js).
+        // Поле есть не у всех профилей (замер по корпусу: 409 из 1226 узлов
+        // 2004; у MEBCOM1217 — 34/34, значения 13/18/20/30 совпадают с
+        // эталонным model.xml). Без поля свойство не задаём: API отдаёт 0,
+        // как и в эталоне (matWidth="0" у профилей без ширины).
+        const mtWidth = kidv(obj, 'MtWidth');
+        if (mtWidth !== undefined) body.matWidth = num(mtWidth);
       } else {
         const prof = primsToContour(kidv(obj, 'Contour'));
         const traj = primsToContour(kidv(obj, 'Trajectory'));

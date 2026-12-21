@@ -221,7 +221,7 @@ test('native: профили (2004) и тела по траектории (2001)
     pos: { x: 10, y: 20, z: 30 }, quat: { x: 0, y: 0, z: 0, w: 1 },
     body: {
       contour: { ccw: true, elems: [{ t: 'circle', c: { x: 0, y: 0 }, r: 12.5 }] },
-      thick: 800, mat: 'Штанга хром', matArt: 'FRM7051',
+      thick: 800, mat: 'Штанга хром', matArt: 'FRM7051', matWidth: 25,
     },
     children: [],
   };
@@ -252,6 +252,7 @@ test('native: профили (2004) и тела по траектории (2001)
   assert.equal(e.body.thick, 800);
   assert.equal(e.body.mat, 'Штанга хром');
   assert.equal(e.body.matArt, 'FRM7051');
+  assert.equal(e.body.matWidth, 25, 'MtWidth (ширина материала) должен пережить round-trip');
   assert.equal(e.body.contour.elems[0].t, 'circle');
   assert.equal(e.body.contour.elems[0].r, 12.5);
   const t = bodies.find((n) => n.type === 'trajbody');
@@ -260,6 +261,7 @@ test('native: профили (2004) и тела по траектории (2001)
   assert.equal(t.body.traj.elems[0].t, 'line');
   assert.equal(t.body.traj.elems[0].p2.x, 128);
   assert.equal(t.body.mat, 'Металл');
+  assert.equal(t.body.matWidth, undefined, 'у trajbody поля MtWidth нет — свойство не должно появиться');
 });
 
 test('native: importmesh (10000) + paramasm (10001) + csg (1004) — round-trip', () => {

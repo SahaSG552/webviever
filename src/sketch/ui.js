@@ -34,6 +34,7 @@ import { createDrawToolsHandler } from './ui/drawtools.js';
 import { createSelectToolsHandler } from './ui/selecttools.js';
 import { createCurveToolsHandler } from './ui/curvetools.js';
 import { createOpToolsHandler } from './ui/optools.js';
+import { createGeomToolsHandler } from './ui/geomtools.js';
 import { worldKeyOf, worldMapOfPoints, WORLD_FREE } from '../ops/world-rules.js';
 import { entityTree } from '../ops/entity-tree.js';
 // Операции детали, профили и параметры — одним входом (фасад П4).
@@ -2593,6 +2594,22 @@ export function openSketchMode(node, deps) {
     filletCandidates, filletCornerPoint, setupFilletParams, commitFillet, filletOpts,
   });
 
+  // Ф1 декомпозиция: geometry-tool ветки downInner (move/rotate, cutout,
+  // xline, auxParallel/auxNormal, bisector) вынесены в ui/geomtools.js.
+  // Фабрика вызывается здесь — все const deps (state, cmd, toast, fail)
+  // уже объявлены; function declarations хоста (hoisted) и импорты
+  // передаются по ссылке без TDZ-проблем. sk — let хоста: читается
+  // через getSk в месте использования.
+  const geomTools = createGeomToolsHandler({
+    state, cmd,
+    getSk: () => sk,
+    pickEntity, fail, draw, toast, refreshPanel, solveNow,
+    newMoveState, captureMovePoints, setupMoveParam,
+    previewMove, previewRotate, commitMove,
+    parseWH, commitCutout,
+    addXLine, parallelLines, normalLine, bisectors,
+  });
+
   function downInner(ev) {
     state.osnapHeld = null;   // новый жест — гистерезис привязки начинается заново
     // панорамирование: средняя или правая кнопка мыши (как в CAD)
@@ -2640,128 +2657,14 @@ export function openSketchMode(node, deps) {
     // вернёт false, downInner падает в конец (как inline).
     if (opTools(ev, raw, p, s)) return;
 
-    /* --- перемещение и поворот (БАЗИС §12.3 «Сдвиг и поворот», §12.2) --- */
-    if (state.tool === 'move' || state.tool === 'rotate') {
-      /* Поток — как в AutoCAD/БАЗИС: объекты → базовая точка → конечная точка.
-         После базовой точки объект ЖИВЫМ ПРЕДПРОСМОТРОМ следует за курсором
-         (FluidCAD: pointermove → dragSolve → перестроение геометрии); клик
-         фиксирует результат — одна запись истории на весь жест. */
-      const MV = state.moveState || (state.moveState = newMoveState());
-      if (MV.phase === 0) {
-        if (MV.picking) {
-          // шаг выбора объектов: берём элемент (остальные — предустановленная выборка)
-          const e = pickEntity(raw);
-          if (!e) { fail('Укажите объект для перемещения'); draw(); return; }
-          if (!ev.shiftKey) state.sel.clear();
-          state.sel.add(e.id);
-          state.selGranular = false;
-          MV.ids = [...state.sel];
-          MV.picking = false;
-          cmd.set(1, 'Укажите базовую точку');
-          draw(); return;
-        }
-        // базовая точка — дальше объект едет за курсором
-        MV.base = p;
-        MV.phase = 1;
-        MV.pts = captureMovePoints(MV.ids);
-        MV.snapshot = JSON.stringify(sk);
-        cmd.set(2, state.tool === 'move'
-          ? 'Укажите конечную точку (или введите Dx, Dy и Enter)'
-          : 'Укажите конечную точку (или введите угол Fi и Enter)');
-        setupMoveParam(MV);
-        draw(); return;
-      }
-      // шаг конечной точки — подтверждение
-      if (state.tool === 'move') {
-        const dx = p.x - MV.base.x, dy = p.y - MV.base.y;
-        if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) { fail('Смещение нулевое'); draw(); return; }
-        previewMove(MV, dx, dy);
-        commitMove(MV, `Перемещено: Dx ${dx.toFixed(1)}, Dy ${dy.toFixed(1)}`);
-      } else {
-        if (Math.hypot(p.x - MV.base.x, p.y - MV.base.y) < 1e-6) { fail('Нужен угол поворота'); draw(); return; }
-        const a = Math.atan2(p.y - MV.base.y, p.x - MV.base.x) * 180 / Math.PI;
-        previewRotate(MV, a);
-        commitMove(MV, `Поворот: ${a.toFixed(1)}°`);
-      }
-      return;
-    }
+    // Ф1 декомпозиция: geometry-tool ветки (move/rotate, cutout, xline,
+    // auxParallel/auxNormal, bisector) делегируются ui/geomtools.js. Если
+    // ни одна ветка не подошла — handler вернёт false, downInner падает
+    // в конец (как inline).
+    if (geomTools(ev, raw, p)) return;
     /* --- modify-операции solidcraft (Mod): зеркало / копия / масштаб / массив --- */
     if (MOD_TOOLS.has(state.tool)) {
       modifyClick(ev, p, raw);
-      return;
-    }
-    /* --- вырез: прямоугольник. Внутри детали — внутренний контур (вырез в теле),
-           пересекающий край — частичный вырез в торце (выемка в контуре) --- */
-    if (state.tool === 'cutout') {
-      /* Вырез (БАЗИС): прямоугольный — с размерами в панели параметров,
-         либо произвольный контур — последовательностью вершин (Enter — замкнуть). */
-      const C = state.cutState || (state.cutState = { pts: [] });
-      if (!C.pts.length) {
-        C.pts = [p];
-        cmd.set(1, 'Задайте размеры выреза (Ш*В) или укажите вершины контура (Enter — замкнуть)');
-        cmd.param({ label: 'Ш×В', unit: 'мм', value: '', onEnter: v => {
-          const wh = parseWH(v);
-          if (!wh) { fail('Нужно два числа: Ш*В (например 100*60)'); return; }
-          const a = C.pts[0];
-          commitCutout([a, { x: a.x + wh.w, y: a.y + wh.h }]);
-        } });
-        draw(); return;
-      }
-      C.pts.push(p);
-      cmd.set(C.pts.length, 'Укажите следующую вершину выреза (Enter — замкнуть)');
-      draw();
-      return;
-    }
-    /* --- вспомогательные построения (БАЗИС §9.2.4) --- */
-    if (state.tool === 'xline') {
-      // бесконечная прямая через две точки
-      if (!state.tmp.length) { state.tmp = [p]; draw(); return; }
-      const a = state.tmp[0];
-      state.tmp = [];
-      const dx = p.x - a.x, dy = p.y - a.y;
-      if (Math.hypot(dx, dy) < 1e-6) { toast('Нужны две разные точки'); draw(); return; }
-      if (!addXLine(sk, a, dx, dy)) { toast('Не удалось построить прямую'); draw(); return; }
-      // вспомогательная геометрия профиль не трогает — ограничения сохраняются
-      solveNow(); draw(); refreshPanel();
-      toast('Прямая построена (вспомогательная)');
-      return;
-    }
-    if (state.tool === 'auxParallel' || state.tool === 'auxNormal') {
-      // параллельная / нормаль к элементу — через указанную точку
-      if (!state.tmp.length) {
-        const e = pickEntity(raw);
-        if (!e) { toast('Выберите элемент'); draw(); return; }
-        state.tmp = [e];
-        toast(state.tool === 'auxParallel' ? 'Укажите точку для параллельной' : 'Укажите точку для перпендикуляра');
-        draw();
-        return;
-      }
-      const e = state.tmp[0];
-      state.tmp = [];
-      const ids = state.tool === 'auxParallel' ? parallelLines(sk, e, p) : normalLine(sk, e, p);
-      if (!ids.length) { toast('Построение невозможно'); draw(); return; }
-      solveNow(); draw(); refreshPanel();
-      toast(state.tool === 'auxParallel' ? 'Параллельная построена' : 'Перпендикуляр построен');
-      return;
-    }
-    if (state.tool === 'bisector') {
-      // биссектриса угла: два элемента → две биссектрисы
-      if (!state.tmp.length) {
-        const e = pickEntity(raw);
-        if (!e) { toast('Выберите первый элемент'); draw(); return; }
-        state.tmp = [e];
-        toast('Выберите второй элемент');
-        draw();
-        return;
-      }
-      const e1 = state.tmp[0];
-      state.tmp = [];
-      const e2 = pickEntity(raw);
-      if (!e2 || e2.id === e1.id) { toast('Нужны два разных элемента'); draw(); return; }
-      const ids = bisectors(sk, e1, e2);
-      if (!ids.length) { toast('Биссектриса не строится (элементы параллельны)'); draw(); return; }
-      solveNow(); draw(); refreshPanel();
-      toast('Биссектрисы построены');
       return;
     }
     /* --- резиновая нить (БАЗИС §10.1.8): окно → базовая точка → смещение --- */

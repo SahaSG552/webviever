@@ -2622,13 +2622,13 @@ export function openSketchMode(node, deps) {
     clearNonDriving, solveNow, draw, refreshPanel, toast,
   });
 
-  // Ф1 декомпозиция: dim-ветки (linear/aligned) делегируются
-  // ui/dimtools.js. Фабрика вызывается здесь — все const deps
+  // Ф1 декомпозиция: dim-ветки (linear/aligned/radius/diameter/angle)
+  // делегируются ui/dimtools.js. Фабрика вызывается здесь — все const deps
   // уже объявлены; function declarations хоста (hoisted) и импорты
   // передаются по ссылке без TDZ-проблем.
   const dimTools = createDimToolsHandler({
     state, cmd,
-    nearestPointId, createDim, fail, draw,
+    nearestPointId, pickEntity, createDim, fail, draw,
   });
 
   function downInner(ev) {
@@ -2687,9 +2687,9 @@ export function openSketchMode(node, deps) {
     // ui/misc-tools.js. Если ни одна ветка не подошла — handler вернёт
     // false, downInner падает в конец (как inline).
     if (miscTools(ev, raw, p)) return;
-    // Ф1 декомпозиция: dim-ветки (linear/aligned) делегируются
-    // ui/dimtools.js. Если ни одна ветка не подошла — handler вернёт
-    // false, downInner падает в inline dim-блок (как inline).
+    // Ф1 декомпозиция: dim-ветки (linear/aligned/radius/diameter/angle)
+    // делегируются ui/dimtools.js. Если ни одна ветка не подошла — handler
+    // вернёт false (chain mode), downInner падает в inline dim-блок ниже.
     if (dimTools(ev, raw, p)) return;
     /* --- modify-операции solidcraft (Mod): зеркало / копия / масштаб / массив --- */
     if (MOD_TOOLS.has(state.tool)) {
@@ -2698,9 +2698,9 @@ export function openSketchMode(node, deps) {
     }
     if (state.tool === 'dim') {
       /* Параметричный размер (БАЗИС гл. 11): тип выбирается в панели параметров,
-         значение — управляющее ограничение: изменили размер — двинулась геометрия. */
-      const D = state.dimState || (state.dimState = { picks: [] });
-      const type = state.dimType || 'linear';
+         значение — управляющее ограничение: изменили размер — двинулась геометрия.
+         Inline остаётся только режим цепочки; остальные input-типы размера
+         делегированы ui/dimtools.js. */
       // режим цепочки: копим точки, Enter — построить
       if (state.dimChainMode && state.dimChainMode !== 'single') {
         const vid = nearestPointId(raw, 6);
@@ -2709,29 +2709,6 @@ export function openSketchMode(node, deps) {
         cmd.set(state.tmp.length, 'Укажите следующую точку цепочки (Enter — построить)');
         draw(); return;
       }
-      if (D.picks.length === 0) {
-        if (type === 'radius' || type === 'diameter') {
-          const e = pickEntity(raw);
-          if (!e || (e.type !== 'circle' && e.type !== 'arc')) { fail('Укажите окружность или дугу'); draw(); return; }
-          D.picks.push(e.id);
-          cmd.set(1, 'Укажите положение размера (размерная линия)');
-        } else if (type === 'angle') {
-          const e = pickEntity(raw);
-          if (!e || e.type !== 'line') { fail('Укажите отрезок'); draw(); return; }
-          D.picks.push(e.id);
-          cmd.set(1, 'Укажите второй отрезок');
-        }
-        draw(); return;
-      }
-      if (type === 'angle' && D.picks.length === 1) {
-        const e = pickEntity(raw);
-        if (!e || e.type !== 'line') { fail('Укажите второй отрезок'); draw(); return; }
-        D.picks.push(e.id);
-        cmd.set(2, 'Укажите положение размера (размерная линия)');
-        draw(); return;
-      }
-      // последний шаг — положение размерной линии
-      createDim(type, D, p);
       return;
     }
     // Ф1 декомпозиция: drawing-tool ветки (circle2tan/3tan, ellipse, arcTan/arc,

@@ -156,16 +156,26 @@ const BODY_MATERIAL_COLOR = 0xff00;
  */
 const TEXTURE_DISK_ROOT = 'E:\\Работа\\YandexDisk\\Bazis8\\Кабанизм\\#_Текстуры Материалов\\ЛАЙТ\\';
 
+/** Строка БД материалов по правилу Базиса: материал найден ТОЛЬКО при точном
+ *  совпадении NAME (артикул той же строки должен совпадать, если задан).
+ *  Совпадение только по артикулу недостаточно — MEBCOM1169: 59 панелей AGT
+ *  с art=1,name=0 в эталоне без matTex и с matColor="ff00". */
+function materialRow(db, art, name) {
+  if (!db || !db.rows || !db.F) return null;
+  const F = db.F;
+  const artS = str(art), nameS = str(name);
+  if (!nameS || F.NAME === undefined) return null;
+  const row = db.rows.find((r) => str(r[F.NAME]) === nameS);
+  if (!row) return null;
+  if (artS && F.ARTICLE !== undefined && str(row[F.ARTICLE]) !== artS) return null;
+  return row;
+}
+
 /** Относительный путь текстуры материала из БД (поле TEXTURE), '' если текстуры нет. */
 function materialTextureRel(db, art, name) {
-  if (!db || !db.rows || !db.F) return '';
-  const F = db.F;
-  const artS = str(art), nameS = str(name).toLowerCase();
-  let row = null;
-  if (artS && F.ARTICLE !== undefined) row = db.rows.find((r) => str(r[F.ARTICLE]) === artS);
-  if (!row && nameS && F.NAME !== undefined) row = db.rows.find((r) => str(r[F.NAME]).toLowerCase() === nameS);
-  if (!row || F.TEXTURE === undefined) return '';
-  return str(row[F.TEXTURE]);
+  const row = materialRow(db, art, name);
+  if (!row || db.F.TEXTURE === undefined) return '';
+  return str(row[db.F.TEXTURE]);
 }
 
 /** Абсолютный путь текстуры: префикс БД («ЛАЙТ\»/`«Текстура\») заменяется корнем диска. */
@@ -280,6 +290,20 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
   /** БД материалов для API текстур: инъекция из `createScriptRuntime({materialDb})`,
    *  иначе кэш, загруженный приложением (`src/materials.js → loadMaterials()`). */
   const scriptMaterialsDb = () => host.materialDb || materialsCache() || null;
+
+  /** Потомок CSG-узла (операнд булевой операции или его содержимое):
+   *  в Базисе исключён из раскроя/ЧПУ/документации/сметы — cutting/docs/
+   *  estimate=0, cnc="0" (MEBCOM1169: extrusion с parent=csg и fastener
+   *  внутри блоков CSG). Сам CSG-узел флаги сохраняет; видимость на флаги
+   *  не влияет (limits visible=0 с флагами 1 — в обоих эталонах). */
+  const inCsgAncestor = (n) => {
+    let p = sceneRoot() ? findParentOf(sceneRoot(), n) : null;
+    while (p) {
+      if (p.type === 'csg') return true;
+      p = findParentOf(sceneRoot(), p);
+    }
+    return false;
+  };
 
   const cache = new Map();          // узел → обёртка (идентичность, см. шапку)
   /* Обратная карта: обёртка → узел. Нужна для объектов, которых НЕТ в дереве
@@ -626,10 +650,10 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
      * условие по visible убраны (у не-limits узлов visible всегда 1, поведение
      * не меняется).
      */
-    get UseInCutting() { return node.useInCutting !== false; },
-    get UseInDocs() { return node.useInDocs !== false; },
-    get UseInEstimate() { return node.useInEstimate !== false; },
-    get UseInCNC() { return node.useInCnc !== false; },
+    get UseInCutting() { return !inCsgAncestor(node) && node.useInCutting !== false; },
+    get UseInDocs() { return !inCsgAncestor(node) && node.useInDocs !== false; },
+    get UseInEstimate() { return !inCsgAncestor(node) && node.useInEstimate !== false; },
+    get UseInCNC() { return !inCsgAncestor(node) && node.useInCnc !== false; },
     get FurnType() {
       const a = state().article || {};
       return str(node.furnType) || str(a.furnType);
@@ -1076,7 +1100,10 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
           Article: m.art,
           Thickness: thicknessOf(node),
           MaterialName: materialNameOf(p),
-          DiffuseColor: Number.isFinite(local) && local !== 0 ? local : DEFAULT_MATERIAL_COLOR,
+          /* Неизвестный материал (NAME не совпал с БД) в Базисе даёт
+             matColor="ff00", а не дефолт 0x7FB6F6 (MEBCOM1169, 59 панелей). */
+          DiffuseColor: Number.isFinite(local) && local !== 0 ? local
+            : (materialRow(scriptMaterialsDb(), m.art, m.name) ? DEFAULT_MATERIAL_COLOR : BODY_MATERIAL_COLOR),
           Width: 0,
           /* Путь к текстуре материала (BД материалов → диск). В Базисе
              `Material.Path` — относительный путь из БД (TEXTURE), а
@@ -1302,12 +1329,36 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
             MaterialName: materialNameOf(body),
             DiffuseColor: body.color !== undefined && body.color !== null ? num(body.color) : BODY_MATERIAL_COLOR,
             Width: body.matWidth === undefined ? 0 : num(body.matWidth),
-            Path() { return materialTextureRel(scriptMaterialsDb(), m.art, m.name); },
-            PathAbsolute() { return materialTextureAbs(scriptMaterialsDb(), m.art, m.name, host.textureRoot); },
+            /* У тел в эталонах matTex нет и matColor всегда «ff00» — материал
+               тела не резолвится в БД (BODY-MATTEX=0 в MEBCOM1169/1217). */
+            Path() { return ''; },
+            PathAbsolute() { return ''; },
           };
         },
         get MaterialWidth() { return num(body.matWidth); },
         set MaterialWidth(v) { body.matWidth = num(v); },
+      });
+    }
+    if (node.type === 'importmesh') {
+      // Импортированный меш (TriData, 10000): материал по умолчанию в Базисе —
+      // «Noname» цвета 0xFF00, текстуры нет (MEBCOM1169: 84 узла, эталон
+      // пишет <body mat="Noname" matColor="ff00">).
+      if (!node.body || typeof node.body !== 'object') node.body = {};
+      const ib = node.body;
+      return merge(base, {
+        get MaterialName() { return ib.mat ? materialNameOf(ib) : 'Noname'; },
+        set MaterialName(v) { const m = splitMaterialName(v); ib.mat = m.name; ib.matArt = m.art; },
+        get Material() {
+          return {
+            Name: ib.mat || 'Noname',
+            Article: ib.matArt || '',
+            DiffuseColor: BODY_MATERIAL_COLOR,
+            Width: 0,
+            Path() { return ''; },
+            PathAbsolute() { return ''; },
+          };
+        },
+        get MaterialWidth() { return undefined; },
       });
     }
     // Чертёжные тела: габаритная рамка (limits), размер (size3d), линия

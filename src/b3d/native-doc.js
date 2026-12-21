@@ -439,9 +439,14 @@ export function buildNativeDocument(model, opts = {}) {
     const kids = [
       i('Type', old999 ? 999 : 2004),
       s('Name', node.name || ''),
+      // ArtPos/Des/Color — только если были в записи (ридер buildObj),
+      // чтобы round-trip не добавлял пустых полей.
+      ...(node.artPos !== undefined && node.artPos !== null ? [s('ArtPos', String(node.artPos))] : []),
+      ...(node.desig ? [s('Des', node.desig)] : []),
       i('ID', allocId(node)),
       transNode(pose),
       g('Params'),
+      ...(node.color !== undefined ? [i('Color', num(node.color))] : []),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
       // MtWidth — ширина материала профиля (читается в buildObj →
       // body.matWidth). Пишем только если задана, в порядке полей эталона
@@ -478,10 +483,13 @@ export function buildNativeDocument(model, opts = {}) {
     return g('Obj',
       i('Type', 2001),
       s('Name', node.name || ''),
+      ...(node.artPos !== undefined && node.artPos !== null ? [s('ArtPos', String(node.artPos))] : []),
+      ...(node.desig ? [s('Des', node.desig)] : []),
       i('ID', allocId(node)),
       i('BazisFlags', 0),
       transNode(pose),
       g('Params'),
+      ...(node.color !== undefined ? [i('Color', num(node.color))] : []),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
       b7('Trajectory', traj),
       b7('Contour', prof));
@@ -1398,12 +1406,21 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
       }
       if (mParts[0]) body.mat = mParts[0];
       if (mParts[1]) body.matArt = mParts[1];
+      // ArtPos/Des/Color — поля записи тела (эталон MEBCOM1217: у extrusion
+      // artPos/desig есть, color бывает 0 — «Демпфер», «Штанга»). Читаем только
+      // при наличии, чтобы round-trip не добавлял пустых полей.
+      const artPos = kidv(obj, 'ArtPos');
+      const desig = kidv(obj, 'Des');
+      const color = kidv(obj, 'Color');
       const node = {
         type: t === 2004 ? 'extrusion' : 'trajbody',
         name: kidv(obj, 'Name') || '',
+        ...(artPos !== undefined && artPos !== null ? { artPos } : {}),
+        ...(desig ? { desig } : {}),
         uid: num(kidv(obj, 'ID')),
         pos: posOfTrans(tr),
         quat: quatOfTrans(tr),
+        ...(color !== undefined ? { color: num(color) } : {}),
         body,
         visible: visOf(obj),
         children: [],

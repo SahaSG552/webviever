@@ -682,6 +682,89 @@ export function setDraftBaseVisible(group, on) {
  * пересобрать один узел после правки (например, замена крепежа) — без
  * пересборки всей сцены.
  */
+/**
+ * Каркас фурнитуры — компактная сцена БЕЗ слияния геометрии объектов выбора.
+ *
+ * buildFastenerFrame (src/furn/view.js) вешает на КАЖДОЕ сверление группу-part
+ * { невидимый меш тела (зона выбора) + LineSegments рёбер }; у крепежа без
+ * сверлений — part { невидимая зона выбора + крестик-маркер }. На боевой модели
+ * (MEBCOM1169: 2048 крепежей, 3450 сверлений) это ~5,5 тыс. лишних групп и
+ * 7,1 тыс. мешей тел сверлений, которые НИЧЕГО не рисуют (holeBodyMaterial:
+ * colorWrite:false, depthWrite:false, opacity:0), но каждый даёт draw call.
+ *
+ * Что делает здесь (геометрия объектов выбора НЕ трогается):
+ *   • part-группы снимаются — их дети пере-вешаются прямо в каркас (трансформ
+ *     part identity, локальные трансформы детей не меняются);
+ *   • материалу тел сверлений ставится visible=false: в основном проходе меши
+ *     вообще не попадают в список отрисовки (draw call исчезает — они и так
+ *     не писали ни цвет, ни глубину), а в GPU-id проходе материал подменяется
+ *     на id-материал узла, и тела по-прежнему пикятся (Raycaster не проверяет
+ *     material.visible, isShown смотрит только visible самого объекта);
+ *   • видимость part (fast.showHoles) переносится на сам меш/рёбра.
+ *
+ * Рёбра каркаса (LineSegments с userData.furnitureEdge) НЕ имеют userData.node:
+ * они не выбираются, не подсвечиваются, не попадают в снапы и в ghost. У всех
+ * рёбер ОДНОГО крепежа общий материал (edgeMat/issueEdgeMaterial вычисляется
+ * один на каркас), поэтому они сливаются в ОДИН LineSegments — это не может
+ * изменить выбор по объекту, зато минус ~(число сверлений − 1) линий и draw
+ * call на каждый крепёж.
+ */
+function compactFastenerFrame(frame) {
+  if (!frame) return frame;
+  const edgeObjs = [];
+  for (const part of [...frame.children]) {
+    const isPart = part.isGroup && !part.isMesh && !part.isLine && !part.isSprite && !part.isPoints;
+    const kids = isPart ? [...part.children] : [part];
+    const partVisible = part.visible !== false;
+    for (const c of kids) {
+      const ud = c.userData || {};
+      if (c.isMesh && ud.holeBody) {
+        // Тело сверления/зона выбора: материал общий (holeBodyMaterial) —
+        // visible=false idempotentен и снимает draw call во всём кадре.
+        if (c.material && !Array.isArray(c.material)) c.material.visible = false;
+        c.visible = partVisible && c.visible !== false;
+        frame.add(c);
+      } else if (c.isLine && ud.furnitureEdge) {
+        c.visible = partVisible && c.visible !== false;
+        edgeObjs.push(c);
+      } else {
+        frame.add(c);
+      }
+    }
+    if (isPart) frame.remove(part);
+  }
+  if (edgeObjs.length === 1) {
+    frame.add(edgeObjs[0]);
+  } else if (edgeObjs.length > 1) {
+    const lines = new THREE.LineSegments(mergeLineGeometries(edgeObjs), edgeObjs[0].material);
+    lines.userData.furnitureEdge = true;
+    lines.visible = edgeObjs.every(o => o.visible);
+    frame.add(lines);
+  }
+  return frame;
+}
+
+/** Слить геометрию линий в один буфер позиций (локальные трансформы запекаются). */
+function mergeLineGeometries(objs) {
+  const chunks = [];
+  let total = 0;
+  for (const o of objs) {
+    o.updateMatrix();
+    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    g.applyMatrix4(o.matrix);
+    const arr = g.attributes.position.array;
+    chunks.push(arr);
+    total += arr.length;
+    g.dispose();
+  }
+  const pos = new Float32Array(total);
+  let off = 0;
+  for (const arr of chunks) { pos.set(arr, off); off += arr.length; }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return geo;
+}
+
 export function buildNode(n, parent) {
   // ВИДИМОСТЬ: скрытый элемент не строим. Значение может быть числом 0 (дерево
   // пишет n.visible = 0), строкой '0' (model.xml) или false — все три случаи
@@ -772,7 +855,7 @@ export function buildNode(n, parent) {
       // Меша нет (большинство позиций .b3d) — но фурнитура должна быть видна,
       // выделяема и двигаема: проволочный каркас по записям fast.drill.
       const frame = buildFastenerFrame(n);
-      if (frame) o.add(frame);
+      if (frame) o.add(compactFastenerFrame(frame));
     }
   } else if (n.type === 'importmesh') {
     // importmesh нативного .b3d (класс 10000): настоящий треугольный меш

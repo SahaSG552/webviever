@@ -447,50 +447,86 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     return hi > lo ? hi : lo + thicknessOf(node);
   }
 
-  /** Локальный габарит: эталонные gmin/gmax, иначе — по контуру и толщине.
-     * Для блоков (type: 'block') — объединение локальных габаритов детей с учётом их трансформаций. */
-  function localBox(node) {
-    if (node.gmin && node.gmax) return { min: point(node.gmin), max: point(node.gmax) };
-    // Блок: объединяем габариты детей, преобразуя их в ЛСК блока
-    // Контейнеры ЛЮБОГО типа (блок, слой, сборка, сама модель): габарит —
-    // объединение локальных габаритов детей в СК узла. Раньше ветка была
-    // только для `type === 'block'`, и у слоёв (TLayer3D) габарит выходил
-    // пустым (0;0;0..0;0;16) ⇒ мировые габариты модели и её габариты в
-    // выгрузке Базиса не совпадали.
-    if (node.children && node.children.length) {
-      let min = { x: Infinity, y: Infinity, z: Infinity };
-      let max = { x: -Infinity, y: -Infinity, z: -Infinity };
-      let hasAny = false;
-      for (const child of node.children) {
-        const cb = localBox(child);
-        if (cb) {
-          hasAny = true;
-          // Преобразуем 8 углов габарита ребёнка из ЛСК ребёнка в ЛСК блока
-          const childFrame = { pos: child.pos || { x: 0, y: 0, z: 0 }, quat: child.quat || { x: 0, y: 0, z: 0, w: 1 } };
-          for (const cx of [cb.min.x, cb.max.x]) {
-            for (const cy of [cb.min.y, cb.max.y]) {
-              for (const cz of [cb.min.z, cb.max.z]) {
-                const local = { x: cx, y: cy, z: cz };
-                // child -> block: quat * local + pos
-                const r = quatRot([childFrame.quat.x, childFrame.quat.y, childFrame.quat.z, childFrame.quat.w],
-                                  [local.x, local.y, local.z]);
-                const wx = childFrame.pos.x + r[0];
-                const wy = childFrame.pos.y + r[1];
-                const wz = childFrame.pos.z + r[2];
-                min.x = Math.min(min.x, wx);
-                min.y = Math.min(min.y, wy);
-                min.z = Math.min(min.z, wz);
-                max.x = Math.max(max.x, wx);
-                max.y = Math.max(max.y, wy);
-                max.z = Math.max(max.z, wz);
-              }
+  /** Кватернион узла — нормализованный массив [x,y,z,w]. */
+  function quatArrOf(q) {
+    const a = [num(q && q.x), num(q && q.y), num(q && q.z), q && q.w !== undefined ? num(q.w, 1) : 1];
+    const l = Math.hypot(a[0], a[1], a[2], a[3]) || 1;
+    return [a[0] / l, a[1] / l, a[2] / l, a[3] / l];
+  }
+  /** 8 углов bbox, обратное преобразование из ЛСК родителя в ЛСК узла
+      (инверс pos/quat узла) — габарит CSG-операнда в его собственном кадре. */
+  function invBox(box, pos, quat) {
+    const qc = quatConj(quatArrOf(quat));
+    const p = pos || { x: 0, y: 0, z: 0 };
+    const px = num(p.x), py = num(p.y), pz = num(p.z);
+    let min = { x: Infinity, y: Infinity, z: Infinity };
+    let max = { x: -Infinity, y: -Infinity, z: -Infinity };
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      const r = quatRot(qc, [x - px, y - py, z - pz]);
+      min = { x: Math.min(min.x, r[0]), y: Math.min(min.y, r[1]), z: Math.min(min.z, r[2]) };
+      max = { x: Math.max(max.x, r[0]), y: Math.max(max.y, r[1]), z: Math.max(max.z, r[2]) };
+    }
+    return { min, max };
+  }
+  /**
+   * CSG-контейнер, первым ребёнком (операндом) которого является узел, — иначе null.
+   * Замер по эталонам: габарит ПЕРВОГО операнда CSG в Базисе — габарит контейнера,
+   * выраженный в ЛСК операнда (MEBCOM1169: 76/76, включая quat≠identity uid 67980;
+   * LERCOM1059: 4/4), остальные операнды отдают свою геометрию (114/114 и 12/12).
+   * Потомки глубже прямых детей CSG габарит контейнера не наследуют (в MEBCOM1169
+   * их нет вообще; во вложенном CSG операнды отдают свою геометрию, uid 3091/3114).
+   * Вложенный CSG (родитель контейнера — тоже CSG) исключён: в Базисе его габарит
+   * не вычисляется (дефолт 1;1;1, uid 3090/3113), правило на его операндов не действует.
+   */
+  function csgOperandContainer(node) {
+    if (node.type === 'csg') return null;
+    const sr = sceneRoot();
+    if (!sr) return null;
+    const p = findParentOf(sr, node);
+    if (!p || p.type !== 'csg') return null;
+    const kids = (p.children || []).filter((c) => c && typeof c === 'object');
+    if (kids[0] !== node) return null;
+    const gp = findParentOf(sr, p);
+    if (gp && gp.type === 'csg') return null;
+    return p;
+  }
+  /** Объединение габаритов детей boxOf(child) в ЛСК узла (8 углов через pos/quat ребёнка). */
+  function unionChildrenBox(node, boxOf) {
+    let min = { x: Infinity, y: Infinity, z: Infinity };
+    let max = { x: -Infinity, y: -Infinity, z: -Infinity };
+    let hasAny = false;
+    for (const child of node.children) {
+      const cb = boxOf(child);
+      if (cb) {
+        hasAny = true;
+        // Преобразуем 8 углов габарита ребёнка из ЛСК ребёнка в ЛСК узла
+        const childFrame = { pos: child.pos || { x: 0, y: 0, z: 0 }, quat: child.quat || { x: 0, y: 0, z: 0, w: 1 } };
+        for (const cx of [cb.min.x, cb.max.x]) {
+          for (const cy of [cb.min.y, cb.max.y]) {
+            for (const cz of [cb.min.z, cb.max.z]) {
+              const local = { x: cx, y: cy, z: cz };
+              // child -> node: quat * local + pos
+              const r = quatRot([childFrame.quat.x, childFrame.quat.y, childFrame.quat.z, childFrame.quat.w],
+                                [local.x, local.y, local.z]);
+              const wx = childFrame.pos.x + r[0];
+              const wy = childFrame.pos.y + r[1];
+              const wz = childFrame.pos.z + r[2];
+              min.x = Math.min(min.x, wx);
+              min.y = Math.min(min.y, wy);
+              min.z = Math.min(min.z, wz);
+              max.x = Math.max(max.x, wx);
+              max.y = Math.max(max.y, wy);
+              max.z = Math.max(max.z, wz);
             }
           }
         }
       }
-      if (hasAny) return { min, max };
-      return { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
     }
+    if (hasAny) return { min, max };
+    return { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+  }
+  /** Габарит «своей» геометрии узла: рамка, крепёж, тело, панель — без детей и без CSG-правил. */
+  function ownGeomBox(node) {
     // Габаритная рамка (TModelLimits): её размеры — w/h/d из тела, а не
     // «толщина 16» из общего откакта. Раньше рамка давала пустой габарит
     // 0;0;0..0;0;16 ⇒ мировые габариты рамки и её владельцев не совпадали
@@ -522,6 +558,34 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     const lo = zLow(node), hi = zHigh(node);
     if (!bb) return { min: { x: 0, y: 0, z: lo }, max: { x: 0, y: 0, z: hi } };
     return { min: { x: bb.min.x, y: bb.min.y, z: lo }, max: { x: bb.max.x, y: bb.max.y, z: hi } };
+  }
+  /** Габарит «своей» геометрии узла БЕЗ правила CSG-операнда: для контейнеров —
+      объединение intrinsic-боксов детей. Нужен, чтобы габарит CSG-контейнера не
+      зависел от отчётных боксов своих операндов (иначе был бы цикл). */
+  function intrinsicBox(node) {
+    if (node.gmin && node.gmax) return { min: point(node.gmin), max: point(node.gmax) };
+    if (node.children && node.children.length) return unionChildrenBox(node, intrinsicBox);
+    return ownGeomBox(node);
+  }
+  /** Локальный габарит: эталонные gmin/gmax, иначе — по контуру и толщине.
+     * Контейнеры ЛЮБОГО типа (блок, слой, сборка, сама модель): габарит —
+     * объединение габаритов детей в СК узла. Раньше ветка была
+     * только для `type === 'block'`, и у слоёв (TLayer3D) габарит выходил
+     * пустым (0;0;0..0;0;16) ⇒ мировые габариты модели и её габариты в
+     * выгрузке Базиса не совпадали.
+     * CSG-контейнер объединяет intrinsic-боксы детей (отчётный бокс первого
+     * операнда уже содержит габарит контейнера ⇒ был бы цикл), а его первый
+     * операнд отдаёт габарит контейнера в своём ЛСК (см. csgOperandContainer). */
+  function localBox(node) {
+    if (node.gmin && node.gmax) return { min: point(node.gmin), max: point(node.gmax) };
+    // CSG-операнд (первый ребёнок верхнеуровневого CSG): габарит контейнера
+    // в ЛСК операнда. Контейнер считается по intrinsic-боксам детей — цикла нет.
+    const csg = csgOperandContainer(node);
+    if (csg) return invBox(localBox(csg), node.pos, node.quat);
+    if (node.children && node.children.length) {
+      return unionChildrenBox(node, node.type === 'csg' ? intrinsicBox : localBox);
+    }
+    return ownGeomBox(node);
   }
   /** Мировой габарит: 8 углов локального через ToGlobal (проект не «коробка по центру»). */
   function worldBox(node) {

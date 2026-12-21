@@ -93,7 +93,7 @@
 ## 3. Проверка (всё зелёное на момент передачи)
 
 ```bash
-node --test 'tools/*.test.mjs'                      # 2209 тестов / 2207 pass / 0 fail (2 skipped)
+node --test 'tools/*.test.mjs'                      # 2211 тестов / 2209 pass / 0 fail (2 skipped)
 npm run build                                        # сборка проходит
 node tools/b3d-corpus.mjs                            # 10 файлов с эталоном: 817/817 панелей, полнота 100 %
 node tools/b3d-corpus-tree.mjs                       # 12 файлов: 22 988 узлов, расхождений 0
@@ -147,9 +147,9 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
 9. **Корпусная сверка выгрузки (11 эталонов, 21.12)** — MEBCOM1217=0, MEBCOM1169=0;
    остальные файлы (расхождения | топ-группы):
    * LERCOM1055 495, MEBKOMS1001 577, MEBKOM1249 495, MEBCOM1222 463,
-   * NOR475 356, LMRF191D1 327, LERCOM1058 206, LERCOM1059 186,
+   * NOR475 356, LMRF191D1 116, LERCOM1058 206, LERCOM1059 90,
    * NOR518 200, LPPF012OBR 100
-   (замер 21.12 после bbd7a47; правила групп — п.11; ccw закрыт во всём корпусе:
+   (замер 21.12 после e59f0db; правила групп — п.11; ccw закрыт во всём корпусе:
   pipeline ридер→API→эталон 889/889; NOR518 остаток — ТОЛЬКО материалы)
 10. **Чертёжные сущности (draughts, 21.12)**: импорт атрибутов 100 % (limits
     3581/3581, size3d 151/151, line3d/auxline pos/quat — расхождений 0; инструмент
@@ -209,6 +209,11 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
       (71c9412)**: `stateArticleOf(model)` в runtime.js кладёт `rootAsmUnit` в
       article как `_rootAsmUnit`, main.js getModelState отдаёт его; тест
       tools/b3d.asmunit-browser.test.mjs (6/6).
+    * **trajbody bbox** (e59f0db): нативные классы 2001/4006 хранят `Contour`
+      (профиль) и `Trajectory`; профиль.x → нормаль траектории в XY, профиль.y → Z.
+      Габарит = `sweepExtent` из `src/b3d/sweep.js` (протяжка), совпал с эталоном
+      LMRF191D1 до 1e-3 мм. Атрибуты `<body>` (mat/matArt/matWidth/matColor) —
+      отдельная следующая задача.
     * **size3d C** = gsize.y−|len| ∈ {50…111.474} — параметр стиля размера,
       в .b3d не хранится (ownGeomBox 6258801 реализовал выводимое).
 12. **Follow-up 21.12**: identity-баг в `primsToContour` исправлен (261590a):
@@ -217,8 +222,9 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
     NOR518 AreaStep разобран (сессия 4aaa7f11), всё кроме материалов закрыто
     (359edf3 ccw, bbd7a47 bbox/matWidth/asmUnit): **остаток 200 — ТОЛЬКО
     материалы** (matColor=106 + matTex=94, ждут активной БД владельца, п.11).
-    Follow-up: LMRF191D1 trajbody «Уплотнитель» — 10 узлов с fallback вместо
-    геометрии (в работе); LERCOM1059 matWidth=2 на `<body>` — пре-существующие.
+    Follow-up: trajbody bbox закрыт (e59f0db). Остаток LMRF191D1 116 —
+    matColor=79, mat/matArt/matWidth по 10 у `<body>` trajbody, matTex=6, desig=1;
+    следующие задачи — body-атрибуты trajbody и LERCOM1059 matWidth=2 на `<body>`.
 
 ## 5. Ростер агентов
 

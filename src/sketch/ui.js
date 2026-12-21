@@ -35,6 +35,7 @@ import { createCurveToolsHandler } from './ui/curvetools.js';
 import { createOpToolsHandler } from './ui/optools.js';
 import { createGeomToolsHandler } from './ui/geomtools.js';
 import { createMiscToolsHandler } from './ui/misc-tools.js';
+import { createDimToolsHandler } from './ui/dimtools.js';
 import { worldKeyOf, worldMapOfPoints, WORLD_FREE } from '../ops/world-rules.js';
 import { entityTree } from '../ops/entity-tree.js';
 // Операции детали, профили и параметры — одним входом (фасад П4).
@@ -2621,6 +2622,15 @@ export function openSketchMode(node, deps) {
     clearNonDriving, solveNow, draw, refreshPanel, toast,
   });
 
+  // Ф1 декомпозиция: dim-ветки (linear/aligned) делегируются
+  // ui/dimtools.js. Фабрика вызывается здесь — все const deps
+  // уже объявлены; function declarations хоста (hoisted) и импорты
+  // передаются по ссылке без TDZ-проблем.
+  const dimTools = createDimToolsHandler({
+    state, cmd,
+    nearestPointId, createDim, fail, draw,
+  });
+
   function downInner(ev) {
     state.osnapHeld = null;   // новый жест — гистерезис привязки начинается заново
     // панорамирование: средняя или правая кнопка мыши (как в CAD)
@@ -2677,6 +2687,10 @@ export function openSketchMode(node, deps) {
     // ui/misc-tools.js. Если ни одна ветка не подошла — handler вернёт
     // false, downInner падает в конец (как inline).
     if (miscTools(ev, raw, p)) return;
+    // Ф1 декомпозиция: dim-ветки (linear/aligned) делегируются
+    // ui/dimtools.js. Если ни одна ветка не подошла — handler вернёт
+    // false, downInner падает в inline dim-блок (как inline).
+    if (dimTools(ev, raw, p)) return;
     /* --- modify-операции solidcraft (Mod): зеркало / копия / масштаб / массив --- */
     if (MOD_TOOLS.has(state.tool)) {
       modifyClick(ev, p, raw);
@@ -2706,11 +2720,6 @@ export function openSketchMode(node, deps) {
           if (!e || e.type !== 'line') { fail('Укажите отрезок'); draw(); return; }
           D.picks.push(e.id);
           cmd.set(1, 'Укажите второй отрезок');
-        } else {
-          const vid = nearestPointId(raw, 6);
-          if (vid == null) { fail('Укажите точку (вершину) детали — привяжитесь к ней'); draw(); return; }
-          D.picks.push(vid);
-          cmd.set(1, 'Укажите вторую точку');
         }
         draw(); return;
       }
@@ -2718,13 +2727,6 @@ export function openSketchMode(node, deps) {
         const e = pickEntity(raw);
         if (!e || e.type !== 'line') { fail('Укажите второй отрезок'); draw(); return; }
         D.picks.push(e.id);
-        cmd.set(2, 'Укажите положение размера (размерная линия)');
-        draw(); return;
-      }
-      if ((type === 'linear' || type === 'aligned') && D.picks.length === 1) {
-        const vid = nearestPointId(raw, 6);
-        if (vid == null) { fail('Укажите вторую точку (вершину) детали'); draw(); return; }
-        D.picks.push(vid);
         cmd.set(2, 'Укажите положение размера (размерная линия)');
         draw(); return;
       }

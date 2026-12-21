@@ -6,6 +6,9 @@
 //
 // Поля — как в прежнем DBConvert-снимке. Числа остаются строками (так их читает UI),
 // boolean — '1'/'0'. Текстура/цвет — из PARAM_TEXTURE, кромочные — из MATERIAL_ADVANCE.
+// TEXTURE нормализуется: в FDB префикс «ЛАЙТ\», в публикации — «Текстура\»
+// (правило владельца: БД «Текстура\<путь>» → диск «…\Кабанизм\#_Текстуры Материалов\ЛАЙТ\<путь>»;
+// см. docs/HANDOVER.md §4 п.5, коммит f830aed).
 //
 // Запуск:
 //   node tools/materials-fdb-export.mjs [--db PATH] [--out PATH] [--port 14357]
@@ -142,6 +145,12 @@ export function effectiveGroupType(id, groups) {
   return 1;
 }
 
+/** Нормализация TEXTURE-пути: префикс «ЛАЙТ\» (как в FDB) → «Текстура\» (как в публикации).
+ *  Остальные пути не трогаем. */
+export function normalizeTexturePath(p) {
+  return p.startsWith('ЛАЙТ\\') ? 'Текстура\\' + p.slice('ЛАЙТ\\'.length) : p;
+}
+
 /** Прочитать FDB через isql → массив строк. */
 export function readMaterialsFdb(dbFile = DB, opts = {}) {
   const fb = opts.fb || FB;
@@ -181,11 +190,13 @@ export function readMaterialsFdb(dbFile = DB, opts = {}) {
   const iTypeName = MATERIAL_FIELDS.indexOf('TYPE_NAME');
   const iTape = MATERIAL_FIELDS.indexOf('ISTAPE');
   const iGroup = MATERIAL_FIELDS.indexOf('ID_GRM');
+  const iTexture = MATERIAL_FIELDS.indexOf('TEXTURE');
   for (const row of rows) {
     const type = effectiveGroupType(Number(row[iGroup]), groups);
     row[iType] = String(type);
     row[iTypeName] = TYPE_NAMES[type] || TYPE_NAMES[1];
     row[iTape] = type === 3 && row[iTape] === '1' ? '1' : '0';
+    row[iTexture] = normalizeTexturePath(row[iTexture]);
   }
   return rows;
 }

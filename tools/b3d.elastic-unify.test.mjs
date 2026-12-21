@@ -20,11 +20,14 @@ import { parseRecords } from '../src/b3d/records.js';
 import { toViewerModel } from '../src/b3d/adapter.js';
 import { planElasticResize } from '../src/b3d/elastic.js';
 import { planElasticResizeModel } from '../src/b3d/elastic-model.js';
+import { findCorpusByName } from './corpus-files.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const CORPUS = 'E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ';
-const FILE = path.join(CORPUS, 'LMZHF673D1.b3d');
-const hasCorpus = fs.existsSync(FILE);
+// Файл корпуса ищется РЕКУРСИВНО по имени во всём дереве CNC/- Projects
+// (tools/corpus-files.mjs); если найдено несколько копий — тестируются
+// КАЖДАЯ (пути отсортированы); копий нет — skip с причиной.
+const FILE_NAME = 'LMZHF673D1.b3d';
+const fileMatches = findCorpusByName(FILE_NAME);
 
 async function readRoots(file) {
   const buf = fs.readFileSync(file);
@@ -45,8 +48,9 @@ function elasticBlocks(model) {
 }
 
 test('движки ресайза эквивалентны: сдвиги узлов и позиции плоскостей совпадают', async (t) => {
-  if (!hasCorpus) return t.skip('корпус .b3d недоступен');
+  if (!fileMatches.length) return t.skip(FILE_NAME + ' не найден в дереве корпуса');
 
+  for (const FILE of fileMatches) {
   const rootsA = await readRoots(FILE);
   const rootsB = await readRoots(FILE);
   const model = toViewerModel(rootsB);
@@ -96,7 +100,8 @@ test('движки ресайза эквивалентны: сдвиги узл�
     }
   }
 
-  assert.ok(checkedBlocks > 0, 'проверен хотя бы один блок');
-  assert.ok(checkedShifts > 0, 'проверены сдвиги узлов');
-  assert.ok(checkedPlanes > 0, 'проверены позиции плоскостей');
+  assert.ok(checkedBlocks > 0, 'проверен хотя бы один блок: ' + FILE);
+  assert.ok(checkedShifts > 0, 'проверены сдвиги узлов: ' + FILE);
+  assert.ok(checkedPlanes > 0, 'проверены позиции плоскостей: ' + FILE);
+  }
 });

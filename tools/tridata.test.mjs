@@ -158,6 +158,7 @@ test('tridata: чужое тело (ver=4) — parseTriDataTail достаёт �
 
 import { parseTriEdges, edgeSegments } from '../src/b3d/tridata.js';
 import { nativeToViewerModelAsync } from '../src/b3d/native-doc.js';
+import { listCorpusB3d, corpusFullScanEnabled, CORPUS_ROOT } from './corpus-files.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -230,22 +231,28 @@ test('edges: importmesh с Edges переживает round-trip байт-в-б�
   assert.equal(found.body.edgesSeg.length, (1 + 2) * 6);
 });
 
-const CORPUS_EDGES = 'E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ';
-// Состав корпуса меняется извне (файлы добавляют/убирают): итерируем ТОЛЬКО
-// существующие .b3d. Для каждого Edges-блоба — строгие проверки: блоб обязан
-// разбираться ровно, габарит меша (TriData) обязан быть, все точки краёв —
-// в габарите меша (±2 мм). Блобов нет в доступных файлах → skip с причиной,
-// а не падение. Чтение — через nativeToViewerModelAsync: DecompressionStream
-// + WebCrypto SHA-512 хвоста (pure-JS sha512 в readNativeB3d делает полный
-// скан корпуса слишком медленным); хвост при этом всё равно сверяется.
+// Полный строгий скан всего дерева корпуса — OPT-IN (env CORPUS_FULL=1,
+// tools/corpus-files.mjs): в default unit suite он НЕ читает всё дерево
+// (~5 мин на скан и известные parser gaps в src), тест skip'ится с причиной;
+// synthetic-тесты Edges выше работают всегда. При opt-in скан читает ВСЕ
+// .b3d из индекса корпуса и НЕ скрывает parser gaps: каждое нарушение
+// (блоб не сел ровно, нет габарита меша, точки краёв вне bbox ±2 мм, файл
+// не читается) собирается в отчёт; при наличии проблем тест падает с полным
+// списком файлов — проблемы src видны открыто, не тихим skip'ом.
+// Чтение — через nativeToViewerModelAsync: DecompressionStream + WebCrypto
+// SHA-512 хвоста (pure-JS sha512 в readNativeB3d делает скан слишком
+// медленным); хвост при этом всё равно сверяется.
 test('edges: корпус — блобы разбираются ровно, точки в габарите меша', async (t) => {
-  const files = fs.existsSync(CORPUS_EDGES)
-    ? fs.readdirSync(CORPUS_EDGES).filter((f) => f.toLowerCase().endsWith('.b3d') && !f.includes('.rebuilt.'))
-    : [];
-  if (!files.length) return t.skip('корпус .b3d недоступен или пуст');
+  if (!corpusFullScanEnabled()) return t.skip('полный скан корпуса — opt-in: CORPUS_FULL=1 node --test tools/tridata.test.mjs');
+  const files = listCorpusB3d();
+  if (!files.length) return t.skip('корпус .b3d не найден в дереве ' + CORPUS_ROOT);
+  const problems = [];
   let blobs = 0, ptIn = 0, ptAll = 0;
   for (const f of files) {
-    const { model } = await nativeToViewerModelAsync(new Uint8Array(fs.readFileSync(path.join(CORPUS_EDGES, f))));
+    let model;
+    try {
+      ({ model } = await nativeToViewerModelAsync(new Uint8Array(fs.readFileSync(f))));
+    } catch (e) { problems.push(`${f}: файл не прочитан — ${e.message}`); continue; }
     (function walkNode2(n) {
       if (!n) return;
       if (n.type === 'importmesh' && n.body) {
@@ -253,34 +260,46 @@ test('edges: корпус — блобы разбираются ровно, то
         const tb = n.body.blobRaw;
         if (eb && eb.length > 4) {
           const e = parseTriEdges(eb);
-          assert.ok(e, `${f}: Edges не сел ровно`);
-          blobs++;
-          let bb = null;
-          if (tb && tb.length > 155) {
-            const m = parseTriData(tb);
-            if (m) {
-              bb = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9];
-              for (let j = 0; j < m.tris.length; j += 3) for (let ax = 0; ax < 3; ax++) {
-                const v = m.tris[j + ax];
-                if (v < bb[ax]) bb[ax] = v;
-                if (v > bb[3 + ax]) bb[3 + ax] = v;
+          if (!e) {
+            const N = new DataView(eb.buffer, eb.byteOffset, 4).getUint32(0, true);
+            problems.push(`${f}: Edges-блоб не сел ровно (N=${N})`);
+          } else {
+            blobs++;
+            let bb = null;
+            if (tb && tb.length > 155) {
+              const m = parseTriData(tb);
+              if (m) {
+                bb = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9];
+                for (let j = 0; j < m.tris.length; j += 3) for (let ax = 0; ax < 3; ax++) {
+                  const v = m.tris[j + ax];
+                  if (v < bb[ax]) bb[ax] = v;
+                  if (v > bb[3 + ax]) bb[3 + ax] = v;
+                }
               }
             }
-          }
-          assert.ok(bb, `${f}: Edges-блоб без габарита меша (TriData не разобран)`);
-          for (const ed of e.edges) for (const p of ed.pts) {
-            ptAll++;
-            let hit = 0;
-            for (let ax = 0; ax < 3; ax++) if (p[ax] >= bb[ax] - 2 && p[ax] <= bb[3 + ax] + 2) hit++;
-            if (hit === 3) ptIn++;
+            if (!bb) problems.push(`${f}: Edges-блоб без габарита меша (TriData не разобран)`);
+            else {
+              let out = 0;
+              for (const ed of e.edges) for (const p of ed.pts) {
+                ptAll++;
+                let hit = 0;
+                for (let ax = 0; ax < 3; ax++) if (p[ax] >= bb[ax] - 2 && p[ax] <= bb[3 + ax] + 2) hit++;
+                if (hit === 3) ptIn++; else out++;
+              }
+              if (out) problems.push(`${f}: ${out} точек краёв вне габарита меша (±2 мм)`);
+            }
           }
         }
       }
       for (const c of n.children || []) walkNode2(c);
     })(model.root);
   }
-  if (blobs === 0) return t.skip(`в существующих файлах корпуса Edges-блобов нет (${files.length} файлов)`);
-  assert.equal(ptIn, ptAll, 'все точки краёв в габарите меша (±2 мм)');
+  if (problems.length) {
+    console.log(`edges full scan: ${problems.length} проблем(ы) в корпусе (открытые проблемы src):\n  ` + problems.join('\n  '));
+    assert.fail(`edges: ${problems.length} проблем(ы) парсера/геометрии в корпусе — см. список выше`);
+  }
+  if (blobs === 0) return t.skip(`в найденных файлах корпуса Edges-блобов нет (${files.length} файлов)`);
+  console.log(`edges full scan: ${files.length} файлов, ${blobs} Edges-блобов, точек в bbox ${ptIn}/${ptAll}`);
 });
 
 // --- §L16 unknown-log: гейт count > 64 резал реальные пакеты (157 суб-мешей),

@@ -17,10 +17,10 @@ import {
   nativeToViewerModel, nativeToViewerModelAsync,
 } from '../src/b3d/native-doc.js';
 import { readB3d, readB3dSync } from '../src/b3d/readb3d.js';
+import { findCorpusByName } from './corpus-files.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SAMPLES = path.resolve(HERE, '..', 'public', 'samples');
-const CORPUS = 'E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ';
 
 const sampleFiles = fs.readdirSync(SAMPLES).filter((f) => f.toLowerCase().endsWith('.b3d'));
 
@@ -88,10 +88,15 @@ test('native async: обрезанный файл — результат иде�
   assert.deepStrictEqual(rAsync.stats, rSync.stats);
 });
 
-//_layout'ы хвоста боевого корпуса: 64 Б (MEBCOM1221), 128 Б (MEBKOM1244A1,
-// LMAR065), без хвоста (MEBCOM1035Б2, LRAYF924) — поток идёт до EOF.
-// Состав корпуса меняется извне (файлы добавляют/убирают): каждый layout-тест
-// runs только если его файл существует, иначе skip с понятным сообщением.
+//_layout'ы хвоста боевого корпуса (метки — по исходному замеру 19.12.2026):
+// 64 Б (MEBCOM1221), 128 Б (MEBKOM1244A1, LMAR065), без хвоста (MEBCOM1035Б2,
+// LRAYF924) — поток идёт до EOF.
+// Состав корпуса меняется извне (файлы добавляют/перемещают): каждый файл
+// ищется РЕКУРСИВНО по всему дереву CNC/- Projects (tools/corpus-files.mjs).
+// Если найдено несколько копий одного имени — тестируются КАЖДАЯ найденная
+// копия (пути отсортированы); если копий нет — skip с причиной. Контракт
+// sync ≡ async проверяется для каждой найденной копии независимо от её
+// фактического хвоста.
 const CORPUS_LAYOUTS = [
   ['MEBCOM1221.b3d', 'tail64'],
   ['MEBKOM1244A1.b3d', 'tail128'],
@@ -100,15 +105,17 @@ const CORPUS_LAYOUTS = [
   ['LRAYF924.b3d', 'tail0'],
 ];
 for (const [file, layout] of CORPUS_LAYOUTS) {
-  const p = path.join(CORPUS, file);
+  const matches = findCorpusByName(file);
   test(`native async: корпус ${file} (${layout}) — sync ≡ async`,
-    { skip: fs.existsSync(p) ? false : `файл корпуса отсутствует: ${file}` },
+    { skip: matches.length ? false : `файл не найден в дереве корпуса: ${file}` },
     async () => {
-    const buf = new Uint8Array(fs.readFileSync(path.join(CORPUS, file)));
-    assert.deepStrictEqual(await nativeToViewerModelAsync(buf), nativeToViewerModel(buf));
-    const rAsync = await readB3d(buf);
-    const rSync = readB3dSync(buf);
-    assert.deepStrictEqual(rAsync.model, rSync.model);
-    assert.deepStrictEqual(rAsync.stats, rSync.stats);
-  });
+      for (const p of matches) {
+        const buf = new Uint8Array(fs.readFileSync(p));
+        assert.deepStrictEqual(await nativeToViewerModelAsync(buf), nativeToViewerModel(buf), p);
+        const rAsync = await readB3d(buf);
+        const rSync = readB3dSync(buf);
+        assert.deepStrictEqual(rAsync.model, rSync.model, p + ' model');
+        assert.deepStrictEqual(rAsync.stats, rSync.stats, p + ' stats');
+      }
+    });
 }

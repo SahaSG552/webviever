@@ -18,8 +18,8 @@ import vm from 'node:vm';
 
 import { createScriptRuntime } from '../src/scripts/runtime.js';
 import { readB3dSync } from '../src/b3d/readb3d.js';
+import { findCorpusByName } from './corpus-files.mjs';
 
-const CORPUS = 'E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ';
 const BAZIS_SCRIPT = 'E:/Работа/YandexDisk/Bazis8/Скрипты/Кабанизм/AGENTS/export_model_xml.js';
 
 function createRealm() {
@@ -120,12 +120,17 @@ test('движок: Transformation/Position+Rotation, класс Базиса, M
 /* ------------------------------------------------------------------ */
 
 test('выгрузка движка совпадает с выгрузкой Базиса (структура и pos/quat)', (t) => {
-  const b3d = `${CORPUS}/MEBCOM1217.b3d`;
-  const ref = `${CORPUS}/MEBCOM1217.model.xml`;
-  if (!fs.existsSync(b3d) || !fs.existsSync(ref) || !fs.existsSync(BAZIS_SCRIPT)) {
-    t.skip('нет корпуса или боевого скрипта на этой машине');
+  // Пара .b3d + эталон .model.xml ищется РЕКУРСИВНО по имени во всём дереве
+  // корпуса (tools/corpus-files.mjs); если найдено несколько копий — каждая
+  // пара тестируется (пути отсортированы); пар нет → skip с причиной.
+  const pairs = findCorpusByName('MEBCOM1217.b3d')
+    .map((p) => ({ b3d: p, ref: p.replace(/\.b3d$/i, '.model.xml') }))
+    .filter((pr) => fs.existsSync(pr.ref));
+  if (!pairs.length || !fs.existsSync(BAZIS_SCRIPT)) {
+    t.skip('нет пары MEBCOM1217.b3d + .model.xml в дереве корпуса или боевого скрипта на этой машине');
     return;
   }
+  for (const { b3d, ref } of pairs) {
   const { model } = readB3dSync(fs.readFileSync(b3d));
   const scriptText = fs.readFileSync(BAZIS_SCRIPT, 'utf-8').replace(/^﻿/, '');
   const rt = makeRuntime(model.root, 'E:/out/MEBCOM1217.b3d', model.article, {
@@ -176,6 +181,7 @@ test('выгрузка движка совпадает с выгрузкой Б�
   const types = [...new Set([...gotNodes, ...refNodes].map((n) => n.type))].sort();
   for (const ty of types) {
     assert.equal(countType(gotNodes, ty), countType(refNodes, ty),
-      'тип ' + ty + ': движок ' + countType(gotNodes, ty) + ' ≠ Базис ' + countType(refNodes, ty));
+      'тип ' + ty + ': движок ' + countType(gotNodes, ty) + ' ≠ Базис ' + countType(refNodes, ty) + ' (' + b3d + ')');
+  }
   }
 });

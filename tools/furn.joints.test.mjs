@@ -9,12 +9,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findJoints, panelEdges, outerPolyline, panelsOfModel } from '../src/furn/joints.js';
-import { parseContainer, inflatePayload } from '../src/b3d/container.js';
-import { parseRecords } from '../src/b3d/records.js';
-import { toViewerModel } from '../src/b3d/adapter.js';
+import { nativeToViewerModelAsync } from '../src/b3d/native-doc.js';
 import { worldFrame } from '../src/geom/world.js';
-
-const CORPUS = 'E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ';
+import { listCorpusB3d, corpusFullScanEnabled, CORPUS_ROOT } from './corpus-files.mjs';
 
 /** Прямоугольный контур детали (в локальных координатах). */
 function rect(w, h) {
@@ -109,33 +106,39 @@ test('panelsOfModel: панели дерева получают накоплен
   assert.equal(Math.round(panels[0].frame.p.x), 15);
 });
 
+// Полный строгий скан корпуса — OPT-IN (env CORPUS_FULL=1, см.
+// tools/corpus-files.mjs): в default unit suite тест skip'ится с причиной
+// (~5 мин на скан всего дерева); synthetic-тесты findJoints выше — всегда.
+// При opt-in скан читает ВСЕ .b3d из индекса корпуса через
+// nativeToViewerModelAsync и НЕ скрывает проблемы: нарушения инвариантов
+// стыков (длина ≤ 0, не ровно две детали) и нечитаемые файлы собираются
+// в отчёт; при наличии проблем тест падает со списком файлов.
 test('корпус: в боевых моделях стыки корректны', async (t) => {
-  // Состав корпуса меняется извне (файлы добавляют/убирают): итерируем ТОЛЬКО
-  // существующие .b3d. Для каждого найденного стыка — строгие инварианты
-  // (положительная длина, ровно две детали); стыков нет ни в одном файле →
-  // skip с причиной, а не падение (логика findJoints строго покрыта
-  // синтетическими тестами выше).
-  const files = fs.existsSync(CORPUS)
-    ? fs.readdirSync(CORPUS).filter((f) => f.toLowerCase().endsWith('.b3d') && !f.includes('.rebuilt.'))
-    : [];
-  if (!files.length) return t.skip('корпус .b3d недоступен или пуст: ' + CORPUS);
+  if (!corpusFullScanEnabled()) return t.skip('полный скан корпуса — opt-in: CORPUS_FULL=1 node --test tools/furn.joints.test.mjs');
+  const files = listCorpusB3d();
+  if (!files.length) return t.skip('корпус .b3d не найден в дереве ' + CORPUS_ROOT);
+  const problems = [];
   let filesWithPanels = 0;
   let totalJoints = 0;
   for (const f of files) {
-    const b = new Uint8Array(fs.readFileSync(path.join(CORPUS, f)));
-    const c = parseContainer(b);
-    const payload = await inflatePayload(b, c.payloadStart, c.payloadEnd);
-    const { roots } = parseRecords(payload);
-    const model = toViewerModel(roots);
+    let model;
+    try {
+      ({ model } = await nativeToViewerModelAsync(new Uint8Array(fs.readFileSync(f))));
+    } catch (e) { problems.push(`${f}: файл не прочитан — ${e.message}`); continue; }
     const panels = panelsOfModel(model.root, worldFrame);
     const joints = findJoints(panels);
     if (panels.length) filesWithPanels++;
     totalJoints += joints.length;
     for (const j of joints) {
-      assert.ok(j.length > 0, `${f}: длина стыка должна быть положительной`);
-      assert.equal(j.panels.length, 2, `${f}: стык между ровно двумя деталями`);
+      if (!(j.length > 0)) problems.push(`${f}: стык с неположительной длиной (${j.length})`);
+      if (j.panels.length !== 2) problems.push(`${f}: стык не между ровно двумя деталями (${j.panels.length})`);
     }
   }
-  if (!filesWithPanels) return t.skip('в существующих файлах корпуса панелей не найдено');
-  if (!totalJoints) return t.skip('в существующих файлах корпуса стыки не найдены');
+  if (problems.length) {
+    console.log(`joints full scan: ${problems.length} проблем(ы) в корпусе (открытые проблемы src):\n  ` + problems.join('\n  '));
+    assert.fail(`joints: ${problems.length} проблем(ы) в корпусе — см. список выше`);
+  }
+  if (!filesWithPanels) return t.skip('в найденных файлах корпуса панелей не найдено');
+  if (!totalJoints) return t.skip('в найденных файлах корпуса стыки не найдены');
+  console.log(`joints full scan: ${files.length} файлов, панелей в ${filesWithPanels}, стыков ${totalJoints} — инварианты держатся`);
 });

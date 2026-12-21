@@ -22,6 +22,7 @@ import {
 } from '../src/b3d/roles.js';
 import { parseContainer, inflatePayload } from '../src/b3d/container.js';
 import { parseRecords } from '../src/b3d/records.js';
+import { listCorpusB3d, findCorpusByName, CORPUS_ROOT } from './corpus-files.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SAMPLES = path.join(here, '..', 'public', 'samples');
@@ -244,10 +245,11 @@ test('Test.b3d: модель идёт раньше журнала — дедуп
 
 // --- корпус: сверка с эталонами model.xml (пропускается, если корпуса нет) ---
 
-const CORPUS = 'E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ';
-const haveCorpus = fs.existsSync(CORPUS);
+// Корпус ищется РЕКУРСИВНО по всему дереву CNC/- Projects (файлы лежат во
+// вложенных папках и перемещаются) — tools/corpus-files.mjs.
+const corpusFiles = listCorpusB3d();
 
-test('корпус: панели из .b3d совпадают с эталоном model.xml', { skip: !haveCorpus && 'корпус недоступен' }, async (t) => {
+test('корпус: панели из .b3d совпадают с эталоном model.xml', { skip: corpusFiles.length ? false : 'корпус .b3d не найден в дереве ' + CORPUS_ROOT }, async (t) => {
   // ключ совпадения: округление до 3 знаков (как в эталонной XML-выгрузке)
   const r3 = (v) => Math.round(v * 1000) / 1000;
   const key = (name, p) => `${name}@${r3(p.x)};${r3(p.y)};${r3(p.z)}`;
@@ -260,16 +262,16 @@ test('корпус: панели из .b3d совпадают с эталоно�
   }
   const norm = (s) => [...String(s)].map((ch) => (lossy.has(ch) ? ch : '?')).join('');
 
-  const files = fs.readdirSync(CORPUS).filter((f) => f.toLowerCase().endsWith('.b3d'));
+  const files = corpusFiles;
   let totalRef = 0;
   let totalHit = 0;
   let filesWithRef = 0;
   const skippedRefs = [];
   let exactFiles = 0;
-  for (const f of files) {
-    const refFile = path.join(CORPUS, f.replace(/\.b3d$/i, '.model.xml'));
+  for (const file of files) {
+    const refFile = file.replace(/\.b3d$/i, '.model.xml');
     if (!fs.existsSync(refFile)) continue;
-    const b = new Uint8Array(fs.readFileSync(path.join(CORPUS, f)));
+    const b = new Uint8Array(fs.readFileSync(file));
     let tree;
     try {
       const cc = parseContainer(b);
@@ -289,7 +291,7 @@ test('корпус: панели из .b3d совпадают с эталоно�
     if (ref.size === 0) {
       // Эталон БЕЗ панелей с `pos` — это не выгрузка Базиса (например, файл,
       // перезаписанный выгрузкой из вьювера) ⇒ сверять с ним нечего.
-      skippedRefs.push(f);
+      skippedRefs.push(path.basename(file));
       continue;
     }
     const got = new Set(picked.map((p) => key(norm(p.panel.name), p.panel.pos)));
@@ -302,7 +304,7 @@ test('корпус: панели из .b3d совпадают с эталоно�
     totalHit += hit;
     filesWithRef++;
     if (miss === 0 && spur === 0) exactFiles++;
-    else assert.ok(false, `${f}: hit ${hit}, miss ${miss}, spur ${spur}`);
+    else assert.ok(false, `${path.basename(file)}: hit ${hit}, miss ${miss}, spur ${spur}`);
   }
   // Состав корпуса меняется извне: порог — не фиксированное число файлов,
   // а наличие хотя бы одной пары .b3d + .model.xml для сверки. Сверка
@@ -313,9 +315,13 @@ test('корпус: панели из .b3d совпадают с эталоно�
   if (skippedRefs.length) console.log('эталон без pos (не выгрузка Базиса) — пропущен: ' + skippedRefs.join(', '));
 });
 
-const BXF2_FILE = path.join(CORPUS, 'PRZ', '2026', '07 July', 'BZ130726', 'LPUSHF1075.b3d');
-test('корпус: 7004 bxf2 (REVEGO) — контейнер-блок с панелями-детьми (§L11)', { skip: fs.existsSync(BXF2_FILE) ? false : 'нет файла корпуса ' + BXF2_FILE }, async () => {
-  const file = BXF2_FILE;
+// Файл ищется РЕКУРСИВНО по имени во всём дереве корпуса; если найдено
+// несколько копий — тестируются КАЖДАЯ (пути отсортированы); копий нет → skip.
+const bxf2Matches = findCorpusByName('LPUSHF1075.b3d');
+test('корпус: 7004 bxf2 (REVEGO) — контейнер-блок с панелями-детьми (§L11)',
+  { skip: bxf2Matches.length ? false : 'LPUSHF1075.b3d не найден в дереве корпуса' },
+  async () => {
+    for (const file of bxf2Matches) {
   const b = new Uint8Array(fs.readFileSync(file));
   const cc = parseContainer(b);
   const pl = await inflatePayload(b, cc.payloadStart, cc.payloadEnd);
@@ -329,9 +335,10 @@ test('корпус: 7004 bxf2 (REVEGO) — контейнер-блок с пан
     for (const c of n.children || []) walk(c);
   };
   walk(root);
-  assert.ok(wrapper, 'обёртка bxf2 найдена как block');
+  assert.ok(wrapper, 'обёртка bxf2 найдена как block: ' + file);
   let panels = 0;
   const count = (n) => { if (n.type === 'panel') panels++; for (const c of n.children || []) count(c); };
   count(wrapper);
-  assert.ok(panels >= 7, `панелей REVEGO в обёртке: ${panels}`);
-});
+  assert.ok(panels >= 7, `панелей REVEGO в обёртке: ${panels} (${file})`);
+    }
+  });

@@ -1604,6 +1604,12 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     if (node.type === 'trajbody') {
       // Тело по траектории (d.ts): сечение Contour2D и траектория Trajectory2D.
       // Замер: «Создание тела по траектории.js»:11-15 (`contour.Clear()`).
+      // Материал тела читается из нативной записи (Mat → body.mat/matArt,
+      // MtWidth → body.matWidth, native-doc.js). Геттеры MaterialName и
+      // MaterialWidth пробрасывают эти поля в выгрузку Базиса (mat/matArt/
+      // matWidth в <body>). Material и Thickness не задаём: у trajbody в
+      // эталонах нет matColor/matTex/thick — чтобы не менять глобальный
+      // вопрос материалов (matColor/matTex), оставляем их undefined.
       if (!node.body || typeof node.body !== 'object') node.body = {};
       const body = node.body;
       return merge(base, {
@@ -1615,6 +1621,10 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
           if (!body.traj) body.traj = { ccw: true, elems: [] };
           return wrap(body.traj);
         },
+        get MaterialName() { return materialNameOf(body); },
+        set MaterialName(v) { const m = splitMaterialName(v); body.mat = m.name; body.matArt = m.art; },
+        get MaterialWidth() { return body.matWidth === undefined ? undefined : num(body.matWidth); },
+        set MaterialWidth(v) { body.matWidth = num(v); },
       });
     }
     // Контейнеры-списки: блок (structObject) и сборка (TFurnAsm — результат

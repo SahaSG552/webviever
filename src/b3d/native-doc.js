@@ -485,6 +485,9 @@ export function buildNativeDocument(model, opts = {}) {
     const pose = poseIn(hostWorld, world);
     const prof = contourBlobOf(b.prof);
     const traj = contourBlobOf(b.traj);
+    // MtWidth — ширина материала (читается в buildObj → body.matWidth).
+    // Пишем только при наличии, чтобы round-trip не добавлял пустых полей.
+    const mtWidthField = b.matWidth !== undefined ? [n5('MtWidth', num(b.matWidth))] : [];
     if (node.typeCode === 4006) {
       return g('Obj',
         i('Type', 4006),
@@ -494,6 +497,7 @@ export function buildNativeDocument(model, opts = {}) {
         transNode(pose),
         g('Params'),
         s('Mat', MAT_FULL(b.mat, b.matArt)),
+        ...mtWidthField,
         g('GrooveParams', b7('Contour', prof), b7('Trajectory', traj)));
     }
     return g('Obj',
@@ -507,6 +511,7 @@ export function buildNativeDocument(model, opts = {}) {
       g('Params'),
       ...(node.color !== undefined ? [i('Color', num(node.color))] : []),
       s('Mat', MAT_FULL(b.mat, b.matArt)),
+      ...mtWidthField,
       b7('Trajectory', traj),
       b7('Contour', prof));
   };
@@ -1639,6 +1644,14 @@ function nativeModelFromParts(header, document, tail, opts) {
       const matRaw = kidv(obj, 'Mat') || '';
       const mParts = matRaw.split('\r');
       const body = {};
+      // Ширина материала (MtWidth → body.matWidth; выгрузка matWidth идёт
+      // через API MaterialWidth → src/scripts/api/model.js). Поле есть у
+      // профилей 2004 (409 из 1226 узлов) и у тел по траектории 2001
+      // (LMRF191D1: 10/10 узлов, MtWidth=10000 совпадает с эталоном).
+      // Без поля свойство не задаём — API отдаёт undefined, выгрузка не
+      // пишет matWidth (не выдумываем отсутствующие значения).
+      const mtWidth = kidv(obj, 'MtWidth');
+      if (mtWidth !== undefined) body.matWidth = num(mtWidth);
       if (t === 2004) {
         const contour = primsToContour(kidv(obj, 'Contour'));
         if (!contour || !contour.elems.length) {
@@ -1647,14 +1660,6 @@ function nativeModelFromParts(header, document, tail, opts) {
         }
         body.contour = contour;
         body.thick = num(kidv(obj, 'Thickness'), 16);
-        // Ширина материала профиля (MtWidth → body.matWidth; выгрузка
-        // matWidth идёт через API MaterialWidth → src/scripts/api/model.js).
-        // Поле есть не у всех профилей (замер по корпусу: 409 из 1226 узлов
-        // 2004; у MEBCOM1217 — 34/34, значения 13/18/20/30 совпадают с
-        // эталонным model.xml). Без поля свойство не задаём: API отдаёт 0,
-        // как и в эталоне (matWidth="0" у профилей без ширины).
-        const mtWidth = kidv(obj, 'MtWidth');
-        if (mtWidth !== undefined) body.matWidth = num(mtWidth);
       } else {
         const prof = primsToContour(kidv(obj, 'Contour'));
         const traj = primsToContour(kidv(obj, 'Trajectory'));
@@ -1967,6 +1972,9 @@ function nativeModelFromParts(header, document, tail, opts) {
       const body = { prof, traj };
       if (matRaw.split('\r')[0]) body.mat = matRaw.split('\r')[0];
       if (matRaw.split('\r')[1]) body.matArt = matRaw.split('\r')[1];
+      // MtWidth — ширина материала (аналогично 2001/2004).
+      const mtWidth = kidv(obj, 'MtWidth');
+      if (mtWidth !== undefined) body.matWidth = num(mtWidth);
       const node = {
         type: 'trajbody',
         name: kidv(obj, 'Name') || '',

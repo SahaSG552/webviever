@@ -127,7 +127,8 @@ export function parseCount(text, min = 1) {
  *               точечного шага (line: длина L → конец отрезка),
  *     fromPoint?: fn(s, p)=>number — число из точки (number-шаг кликом),
  *     values?: string[]      — для enum,
- *     filter?: fn(obj)=>bool — для object
+ *     filter?: fn(obj)=>bool — для object,
+ *     reject?: string        — сообщение отклонения filter (hooks.onReject)
  *   }],
  *   options?: [{ name, type:'enum'|'flag'|'number'|'boolean'|'string',
  *                values?, value, onChange?(s, name, value) }],
@@ -259,13 +260,17 @@ export function createSession(def, hooks = {}) {
 
   /**
    * Подать объект (элемент скетча) — шаг OBJECT (Rhino GetObject).
-   * Шаг с filter отклоняет неподходящие объекты.
+   * Шаг с filter отклоняет неподходящие объекты; `reject` — сообщение
+   * отклонения (hooks.onReject, по умолчанию молча — как у chamfer/connect).
    * @returns {boolean} шаг принят
    */
   s.object = function (obj) {
     const st = step();
     if (!st || s.done || st.get !== GET.OBJECT) return false;
-    if (st.filter && !st.filter(obj)) return false;
+    if (st.filter && !st.filter(obj)) {
+      if (st.reject && hooks.onReject) hooks.onReject(st.reject);
+      return false;
+    }
     s.results[st.key] = obj;
     advance();
     return true;

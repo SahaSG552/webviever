@@ -8,11 +8,15 @@
  *
  * Пилотный набор Ф5а: line, polyline, spline, rect (все варианты),
  * circle (CR/2pt/3pt). P1-1 аудита 2D-инструментов: dim linear/aligned
- * (две вершины → положение размерной линии → createDim). Остальные команды
- * переходят на сессии в Ф5б–Ф5г.
+ * (две вершины → положение размерной линии → createDim). P1-2: dim
+ * radius/diameter/angle (object-шаги по окружности/дуге или отрезкам →
+ * положение → createDim). Chain mode и остальные команды переходят
+ * на сессии в Ф5б–Ф5г.
  */
 import { createSession, GET } from '../session.js';
 import { alignEntities, distributeEntities, setPointAxis } from '../modify.js';
+import * as M from '../model.js';
+import { entityRadius } from '../dims.js';
 
 /**
  * Запустить сессию для инструмента (с вариантом) или null — инструмент
@@ -98,7 +102,9 @@ export function startSketchSession(tool, variant, ctx) {
         ? startSketchSession(s.def.tool, state.variant, ctx)
         : null;
     },
-    onCancel: () => { state.session = null; }
+    onCancel: () => { state.session = null; },
+    /* отклонение object-шага по filter (dim radius/angle) — сообщение, как в легаси */
+    onReject: msg => fail(msg)
   });
 }
 
@@ -124,6 +130,17 @@ function dimGhostPolys(p1, p2, cursor, axis) {
     a2 = { x: p2.x + nx * off, y: p2.y + ny * off };
   }
   return [[p1, a1], [p2, a2], [a1, a2]];
+}
+
+/** Пересечение двух прямых (вершина угла для ghost углового размера);
+ *  null — параллельные. */
+function lineIsect(p1, p2, q1, q2) {
+  const d1x = p2.x - p1.x, d1y = p2.y - p1.y;
+  const d2x = q2.x - q1.x, d2y = q2.y - q1.y;
+  const den = d1x * d2y - d1y * d2x;
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((q1.x - p1.x) * d2y - (q1.y - p1.y) * d2x) / den;
+  return { x: p1.x + d1x * t, y: p1.y + d1y * t };
 }
 
 /** Описание сессии по инструменту/варианту (или null — легаси-путь). */
@@ -315,39 +332,120 @@ function buildDef(tool, variant, ctx) {
     };
   }
 
-  /* --- Параметричный размер linear/aligned (P1-1 аудита 2D-инструментов):
-     две вершины → положение размерной линии → createDim. radius/diameter/angle
-     и chain mode остаются на легаси-пути (ui/dimtools.js + inline downInner). --- */
+  /* --- Параметричные размеры (P1-1/P1-2 аудита 2D-инструментов): ВСЕ типы —
+     сессионный контракт. linear/aligned — две вершины → положение размерной
+     линии; radius/diameter — окружность/дуга → положение; angle — два
+     отрезка → положение. Chain mode остаётся на легаси-пути (inline dim-блок
+     downInner). Коммит — createDim хоста (solveNow + hist.sync + draw +
+     refreshPanel — undo/redo и dim editing helpers сохраняются). --- */
   if (tool === 'dim') {
-    const type = { dimlinear: 'linear', dimaligned: 'aligned' }[variant || 'dimlinear'];
-    if (!type) return null;   // легаси-типы размера (radius/diameter/angle)
     if (ctx.state.dimChainMode && ctx.state.dimChainMode !== 'single') return null;  // chain — легаси
-    return {
-      steps: [
-        { get: GET.POINT, key: 'p1', prompt: 'Укажите первую точку (вершину детали)' },
-        { get: GET.POINT, key: 'p2', prompt: 'Укажите вторую точку (вершину детали)' },
-        { get: GET.POINT, key: 'at', prompt: 'Укажите положение размера (размерная линия)' }
-      ],
-      onDynamic: s => {
-        const c = s.cursorPt, p1 = s.results.p1, p2 = s.results.p2;
-        if (!c || !p1) return;
-        if (!p2) { s.preview = [p1, c]; s.previewPolys = null; return; }
-        const axis = type === 'aligned' ? 'aligned' : (ctx.state.dimAxis || 'x');
-        const polys = dimGhostPolys(p1, p2, c, axis);
-        if (polys) { s.previewPolys = polys; s.preview = null; }
-      },
-      onDone: s => {
-        /* Вершины резолвятся по координатам (ctx.nearestPointId — тот же
-           nearestPointId хоста, 6 px: оснап попал ровно в вершину, свободный
-           клик — в пределах pickbox, как в легаси-потоке dimtools.js). */
-        const id1 = ctx.nearestPointId(s.results.p1);
-        const id2 = ctx.nearestPointId(s.results.p2);
-        if (id1 == null || id2 == null) { fail('Укажите точку (вершину) детали — привяжитесь к ней'); return; }
-        /* createDim хоста выполняет solveNow + hist.sync + draw + refreshPanel
-           + toast — undo/redo и dim editing helpers сохраняются. */
-        ctx.createDim(type, { picks: [id1, id2] }, s.results.at);
-      }
-    };
+    const V = variant || 'dimlinear';
+    if (V === 'dimlinear' || V === 'dimaligned') {
+      const type = V === 'dimaligned' ? 'aligned' : 'linear';
+      return {
+        steps: [
+          { get: GET.POINT, key: 'p1', prompt: 'Укажите первую точку (вершину детали)' },
+          { get: GET.POINT, key: 'p2', prompt: 'Укажите вторую точку (вершину детали)' },
+          { get: GET.POINT, key: 'at', prompt: 'Укажите положение размера (размерная линия)' }
+        ],
+        onDynamic: s => {
+          const c = s.cursorPt, p1 = s.results.p1, p2 = s.results.p2;
+          if (!c || !p1) return;
+          if (!p2) { s.preview = [p1, c]; s.previewPolys = null; return; }
+          const axis = type === 'aligned' ? 'aligned' : (ctx.state.dimAxis || 'x');
+          const polys = dimGhostPolys(p1, p2, c, axis);
+          if (polys) { s.previewPolys = polys; s.preview = null; }
+        },
+        onDone: s => {
+          /* Вершины резолвятся по координатам (ctx.nearestPointId — тот же
+             nearestPointId хоста, 6 px: оснап попал ровно в вершину, свободный
+             клик — в пределах pickbox, как в легаси-потоке размеров). */
+          const id1 = ctx.nearestPointId(s.results.p1);
+          const id2 = ctx.nearestPointId(s.results.p2);
+          if (id1 == null || id2 == null) { fail('Укажите точку (вершину) детали — привяжитесь к ней'); return; }
+          /* createDim хоста выполняет solveNow + hist.sync + draw + refreshPanel
+             + toast — undo/redo и dim editing helpers сохраняются. */
+          ctx.createDim(type, { picks: [id1, id2] }, s.results.at);
+        }
+      };
+    }
+    if (V === 'dimradius' || V === 'dimdiameter') {
+      const kind = V === 'dimradius' ? 'radius' : 'diameter';
+      return {
+        steps: [
+          {
+            get: GET.OBJECT, key: 'e', prompt: 'Укажите окружность или дугу',
+            filter: e => e.type === 'circle' || e.type === 'arc',
+            reject: 'Укажите окружность или дугу'
+          },
+          { get: GET.POINT, key: 'at', prompt: 'Укажите положение размера (размерная линия)' }
+        ],
+        onDynamic: s => {
+          /* ghost выносной линии: от точки окружности в сторону курсора —
+             к курсору (геометрия off {angle,len} makeRadiusDim) */
+          const e = s.results.e, c = s.cursorPt;
+          if (!e || !c) return;
+          const sk = skSessionSk(ctx);
+          const ce = M.entityOf(sk, e.id);
+          const cc = ce && M.pointOf(sk, ce.c);
+          const r = ce ? entityRadius(sk, ce) : 0;
+          if (!cc || !(r > 0)) return;
+          const dx = c.x - cc.x, dy = c.y - cc.y, d = Math.hypot(dx, dy);
+          if (d < 1e-9) return;
+          s.preview = [{ x: cc.x + dx / d * r, y: cc.y + dy / d * r }, c];
+        },
+        onDone: s => ctx.createDim(kind, { picks: [s.results.e.id] }, s.results.at)
+      };
+    }
+    if (V === 'dimangle') {
+      return {
+        steps: [
+          {
+            get: GET.OBJECT, key: 'e1', prompt: 'Укажите первый отрезок',
+            filter: e => e.type === 'line', reject: 'Укажите отрезок'
+          },
+          {
+            get: GET.OBJECT, key: 'e2', prompt: 'Укажите второй отрезок',
+            filter: e => e.type === 'line', reject: 'Укажите второй отрезок'
+          },
+          { get: GET.POINT, key: 'at', prompt: 'Укажите положение размера (размерная линия)' }
+        ],
+        onDynamic: s => {
+          /* ghost дуги угла у вершины (пересечение отрезков), на сторону курсора:
+             дуга от направления первой прямой к направлению второй */
+          const { e1, e2 } = s.results, c = s.cursorPt;
+          if (!e1 || !e2 || !c) return;
+          const sk = skSessionSk(ctx);
+          const a = M.entityOf(sk, e1.id), b = M.entityOf(sk, e2.id);
+          if (!a || !b || a.type !== 'line' || b.type !== 'line') return;
+          const pa = M.pointOf(sk, a.p1), pb = M.pointOf(sk, a.p2);
+          const qa = M.pointOf(sk, b.p1), qb = M.pointOf(sk, b.p2);
+          if (!pa || !pb || !qa || !qb) return;
+          const v = lineIsect(pa, pb, qa, qb);
+          if (!v) return;   // параллельные — вершины угла нет
+          const TAU = Math.PI * 2;
+          const norm = ang => { ang %= TAU; if (ang <= -Math.PI) ang += TAU; if (ang > Math.PI) ang -= TAU; return ang; };
+          const t1 = Math.atan2(pb.y - pa.y, pb.x - pa.x);
+          const t2 = Math.atan2(qb.y - qa.y, qb.x - qa.x);
+          const d = norm(t2 - t1);
+          if (Math.abs(d) < 1e-6) return;   // сонаправленные прямые — угол 0/180°
+          const rel = norm(Math.atan2(c.y - v.y, c.x - v.x) - t1);
+          /* дуга t1→t2, содержащая курсор; иначе — противоположная сторона */
+          const onSide = d >= 0 ? (rel >= 0 && rel <= d) : (rel <= 0 && rel >= d);
+          const sweep = onSide ? d : (d > 0 ? d - TAU : d + TAU);
+          const rho = Math.min(Math.max(Math.hypot(c.x - v.x, c.y - v.y), 8), 100);
+          const N = 16, pts = [];
+          for (let i = 0; i <= N; i++) {
+            const ang = t1 + sweep * (i / N);
+            pts.push({ x: v.x + Math.cos(ang) * rho, y: v.y + Math.sin(ang) * rho });
+          }
+          s.preview = pts;
+        },
+        onDone: s => ctx.createDim('angle', { picks: [s.results.e1.id, s.results.e2.id] }, s.results.at)
+      };
+    }
+    return null;
   }
 
   if (tool === 'chamfer') {

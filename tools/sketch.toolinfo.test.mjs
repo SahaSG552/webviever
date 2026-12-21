@@ -52,8 +52,9 @@ test('сиротские записи TOOL_INFO — только известн�
 test('dim: нет несуществующего шага «Введите значение», промпты по типам размера', () => {
   const info = TOOL_INFO.dim;
   assert.ok(info, 'TOOL_INFO.dim есть');
-  // поток linear/aligned (dimtools.js): две точки → положение размерной линии;
-  // 4-го шага «ввести значение» при построении нет — значение правится после
+  // сессионный контракт dim (P1-1/P1-2, ui/sessions.js): две точки → положение
+  // размерной линии; 4-го шага «ввести значение» при построении нет — значение
+  // правится после
   assert.equal(info.steps.length, 3, 'dim: 3 шага, несуществующего 4-го нет');
   for (const s of info.steps) assert.ok(!/Введите значение/.test(s), 'несуществующий шаг: ' + s);
   // стартовые промпты вариантов соответствуют типам размера (DIM_TYPES)
@@ -72,4 +73,24 @@ test('toolStep/toolSteps/toolHelp читают добавленные запис
     assert.equal(toolHelp(c.id), TOOL_INFO[c.id].help, 'toolHelp ' + c.id);
     assert.ok(toolName(c.id).length > 0, 'toolName ' + c.id);
   }
+});
+
+test('toolStep/toolSteps с вариантом читают variant-specific шаги (P1-2: dim)', () => {
+  // без варианта — общие шаги инструмента (поведение не меняется)
+  assert.equal(toolStep('dim', 0), TOOL_INFO.dim.steps[0]);
+  assert.equal(toolSteps('dim'), TOOL_INFO.dim.steps.length);
+  // вариант dim: тип размера = вариант команды, свои шаги
+  assert.equal(toolStep('dim', 0, 'dimradius'), 'Укажите окружность или дугу');
+  assert.equal(toolStep('dim', 0, 'dimdiameter'), 'Укажите окружность или дугу');
+  assert.equal(toolStep('dim', 0, 'dimangle'), 'Укажите первый отрезок');
+  assert.equal(toolStep('dim', 1, 'dimangle'), 'Укажите второй отрезок');
+  assert.equal(toolStep('dim', 1, 'dimradius'), 'Укажите положение размера (размерная линия)');
+  assert.equal(toolSteps('dim', 'dimradius'), 2);
+  assert.equal(toolSteps('dim', 'dimangle'), 3);
+  assert.equal(toolSteps('dim', 'dimlinear'), 3);
+  // неизвестный вариант — фолбэк на общие шаги
+  assert.equal(toolStep('dim', 0, 'noSuchVariant'), TOOL_INFO.dim.steps[0]);
+  assert.equal(toolSteps('dim', 'noSuchVariant'), TOOL_INFO.dim.steps.length);
+  // вариант без своих шагов — фолбэк на общие
+  assert.equal(toolStep('line', 0, 'noSuchVariant'), TOOL_INFO.line.steps[0]);
 });

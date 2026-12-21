@@ -268,3 +268,24 @@ test('onDone получает сессию с результатами и опц
   s.point({ x: 3, y: 4 });
   assert.deepEqual(got, { a: { x: 3, y: 4 }, copy: true });
 });
+
+test('object-шаг: reject-сообщение вызывает hooks.onReject при отклонении filter', () => {
+  const rejected = [];
+  const s = createSession({
+    steps: [{ get: GET.OBJECT, key: 'a', prompt: 'Первый', filter: o => o.type === 'line', reject: 'Укажите отрезок' }]
+  }, { onReject: m => rejected.push(m) });
+  assert.equal(s.object({ id: 5, type: 'circle' }), false, 'filter отклонил');
+  assert.deepEqual(rejected, ['Укажите отрезок'], 'onReject вызван с reject-сообщением');
+  assert.equal(s.idx, 0, 'шаг не сдвинут');
+  assert.equal(s.object({ id: 7, type: 'line' }), true, 'подходящий объект принят');
+  assert.deepEqual(rejected, ['Укажите отрезок'], 'на принятом объекте onReject не вызывается');
+});
+
+test('object-шаг: filter без reject молчит (поведение chamfer/connect не меняется)', () => {
+  const rejected = [];
+  const s = createSession({
+    steps: [{ get: GET.OBJECT, key: 'a', prompt: 'Первый', filter: o => o.type === 'line' }]
+  }, { onReject: m => rejected.push(m) });
+  assert.equal(s.object({ id: 5, type: 'circle' }), false);
+  assert.deepEqual(rejected, [], 'без reject-сообщения молчим');
+});

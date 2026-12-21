@@ -271,15 +271,22 @@ export function toolHelp(id) {
   return t.help || '';
 }
 
-/** Текст шага (0-based). */
-export function toolStep(id, n) {
+/** Текст шага (0-based). Вариант команды — свои шаги (TOOL_INFO.variants[variant]);
+ *  без варианта (или неизвестного) — общие шаги инструмента. */
+export function toolStep(id, n, variant) {
   const t = TOOL_INFO[id];
-  if (!t || !t.steps || !t.steps.length) return '';
-  return t.steps[Math.min(n, t.steps.length - 1)] || '';
+  if (!t) return '';
+  const v = variant && t.variants ? t.variants[variant] : null;
+  const steps = (v && v.steps) || t.steps;
+  if (!steps || !steps.length) return '';
+  return steps[Math.min(n, steps.length - 1)] || '';
 }
 
-/** Число шагов инструмента. */
-export function toolSteps(id) {
+/** Число шагов инструмента (с учётом варианта команды). */
+export function toolSteps(id, variant) {
   const t = TOOL_INFO[id];
-  return t && t.steps ? t.steps.length : 1;
+  if (!t) return 1;
+  const v = variant && t.variants ? t.variants[variant] : null;
+  const steps = (v && v.steps) || t.steps;
+  return steps ? steps.length : 1;
 }

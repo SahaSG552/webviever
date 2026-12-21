@@ -1,13 +1,14 @@
 /**
- * Регрессионные тесты сессионного контракта dim linear/aligned (P1-1 аудита
+ * Регрессионные тесты сессионного контракта dim (P1-1/P1-2 аудита
  * 2D-инструментов, docs/agents/2d-tool-audit.md): подсказки на каждом шаге,
  * ghost preview результата шага (мост session.preview* → state.preview*,
  * P0-1) и коммит через createDim (hist.sync внутри createDim — undo/redo).
  *
- * Контракт: startSketchSession('dim', 'dimlinear'|'dimaligned', ctx) возвращает
- * сессию с очередью из 3 POINT-шагов (две вершины → положение размерной линии);
- * radius/diameter/angle и chain mode остаются на легаси-пути (dimtools.js) —
- *startSketchSession для них возвращает null.
+ * Контракт: startSketchSession('dim', variant, ctx) возвращает сессию для
+ * ВСЕХ типов размера — dimlinear/dimaligned (две вершины → положение
+ * размерной линии), dimradius/dimdiameter (окружность/дуга → положение),
+ * dimangle (два отрезка → положение). Chain mode остаётся на легаси-пути
+ * (inline dim-блок downInner) — startSketchSession для него возвращает null.
  *
  * Без миграции (buildDef не знает 'dim') все тесты сессии падают: сессия null.
  *
@@ -18,7 +19,9 @@ import assert from 'node:assert/strict';
 import { startSketchSession } from '../src/sketch/ui/sessions.js';
 import { syncSessionPreview } from '../src/sketch/session.js';
 
-/** Мок ctx хоста (ui.js sketchSessionCtx): вершины резолвятся по координатам. */
+/** Мок ctx хоста (ui.js sketchSessionCtx): вершины резолвятся по координатам.
+ *  sk — мок скетча для ghost preview object-шагов (okружность + два отрезка
+ *  с вершиной в (0,0)). */
 function makeCtx(over = {}) {
   const calls = { cmdSet: [], cmdParams: [], fail: [], createDim: [], toast: [] };
   const state = {
@@ -27,8 +30,21 @@ function makeCtx(over = {}) {
     ...(over.state || {}),
   };
   const verts = over.verts || new Map([['0,0', 11], ['100,0', 12], ['100,100', 13]]);
+  const sk = over.sk || {
+    points: [
+      { id: 1, x: 0, y: 0 }, { id: 2, x: 100, y: 0 },   // отрезок A: (0,0)→(100,0)
+      { id: 3, x: 0, y: 0 }, { id: 4, x: 0, y: 100 },   // отрезок B: (0,0)→(0,100)
+      { id: 5, x: 50, y: 50 },                           // центр окружности
+    ],
+    entities: [
+      { id: 7, type: 'circle', c: 5, r: 20 },            // окружность R20 в (50,50)
+      { id: 8, type: 'line', p1: 1, p2: 2 },             // отрезок A
+      { id: 9, type: 'line', p1: 3, p2: 4 },             // отрезок B
+      { id: 10, type: 'arc', c: 5, p1: 1, p2: 2, r: 20 },// дуга (принимается radius/diameter)
+    ],
+  };
   const ctx = {
-    state,
+    state, sk,
     cmd: {
       set: (...a) => calls.cmdSet.push(a),
       setParams: l => calls.cmdParams.push(l),
@@ -42,7 +58,7 @@ function makeCtx(over = {}) {
     },
     ...(over.ctx || {}),
   };
-  return { ctx, state, calls };
+  return { ctx, state, calls, sk };
 }
 
 /** Три клика размерной сессии: две вершины + положение размерной линии. */
@@ -81,13 +97,15 @@ test('D2: dimaligned — тот же контракт шагов, коммит �
   assert.deepEqual(calls.createDim[0].picks, [11, 12]);
 });
 
-test('D3: легаси-типы размера (radius/diameter/angle) и chain mode — null (легаси-путь)', () => {
-  for (const v of ['dimradius', 'dimdiameter', 'dimangle']) {
+test('D3: все типы размера — сессии; chain mode — null (легаси-путь)', () => {
+  for (const v of ['dimlinear', 'dimaligned', 'dimradius', 'dimdiameter', 'dimangle']) {
     const { ctx } = makeCtx();
-    assert.equal(startSketchSession('dim', v, ctx), null, v + ' остаётся на легаси-пути');
+    assert.ok(startSketchSession('dim', v, ctx), v + ' migrated на сессию');
   }
-  const { ctx } = makeCtx({ state: { dimChainMode: 'chain' } });
-  assert.equal(startSketchSession('dim', 'dimlinear', ctx), null, 'chain mode не migrated');
+  for (const v of ['dimlinear', 'dimaligned', 'dimradius', 'dimdiameter', 'dimangle']) {
+    const { ctx } = makeCtx({ state: { dimChainMode: 'chain' } });
+    assert.equal(startSketchSession('dim', v, ctx), null, v + ': chain mode не migrated');
+  }
 });
 
 test('D4: preview после первой точки — резиновая полоса [p1, курсор] в state.preview (мост)', () => {
@@ -180,4 +198,181 @@ test('D9: undo шага (back) снимает результат и возвра
   assert.equal(s.results.p1, undefined);
   assert.equal(s.back(), false, 'на первом шаге back() = false (легаси-очистка)');
   assert.equal(calls.createDim.length, 0, 'коммита не было');
+});
+
+/* --- P1-2: radius/diameter/angle на сессионном контракте --- */
+
+test('R1: dimradius — промпты по шагам (окружность/дуга → положение размера)', () => {
+  const { ctx, state, calls } = makeCtx({ state: { variant: 'dimradius' } });
+  const s = startSketchSession('dim', 'dimradius', ctx);
+  assert.ok(s, 'сессия для dimradius существует');
+  state.session = s;
+  assert.equal(s.prompt(), 'Укажите окружность или дугу');
+  assert.deepEqual(calls.cmdSet.at(-1), [0, 'Укажите окружность или дугу']);
+
+  s.object({ id: 7, type: 'circle' });
+  assert.equal(s.idx, 1);
+  assert.equal(s.prompt(), 'Укажите положение размера (размерная линия)');
+  assert.deepEqual(calls.cmdSet.at(-1), [1, 'Укажите положение размера (размерная линия)']);
+});
+
+test('R2: dimradius — отклонение filter даёт fail, шаг не advancing', () => {
+  const { ctx, calls } = makeCtx({ state: { variant: 'dimradius' } });
+  const s = startSketchSession('dim', 'dimradius', ctx);
+  assert.equal(s.object({ id: 8, type: 'line' }), false, 'отрезок не принимается');
+  assert.equal(s.idx, 0, 'шаг не сдвинут');
+  assert.equal(s.results.e, undefined);
+  assert.equal(calls.fail.length, 1);
+  assert.equal(calls.fail[0], 'Укажите окружность или дугу');
+});
+
+test('R3: dimradius — ghost выносной линии от окружности к курсору (мост в state)', () => {
+  const { ctx, state } = makeCtx({ state: { variant: 'dimradius' } });
+  const s = startSketchSession('dim', 'dimradius', ctx);
+  state.session = s;
+  s.object({ id: 7, type: 'circle' });          // окружность R20 в (50,50)
+  assert.equal(s.preview, null, 'до движения курсора фантома нет');
+  s.cursor({ x: 90, y: 50 });                    // курсор вправо от центра
+  // точка окружности в сторону курсора: (50+20, 50) = (70, 50)
+  assert.deepEqual(s.preview, [{ x: 70, y: 50 }, { x: 90, y: 50 }]);
+  syncSessionPreview(state);
+  assert.deepEqual(state.preview, s.preview, 'мост: state.preview получает ghost');
+});
+
+test('R4: dimradius — коммит createDim(radius, {picks:[ent]}, at); сессия перезапущена', () => {
+  const { ctx, state, calls } = makeCtx({ state: { variant: 'dimradius' } });
+  const s = startSketchSession('dim', 'dimradius', ctx);
+  state.session = s;
+  s.object({ id: 7, type: 'circle' });
+  s.point({ x: 90, y: 50 });
+  assert.equal(calls.createDim.length, 1);
+  assert.equal(calls.createDim[0].type, 'radius');
+  assert.deepEqual(calls.createDim[0].picks, [7], 'id окружности');
+  assert.deepEqual(calls.createDim[0].at, { x: 90, y: 50 });
+  assert.equal(calls.fail.length, 0);
+  assert.ok(state.session && state.session !== s, 'сессия перезапущена');
+  assert.equal(state.session.idx, 0);
+});
+
+test('R5: dimdiameter — дуга принимается, коммит с типом diameter', () => {
+  const { ctx, calls } = makeCtx({ state: { variant: 'dimdiameter' } });
+  const s = startSketchSession('dim', 'dimdiameter', ctx);
+  s.object({ id: 10, type: 'arc' });
+  assert.equal(s.idx, 1, 'дуга принята');
+  s.point({ x: 90, y: 50 });
+  assert.equal(calls.createDim.length, 1);
+  assert.equal(calls.createDim[0].type, 'diameter');
+  assert.deepEqual(calls.createDim[0].picks, [10]);
+});
+
+test('A1: dimangle — промпты по шагам (два отрезка → положение размера)', () => {
+  const { ctx, state, calls } = makeCtx({ state: { variant: 'dimangle' } });
+  const s = startSketchSession('dim', 'dimangle', ctx);
+  assert.ok(s, 'сессия для dimangle существует');
+  state.session = s;
+  assert.equal(s.prompt(), 'Укажите первый отрезок');
+  assert.deepEqual(calls.cmdSet.at(-1), [0, 'Укажите первый отрезок']);
+
+  s.object({ id: 8, type: 'line' });
+  assert.equal(s.idx, 1);
+  assert.equal(s.prompt(), 'Укажите второй отрезок');
+  assert.deepEqual(calls.cmdSet.at(-1), [1, 'Укажите второй отрезок']);
+
+  s.object({ id: 9, type: 'line' });
+  assert.equal(s.idx, 2);
+  assert.equal(s.prompt(), 'Укажите положение размера (размерная линия)');
+  assert.deepEqual(calls.cmdSet.at(-1), [2, 'Укажите положение размера (размерная линия)']);
+});
+
+test('A2: dimangle — отклонение filter даёт fail с сообщением шага', () => {
+  const { ctx, calls } = makeCtx({ state: { variant: 'dimangle' } });
+  const s = startSketchSession('dim', 'dimangle', ctx);
+  assert.equal(s.object({ id: 7, type: 'circle' }), false, 'окружность не принимается');
+  assert.equal(calls.fail.at(-1), 'Укажите отрезок');
+  s.object({ id: 8, type: 'line' });             // первый отрезок принят
+  assert.equal(s.object({ id: 7, type: 'circle' }), false, 'окружность не принимается');
+  assert.equal(calls.fail.at(-1), 'Укажите второй отрезок');
+  assert.equal(s.idx, 1, 'шаг не сдвинут');
+});
+
+test('A3: dimangle — ghost дуги угла у вершины на сторону курсора', () => {
+  const { ctx, state } = makeCtx({ state: { variant: 'dimangle' } });
+  const s = startSketchSession('dim', 'dimangle', ctx);
+  state.session = s;
+  s.object({ id: 8, type: 'line' });             // (0,0)→(100,0)
+  s.object({ id: 9, type: 'line' });             // (0,0)→(0,100), вершина (0,0)
+  s.cursor({ x: 30, y: 30 });
+  const pts = s.preview;
+  assert.ok(pts && pts.length === 17, 'дуга из 17 точек');
+  const rho = Math.hypot(30, 30);
+  for (const p of pts) {
+    assert.ok(Math.abs(Math.hypot(p.x, p.y) - rho) < 1e-6,
+      'все точки дуги на расстоянии rho от вершины: ' + JSON.stringify(p));
+  }
+  const mid = pts[8];
+  assert.ok(Math.abs(mid.x - 30) < 1e-6 && Math.abs(mid.y - 30) < 1e-6,
+    'середина дуги — в сторону курсора: ' + JSON.stringify(mid));
+  syncSessionPreview(state);
+  assert.deepEqual(state.preview, pts, 'мост: state.preview получает ghost');
+});
+
+test('A4: dimangle — ghost на противоположной стороне вершины', () => {
+  const { ctx } = makeCtx({ state: { variant: 'dimangle' } });
+  const s = startSketchSession('dim', 'dimangle', ctx);
+  s.object({ id: 8, type: 'line' });
+  s.object({ id: 9, type: 'line' });
+  s.cursor({ x: -30, y: -30 });
+  const pts = s.preview;
+  assert.ok(pts && pts.length === 17);
+  const mid = pts[8];
+  assert.ok(Math.abs(mid.x + 30) < 1e-6 && Math.abs(mid.y + 30) < 1e-6,
+    'середина дуги — в сторону курсора: ' + JSON.stringify(mid));
+});
+
+test('A5: dimangle — параллельные отрезки: вершины нет, ghost отсутствует', () => {
+  const { ctx } = makeCtx({
+    state: { variant: 'dimangle' },
+    sk: {
+      points: [{ id: 1, x: 0, y: 0 }, { id: 2, x: 100, y: 0 }, { id: 3, x: 0, y: 10 }, { id: 4, x: 100, y: 10 }],
+      entities: [
+        { id: 8, type: 'line', p1: 1, p2: 2 },
+        { id: 9, type: 'line', p1: 3, p2: 4 },
+      ],
+    },
+  });
+  const s = startSketchSession('dim', 'dimangle', ctx);
+  s.object({ id: 8, type: 'line' });
+  s.object({ id: 9, type: 'line' });
+  s.cursor({ x: 30, y: 30 });
+  assert.equal(s.preview, null, 'параллельные — нет вершины угла, нет ghost');
+});
+
+test('A6: dimangle — коммит createDim(angle, {picks:[e1,e2]}, at)', () => {
+  const { ctx, state, calls } = makeCtx({ state: { variant: 'dimangle' } });
+  const s = startSketchSession('dim', 'dimangle', ctx);
+  state.session = s;
+  s.object({ id: 8, type: 'line' });
+  s.object({ id: 9, type: 'line' });
+  s.point({ x: 30, y: 30 });
+  assert.equal(calls.createDim.length, 1);
+  assert.equal(calls.createDim[0].type, 'angle');
+  assert.deepEqual(calls.createDim[0].picks, [8, 9], 'id обоих отрезков');
+  assert.deepEqual(calls.createDim[0].at, { x: 30, y: 30 });
+  assert.ok(state.session && state.session !== s, 'сессия перезапущена');
+});
+
+test('A7: dimangle — undo шага (back) по object-шагам', () => {
+  const { ctx } = makeCtx({ state: { variant: 'dimangle' } });
+  const s = startSketchSession('dim', 'dimangle', ctx);
+  s.object({ id: 8, type: 'line' });
+  s.object({ id: 9, type: 'line' });
+  assert.equal(s.idx, 2);
+  assert.ok(s.back(), 'шаг назад с шага 2');
+  assert.equal(s.idx, 1);
+  assert.equal(s.results.e2, undefined, 'второй отрезок снят');
+  assert.equal(s.prompt(), 'Укажите второй отрезок');
+  assert.ok(s.back(), 'шаг назад с шага 1');
+  assert.equal(s.idx, 0);
+  assert.equal(s.results.e1, undefined);
+  assert.equal(s.prompt(), 'Укажите первый отрезок');
 });

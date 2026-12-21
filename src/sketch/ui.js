@@ -35,7 +35,6 @@ import { createCurveToolsHandler } from './ui/curvetools.js';
 import { createOpToolsHandler } from './ui/optools.js';
 import { createGeomToolsHandler } from './ui/geomtools.js';
 import { createMiscToolsHandler } from './ui/misc-tools.js';
-import { createDimToolsHandler } from './ui/dimtools.js';
 import { worldKeyOf, worldMapOfPoints, WORLD_FREE } from '../ops/world-rules.js';
 import { entityTree } from '../ops/entity-tree.js';
 // Операции детали, профили и параметры — одним входом (фасад П4).
@@ -2321,15 +2320,18 @@ export function openSketchMode(node, deps) {
      ===================================================================== */
   const cmd = {
     tool: null,        // id активного инструмента
+    variant: null,     // вариант команды для variant-specific подсказок TOOL_INFO
+                       // (P1-2: wired для dim — тип размера = вариант команды;
+                       // остальные инструменты пока с общими шагами)
     step: 0,           // текущий шаг (0-based)
     steps: 1,          // всего шагов
     /** Начать команду: показать инструмент и первый шаг. */
     begin(tool, step = 0) {
       this.tool = tool;
       this.step = step;
-      this.steps = toolSteps(tool);
+      this.steps = toolSteps(tool, this.variant);
       cmdBar.setTool(toolName(tool));
-      cmdBar.setPrompt(toolStep(tool, step));
+      cmdBar.setPrompt(toolStep(tool, step, this.variant));
       cmdBar.setActions({ undo: step > 0, finish: false, cancel: true });
       // блок у курсора: подсказка шага и поля параметров (AutoCAD «динамический ввод»)
       cmdBar.setParams(null);
@@ -2339,7 +2341,7 @@ export function openSketchMode(node, deps) {
     /** Перейти на шаг (или сменить подсказку). */
     set(step, prompt) {
       if (step != null) this.step = step;
-      cmdBar.setPrompt(prompt != null ? prompt : toolStep(this.tool, this.step));
+      cmdBar.setPrompt(prompt != null ? prompt : toolStep(this.tool, this.step, this.variant));
       cmdBar.setActions({ undo: this.step > 0, finish: false, cancel: true });
       return this;
     },
@@ -2627,15 +2629,6 @@ export function openSketchMode(node, deps) {
     clearNonDriving, solveNow, draw, refreshPanel, toast,
   });
 
-  // Ф1 декомпозиция: dim-ветки (linear/aligned/radius/diameter/angle)
-  // делегируются ui/dimtools.js. Фабрика вызывается здесь — все const deps
-  // уже объявлены; function declarations хоста (hoisted) и импорты
-  // передаются по ссылке без TDZ-проблем.
-  const dimTools = createDimToolsHandler({
-    state, cmd,
-    nearestPointId, pickEntity, createDim, fail, draw,
-  });
-
   function downInner(ev) {
     state.osnapHeld = null;   // новый жест — гистерезис привязки начинается заново
     // панорамирование: средняя или правая кнопка мыши (как в CAD)
@@ -2694,10 +2687,6 @@ export function openSketchMode(node, deps) {
     // ui/misc-tools.js. Если ни одна ветка не подошла — handler вернёт
     // false, downInner падает в конец (как inline).
     if (miscTools(ev, raw, p)) return;
-    // Ф1 декомпозиция: dim-ветки (linear/aligned/radius/diameter/angle)
-    // делегируются ui/dimtools.js. Если ни одна ветка не подошла — handler
-    // вернёт false (chain mode), downInner падает в inline dim-блок ниже.
-    if (dimTools(ev, raw, p)) return;
     /* --- modify-операции solidcraft (Mod): зеркало / копия / масштаб / массив --- */
     if (MOD_TOOLS.has(state.tool)) {
       modifyClick(ev, p, raw);
@@ -2706,8 +2695,8 @@ export function openSketchMode(node, deps) {
     if (state.tool === 'dim') {
       /* Параметричный размер (БАЗИС гл. 11): тип выбирается в панели параметров,
          значение — управляющее ограничение: изменили размер — двинулась геометрия.
-         Inline остаётся только режим цепочки; остальные input-типы размера
-         делегированы ui/dimtools.js. */
+         Все типы размера — сессионный контракт (ui/sessions.js, P1-1/P1-2);
+         inline остаётся только режим цепочки. */
       // режим цепочки: копим точки, Enter — построить
       if (state.dimChainMode && state.dimChainMode !== 'single') {
         const vid = nearestPointId(raw, 6);
@@ -4525,7 +4514,7 @@ export function openSketchMode(node, deps) {
     if (state.target === 'section') {
       cmd.set(null, 'Цель: Сечение — рисуем сечение; клик по чертежу — вернуться к детали');
     } else if (state.tool && state.tool !== 'select') {
-      cmd.set(null, toolStep(state.tool, cmd.step || 0));
+      cmd.set(null, toolStep(state.tool, cmd.step || 0, cmd.variant));
     } else {
       cmd.set(null, 'Цель: Деталь');
     }
@@ -4583,6 +4572,10 @@ export function openSketchMode(node, deps) {
     if (state.moveState && state.moveState.phase === 1) revertMove();
     // выделение НЕ сбрасываем — переключение инструмента не должно терять его
     palette.setActive(t);
+    /* variant-specific подсказки TOOL_INFO (P1-2): для dim вариант команды =
+       тип размера (dimradius → «Укажите окружность или дугу» вместо generic
+       linear-промпта); остальные инструменты пока с общими шагами. */
+    cmd.variant = t === 'dim' ? state.variant : null;
     cmd.begin(t, 0);
     /* Сессия команды (Ф5а): migrated-инструменты получают очередь промптов
        GetPoint; для остальных startSketchSession вернёт null (легаси-путь). */
@@ -4638,8 +4631,9 @@ export function openSketchMode(node, deps) {
     }
     if (t === 'dim') {
       // выбор типа размера — в панели параметров (БАЗИС: тип задаётся параметром команды).
-      // linear/aligned ведут сессионный контракт (P1-1): сессия уже запущена, тип
-      // задаёт вариант команды — панель «Тип» показывается только для легаси-типов.
+      // Все типы размера ведут сессионный контракт (P1-1/P1-2): сессия уже запущена,
+      // тип задаёт вариант команды — панель «Тип» показывается только когда сессии
+      // нет (chain mode, см. баг startDimChain в аудите 2D-инструментов).
       state.dimType = state.dimType || 'linear';
       if (!state.session) {
         cmd.param({
@@ -4647,14 +4641,13 @@ export function openSketchMode(node, deps) {
           options: Object.keys(DIM_TYPES).map(k => ({ v: k, t: DIM_TYPES[k] })),
           onChange: v => {
             state.dimState = { picks: [] };
-            if (v === 'linear' || v === 'aligned') {
-              // сессионный контракт: перезапуск команды варианта (промпты + ghost сессии)
-              setTool('dim', v === 'linear' ? 'dimlinear' : 'dimaligned');
-              return;
-            }
-            state.dimType = v;
-            cmd.set(0, toolStep('dim', 0));
-            draw();
+            // тип размера = вариант команды: перезапуск сессии варианта
+            // (промпты + ghost); setTool сбрасывает chain mode в 'single'
+            const byType = {
+              linear: 'dimlinear', aligned: 'dimaligned', radius: 'dimradius',
+              diameter: 'dimdiameter', angle: 'dimangle'
+            };
+            setTool('dim', byType[v] || 'dimlinear');
           }
         });
       }

@@ -77,8 +77,13 @@ commit/edit с `hist.sync()` и grips.
      commit через createDim + hist.sync; тесты 2314/2312. Новые findings: `startDimChain` задаёт
      dimChainMode ДО setTool('dim'), который сбрасывает его в 'single'; toolStep не читает
      variant-specific TOOL_INFO → legacy dim types показывают generic linear start prompt.
-  2. Следующий: radius/diameter/angle → сессии с variant prompts; затем chain mode и остальные
-     onDynamic (chamfer/connect/offsetMultiple), rubber, selecttools.
+  2. **Выполнено 91b1fbc:** dim radius/diameter/angle → сессии с variant prompts, ghost preview
+     и createDim + hist.sync; toolStep читает variant-specific TOOL_INFO. База 2328/2326.
+     Новые findings: chain mode — startDimChain задаёт dimChainMode ДО setTool('dim'), который
+     сбрасывает в 'single'; активная dimlinear сессия перехватывает клики цепочки; смена типа
+     в chain mode сбрасывает chain; после Esc активная dim-сессия оставляет инструмент без реакции.
+  3. Следующий: **P1-3 chain mode** — исправление state/session lifecycle; затем onDynamic
+     chamfer/connect/offsetMultiple, rubber, selecttools.
 - **P2 — edit-after-create:** grips ellipse rx/ry и размеров на холсте; params после коммита
   привязаны к геометрии; решение по ассоциативности copy/pattern; convert в реестр или удалить.
 

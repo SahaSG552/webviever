@@ -53,7 +53,8 @@ curvetools, optools, geomtools, drawtools и selecttools.
 **P0-4**: `hist.sync()` в Delete и `placeAutoDims/clearAutoDims` — выполнен (4529e18), P0 завершён.
 Следующий этап — **P1-1**: `dim linear/aligned` → сессии с ghost preview и корректными подсказками —
 выполнен (63aa7af). **P1-2 выполнен (91b1fbc)**: radius/diameter/angle → сессии с variant prompts.
-Следующий шаг — **P1-3**: chain mode state/session lifecycle (startDimChain/setTool/Esc).
+**P1-3 выполнен (444bf33)**: chain mode lifecycle (startDimChain/setTool/Esc) исправлен.
+Следующий шаг — **P1-4**: onDynamic для chamfer/connect/offsetMultiple, rubber и selecttools.
 
 ## 2. Диагноз (факты аудита)
 

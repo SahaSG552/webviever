@@ -82,7 +82,11 @@ commit/edit с `hist.sync()` и grips.
      Новые findings: chain mode — startDimChain задаёт dimChainMode ДО setTool('dim'), который
      сбрасывает в 'single'; активная dimlinear сессия перехватывает клики цепочки; смена типа
      в chain mode сбрасывает chain; после Esc активная dim-сессия оставляет инструмент без реакции.
-  3. Следующий: **P1-3 chain mode** — исправление state/session lifecycle; затем onDynamic
+  3. **Выполнено 444bf33 (P1-3):** `startDimChain` передаёт режим в `setTool` явно,
+     chain mode не запускает dim-сессию и не перехватывает клики; смена linear/aligned
+     сохраняет набор точек, unsupported type явно возвращает в single; Esc на первом
+     шаге отменяет команду вместо висящей сессии; после Enter цепочка перезапускает
+     единичный dim-сессионный режим. База 2329/2327. Далее — onDynamic
      chamfer/connect/offsetMultiple, rubber, selecttools.
 - **P2 — edit-after-create:** grips ellipse rx/ry и размеров на холсте; params после коммита
   привязаны к геометрии; решение по ассоциативности copy/pattern; convert в реестр или удалить.

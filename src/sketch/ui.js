@@ -3,7 +3,6 @@ import * as M from './model.js';
 import { solve } from './solver.js';
 import { dimStyleOf, setDimStyle } from './dims.js';
 import { trimEntity, trimByBoundary, extendEntity, intersectEntities, removedPartByBoundary, extendPreview } from './interactions.js';
-import { fitArcs } from '../geom/curves.js';
 import { sketchToContour, sketchToContourFlat, contourToSketchModel, sketchWithoutOps } from './bazis.js';
 import { remapButts, remapButtsBySource, assignButt, removeButt, buttAt, pickEdgeAt } from './edgeband.js';
 import { facesOfPanel, bindButts, loopTitle, panelLoops, flattenLoops } from './contours.js';
@@ -35,6 +34,7 @@ import { createSelectToolsHandler } from './ui/selecttools.js';
 import { createCurveToolsHandler } from './ui/curvetools.js';
 import { createOpToolsHandler } from './ui/optools.js';
 import { createGeomToolsHandler } from './ui/geomtools.js';
+import { createMiscToolsHandler } from './ui/misc-tools.js';
 import { worldKeyOf, worldMapOfPoints, WORLD_FREE } from '../ops/world-rules.js';
 import { entityTree } from '../ops/entity-tree.js';
 // Операции детали, профили и параметры — одним входом (фасад П4).
@@ -89,7 +89,6 @@ import {
   selectInBox, applyBoxSelection, inRect, entityHitsBox,
   unitOf, unitElements, selectUnit, selectElements, toggleElement,
   boxSelectUnits, unitKeyOf, makeUnitsCache,
-  rubberLinear, rubberAngular,
   findAlign,
   snapModel,
 } from './ui/snaparea.js';
@@ -2610,6 +2609,18 @@ export function openSketchMode(node, deps) {
     addXLine, parallelLines, normalLine, bisectors,
   });
 
+  // Ф1 декомпозиция: «прочие» ветки (rubber, convert) делегируются
+  // ui/misc-tools.js. Фабрика вызывается здесь — все const deps
+  // уже объявлены; function declarations хоста (hoisted) и импорты
+  // передаются по ссылке без TDZ-проблем. sk — let хоста: читается
+  // через getSk в месте использования.
+  const miscTools = createMiscToolsHandler({
+    state,
+    getSk: () => sk,
+    pickEntity, ellipsePts, catmull,
+    clearNonDriving, solveNow, draw, refreshPanel, toast,
+  });
+
   function downInner(ev) {
     state.osnapHeld = null;   // новый жест — гистерезис привязки начинается заново
     // панорамирование: средняя или правая кнопка мыши (как в CAD)
@@ -2662,66 +2673,13 @@ export function openSketchMode(node, deps) {
     // ни одна ветка не подошла — handler вернёт false, downInner падает
     // в конец (как inline).
     if (geomTools(ev, raw, p)) return;
+    // Ф1 декомпозиция: «прочие» ветки (rubber, convert) делегируются
+    // ui/misc-tools.js. Если ни одна ветка не подошла — handler вернёт
+    // false, downInner падает в конец (как inline).
+    if (miscTools(ev, raw, p)) return;
     /* --- modify-операции solidcraft (Mod): зеркало / копия / масштаб / массив --- */
     if (MOD_TOOLS.has(state.tool)) {
       modifyClick(ev, p, raw);
-      return;
-    }
-    /* --- резиновая нить (БАЗИС §10.1.8): окно → базовая точка → смещение --- */
-    if (state.tool === 'rubber') {
-      const R = state.rubber || (state.rubber = { phase: 0 });
-      if (R.phase === 0) { R.corner = p; R.phase = 1; draw(); return; }
-      if (R.phase === 1) {
-        R.box = {
-          x0: Math.min(R.corner.x, p.x), y0: Math.min(R.corner.y, p.y),
-          x1: Math.max(R.corner.x, p.x), y1: Math.max(R.corner.y, p.y)
-        };
-        R.phase = 2;
-        toast('Укажите начальную точку смещения');
-        draw();
-        return;
-      }
-      if (R.phase === 2) { R.base = p; R.phase = 3; toast('Укажите конечную точку смещения'); draw(); return; }
-      const vec = { x: p.x - R.base.x, y: p.y - R.base.y };
-      const ents = sk.entities.filter(e => e.meta && e.meta.loop != null);
-      const res = rubberLinear(sk, R.box, vec, ents);
-      state.rubber = { phase: 0 };
-      state.preview = null;
-      if (!res.ok || !res.changed) { toast('Резиновая нить: нечего смещать'); draw(); return; }
-      clearNonDriving();
-      solveNow(); draw(); refreshPanel();
-      toast('Резиновая нить: смещено фрагментов — ' + res.changed);
-      return;
-    }
-    if (state.tool === 'convert') {
-      if (!state.sel.size) { const e = pickEntity(raw); if (e) state.sel.add(e.id); }
-      for (const id of [...state.sel]) {
-        const e = M.entityOf(sk, id);
-        if (!e || (e.type !== 'ellipse' && e.type !== 'spline')) continue;
-        const poly = e.type === 'ellipse' ? ellipsePts(sk, e) : catmull(e.pts.map(q => M.pointOf(sk, q)), e.closed);
-        const prims = fitArcs(poly, e.type === 'ellipse' ? true : !!e.closed, e.type === 'ellipse' ? 0.05 : 0.1);
-        const made = [];
-        for (const pr of prims) {
-          if (pr.type === 'line') { const l = M.addLine(sk, M.addPoint(sk, pr.a.x, pr.a.y), M.addPoint(sk, pr.b.x, pr.b.y)); if (l) made.push(l); }
-          else {
-            const p1 = M.addPoint(sk, pr.c.x + pr.r * Math.cos(pr.a1), pr.c.y + pr.r * Math.sin(pr.a1));
-            const p2 = M.addPoint(sk, pr.c.x + pr.r * Math.cos(pr.a2), pr.c.y + pr.r * Math.sin(pr.a2));
-            const a = M.addArc(sk, M.addPoint(sk, pr.c.x, pr.c.y), p1, p2, pr.r, pr.dir);
-            /* Вершина дуги (итерация 46): своя точка-вершина — её можно
-               перетащить (инверсия четверти). */
-            if (a) {
-              const ae = M.entityOf(sk, a);
-              if (ae) M.setArcApex(sk, ae, null);
-              made.push(a);
-            }
-          }
-        }
-        M.removeEntity(sk, id);
-      }
-      state.sel.clear();
-      state.selGranular = false;
-      solveNow();
-      draw();
       return;
     }
     if (state.tool === 'dim') {

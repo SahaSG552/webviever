@@ -30,6 +30,7 @@ import { buildStandardPanel } from './ui/panelbuild.js';
 import { createSectionPanelController } from './ui/sectionpanel.js';
 import { createPanelCtx } from './ui/session-context.js';
 import { createPointerHandlers } from './ui/pointer.js';
+import { createDrawToolsHandler } from './ui/drawtools.js';
 import { worldKeyOf, worldMapOfPoints, WORLD_FREE } from '../ops/world-rules.js';
 import { entityTree } from '../ops/entity-tree.js';
 // Операции детали, профили и параметры — одним входом (фасад П4).
@@ -2525,6 +2526,19 @@ export function openSketchMode(node, deps) {
     draw();
   }
 
+  // Ф1 декомпозиция: drawing-tool ветки downInner (circle2tan/3tan, ellipse,
+  // arcTan/arc, slot, polygon) вынесены в ui/drawtools.js. Фабрика вызывается
+  // здесь — state (const, строка ~414) и cmd (const, строка ~2315) уже
+  // объявлены; commit*/parse*/pickEntity/lineOf/draw/fail — function
+  // declarations хоста (hoisted), передаются по ссылке без TDZ-проблем.
+  const drawTools = createDrawToolsHandler({
+    state, cmd, FAM,
+    pickEntity, lineOf, fail, draw,
+    parseRadius, parseWH,
+    commitCircle2tan, commitCircle3tan, commitEllipse, commitArcTan,
+    commitArc3, commitArcC, commitArc, commitSlot, commitPolygon,
+  });
+
   function downInner(ev) {
     state.osnapHeld = null;   // новый жест — гистерезис привязки начинается заново
     // панорамирование: средняя или правая кнопка мыши (как в CAD)
@@ -3247,212 +3261,10 @@ export function openSketchMode(node, deps) {
       createDim(type, D, p);
       return;
     }
-    /* ------------------------------------------------------------------
-       Геометрия: динамическое построение с параметрами.
-       БАЗИС (Drawings.pdf, гл. 9.2.1–9.2.3): при вызове команды на панели
-       параметров появляются поля L/H/D/R/Fi, при перемещении курсора значения
-       соответствуют текущему положению; ввод + <Enter> фиксирует.
-       ------------------------------------------------------------------ */
-    /* окружность, касательная к двум сторонам (solidcraft circle.two_tangent) */
-    if (state.tool === 'circle' && state.variant === 'circle2tan') {
-      const e = pickEntity(raw);
-      const ln = e ? lineOf(e.id) : null;
-      if (!ln) { fail('Укажите прямую сторону'); draw(); return; }
-      state.tmp.push(ln);
-      cmd.set(state.tmp.length, state.tmp.length === 1 ? 'Укажите вторую сторону' : 'Задайте радиус (R) и Enter');
-      if (state.tmp.length === 2) {
-        cmd.param({ label: 'R', unit: 'мм', value: '10', onEnter: v => {
-          const r = parseRadius(v);
-          if (r == null || r <= 0) { fail('Нужно число — радиус окружности'); return; }
-          commitCircle2tan(state.tmp, r, state.cursor);
-        } });
-      }
-      draw(); return;
-    }
-    /* окружность, касательная к трём сторонам (solidcraft circle.three_tangent) */
-    if (state.tool === 'circle' && state.variant === 'circle3tan') {
-      /* Решений до четырёх (вписанная и три вневписанные) — выбирает курсор,
-         как в solidcraft (near). После трёх сторон — клик ставит окружность. */
-      if (state.tan3 && state.tan3.lines.length === 3) {
-        const c = FAM.circleTangentThree(state.tan3.lines, state.cursor);
-        if (!c) { fail('Нет окружности, касательной к трём сторонам'); draw(); return; }
-        commitCircle3tan(state.tan3.lines, c);
-        return;
-      }
-      const e = pickEntity(raw);
-      const ln = e ? lineOf(e.id) : null;
-      if (!ln) { fail('Укажите прямую сторону'); draw(); return; }
-      state.tmp = state.tmp || [];
-      if (state.tmp.length >= 3) state.tmp = [];
-      state.tmp.push(ln);
-      cmd.set(state.tmp.length, state.tmp.length === 1 ? 'Укажите вторую сторону'
-        : 'Укажите третью сторону');
-      if (state.tmp.length === 3) {
-        state.tan3 = { lines: state.tmp.slice() };
-        cmd.set(3, 'Укажите, какую окружность построить (курсором)');
-      }
-      draw(); return;
-    }
-
-    if (state.tool === 'ellipse') {
-      if (!state.tmp.length) {
-        state.tmp = [p];
-        cmd.set(1, 'Задайте полуоси: ведите мышь или введите «a*b» и Enter');
-        cmd.param({ label: 'a×b', unit: 'мм', value: '', onEnter: v => {
-          const wh = parseWH(v);
-          if (!wh) { fail('Нужно два числа: a*b (например 120*60)'); return; }
-          const c = state.tmp[0];
-          commitEllipse(c, wh.w, wh.h);
-        } });
-        draw(); return;
-      }
-      const c = state.tmp[0];
-      const rx = Math.abs(p.x - c.x), ry = Math.abs(p.y - c.y);
-      if (rx < 0.5 || ry < 0.5) { draw(); return; }
-      cmd.paramValue(`${rx.toFixed(1)}×${ry.toFixed(1)}`);
-      commitEllipse(c, rx, ry);
-      return;
-    }
-    /* дуга, касательная к стороне (solidcraft arc.tangent) */
-    if (state.tool === 'arc' && state.variant === 'arcTan') {
-      const e = pickEntity(raw);
-      const ln = e ? lineOf(e.id) : null;
-      if (!ln) { fail('Укажите прямую сторону'); draw(); return; }
-      cmd.set(1, 'Укажите конец дуги');
-      commitArcTan(ln, p);
-      return;
-    }
-
-    if (state.tool === 'arc') {
-      const AV = state.variant || 'arc2pt';
-      if (AV === 'arc3pt') {
-        // дуга по трём точкам — AutoCAD ARC 3P
-        state.tmp.push(p);
-        cmd.set(state.tmp.length, state.tmp.length === 1 ? 'Укажите вторую точку дуги'
-          : state.tmp.length === 2 ? 'Укажите третью точку дуги' : '');
-        if (state.tmp.length === 3) commitArc3(state.tmp[0], state.tmp[1], state.tmp[2]);
-        draw(); return;
-      }
-      if (AV === 'arcC') {
-        // дуга от центра — AutoCAD ARC ‹C› (центр → начало → конец)
-        if (state.tmp.length < 2) {
-          state.tmp.push(p);
-          cmd.set(state.tmp.length, state.tmp.length === 1 ? 'Укажите начальную точку дуги' : 'Укажите конечную точку дуги');
-          draw(); return;
-        }
-        commitArcC(state.tmp[0], state.tmp[1], p);
-        return;
-      }
-      if (!state.tmp.length) {
-        state.tmp = [p];
-        cmd.set(1, 'Задайте радиус (R): ведите мышь или введите значение и Enter');
-        cmd.param({ label: 'R', unit: 'мм', value: '', onEnter: v => {
-          const r = parseRadius(v);
-          if (r == null) { fail('Нужно число — радиус дуги'); return; }
-          state.arcRadius = r;
-          cmd.paramValue(r.toFixed(2));
-          cmd.set(2, 'Укажите конечную точку дуги');
-        } });
-        draw(); return;
-      }
-      const a = state.tmp[0];
-      const r = state.arcRadius || Math.hypot(p.x - a.x, p.y - a.y);
-      if (r < 0.05) { draw(); return; }
-      cmd.paramValue(r.toFixed(2));
-      commitArc(a, p, r);
-      return;
-    }
-    /* --- семейства solidcraft: слот, многоугольник, касательные --- */
-    if (state.tool === 'slot') {
-      const SV = state.variant || 'slotC2C';
-      if (SV === 'slotArc3pt') {
-        state.tmp.push(p);
-        cmd.set(state.tmp.length, state.tmp.length === 1 ? 'Укажите вторую точку дуги'
-          : state.tmp.length === 2 ? 'Укажите третью точку дуги' : 'Задайте ширину (W) и Enter');
-        if (state.tmp.length === 3) {
-          const arc = FAM.arcThrough3(state.tmp[0], state.tmp[1], state.tmp[2]);
-          if (!arc) { fail('Точки лежат на одной прямой'); state.tmp = []; draw(); return; }
-          state.arcSlot = arc;
-          cmd.param({ label: 'W', unit: 'мм', value: '10', onEnter: v => {
-            const w = parseRadius(v);
-            if (w == null || w <= 0) { fail('Нужно число — ширина слота'); return; }
-            commitSlot(FAM.slotArc(arc.centre, arc.r, arc.a1, arc.a2, w, arc.dir));
-          } });
-        }
-        draw(); return;
-      }
-      if (SV === 'slotArcCenter') {
-        if (state.tmp.length < 2) {
-          state.tmp.push(p);
-          cmd.set(state.tmp.length, state.tmp.length === 1 ? 'Укажите начало дуги' : 'Укажите конец дуги');
-          draw(); return;
-        }
-        const c = state.tmp[0], s = state.tmp[1];
-        const r = Math.hypot(s.x - c.x, s.y - c.y);
-        if (r < 0.05) { fail('Начало совпадает с центром'); return; }
-        const a1 = Math.atan2(s.y - c.y, s.x - c.x);
-        cmd.param({ label: 'W', unit: 'мм', value: '10', onEnter: v => {
-          const w = parseRadius(v);
-          if (w == null || w <= 0) { fail('Нужно число — ширина слота'); return; }
-          const sweep = Math.PI / 2;
-          commitSlot(FAM.slotArc(c, r, a1, a1 + sweep, w, true));
-        } });
-        draw(); return;
-      }
-      /* слоты на прямых: центр–центр, общий размер, центр–точка */
-      if (state.tmp.length < 2) {
-        state.tmp.push(p);
-        cmd.set(state.tmp.length, state.tmp.length === 1
-          ? (SV === 'slotOverall' ? 'Укажите второй конец (общий размер)' : 'Укажите вторую точку')
-          : 'Задайте ширину (W) и Enter');
-        if (state.tmp.length === 2) {
-          const a = state.tmp[0], b = state.tmp[1];
-          cmd.param({ label: 'W', unit: 'мм', value: '10', onEnter: v => {
-            const w = parseRadius(v);
-            if (w == null || w <= 0) { fail('Нужно число — ширина слота'); return; }
-            let g = null;
-            if (SV === 'slotOverall') g = FAM.slotOverall(a, b, w);
-            else if (SV === 'slotCenterPoint') g = FAM.slotCenterPoint(a, b, w);
-            else g = FAM.slotStadium(a, b, w);
-            commitSlot(g);
-          } });
-        }
-        draw(); return;
-      }
-    }
-    if (state.tool === 'polygon') {
-      const PV = state.variant || 'polyInscribed';
-      if (PV === 'polyEdge') {
-        if (state.tmp.length < 2) {
-          state.tmp.push(p);
-          cmd.set(state.tmp.length, state.tmp.length === 1 ? 'Укажите второй конец стороны' : 'Задайте число сторон (N) и Enter');
-          if (state.tmp.length === 2) {
-            cmd.param({ label: 'N', unit: 'шт', value: '6', onEnter: v => {
-              const n = parseInt(v, 10);
-              if (!(n >= 3)) { fail('Число сторон — от 3'); return; }
-              commitPolygon(FAM.polygonPoints('edge', { p0: state.tmp[0], p1: state.tmp[1], sides: n }));
-            } });
-          }
-          draw(); return;
-        }
-      }
-      if (!state.tmp.length) {
-        state.tmp = [p];
-        cmd.set(1, 'Задайте радиус (R) и число сторон (N) — например «50*6» — и Enter');
-        cmd.param({ label: 'R*N', unit: '', value: '50*6', onEnter: v => {
-          const m = String(v).match(/(-?[0-9.]+)\s*\*\s*(-?[0-9]+)/);
-          if (!m) { fail('Нужно два числа: R*N (например 50*6)'); return; }
-          const r = Number(m[1]), n = parseInt(m[2], 10);
-          if (!(r > 0) || !(n >= 3)) { fail('Радиус — число, сторон — от 3'); return; }
-          commitPolygon(FAM.polygonPoints(PV === 'polyCircumscribed' ? 'circumscribed' : 'inscribed',
-            { center: state.tmp[0], radius: r, sides: n }));
-        } });
-        draw(); return;
-      }
-    }
-    /* line/polyline/spline/circle/rect — шаги обрабатывает сессия команды
-       (ui/sessions.js, Ф5а): каскад ниже них не доходит, ветки сняты (Ф5д).
-       Касательные окружности (circle2tan/3tan) — сессии нет, ветки выше. */
+    // Ф1 декомпозиция: drawing-tool ветки (circle2tan/3tan, ellipse, arcTan/arc,
+    // slot, polygon) делегируются ui/drawtools.js. Если ни одна ветка не
+    // подошла — handler вернёт false, downInner падает в конец (как inline).
+    if (drawTools(raw, p)) return;
   }
 
   /** Центр дуги по началу, концу и радиусу (центр — слева от направления a→b). */

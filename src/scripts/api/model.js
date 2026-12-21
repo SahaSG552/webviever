@@ -523,6 +523,41 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
         max: { x: num(node.body.w), y: num(node.body.h), z: num(node.body.d) },
       };
     }
+    // Чертёжные сущности (draughts) — замер по эталонам model.xml:
+    // line3d — bbox = AABB(p1,p2) с допуском 0.001 с каждой стороны
+    // (MEBKOMS1001: gmin=min-0.001, gmax=max+0.001, 5/5 узлов). p1/p2 лежат
+    // в ЛСК узла; мировой габарит считается worldBox через цепочку родителей.
+    if (node.type === 'line3d' && node.body && node.body.line) {
+      const ln = node.body.line;
+      const a = { x: num(ln.p1 && ln.p1.x), y: num(ln.p1 && ln.p1.y), z: num(ln.p1 && ln.p1.z) };
+      const b = { x: num(ln.p2 && ln.p2.x), y: num(ln.p2 && ln.p2.y), z: num(ln.p2 && ln.p2.z) };
+      return {
+        min: { x: Math.min(a.x, b.x) - 0.001, y: Math.min(a.y, b.y) - 0.001, z: Math.min(a.z, b.z) - 0.001 },
+        max: { x: Math.max(a.x, b.x) + 0.001, y: Math.max(a.y, b.y) + 0.001, z: Math.max(a.z, b.z) + 0.001 },
+      };
+    }
+    // auxline — геометрии в записи нет (только pos/quat узла): бокс-точка в
+    // начале ЛСК (эталон: gmin=gmax="0;0;0", gsize="0;0;0", gabmin=gabmax=pos,
+    // 5/5 узлов). Мировой габарит — worldBox через родителей (тоGlobal начала
+    // ЛСК узла).
+    if (node.type === 'auxline') {
+      return { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+    }
+    // size3d — bbox НЕ выводится из .b3d полностью: Базис пересчитывает геометрию
+    // размера по кромкам, в записи только size/len/val+pos/quat. Из записи
+    // выводится: x ∈ [0;size] (151/151 эталонных узлов), z ∈ [-0.1;0.1] (151/151),
+    // y начинается в 0 и идёт в сторону sign(len). В эталоне длина по y равна
+    // |len|+C, где C = gsize.y-|len| ∈ {50…111.474} — параметр СТИЛЯ РАЗМЕРА, в
+    // записи его НЕТ ⇒ ОТКРЫТАЯ КОНВЕНЦИЯ: ниже y берётся без C (|len| вместо
+    // |len|+C); константу C не выдумываем, она требует замера по стилям размеров.
+    if (node.type === 'size3d' && node.body) {
+      const size = num(node.body.size), len = num(node.body.len);
+      const ay = Math.abs(len);
+      return {
+        min: { x: Math.min(0, size), y: len < 0 ? -ay : 0, z: -0.1 },
+        max: { x: Math.max(0, size), y: len < 0 ? 0 : ay, z: 0.1 },
+      };
+    }
     // Крепёж: локальный габарит = габарит ТЕЛА ФОРМЫ (Min/Max справочника) —
     // в Базисе это gmin/gmax крепежа (выгрузка: «0;-4;-4»..«50;4;4»).
     const fb = node.fast && node.fast.box;
@@ -1447,7 +1482,10 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       });
     }
     // Чертёжные тела: габаритная рамка (limits), размер (size3d), линия
-    // (line3d) — экспорт Базиса пишет для них <body w/h/d, size/val/len, p1/p2>.
+    // (line3d), параллельная линия (auxline) — экспорт Базиса пишет для них
+    // <body w/h/d, size/val/len, p1/p2> БЕЗ mat/matWidth/thick (замер эталона:
+    // у size3d/line3d в body только size/val/len либо <line>, у auxline body
+    // вообще нет) ⇒ материальные заглушки здесь undefined, как у limits.
     const body = node.body || (node.body = {});
     if (node.type === 'limits') {
       return merge(base, {
@@ -1469,10 +1507,12 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
         get Size() { return num(body.size); },
         get Value() { return num(body.val); },
         get Length() { return num(body.len); },
-        get Thickness() { return 0; },
+        // У объекта-размера в Базисе НЕТ толщины и ширины материала (в эталоне
+        // body пишет только size/val/len) ⇒ свойства не заданы.
+        get Thickness() { return undefined; },
         get MaterialName() { return str(body.mat); },
         get Material() { return null; },
-        get MaterialWidth() { return 0; },
+        get MaterialWidth() { return undefined; },
       });
     }
     if (node.type === 'line3d') {
@@ -1480,10 +1520,22 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       return merge(base, {
         get Pos1() { return { x: num(ln.p1.x), y: num(ln.p1.y), z: num(ln.p1.z) }; },
         get Pos2() { return { x: num(ln.p2.x), y: num(ln.p2.y), z: num(ln.p2.z) }; },
-        get Thickness() { return 0; },
+        // У отрезка в Базисе НЕТ толщины и ширины материала (в эталоне body
+        // пишет только <line p1/p2>) ⇒ свойства не заданы.
+        get Thickness() { return undefined; },
         get MaterialName() { return str(body.mat); },
         get Material() { return null; },
-        get MaterialWidth() { return 0; },
+        get MaterialWidth() { return undefined; },
+      });
+    }
+    if (node.type === 'auxline') {
+      // Параллельная линия: геометрии в записи нет, материала/толщины нет
+      // (как у limits) ⇒ свойства не заданы, выгрузка body для неё не пишет.
+      return merge(base, {
+        get Thickness() { return undefined; },
+        get MaterialName() { return str(body.mat); },
+        get Material() { return null; },
+        get MaterialWidth() { return undefined; },
       });
     }
     if (node.type === 'trajbody') {

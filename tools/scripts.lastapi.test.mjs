@@ -280,3 +280,63 @@ test('Action.Properties: ComboItems — тот же список, что Options
   assert.equal(res.ok, true, JSON.stringify(res.error));
   assert.ok(logsOf(rt).some((l) => l.includes('CI=второй:2')), logsOf(rt).join(' | '));
 });
+
+test('чертёжные типы: габариты line3d/auxline/size3d + undefined Thickness/MaterialWidth', () => {
+  // Правила — замер по эталонам model.xml (HANDOVER §4 п.10):
+  //   line3d — bbox = AABB(p1,p2) ± 0.001 в ЛСК узла (5/5), gab — мировой
+  //     через цепочку родителей; auxline — бокс-точка (gmin=gmax=0, gab=pos,
+  //     5/5); size3d — x ∈ [0;size], z ∈ [-0.1;0.1], y от 0 в сторону sign(len)
+  //     с длиной |len| (константа C = gsize.y-|len| в записи не хранится — открыта);
+  //   Thickness/MaterialWidth у чертёжных типов не заданы (как у limits).
+  const rt = makeRuntime({
+    'd.js': [
+      'var B = Model.Objects[0];',
+      'var L = B.Objects[0], A = B.Objects[1], S = B.Objects[2];',
+      'var r3 = function (v) { return Math.round(v * 1000) / 1000; };',
+      'var p3 = function (p) { return r3(p.x) + "," + r3(p.y) + "," + r3(p.z); };',
+      "system.log('LG=' + p3(L.GMin) + '|' + p3(L.GMax));",
+      "system.log('LB=' + p3(L.GabMin) + '|' + p3(L.GabMax));",
+      "system.log('AG=' + p3(A.GMin) + '|' + p3(A.GMax));",
+      "system.log('AB=' + p3(A.GabMin) + '|' + p3(A.GabMax));",
+      "system.log('SG=' + p3(S.GMin) + '|' + p3(S.GMax));",
+      "system.log('ST=' + [L.Thickness, A.Thickness, S.Thickness,",
+      "  L.MaterialWidth, A.MaterialWidth, S.MaterialWidth]",
+      "  .map(function (v) { return v === undefined; }).join(','));",
+    ].join('\n'),
+  }, {
+    getModelState: () => ({
+      root: {
+        type: 'model', name: 'Model', uid: 1,
+        pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+        children: [{
+          type: 'block', name: 'Блок', uid: 2,
+          pos: { x: 1000, y: 2000, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+          children: [
+            { type: 'line3d', name: 'Отрезок', uid: 10,
+              pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+              body: { line: { p1: { x: 10, y: 0, z: -5 }, p2: { x: 10, y: 0, z: -50 } } } },
+            { type: 'auxline', name: 'Параллельная линия', uid: 11,
+              pos: { x: 100, y: 200, z: 0 }, quat: { x: -0.7071067811865476, y: 0, z: 0, w: 0.7071067811865476 } },
+            { type: 'size3d', name: 'Размер', uid: 12,
+              pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+              body: { size: 250, len: -200, val: 250 } },
+          ],
+        }],
+      },
+      file: 'E:/m/model.b3d', article: null, selected: [],
+    }),
+  });
+  const res = rt.run('d.js');
+  assert.equal(res.ok, true, JSON.stringify(res.error));
+  const logs = logsOf(rt).join(' | ');
+  // line3d: AABB(p1,p2) ± 0.001 в ЛСК; мировые — через блок (1000;2000;0)
+  assert.ok(logs.includes('LG=9.999,-0.001,-50.001|10.001,0.001,-4.999'), logs);
+  assert.ok(logs.includes('LB=1009.999,1999.999,-50.001|1010.001,2000.001,-4.999'), logs);
+  // auxline: бокс-точка; gab — мировая позиция начала ЛСК (через блок)
+  assert.ok(logs.includes('AG=0,0,0|0,0,0'), logs);
+  assert.ok(logs.includes('AB=1100,2200,0|1100,2200,0'), logs);
+  // size3d: x ∈ [0;size], z ∈ [-0.1;0.1], y от 0 в сторону sign(len) на |len|
+  assert.ok(logs.includes('SG=0,-200,-0.1|250,0,0.1'), logs);
+  // материальные заглушки чертёжных типов не заданы
+  assert.ok(logs.includes('ST=true,true,true,true,true,true'), logs);
+});

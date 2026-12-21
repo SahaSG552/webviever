@@ -118,8 +118,13 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
    панелей, visible, asmUnit, artPos/desig/color тел, ccw на MEBCOM1217, флаги
    CSG-потомков, материал importmesh «Noname»/ff00.
    Остаток MEBCOM1169 по группам и причинам:
-   * габариты `gsize/gabmin/gmax/gmin/gabmax` — 2 388: часть — importmesh с нулевым
-     габаритом в модели (нужен bbox из TriData), часть — граница округления 0.001;
+   * габариты `gsize/gabmin/gmax/gmin/gabmax` — 2 388 строк (по типам: importmesh
+     420/84 uid, asm 727/63, block 417/24, csg 304/76, extrusion 304/76, asmkit 210/14,
+     model 6). importmesh — нулевой bbox в модели (bbox из TriData, задача
+     format-keeper). CSG-операнды: в эталоне gsize операнда = gsize контейнера,
+     а gmin/gmax = контейнерный bbox ⊕ Trans операнда (гипотеза; проверить на
+     quat≠identity). Контейнеры asm/block/asmkit — объединение детей, наследуют
+     ошибки bbox операндов; часть — граница округления 0.001;
    * `anim` — 420 (на MEBCOM1217 — 16): анимация дверей в нативном формате,
      формат записи не разобран;
    * `ccw` — 154: контуры-окружности; у эталона ccw бывает и 0, и 1 — направление,

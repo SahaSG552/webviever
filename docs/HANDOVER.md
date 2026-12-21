@@ -93,7 +93,7 @@
 ## 3. Проверка (всё зелёное на момент передачи)
 
 ```bash
-node --test 'tools/*.test.mjs'                      # 2219 тестов / 2217 pass / 0 fail (2 skipped)
+node --test 'tools/*.test.mjs'                      # 2230 тестов / 2228 pass / 0 fail (2 skipped)
 npm run build                                        # сборка проходит
 node tools/b3d-corpus.mjs                            # 10 файлов с эталоном: 817/817 панелей, полнота 100 %
 node tools/b3d-corpus-tree.mjs                       # 12 файлов: 22 988 узлов, расхождений 0

@@ -37,9 +37,18 @@ const realm = {
 
 // Виртуальный путь выгрузки: скрипт пишет рядом с исходным файлом.
 const vfile = 'E:/out/model.b3d';
+
+// БД материалов с диска (в Node fetch('/db/...') недоступен) — для API текстур
+// (Material.Path/PathAbsolute в src/scripts/api/model.js).
+const matJson = JSON.parse(fs.readFileSync(new URL('../public/db/materials.json', import.meta.url), 'utf-8'));
+const matF = {};
+matJson.fields.forEach((f, i) => { matF[f] = i; });
+const materialDb = { F: matF, fields: matJson.fields, rows: matJson.rows || [] };
+
 const rt = createScriptRuntime({
   realm,
   scriptDir: 'E:/scripts',
+  materialDb,
   getModelState: () => ({ root: model.root, file: vfile, article: model.article, selected: [] }),
 });
 rt.addScriptFile('export_model_xml.js', fs.readFileSync(SCRIPT, 'utf-8').replace(/^﻿/, ''), 'E:/scripts');

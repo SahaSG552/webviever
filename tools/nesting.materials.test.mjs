@@ -126,9 +126,16 @@ test('tex: DB TEXTURE_ORIENTATION wins over none, override wins over DB', () => 
   assert.equal(withOverride.tex, 1);
   assert.equal(withOverride.texSource, 'override');
 
+  // TEXTURE_ORIENTATION пуст в базах (решение владельца 21.12):
+  // зерно листа берётся из tex панели; part() имеет tex=2 по умолчанию.
   const noDb = resolveMaterialParams(part(), null, null);
-  assert.equal(noDb.tex, 0);
-  assert.equal(noDb.texSource, 'none');
+  assert.equal(noDb.tex, 2);
+  assert.equal(noDb.texSource, 'panel');
+
+  // tex панели отсутствует (0) — дефолт vertical=2
+  const noTex = resolveMaterialParams(part({ tex: 0 }), null, null);
+  assert.equal(noTex.tex, 2);
+  assert.equal(noTex.texSource, 'panel');
 });
 
 test('sheet orientation: horizontal sheet texture (tex=1) swaps DB formats, not override formats', () => {

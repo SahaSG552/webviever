@@ -310,7 +310,23 @@ export function resolveMaterialParams(part, db, overrides) {
     sheets = override.sheets.map((s) => ({ ...s }));
     sheetSource = 'override';
   }
-  const tex = override.tex != null ? override.tex : (dbTex != null ? dbTex : 0);
+  // TEXTURE_ORIENTATION пуст во всех базах материалов (~131 879 NULL,
+  // решение владельца 21.12): зерно листа берём из tex панели .b3d
+  // (parts-json.js уже читает его 100% совпадением с XML-эталоном).
+  // Если tex панели отсутствует (0) — дефолт vertical=2.
+  let tex;
+  let texSource;
+  if (override.tex != null) {
+    tex = override.tex;
+    texSource = 'override';
+  } else if (dbTex != null) {
+    tex = dbTex;
+    texSource = 'db';
+  } else {
+    const panelTex = Number(part && part.tex) || 0;
+    tex = panelTex !== 0 ? panelTex : 2;
+    texSource = 'panel';
+  }
   // Текстура листа горизонтальная (tex=1): зерно вдоль ширины X, поэтому
   // автоматические форматы (база/fallback, записанные в вертикальной
   // ориентации высота×ширина) разворачиваются. Форматы из override —
@@ -330,6 +346,6 @@ export function resolveMaterialParams(part, db, overrides) {
     kerf: override.kerf != null ? override.kerf : DEFAULT_KERF_MM,
     rotation: override.rotation || defaultRotationOfPart(part),
     tex,
-    texSource: override.tex != null ? 'override' : (dbTex != null ? 'db' : 'none'),
+    texSource,
   };
 }

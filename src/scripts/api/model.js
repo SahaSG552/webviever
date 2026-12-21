@@ -740,6 +740,31 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       const v = node.salonType;
       return v === undefined || v === null || v === '' ? '' : num(v);
     },
+    /**
+     * Анимация дверей (группа `Anim` записи .b3d, читается native-doc.js).
+     * `HasAnimation()` — false, если группы нет, нет `AnimType` или ось
+     * вырождена (AxisStart==AxisEnd): в таком случае Базис атрибут `anim` в
+     * выгрузке НЕ пишет (замер корпуса: 92 из 689 групп — «лишние»).
+     * `Animation` — дефолты API Базиса: door=75 / shift=18, если поля
+     * Limit/Shift в записи нет; dur=1 всегда (поля Duration в файле нет).
+     * Имена полей — по animAttr боевого скрипта export_model_xml.js.
+     */
+    HasAnimation() {
+      const a = node.anim;
+      if (!a || a.type === undefined || !a.axisStart || !a.axisEnd) return false;
+      return !(a.axisStart.x === a.axisEnd.x && a.axisStart.y === a.axisEnd.y && a.axisStart.z === a.axisEnd.z);
+    },
+    get Animation() {
+      const a = node.anim || {};
+      const vec = (v) => (v ? { x: num(v.x), y: num(v.y), z: num(v.z) } : { x: 0, y: 0, z: 0 });
+      return {
+        DoorAngle: a.limit !== undefined ? num(a.limit) : 75,
+        DoorShift: a.shift !== undefined ? num(a.shift) : 18,
+        AxisStart: vec(a.axisStart),
+        AxisEnd: vec(a.axisEnd),
+        Duration: 1,
+      };
+    },
     get Owner() { const parent = sceneRoot() ? findParentOf(sceneRoot(), node) : null; return parent ? objectOf(parent) : null; },
     /**
      * `OwnerIndex` — индекс объекта внутри структурного объекта (d.ts:723).

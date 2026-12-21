@@ -687,8 +687,11 @@ export function buildNativeDocument(model, opts = {}) {
       s('Des', node.name || ''),
       i('ID', oid),
       propsNode({}),
-      n5('JointLength', 0),
     ];
+    // Anim (анимация дверей) — сырым поддеревом, как в исходной записи
+    // (позиция в Obj: после Params, перед JointLength/Objs).
+    if (node.animRaw) kids.push(node.animRaw);
+    kids.push(n5('JointLength', 0));
     const pose = poseIn(hostWorld, world);
     const q = pose.quat;
     const moved = Math.abs(q.x) + Math.abs(q.y) + Math.abs(q.z) > 1e-9
@@ -927,6 +930,30 @@ const kidv = (nd, key, d = undefined) => {
   const k = kid(nd, key);
   return k ? k.v : d;
 };
+
+/** Группа Anim (анимация дверей TIP-ON и т.п.) узла Obj: поля по именам.
+ *  Наличие Limit/Shift важно — с него складываются умолчания API Базиса
+ *  (door=75, shift=18; dur=1 поля в файле нет). Замер корпуса (tmp/anim-*):
+ *  689 групп, носители Obj 1005/4001/10001; AnimType опционален (89 групп
+ *  без него — в выгрузке Базиса у таких узлов атрибута anim нет). */
+function parseAnimGroup(ag) {
+  if (!ag) return null;
+  const vec = (key) => {
+    const grp = kid(ag, key);
+    if (!grp) return null;
+    return { x: num(kidv(grp, 'x')), y: num(kidv(grp, 'y')), z: num(kidv(grp, 'z')) };
+  };
+  const at = kid(ag, 'AnimType');
+  const limit = kid(ag, 'Limit');
+  const shift = kid(ag, 'Shift');
+  return {
+    type: at ? num(at.v) : undefined,
+    axisStart: vec('AxisStart'),
+    axisEnd: vec('AxisEnd'),
+    limit: limit ? num(limit.v) : undefined,
+    shift: shift ? num(shift.v) : undefined,
+  };
+}
 
 /** Blob → элементы контура вьюера {ccw, elems} (пустой блоб → null). */
 function primsToContour(blobBytes) {
@@ -1268,13 +1295,15 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
     // Anim (ось движения, редко) — проносим сырым поддеревом для round-trip.
     if (t === 10001) {
       const tr = kid(obj, 'Trans');
+      const animGroup = kid(obj, 'Anim');
       const node = {
         type: 'paramasm',
         uid: num(kidv(obj, 'ID')),
         name: kidv(obj, 'Name') || '',
         pos: posOfTrans(tr),
         quat: quatOfTrans(tr),
-        animRaw: kid(obj, 'Anim') || null,
+        animRaw: animGroup || null,
+        anim: parseAnimGroup(animGroup),
         visible: visOf(obj),
         children: [],
       };
@@ -1351,6 +1380,10 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
     // asmkit несёт Objs из крепежей (3001) с собственными FastID; без ветки
     // комплекты направляющих пропадали целиком (×692 по корпусу)
     if (t === 1005 || t === 4001 || t === 4004 || t === 1002) {
+      // Anim (анимация дверей) — прямая группа узла Obj; сырое поддерево
+      // проносим для round-trip (animRaw), поля — для script API
+      // (HasAnimation/Animation, src/scripts/api/model.js).
+      const animGroup = kid(obj, 'Anim');
       const node = {
         // 1002 «слой» (CLASS_TYPES шаблонного пути): контейнер верхнего
         // уровня с блоками 1005 и размерами 9000 внутри («Низ левый», …)
@@ -1371,6 +1404,8 @@ export function nativeToViewerModel(buf, opts = {}) {  const { header, document,
         // Тип берём из кода записи: `node` тут ещё в литерале (TDZ).
         salonType: SALON_TYPES.has(t === 1005 ? 'block' : t === 4001 ? 'asm' : t === 4004 ? 'asmkit' : 'layer')
           ? num(kidv(obj, 'SalonType'), 0) : '',
+        animRaw: animGroup || null,
+        anim: parseAnimGroup(animGroup),
         visible: visOf(obj),
         children: [],
       };

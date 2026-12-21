@@ -332,6 +332,75 @@ test('native: importmesh (10000) + paramasm (10001) + csg (1004) — round-trip'
   assert.equal(union.children[0].type, 'csg');
 });
 
+test('native: Anim (анимация дверей) у Obj 1005/4001/10001 — round-trip с сохранением наличия Limit/Shift', () => {
+  // сырая группа Anim, как её отдаёт decodeStream (теги: 0 — группа, 3 — u8, 5 — f64)
+  const axis = (key, x, y, z) => ({ key, tag: 0, v: null, kids: [
+    { key: 'x', tag: 5, v: x, kids: [] },
+    { key: 'y', tag: 5, v: y, kids: [] },
+    { key: 'z', tag: 5, v: z, kids: [] },
+  ] });
+  // с Limit+Shift (door/shift из поля записи)
+  const animFull = { key: 'Anim', tag: 0, v: null, kids: [
+    { key: 'AnimType', tag: 3, v: 2, kids: [] },
+    axis('AxisStart', 590, 90, -250),
+    axis('AxisEnd', 590, 90, 0),
+    { key: 'Limit', tag: 5, v: 90, kids: [] },
+    { key: 'Shift', tag: 5, v: 24, kids: [] },
+  ] };
+  // без Limit/Shift — умолчания API Базиса door=75/shift=18 должны остаться умолчаниями
+  const animBare = { key: 'Anim', tag: 0, v: null, kids: [
+    { key: 'AnimType', tag: 3, v: 1, kids: [] },
+    axis('AxisStart', 0, 0, 0),
+    axis('AxisEnd', 0, 995, 0),
+  ] };
+  const blk = {
+    type: 'block', name: 'Фасад с TIP-ON', uid: 6101,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    animRaw: animFull,
+    anim: { type: 2, axisStart: { x: 590, y: 90, z: -250 }, axisEnd: { x: 590, y: 90, z: 0 }, limit: 90, shift: 24 },
+    visible: 1, children: [],
+  };
+  const asm = {
+    type: 'asm', name: 'Сборка без полей', uid: 6102,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    animRaw: animBare,
+    anim: { type: 1, axisStart: { x: 0, y: 0, z: 0 }, axisEnd: { x: 0, y: 995, z: 0 }, limit: undefined, shift: undefined },
+    visible: 1, children: [],
+  };
+  const paramasm = {
+    type: 'paramasm', name: 'Направляющая', uid: 6103,
+    pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 },
+    animRaw: animBare,
+    anim: { type: 1, axisStart: { x: 0, y: 0, z: 0 }, axisEnd: { x: 0, y: 995, z: 0 }, limit: undefined, shift: undefined },
+    visible: 1, children: [],
+  };
+  const model = { root: { type: 'root', name: 'ТЕСТ-ANIM', pos: { x: 0, y: 0, z: 0 }, quat: { x: 0, y: 0, z: 0, w: 1 }, children: [blk, asm, paramasm] }, article: 'ТЕСТ-ANIM' };
+  const { bytes } = writeNativeB3d(model, { name: 'ТЕСТ-ANIM' });
+  const { model: back } = nativeToViewerModel(bytes);
+  const byName = {};
+  const walk = (n) => { if (n.name) byName[n.name] = n; for (const c of n.children || []) walk(c); };
+  walk(back.root);
+  const full = byName['Фасад с TIP-ON'];
+  assert.ok(full && full.anim, 'блок: группа Anim не прочиталась');
+  assert.equal(full.anim.type, 2);
+  assert.deepEqual(full.anim.axisStart, { x: 590, y: 90, z: -250 });
+  assert.deepEqual(full.anim.axisEnd, { x: 590, y: 90, z: 0 });
+  assert.equal(full.anim.limit, 90);
+  assert.equal(full.anim.shift, 24);
+  assert.ok(full.animRaw, 'блок: сырое поддерево Anim потеряно');
+  for (const nm of ['Сборка без полей', 'Направляющая']) {
+    const n = byName[nm];
+    assert.ok(n && n.anim, nm + ': группа Anim не прочиталась');
+    assert.equal(n.anim.type, 1);
+    assert.deepEqual(n.anim.axisEnd, { x: 0, y: 995, z: 0 });
+    // наличие полейLimit/Shift сохраняется: их НЕТ ⇒ undefined (умолчание 75/18)
+    assert.equal(n.anim.limit, undefined, nm + ': Limit появился там, где его не было');
+    assert.equal(n.anim.shift, undefined, nm + ': Shift появился там, где его не было');
+    assert.ok(n.animRaw, nm + ': сырое поддерево Anim потеряно');
+    assert.equal(n.animRaw.kids.length, 3, nm + ': в сырой группе появились лишние поля');
+  }
+});
+
 test('native: чертёжные и служебные тела (9000/8100/6000/8001/999/1002/2002/3000/8002/4006) — round-trip', () => {
   const size3d = {
     type: 'size3d', name: 'Размер', uid: 7001,

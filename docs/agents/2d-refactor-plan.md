@@ -8,7 +8,7 @@ Rhino 8, декомпиляция в `E:/Работа/Programming/RhinoMCP/resea
 | Фаза | Статус | Коммит / примечание |
 |---|---|---|
 | Ф0 единый реестр | **готово** | `commands.js` = единственный источник (COMMANDS/CONSTRAINTS/ACTIONS/PANELS, hotkeyIndex); в ui.js удалены TOOL_KEYS/SHIFT_TOOLS/CONS_KEYS/TOOL_TITLE; конфликты хоткеев разрешены (политика в шапке commands.js); палитра генерируется из реестра; тест `tools/sketch.registry.test.mjs` |
-| Ф1 декомпозиция | в работе | вынесены ui/topbar.js (верхняя панель), ui/theme.js (цвета холста из токенов) и ui/history.js (undo-стек, `createHistory`); ui.js 8031→~7790; далее: ввод-машина per-tool, панель сечения → panelbuild |
+| Ф1 декомпозиция | в работе | вынесены ui/topbar.js, ui/theme.js, ui/history.js; **d23e6e5**: панель «Сечение паза» → `ui/sectionpanel.js` (`createSectionPanelController`), ui.js 8031→**7677** (−354); далее: ввод-машина per-tool, `panelCtx()` → явный интерфейс сессии |
 | Ф2 кадр/проекция | в работе | Ф2а готово: изоляция белым списком в `openSketchFor` (belongsToTarget, объекты без узла скрываются) + отложенный `attachFurnitureMeshes` (deferredFurnitureAttach → onDispose); код вошёл в коммит `0f4b68c` параллельной сессии render3d; далее Ф2b: живой ext, синхронизация panel.sketch↔contour |
 | Ф3 тулбары/панели по конвенции | **готово** | `ad9b42c` Ф3а — бэнды `toolbar.js` (докинг/стейт/localStorage); `cabd437` Ф3b — панели мультивидимы |
 | Ф4 оснап v2 | **готово** | `2aa784e` — pick-box, гистерезис, компаратор по контракту Rhino |

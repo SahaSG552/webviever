@@ -72,9 +72,13 @@ commit/edit с `hist.sync()` и grips.
   4. **Выполнено 4529e18:** `hist.sync()` в Delete (pointer.js key), ctxmenu «Удалить выделенное»
      и `placeAutoDims/clearAutoDims` (вынесены в `ui/autodim-actions.js`). Тесты K16 + A1–A5;
      база 2305/2303. **P0 завершён.**
-- **P1 — миграция на единый контракт:** dim → сессии с ghost и правильными промптами;
-  onDynamic для chamfer/connect/offsetMultiple; union/join/explode → единый ops-контракт;
-  rubber params/ghost; selecttools получает cmd; сброс nodeEdit в setTool.
+- **P1 — миграция на единый контракт:**
+  1. **Выполнено 63aa7af:** dim linear/aligned → сессии (buildDef + dimGhostPolys), hints/preview/
+     commit через createDim + hist.sync; тесты 2314/2312. Новые findings: `startDimChain` задаёт
+     dimChainMode ДО setTool('dim'), который сбрасывает его в 'single'; toolStep не читает
+     variant-specific TOOL_INFO → legacy dim types показывают generic linear start prompt.
+  2. Следующий: radius/diameter/angle → сессии с variant prompts; затем chain mode и остальные
+     onDynamic (chamfer/connect/offsetMultiple), rubber, selecttools.
 - **P2 — edit-after-create:** grips ellipse rx/ry и размеров на холсте; params после коммита
   привязаны к геометрии; решение по ассоциативности copy/pattern; convert в реестр или удалить.
 

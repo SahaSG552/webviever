@@ -51,7 +51,9 @@ curvetools, optools, geomtools, drawtools и selecttools.
 `session.preview* → state.preview*`. **P0-2 выполнен (3c3593f)**: TOOL_INFO покрывает
 реестр 42/42. **P0-3 выполнен (e656a90)**: гард `tmpAllPoints` устранил NaN. Следующий шаг —
 **P0-4**: `hist.sync()` в Delete и `placeAutoDims/clearAutoDims` — выполнен (4529e18), P0 завершён.
-Следующий этап — **P1-1**: `dim linear/aligned` → сессии с ghost preview и корректными подсказками.
+Следующий этап — **P1-1**: `dim linear/aligned` → сессии с ghost preview и корректными подсказками —
+выполнен (63aa7af). Следующий шаг — **P1-2**: `radius`/`diameter`/`angle` → сессии с variant-specific
+промптами (toolStep должен читать TOOL_INFO по variant).
 
 ## 2. Диагноз (факты аудита)
 

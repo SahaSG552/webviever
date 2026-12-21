@@ -1,0 +1,74 @@
+# Аудит 2D-инструментов: hints / preview / params / edit-after-create (21.12)
+
+Требования владельца: для каждого инструмента — подсказка на каждом шаге, ghost preview
+результата шага, редактируемые параметры, редактирование созданных элементов (grips,
+пересчёт значения/геометрии, undo/redo).
+
+## Архитектура
+
+Два параллельных пути:
+- **сессии Ф5** (`src/sketch/session.js`, `ui/sessions.js`): line, polyline, spline, rect,
+  circle CR/2pt/3pt, chamfer, connect, offsetMultiple, setpt, align, distribute;
+- **легаси-модули** `ui/drawtools.js`, `curvetools.js`, `optools.js`, `geomtools.js`,
+  `misc-tools.js`, `dimtools.js`, `selecttools.js` + inline `downInner`.
+
+## Ключевые находки
+
+| группа | hints | preview | params | edit-after-create |
+|---|---|---|---|---|
+| сессионное построение | ✅ prompt | ❌ **мост session.preview → state.preview отсутствует** | ✅ числовые альтернативы | ✅ grips/constraints |
+| легаси построение | ✅ cmd.set | ⚠️ part previewShape/previewPolys | ⚠️ не у всех вариантов | ✅ grips, ellipse rx/ry только панель |
+| dim-домен | ⚠️ неверные стартовые промпты | ❌ везде; chain preview битый | ⚠️ только «Тип» до создания | ⚠️ значение в панели, нет grips на холсте |
+| трансформы | ✅/⚠️ | ✅ move/rotate, modGhost | ✅ кроме mirror | ✅ hist.sync; копии статичны |
+| операции | ✅/⚠️ | ✅ trim/extend/offset/fillet | ⚠️ не у всех | ✅ в-place/grips |
+| select/nodeEdit | ⚠️ selecttools не получает cmd | живой drag ✅, ghost ❌ | ❌ | ✅ solveDrag + hist.sync |
+
+## Главные gap'ы
+
+1. **Критично:** `session.preview/previewShape/previewPolys` заполняются в `session.js`,
+   но `draw()` читает только `state.preview*` — ghost сессионных инструментов теряется.
+2. `TOOL_INFO` не покрывает реестр: slot, polygon, offsetMultiple, chamfer, connect, join,
+   explode, align, distribute, setpt, mirror, copy, scale, pattern, edge, nodeEdit, grips,
+   convert; `dim` описывает несуществующий 4-й шаг.
+3. dim-домен полностью на легаси: нет сессий, ghost, неверные промпты, chain preview NaN,
+   `dimSelection` — dead code, две конвенции id размеров.
+4. Generic preview ломается при entity в `state.tmp` (auxParallel/auxNormal/bisector,
+   circle2tan): `project(entity)` → NaN.
+5. rubber: params Dx/Dy не реализованы, подсказки — toast, нет ghost деформации.
+6. selecttools не получает `cmd` в deps; `state.nodeEdit` не сбрасывается в `setTool`.
+7. Params после коммита не привязаны к геометрии (R fillet, Dl offset и т.п.).
+8. Мелочи: `convert` вне реестра; Delete в `key()` и `placeAutoDims/clearAutoDims` без
+   `hist.sync()`; копии copy/pattern статичны.
+
+## Общий контракт tool wrapper
+
+```js
+toolDef = {
+  id, variant,
+  steps: [{ get, key, prompt, number?, values?, filter?, constraints? }],
+  options: [{ name, type, values, value }],
+  preview(s, cursor) → { preview | previewShape | previewPolys },
+  commit(s) → entities,             // onDone + hist.sync + afterEdit
+  editAfter: { grips: true, params: { R: applyArcRadius, … } },
+};
+```
+
+Wrapper гарантирует hints → `cmd.set`, preview → `state.preview*`, params из контракта,
+commit/edit с `hist.sync()` и grips.
+
+## План фаз
+
+- **P0 — инфраструктура:**
+  1. Мост `session.preview* → state.preview*` в `pointer.js move()` + отрисовка в `draw()`;
+     регрессионный e2e ghost для активной сессии line/circle.
+  2. Полное покрытие `TOOL_INFO` реестра + unit-тест покрытия.
+  3. Исправление generic preview при entity в `state.tmp` (NaN).
+  4. `hist.sync()` в Delete и `placeAutoDims/clearAutoDims`.
+- **P1 — миграция на единый контракт:** dim → сессии с ghost и правильными промптами;
+  onDynamic для chamfer/connect/offsetMultiple; union/join/explode → единый ops-контракт;
+  rubber params/ghost; selecttools получает cmd; сброс nodeEdit в setTool.
+- **P2 — edit-after-create:** grips ellipse rx/ry и размеров на холсте; params после коммита
+  привязаны к геометрии; решение по ассоциативности copy/pattern; convert в реестр или удалить.
+
+Критерий готовности каждого будущего tool-модуля: статическая проверка наличия
+def'ов hints/preview/params/edit + динамический e2e ghost preview.

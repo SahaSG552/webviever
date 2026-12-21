@@ -7,15 +7,35 @@
     "branch": "deps/patch-updates-2026-12-14",
     "corpus": "E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ",
     "corpus_note": "59 .b3d + 13 *.model.xml (выгрузки Базиса). MEBCOM1169.model.xml — эталон после перевыгрузки; MEBCOM1169-2.model.xml — старая сломанная выгрузка из вьювера, эталоном не является.",
-    "docs": ["docs/HANDOVER.md", "docs/agents/team.md", "docs/agents/*.md", "AGENTS.md"]
+    "docs": [
+      "docs/HANDOVER.md",
+      "docs/agents/team.md",
+      "docs/agents/*.md",
+      "AGENTS.md"
+    ]
   },
   "rules": {
     "brief_max_words": 700,
-    "brief_must_have": ["цель (ценность)", "порог/барьер", "выборка", "критерий готовности", "форма отчёта владельцу"],
+    "brief_must_have": [
+      "цель (ценность)",
+      "порог/барьер",
+      "выборка",
+      "критерий готовности",
+      "форма отчёта владельцу"
+    ],
     "report_format": "8 строк по-русски, с числами, интервалом и n",
     "delegate_to_persistent_agents": true,
     "subagent_only_for": "параллельное чтение/поиск",
-    "rate_limit_429": {"waits_s": [60, 120, 240], "max_attempts": 4, "on_exhaust": "задача остаётся открытой на доске", "never": "не переключать модель"},
+    "rate_limit_429": {
+      "waits_s": [
+        60,
+        120,
+        240
+      ],
+      "max_attempts": 4,
+      "on_exhaust": "задача остаётся открытой на доске",
+      "never": "не переключать модель"
+    },
     "git": "коммитить только свои пути; чужие dirty-файлы не трогать",
     "rounding": "числа округляются только в model.xml (0.001); в модели полная точность",
     "panel_matching": "по имени+позиции, не по индексу"
@@ -32,42 +52,149 @@
     "tests": "2161 всего / 2159 pass / 0 fail",
     "corpus_panels": "817/817, полнота 100 %",
     "corpus_tree": "12 файлов, 22 988 узлов, расхождений 0",
-    "export_diff": {"MEBCOM1217": 742, "MEBCOM1169": 9641, "was": {"MEBCOM1217": 20067, "MEBCOM1169": 77589}},
+    "export_diff": {
+      "MEBCOM1217": 742,
+      "MEBCOM1169": 9641,
+      "was": {
+        "MEBCOM1217": 20067,
+        "MEBCOM1169": 77589
+      }
+    },
     "battle": "225/261 боевых скриптов; недостающих глобалов 17 → 15",
     "open": "модель на экране ~3 с; сборка BREP ~40 мс/панель; нативный документ 674 680 узлов (было 1 986 620)"
   },
   "agents": [
-    {"id": "format-keeper", "model": "nvidia/qwen/qwen4-35b-a3b", "access": "repo read+write", "area": "src/b3d: контейнер .b3d, записи, хвост SHA-512, нативный BZ85", "first_task": "Сверка корпуса: node tools/b3d-corpus.mjs и b3d-corpus-tree.mjs — сейчас расхождений 0; при правках сохранить это", "owns": ["src/b3d/container.js", "src/b3d/records.js", "src/b3d/native-doc.js", "src/b3d/header.js", "src/b3d/inflate.js"]},
-    {"id": "script-keeper", "model": "nvidia/qwen/qwen4-35b-a3b", "access": "repo read+write", "area": "src/scripts: движок скриптов и API Базиса", "first_task": "Довести выгрузку движка до эталона: node tools/b3d-export-diff.mjs <наша> <эталон> — сейчас 742 расхождения (MEBCOM1217), ориентир 0", "owns": ["src/scripts/**"]},
-    {"id": "ui2d", "model": "nvidia/qwen/qwen4-35b-a3b", "access": "repo read+write", "area": "src/sketch, src/draw: 2D-редактор", "first_task": "Аудит 2D по docs/agents/ui-design.md (токены, иконки, a11y) с правками и скриншотами", "owns": ["src/sketch/**", "src/draw/**"]},
-    {"id": "ui3d", "model": "nvidia/qwen/qwen4-35b-a3b", "access": "repo read+write", "area": "3D-сцена, манипулятор, камера", "first_task": "Сократить число объектов в кадре (сейчас 4388) без поломки выбора по объекту — слияние геометрии отклонено владельцем, искать другое", "owns": ["src/scene*.js", "src/interact.js", "src/build.js", "src/panels.js"]},
-    {"id": "draughts", "model": "nvidia/qwen/qwen4-35b-a3b", "access": "repo read+write", "area": "чертежи, размеры, разрезы", "first_task": "Сверить размеры/габариты с эталоном Базиса на корпусе", "owns": ["src/draft3d/**", "src/ops/**"]},
-    {"id": "agent-mcp", "model": "nvidia/qwen/qwen4-35b-a3b", "access": "repo read+write", "area": "мост MCP ↔ домен, брифы для субагентов", "first_task": "Шаблоны брифов: короткие, самодостаточные, с критерием готовности — чтобы новый харнесс поднимал агентов по docs/agents/team.md", "owns": ["src/mcp/**", "src/mcpbridge.js"]},
-    {"id": "furniture-keeper", "model": "nvidia/qwen/qwen4-35b-a3b", "access": "repo read+write", "area": "каталоги фурнитуры и материалов", "first_task": "Цвет и ширина материала из public/db ⇒ закрыть matTex/matWidth в выгрузке (137+34 расхождений)", "owns": ["src/furn/**", "src/catalog/**", "src/materials.js", "public/db/**"]},
-    {"id": "nesting-keeper", "model": "nvidia/qwen/qwen4-35b-a3b", "access": "repo read+write", "area": "раскрой и CAM", "first_task": "Проверить раскрой на боевом корпусе (MEBCOM1221 и др.)", "owns": ["src/nesting/**", "src/cam/**"]},
-    {"id": "perf-keeper", "model": "nvidia/qwen/qwen4-35b-a3b", "access": "repo read+write", "area": "скорость, память, рендер", "first_task": "По замерам в консоли найти оставшийся пик: сборка BREP ~40 мс/панель, 137 панелей = 21.9 с; модель на экране уже через 3 с", "owns": ["src/brep.js", "src/brep-worker.js", "src/b3d/inflate.js", "src/render-scheduler.js"]}
+    {
+      "id": "format-keeper",
+      "model": "nvidia/qwen/qwen4-35b-a3b",
+      "access": "repo read+write",
+      "area": "src/b3d: контейнер .b3d, записи, хвост SHA-512, нативный BZ85",
+      "first_task": "Сверка корпуса: node tools/b3d-corpus.mjs и b3d-corpus-tree.mjs — сейчас расхождений 0; при правках сохранить это",
+      "owns": [
+        "src/b3d/container.js",
+        "src/b3d/records.js",
+        "src/b3d/native-doc.js",
+        "src/b3d/header.js",
+        "src/b3d/inflate.js"
+      ]
+    },
+    {
+      "id": "script-keeper",
+      "model": "nvidia/qwen/qwen4-35b-a3b",
+      "access": "repo read+write",
+      "area": "src/scripts: движок скриптов и API Базиса",
+      "first_task": "Довести выгрузку движка до эталона: node tools/b3d-export-diff.mjs <наша> <эталон> — сейчас 742 расхождения (MEBCOM1217), ориентир 0",
+      "owns": [
+        "src/scripts/**"
+      ]
+    },
+    {
+      "id": "ui2d",
+      "model": "nvidia/qwen/qwen4-35b-a3b",
+      "access": "repo read+write",
+      "area": "src/sketch, src/draw: 2D-редактор",
+      "first_task": "Аудит 2D по docs/agents/ui-design.md (токены, иконки, a11y) с правками и скриншотами",
+      "owns": [
+        "src/sketch/**",
+        "src/draw/**"
+      ]
+    },
+    {
+      "id": "ui3d",
+      "model": "nvidia/qwen/qwen4-35b-a3b",
+      "access": "repo read+write",
+      "area": "3D-сцена, манипулятор, камера",
+      "first_task": "Сократить число объектов в кадре (сейчас 4388) без поломки выбора по объекту — слияние геометрии отклонено владельцем, искать другое",
+      "owns": [
+        "src/scene*.js",
+        "src/interact.js",
+        "src/build.js",
+        "src/panels.js"
+      ]
+    },
+    {
+      "id": "draughts",
+      "model": "nvidia/qwen/qwen4-35b-a3b",
+      "access": "repo read+write",
+      "area": "чертежи, размеры, разрезы",
+      "first_task": "Сверить размеры/габариты с эталоном Базиса на корпусе",
+      "owns": [
+        "src/draft3d/**",
+        "src/ops/**"
+      ]
+    },
+    {
+      "id": "agent-mcp",
+      "model": "nvidia/qwen/qwen4-35b-a3b",
+      "access": "repo read+write",
+      "area": "мост MCP ↔ домен, брифы для субагентов",
+      "first_task": "Шаблоны брифов: короткие, самодостаточные, с критерием готовности — чтобы новый харнесс поднимал агентов по docs/agents/team.md",
+      "owns": [
+        "src/mcp/**",
+        "src/mcpbridge.js"
+      ]
+    },
+    {
+      "id": "furniture-keeper",
+      "model": "nvidia/qwen/qwen4-35b-a3b",
+      "access": "repo read+write",
+      "area": "каталоги фурнитуры и материалов",
+      "first_task": "Цвет и ширина материала из public/db ⇒ закрыть matTex/matWidth в выгрузке (137+34 расхождений)",
+      "owns": [
+        "src/furn/**",
+        "src/catalog/**",
+        "src/materials.js",
+        "public/db/**"
+      ]
+    },
+    {
+      "id": "nesting-keeper",
+      "model": "nvidia/qwen/qwen4-35b-a3b",
+      "access": "repo read+write",
+      "area": "раскрой и CAM",
+      "first_task": "Проверить раскрой на боевом корпусе (MEBCOM1221 и др.)",
+      "owns": [
+        "src/nesting/**",
+        "src/cam/**"
+      ]
+    },
+    {
+      "id": "perf-keeper",
+      "model": "nvidia/qwen/qwen4-35b-a3b",
+      "access": "repo read+write",
+      "area": "скорость, память, рендер",
+      "first_task": "По замерам в консоли найти оставшийся пик: сборка BREP ~40 мс/панель, 137 панелей = 21.9 с; модель на экране уже через 3 с",
+      "owns": [
+        "src/brep.js",
+        "src/brep-worker.js",
+        "src/b3d/inflate.js",
+        "src/render-scheduler.js"
+      ]
+    }
   ],
-  "trade_system": {
-    "repo": "E:/Работа/Programming/TG_Bots/Trade",
-    "research": "RESEARCH/ (README, REGISTER, STATE, LOSS_STUDY, data/INDEX, findings/, records/, AGENT_SYNC.md)",
-    "handover": "RESEARCH/HANDOVER.md",
-    "boards": ["research", "strategy-lab"],
-    "state": {"closed_families": 196, "next_family": 201, "dsr_winner_trials": 208, "cycle_rule": "цикл заканчивается кандидатом (prior art + барьер + эффект + MDE + следующее измерение), а не починкой прибора"},
-    "agents": [
-      {"id": "finanalyst", "role": "данные бота → измеренные ответы", "access": "repo read+write", "model": "openrouter/deepseek/deepseek-v4.1-flash-1214"},
-      {"id": "quant-research", "role": "поиск готовых стратегий → проверяемые гипотезы", "access": "repo read+write", "model": "openrouter/qwen/qwen4-35b-a3b"},
-      {"id": "red-team", "role": "атака гипотез ДО решения главы", "access": "repo read", "model": "openrouter/qwen/qwen4-35b-a3b"},
-      {"id": "news-analyst", "role": "новости рынка", "access": "repo read", "model": "openrouter/qwen/qwen4-35b-a3b"},
-      {"id": "okx-specialist", "role": "специалист по бирже OKX", "access": "repo read", "model": "openrouter/qwen/qwen4-35b-a3b"},
-      {"id": "terminal-dev", "role": "терминал (terminal/, terminal-ui/)", "access": "repo read+write", "model": "openrouter/minimax/minimax-m3.1-flash"},
-      {"id": "box-keeper", "role": "SRE живого бокса (источник ssh)", "access": "repo read+write", "model": "openrouter/deepseek/deepseek-v4.1-flash-1017"}
-    ],
-    "models": "scripts/model_ladder.txt (основная + запасные по ролям); OpenRouter оплачен, баланс следить; 429 ⇒ модель не менять"
-  },
   "environment": {
     "os": "Windows 11, Git Bash",
-    "runtimes": ["Node v26", "Python 3.14 (uv)", "git", "claude", "codex", "opencode"],
-    "pine_settings": {"defaults.model": "openrouter/qwen/qwen4-35b-a3b", "defaults.mode": "bypass", "limits.maxConcurrentRuns": 3, "limits.maxSubagents": 4, "bashTimeoutSec": 900},
-    "providers": ["OpenRouter (ключ в ~/.pine/.env)", "NVIDIA", "LiteLLM", "deepai — шлюз владельца (ключ в ~/.pine/data/http-token)", "Minimax"]
+    "runtimes": [
+      "Node v26",
+      "Python 3.14 (uv)",
+      "git",
+      "claude",
+      "codex",
+      "opencode"
+    ],
+    "pine_settings": {
+      "defaults.model": "openrouter/qwen/qwen4-35b-a3b",
+      "defaults.mode": "bypass",
+      "limits.maxConcurrentRuns": 3,
+      "limits.maxSubagents": 4,
+      "bashTimeoutSec": 900
+    },
+    "providers": [
+      "OpenRouter (ключ в ~/.pine/.env)",
+      "NVIDIA",
+      "LiteLLM",
+      "deepai — шлюз владельца (ключ в ~/.pine/data/http-token)",
+      "Minimax"
+    ]
   }
 }

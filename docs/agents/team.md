@@ -17,10 +17,6 @@
 | `nesting-keeper` | то же | repo r/w | раскрой и CAM (`src/nesting/**`, `src/cam/**`) | проверить раскрой на боевом корпусе (MEBCOM1221 и др.) |
 | `perf-keeper` | то же | repo r/w | скорость и память (`src/brep*`, `src/b3d/inflate.js`, рендер) | продолжить: замеры фаз в консоли есть — найти оставшийся пик (сборка BREP ~40 мс/панель) |
 
-Торговые агенты (другой репозиторий, `E:\Работа\Programming\TG_Bots\Trade`) —
-`finanalyst`, `quant-research`, `red-team`, `news-analyst`, `okx-specialist`, `terminal-dev`,
-`box-keeper`; их роли и модели — `RESEARCH/HANDOVER.md` §2 и `scripts/model_ladder.txt`.
-
 ## 2. Правила брифа (обязательны)
 
 1. Бриф ≤ 700 слов, 1–2 утверждения. Обязательны: **цель** (какая ценность),

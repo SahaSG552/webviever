@@ -407,6 +407,10 @@ export function buildNativeDocument(model, opts = {}) {
       transNode(pose),
       propsNode({}),
       s('Mat', MAT_FULL(p.mat, p.matArt)),
+      // MtWidth — ширина материала панели (рулонные материалы). Базис пишет
+      // поле только когда ширина задана (между Mat и Thick); без него
+      // round-trip терял бы MtWidth эталонных файлов (NOR518 uid 15049).
+      ...(p.matWidth !== undefined && num(p.matWidth) !== 0 ? [n5('MtWidth', num(p.matWidth))] : []),
       n5('Thick', num(p.thickness, 16)),
       ...(texDir >= 1 && texDir <= 3 ? [i('TexDir', texDir)] : []),
       i('FrontFace', num(p.front)),
@@ -1343,6 +1347,11 @@ function nativeModelFromParts(header, document, tail, opts) {
       visible: visOf(obj),
       panel: {
         thickness: num(kidv(obj, 'Thick'), 16),
+        // MtWidth — ширина материала (рулонные материалы, «Коврик
+        // противоскользящий 480*1»): поле стоит между Mat и Thick, Базис
+        // пишет его только когда материал имеет ширину (эталон NOR518
+        // uid 15049: MtWidth=480, Thick=1; листовые панели поля не имеют).
+        ...(kid(obj, 'MtWidth') ? { matWidth: num(kidv(obj, 'MtWidth')) } : {}),
         mat: (kidv(obj, 'Mat') || '').split('\r')[0] || undefined,
         matArt: (kidv(obj, 'Mat') || '').split('\r')[1] || undefined,
         // FrontFace в Базисе: 0 — HighZ, 1 — LowZ, 2 — «не назначено».
@@ -2086,8 +2095,14 @@ function nativeModelFromParts(header, document, tail, opts) {
   const ftype = (article && kidv(article, 'FileType'));
   const artCode = (article && kidv(article, 'Code')) || '';
   const artSign = (article && kidv(article, 'ShortSign')) || '';
+  // Корневая модель — сборочная единица (asmUnit=1 в выгрузке Базиса) только
+  // у файлов-проектов: в header'е у них есть Article → ExtraInfo → Drawings
+  // (проверено 12/12 по корпусу эталонов; у файлов-изделий Drawings нет).
+  const artExtra = article && kid(article, 'ExtraInfo');
+  const rootAsmUnit = !!(artExtra && kid(artExtra, 'Drawings'));
   const model = {
     file: opts.file || '',
+    rootAsmUnit,
     article: {
       name,
       order,

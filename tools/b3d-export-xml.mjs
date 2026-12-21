@@ -45,12 +45,21 @@ const matF = {};
 matJson.fields.forEach((f, i) => { matF[f] = i; });
 const materialDb = { F: matF, fields: matJson.fields, rows: matJson.rows || [] };
 
+// Флаг сборочной единицы корня (asmUnit): читатель .b3d отдаёт его как
+// model.rootAsmUnit (Article → ExtraInfo → Drawings в header'е), а runtime
+// setModel копирует в состояние модели только article целиком — поэтому флаг
+// пробрасывается в article как _rootAsmUnit (model.js → Model.IsAssemblyUnit).
+const stateArticle = model.rootAsmUnit === undefined
+  ? model.article
+  : { ...(model.article || {}), _rootAsmUnit: model.rootAsmUnit };
+
 const rt = createScriptRuntime({
   realm,
   scriptDir: 'E:/scripts',
   materialDb,
-  getModelState: () => ({ root: model.root, file: vfile, article: model.article, selected: [] }),
+  getModelState: () => ({ root: model.root, file: vfile, article: stateArticle, selected: [] }),
 });
+
 rt.addScriptFile('export_model_xml.js', fs.readFileSync(SCRIPT, 'utf-8').replace(/^﻿/, ''), 'E:/scripts');
 
 const res = rt.run('export_model_xml.js');

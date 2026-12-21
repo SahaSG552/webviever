@@ -476,12 +476,38 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     if (gp && gp.type === 'csg') return null;
     return p;
   }
+  /** Структурные контейнеры (без своей геометрии): их габарит — объединение
+      детей. Тела (extrusion/trajbody/rotbody/importmesh) в этот набор НЕ
+      входят: у них габарит — своя геометрия, а fallback без неё — отдельная
+      (незакрытая) проблема читателя, не «пустой контейнер». */
+  const CONTAINER_TYPES = new Set(['model', 'block', 'layer', 'csg', 'asm', 'asmkit', 'draft', 'paramasm']);
+  /** Пустой контейнер: структурный узел без детей и без своей геометрии.
+      В Базисе габарит такого узла не вычисляется — выгрузка даёт дефолт
+      1;1;1 (NOR518 uid 15081/15139 «Присадка», LERCOM1058 uid 4121,
+      MEBKOM1249 uid 1146/3078/1101 «Цоколь плитный материал»; вложенный CSG —
+      uid 3090/3113, см. csgOperandContainer), а в объединение РОДИТЕЛЯ он НЕ
+      входит: NOR518 uid 15079 «Направляющие» — gmax.z = 0, а не 1 (бокс
+      ребёнка 1;1;1 в ЛСК родителя дал бы z max = 1). */
+  function isEmptyContainer(node) {
+    if (!CONTAINER_TYPES.has(node.type)) return false;
+    if (node.children && node.children.length) return false;
+    if (node.gmin && node.gmax) return false;   // сохранённый габарит имеет приоритет
+    // Геометрия — по фактическому содержимому, а не по наличию ключей:
+    // otherNode создаёт node.body = {} при обёртке узла (model.js:1519),
+    // поэтому «node.body есть» не означает «у узла есть тело».
+    if (node.fast && node.fast.box) return false;
+    if (node.body && (node.body.contour || node.body.w !== undefined
+      || node.body.h !== undefined || node.body.d !== undefined)) return false;
+    if (node.panel && node.panel.contour) return false;
+    return true;
+  }
   /** Объединение габаритов детей boxOf(child) в ЛСК узла (8 углов через pos/quat ребёнка). */
   function unionChildrenBox(node, boxOf) {
     let min = { x: Infinity, y: Infinity, z: Infinity };
     let max = { x: -Infinity, y: -Infinity, z: -Infinity };
     let hasAny = false;
     for (const child of node.children) {
+      if (isEmptyContainer(child)) continue;   // пустой контейнер в объединение не входит
       const cb = boxOf(child);
       if (cb) {
         hasAny = true;
@@ -577,7 +603,12 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     }
     const bb = contourBBox((node.panel || {}).contour);
     const lo = zLow(node), hi = zHigh(node);
-    if (!bb) return { min: { x: 0, y: 0, z: lo }, max: { x: 0, y: 0, z: hi } };
+    if (!bb) {
+      // Пустой контейнер: габарит в Базисе не вычисляется ⇒ дефолт 1;1;1
+      // (а не «толщина 16» из общего откакта — он портил габариты родителей).
+      if (isEmptyContainer(node)) return { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
+      return { min: { x: 0, y: 0, z: lo }, max: { x: 0, y: 0, z: hi } };
+    }
     return { min: { x: bb.min.x, y: bb.min.y, z: lo }, max: { x: bb.max.x, y: bb.max.y, z: hi } };
   }
   /** Габарит «своей» геометрии узла БЕЗ правила CSG-операнда: для контейнеров —
@@ -1234,8 +1265,13 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
           PathAbsolute() { return materialTextureAbs(scriptMaterialsDb(), m.art, m.name, host.textureRoot); },
         };
       },
-      /** Ширина материала в Базисе не заполнена (matWidth=0 в выгрузке). */
-      get MaterialWidth() { return 0; },
+      /** Ширина материала панели (`MtWidth` в нативной записи .b3d, поле стоит
+          между `Mat` и `Thick`; читается нативным читателем в panel.matWidth —
+          в старом контейнере позиционное поле адаптер не захватывает, см.
+          follow-up). Рулонные материалы («Коврик противоскользящий 480*1»):
+          эталонные выгрузки NOR518/NOR475 дают matWidth=480; у листовых
+          материалов поля нет ⇒ 0 (как было). */
+      get MaterialWidth() { return num(p.matWidth, 0); },
       get Thickness() { return thicknessOf(node); },
       set Thickness(v) { p.thickness = num(v); },
       get ZThickness() { const v = num(p.zthick, 0); return v > 0 ? v : thicknessOf(node); },
@@ -1941,8 +1977,21 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     get Name() { return 'Model'; },
     get Type() { return 'model'; },
     get Visible() { return true; },
-    /** Модель — сборочная единица (asmUnit=1 в выгрузке Базиса). */
-    get IsAssemblyUnit() { return true; },
+    /** Корневая модель — сборочная единица (asmUnit=1 в выгрузке Базиса) ТОЛЬКО
+        для файлов-проектов: в нативном header'е у них есть
+        `Article → ExtraInfo → Drawings` (проверено 12/12 по корпусу:
+        MEBCOM1217/1169/1222, LERCOM1055/1058, LMRF191D1, MEBKOM1249/MEBKOMS1001
+        — asmUnit есть; NOR518/NOR475/LERCOM1059/LPPF012OBR без Drawings —
+        asmUnit нет). Читатель .b3d отдаёт флаг как model.rootAsmUnit
+        (src/b3d/native-doc.js); хост пробрасывает его в article как
+        `_rootAsmUnit` (runtime setModel копирует article целиком, другие
+        ключи состояния отбрасывает). Отсутствие флага — поведение по
+        умолчанию (asmUnit=1, как было). */
+    get IsAssemblyUnit() {
+      const a = state().article || {};
+      const v = a._rootAsmUnit;
+      return v === undefined ? true : !!v;
+    },
     /** Обозначение модели: код заказа + «.00.00» (как у Базиса). */
     get Designation() {
       const a = state().article || {};

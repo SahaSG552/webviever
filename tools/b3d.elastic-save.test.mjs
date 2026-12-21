@@ -29,7 +29,7 @@ const CORPUS = 'E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ'
 const FILE = path.join(CORPUS, 'LERCOM1053.b3d');
 const STABLE = path.join(CORPUS, 'LMMF469.b3d');
 
-const hasCorpus = fs.existsSync(FILE);
+const noFile = (p) => (fs.existsSync(p) ? false : 'нет файла корпуса ' + path.basename(p));
 
 /** Блок с плоскостями из прочитанной модели. */
 function firstElasticBlock(model) {
@@ -124,7 +124,7 @@ test('patchElasticPlanes: в двуxчисловой листок можно з�
 
 // ─────────────────────────── БОЕВОЙ ФАЙЛ (корпус) ───────────────────────────
 
-test('EL1: ресайз эластичного блока переживает сохранение .b3d', { skip: !hasCorpus }, () => {
+test('EL1: ресайз эластичного блока переживает сохранение .b3d', { skip: noFile(FILE) }, () => {
   const src = new Uint8Array(fs.readFileSync(FILE));
   const { model } = readB3dSync(src, { native: false });
   const block = firstElasticBlock(model);
@@ -161,7 +161,7 @@ test('EL1: ресайз эластичного блока переживает �
   }
 });
 
-test('EL1: правка позиции плоскости сохраняется в .b3d', { skip: !hasCorpus }, () => {
+test('EL1: правка позиции плоскости сохраняется в .b3d', { skip: noFile(FILE) }, () => {
   const src = new Uint8Array(fs.readFileSync(FILE));
   const { model } = readB3dSync(src, { native: false });
   const block = firstElasticBlock(model);
@@ -176,7 +176,7 @@ test('EL1: правка позиции плоскости сохраняется
   assert.ok(Math.abs(backPlanes[i].pos - newPos) < 1e-3, `позиция плоскости: ${newPos} → ${backPlanes[i].pos}`);
 });
 
-test('EL1: добавление плоскости сохраняется в .b3d', { skip: !hasCorpus }, () => {
+test('EL1: добавление плоскости сохраняется в .b3d', { skip: noFile(FILE) }, () => {
   const src = new Uint8Array(fs.readFileSync(FILE));
   const { model } = readB3dSync(src, { native: false });
   const block = firstElasticBlock(model);
@@ -192,7 +192,7 @@ test('EL1: добавление плоскости сохраняется в .b3
   assert.ok(backPlanes.some((p) => Math.abs(p.pos - 250) < 1e-3), 'новая плоскость на месте');
 });
 
-test('EL1: удаление плоскости сохраняется в .b3d', { skip: !hasCorpus }, () => {
+test('EL1: удаление плоскости сохраняется в .b3d', { skip: noFile(FILE) }, () => {
   const src = new Uint8Array(fs.readFileSync(FILE));
   const { model } = readB3dSync(src, { native: false });
   const block = firstElasticBlock(model);
@@ -207,7 +207,7 @@ test('EL1: удаление плоскости сохраняется в .b3d', 
   assert.ok(!backPlanes.some((p) => Math.abs(p.pos - dropped.pos) < 1e-3), 'удалённой плоскости нет');
 });
 
-test('EL1: сохранение без правок не меняет файл байт-в-байт', { skip: !fs.existsSync(STABLE) }, () => {
+test('EL1: сохранение без правок не меняет файл байт-в-байт', { skip: noFile(STABLE) }, () => {
   const src = new Uint8Array(fs.readFileSync(STABLE));
   const { model } = readB3dSync(src, { native: false });
   const res = writeTemplateB3d(model, src, { name: 'LMMF469.b3d' });

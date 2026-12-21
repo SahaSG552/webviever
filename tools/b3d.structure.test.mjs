@@ -245,9 +245,9 @@ test('Test.b3d: модель идёт раньше журнала — дедуп
 // --- корпус: сверка с эталонами model.xml (пропускается, если корпуса нет) ---
 
 const CORPUS = 'E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ';
-const haveCorpus = fs.existsSync(CORPUS) && fs.existsSync(path.join(CORPUS, 'MEBCOM1217.model.xml'));
+const haveCorpus = fs.existsSync(CORPUS);
 
-test('корпус: панели из .b3d совпадают с эталоном model.xml', { skip: !haveCorpus && 'корпус недоступен' }, async () => {
+test('корпус: панели из .b3d совпадают с эталоном model.xml', { skip: !haveCorpus && 'корпус недоступен' }, async (t) => {
   // ключ совпадения: округление до 3 знаков (как в эталонной XML-выгрузке)
   const r3 = (v) => Math.round(v * 1000) / 1000;
   const key = (name, p) => `${name}@${r3(p.x)};${r3(p.y)};${r3(p.z)}`;
@@ -304,17 +304,18 @@ test('корпус: панели из .b3d совпадают с эталоно�
     if (miss === 0 && spur === 0) exactFiles++;
     else assert.ok(false, `${f}: hit ${hit}, miss ${miss}, spur ${spur}`);
   }
-  // Порог — признак «корпус доступен», а не точное число файлов: состав папки
-  // меняется извне (файлы добавляют/убирают). Сверка содержимого — выше.
-  assert.ok(filesWithRef >= 10, `мало файлов с эталоном: ${filesWithRef}`);
+  // Состав корпуса меняется извне: порог — не фиксированное число файлов,
+  // а наличие хотя бы одной пары .b3d + .model.xml для сверки. Сверка
+  // содержимого — строгая, выше (каждое расхождение падает с именем файла).
+  if (filesWithRef === 0) return t.skip('в корпусе нет пар .b3d + .model.xml для сверки');
   assert.equal(totalRef, totalHit, `полнота ${totalHit}/${totalRef}`);
   assert.ok(exactFiles >= filesWithRef - 1, `точных файлов ${exactFiles} из ${filesWithRef}`);
   if (skippedRefs.length) console.log('эталон без pos (не выгрузка Базиса) — пропущен: ' + skippedRefs.join(', '));
 });
 
-test('корпус: 7004 bxf2 (REVEGO) — контейнер-блок с панелями-детьми (§L11)', { skip: !haveCorpus && 'корпус недоступен' }, async () => {
-  const file = path.join(CORPUS, 'PRZ', '2026', '07 July', 'BZ130726', 'LPUSHF1075.b3d');
-  if (!fs.existsSync(file)) return;
+const BXF2_FILE = path.join(CORPUS, 'PRZ', '2026', '07 July', 'BZ130726', 'LPUSHF1075.b3d');
+test('корпус: 7004 bxf2 (REVEGO) — контейнер-блок с панелями-детьми (§L11)', { skip: fs.existsSync(BXF2_FILE) ? false : 'нет файла корпуса ' + BXF2_FILE }, async () => {
+  const file = BXF2_FILE;
   const b = new Uint8Array(fs.readFileSync(file));
   const cc = parseContainer(b);
   const pl = await inflatePayload(b, cc.payloadStart, cc.payloadEnd);

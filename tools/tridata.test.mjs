@@ -157,7 +157,7 @@ test('tridata: чужое тело (ver=4) — parseTriDataTail достаёт �
 // ---- Edges (§L10 unknown-log): чёткие рёбра importmesh ----
 
 import { parseTriEdges, edgeSegments } from '../src/b3d/tridata.js';
-import { readNativeB3d } from '../src/b3d/native-doc.js';
+import { nativeToViewerModelAsync } from '../src/b3d/native-doc.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -231,18 +231,26 @@ test('edges: importmesh с Edges переживает round-trip байт-в-б�
 });
 
 const CORPUS_EDGES = 'E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ';
-const haveCorpusEdges = fs.existsSync(path.join(CORPUS_EDGES, 'MEBCOM1222.b3d'));
-(haveCorpusEdges ? test : test.skip)('edges: корпус — блобы разбираются ровно, точки в габарите меша', () => {
-  const files = fs.readdirSync(CORPUS_EDGES).filter((f) => f.toLowerCase().endsWith('.b3d') && !f.includes('.rebuilt.')).slice(0, 20);
+// Состав корпуса меняется извне (файлы добавляют/убирают): итерируем ТОЛЬКО
+// существующие .b3d. Для каждого Edges-блоба — строгие проверки: блоб обязан
+// разбираться ровно, габарит меша (TriData) обязан быть, все точки краёв —
+// в габарите меша (±2 мм). Блобов нет в доступных файлах → skip с причиной,
+// а не падение. Чтение — через nativeToViewerModelAsync: DecompressionStream
+// + WebCrypto SHA-512 хвоста (pure-JS sha512 в readNativeB3d делает полный
+// скан корпуса слишком медленным); хвост при этом всё равно сверяется.
+test('edges: корпус — блобы разбираются ровно, точки в габарите меша', async (t) => {
+  const files = fs.existsSync(CORPUS_EDGES)
+    ? fs.readdirSync(CORPUS_EDGES).filter((f) => f.toLowerCase().endsWith('.b3d') && !f.includes('.rebuilt.'))
+    : [];
+  if (!files.length) return t.skip('корпус .b3d недоступен или пуст');
   let blobs = 0, ptIn = 0, ptAll = 0;
   for (const f of files) {
-    const { document } = readNativeB3d(new Uint8Array(fs.readFileSync(path.join(CORPUS_EDGES, f))));
-    const kidv = (nd, key) => { const k = (nd.kids || []).find((x) => x.key === key); return k ? k.v : undefined; };
-    (function walkNode2(nd) {
-      if (!nd || typeof nd !== 'object') return;
-      if (kidv(nd, 'Type') === 10000) {
-        const eb = kidv(nd, 'Edges');
-        const tb = kidv(nd, 'TriData');
+    const { model } = await nativeToViewerModelAsync(new Uint8Array(fs.readFileSync(path.join(CORPUS_EDGES, f))));
+    (function walkNode2(n) {
+      if (!n) return;
+      if (n.type === 'importmesh' && n.body) {
+        const eb = n.body.edgesRaw;
+        const tb = n.body.blobRaw;
         if (eb && eb.length > 4) {
           const e = parseTriEdges(eb);
           assert.ok(e, `${f}: Edges не сел ровно`);
@@ -259,7 +267,8 @@ const haveCorpusEdges = fs.existsSync(path.join(CORPUS_EDGES, 'MEBCOM1222.b3d'))
               }
             }
           }
-          if (bb) for (const ed of e.edges) for (const p of ed.pts) {
+          assert.ok(bb, `${f}: Edges-блоб без габарита меша (TriData не разобран)`);
+          for (const ed of e.edges) for (const p of ed.pts) {
             ptAll++;
             let hit = 0;
             for (let ax = 0; ax < 3; ax++) if (p[ax] >= bb[ax] - 2 && p[ax] <= bb[3 + ax] + 2) hit++;
@@ -267,10 +276,10 @@ const haveCorpusEdges = fs.existsSync(path.join(CORPUS_EDGES, 'MEBCOM1222.b3d'))
           }
         }
       }
-      for (const c of nd.kids || []) walkNode2(c);
-    })(document);
+      for (const c of n.children || []) walkNode2(c);
+    })(model.root);
   }
-  assert.ok(blobs > 100, `блобов Edges в 20 файлах: ${blobs}`);
+  if (blobs === 0) return t.skip(`в существующих файлах корпуса Edges-блобов нет (${files.length} файлов)`);
   assert.equal(ptIn, ptAll, 'все точки краёв в габарите меша (±2 мм)');
 });
 

@@ -21,7 +21,6 @@ import { readB3d, readB3dSync } from '../src/b3d/readb3d.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SAMPLES = path.resolve(HERE, '..', 'public', 'samples');
 const CORPUS = 'E:/Работа/YandexDisk/CNC/- Projects/----- В РАБОТУ';
-const haveCorpus = fs.existsSync(path.join(CORPUS, 'MEBCOM1221.b3d'));
 
 const sampleFiles = fs.readdirSync(SAMPLES).filter((f) => f.toLowerCase().endsWith('.b3d'));
 
@@ -91,6 +90,8 @@ test('native async: обрезанный файл — результат иде�
 
 //_layout'ы хвоста боевого корпуса: 64 Б (MEBCOM1221), 128 Б (MEBKOM1244A1,
 // LMAR065), без хвоста (MEBCOM1035Б2, LRAYF924) — поток идёт до EOF.
+// Состав корпуса меняется извне (файлы добавляют/убирают): каждый layout-тест
+// runs только если его файл существует, иначе skip с понятным сообщением.
 const CORPUS_LAYOUTS = [
   ['MEBCOM1221.b3d', 'tail64'],
   ['MEBKOM1244A1.b3d', 'tail128'],
@@ -99,7 +100,10 @@ const CORPUS_LAYOUTS = [
   ['LRAYF924.b3d', 'tail0'],
 ];
 for (const [file, layout] of CORPUS_LAYOUTS) {
-  (haveCorpus ? test : test.skip)(`native async: корпус ${file} (${layout}) — sync ≡ async`, async () => {
+  const p = path.join(CORPUS, file);
+  test(`native async: корпус ${file} (${layout}) — sync ≡ async`,
+    { skip: fs.existsSync(p) ? false : `файл корпуса отсутствует: ${file}` },
+    async () => {
     const buf = new Uint8Array(fs.readFileSync(path.join(CORPUS, file)));
     assert.deepStrictEqual(await nativeToViewerModelAsync(buf), nativeToViewerModel(buf));
     const rAsync = await readB3d(buf);

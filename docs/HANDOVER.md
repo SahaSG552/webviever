@@ -93,7 +93,7 @@
 ## 3. Проверка (всё зелёное на момент передачи)
 
 ```bash
-node --test 'tools/*.test.mjs'                      # 2256 тестов / 2254 pass / 0 fail (2 skipped)
+node --test 'tools/*.test.mjs'                      # 2274 теста / 2272 pass / 0 fail (2 skipped)
 npm run build                                        # сборка проходит
 node tools/b3d-corpus.mjs                            # 10 файлов с эталоном: 817/817 панелей, полнота 100 %
 node tools/b3d-corpus-tree.mjs                       # 12 файлов: 22 988 узлов, расхождений 0
@@ -230,6 +230,10 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
     LMRF191D1 86 — matColor=79, matTex=6, desig=1 (материалы, п.11). LERCOM1059 86:
     matWidth=2 на trajbody без MtWidth (uid 3098/3105) — pre-existing; optional:
     MaterialWidth может возвращать 0 вместо undefined, но это изменит всех trajbody.
+    **Corpus-тесты адаптированы (591974b, 16bbe43)**: рекурсивный индекс `tools/corpus-files.mjs`
+    с invalidate по `----- В РАБОТУ`; aggregate full-сканы — opt-in `CORPUS_FULL=1`.
+    Открытые parser gaps Edges (6 уникальных файлов) — `docs/agents/corpus-parser-gaps.md`;
+    это задачи для src, не skip в тестах.
 
 ## 5. Ростер агентов
 

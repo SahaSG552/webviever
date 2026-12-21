@@ -5,7 +5,9 @@
 //   • size3d     → size/len/val (размер);
 //   • line3d     → p1/p2 (отрезок);
 //   • contour3d  → контур (текст);
-//   • visible    → признак видимости.
+//   • auxline    → pos/quat узла (геометрии в файле нет);
+//   • visible    → признак видимости;
+//   • количество узлов каждого типа наш vs эталон (расхождение — ошибка).
 //
 // Запуск: node tools/b3d-draft-verify.mjs [--maxmb N] [--only A,B]
 
@@ -61,8 +63,15 @@ function refNodes(xml, type) {
 }
 
 const near = (a, b) => Math.abs(a - b) < 0.02;
-const stat = { limits: 0, limitsBad: 0, size: 0, sizeBad: 0, line: 0, lineBad: 0, cont: 0, contBad: 0, vis: 0, visBad: 0 };
+const stat = { limits: 0, limitsBad: 0, size: 0, sizeBad: 0, line: 0, lineBad: 0, cont: 0, contBad: 0, aux: 0, auxBad: 0, vis: 0, visBad: 0, countBad: 0 };
 const badEx = [];
+
+/** Расхождение по числу узлов типа: наш vs эталон (не молчать за Math.min). */
+function countCheck(base, type, our, ref) {
+  if (our.length === ref.length) return;
+  stat.countBad++;
+  if (badEx.length < 10) badEx.push(`${base} ${type}: наш ${our.length} ≠ эталон ${ref.length} узлов`);
+}
 
 for (const file of files) {
   const base = path.basename(file, '.b3d');
@@ -80,6 +89,7 @@ for (const file of files) {
   // --- limits ---
   const ourL = pick(model.root, 'limits');
   const refL = refNodes(xml, 'limits');
+  countCheck(base, 'limits', ourL, refL);
   for (let i = 0; i < Math.min(ourL.length, refL.length); i++) {
     stat.limits++;
     const b = ourL[i].body || {};
@@ -100,6 +110,7 @@ for (const file of files) {
   // --- size3d ---
   const ourS = pick(model.root, 'size3d');
   const refS = refNodes(xml, 'size3d');
+  countCheck(base, 'size3d', ourS, refS);
   for (let i = 0; i < Math.min(ourS.length, refS.length); i++) {
     stat.size++;
     const b = ourS[i].body || {};
@@ -113,6 +124,7 @@ for (const file of files) {
   // --- line3d ---
   const ourL3 = pick(model.root, 'line3d');
   const refL3 = refNodes(xml, 'line3d');
+  countCheck(base, 'line3d', ourL3, refL3);
   for (let i = 0; i < Math.min(ourL3.length, refL3.length); i++) {
     if (!refL3[i].line) continue;
     stat.line++;
@@ -131,12 +143,32 @@ for (const file of files) {
   // --- contour3d ---
   const ourC = pick(model.root, 'contour3d');
   const refC = refNodes(xml, 'contour3d');
+  countCheck(base, 'contour3d', ourC, refC);
   for (let i = 0; i < Math.min(ourC.length, refC.length); i++) {
     stat.cont++;
     const c = (ourC[i].body || {}).contour;
     const elems = (c && c.elems) || [];
     const lines = elems.filter((e) => e.t === 'line').length;
     if (!lines) { stat.contBad++; }
+  }
+
+  // --- auxline ---
+  // Геометрии в файле нет (линия бесконечная); сравниваем pos/quat узла.
+  const ourA = pick(model.root, 'auxline');
+  const refA = refNodes(xml, 'auxline');
+  countCheck(base, 'auxline', ourA, refA);
+  for (let i = 0; i < Math.min(ourA.length, refA.length); i++) {
+    stat.aux++;
+    const o = ourA[i], r = refA[i];
+    const rp = (r.attrs.pos || '').split(';').map(Number);
+    const rq = (r.attrs.quat || '').split(';').map(Number);
+    const op = o.pos, oq = o.quat;
+    const pok = op && rp.length === 3 && near(op.x, rp[0]) && near(op.y, rp[1]) && near(op.z, rp[2]);
+    const qok = oq && rq.length === 4 && near(oq.x, rq[0]) && near(oq.y, rq[1]) && near(oq.z, rq[2]) && near(oq.w, rq[3]);
+    if (!pok || !qok) {
+      stat.auxBad++;
+      if (badEx.length < 10) badEx.push(`${base} auxline #${i}: наш pos=${JSON.stringify(op)} quat=${JSON.stringify(oq)}, эталон pos=${r.attrs.pos} quat=${r.attrs.quat}`);
+    }
   }
 }
 
@@ -147,6 +179,8 @@ console.log(`  limits    visible:${P(stat.vis - stat.visBad, stat.vis)}`);
 console.log(`  size3d    s/l/v:  ${P(stat.size - stat.sizeBad, stat.size)}`);
 console.log(`  line3d    p1/p2:  ${P(stat.line - stat.lineBad, stat.line)}`);
 console.log(`  contour3d контур: ${P(stat.cont - stat.contBad, stat.cont)}`);
+console.log(`  auxline   pos/quat:${P(stat.aux - stat.auxBad, stat.aux)}`);
+console.log(`  количество узлов: расхождений файлов ${stat.countBad}`);
 if (badEx.length) {
   console.log('\n--- расхождения ---');
   for (const b of badEx) console.log('  ' + b);

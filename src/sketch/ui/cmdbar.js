@@ -42,6 +42,7 @@ export function createCmdBar(root, handlers = {}) {
   cmdIn.autocomplete = 'off';
   cmdIn.spellcheck = false;
   cmdIn.placeholder = 'Команда (например arc3pt)';
+  cmdIn.setAttribute('aria-label', 'Команда');
   cmdIn.title = 'Введите имя команды или варианта построения';
 
   // --- действия ---
@@ -58,9 +59,11 @@ export function createCmdBar(root, handlers = {}) {
   bCancel.innerHTML = icon('close') + '<span>Отмена</span>';
   bCancel.type = 'button';
   bCancel.title = 'Отменить команду (Esc дважды)';
-  const bHelp = el('button', 'rcad-cmd-btn rcad-cmd-help', '?');
+  const bHelp = el('button', 'rcad-cmd-btn rcad-cmd-help', '');
   bHelp.type = 'button';
+  bHelp.innerHTML = icon('help', { size: 15 });
   bHelp.title = 'Справка по инструменту';
+  bHelp.setAttribute('aria-label', 'Справка по инструменту');
   acts.append(bUndo, bFinish, bCancel, bHelp);
 
   bUndo.addEventListener('click', () => handlers.onUndoStep && handlers.onUndoStep());

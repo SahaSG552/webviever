@@ -16,14 +16,14 @@ function tok(name, fallback) {
 // Геттеры: цвет читается в момент отрисовки, поэтому смена темы
 // (data-theme на <html>) сразу отражается на холсте.
 export const OVERLAY_COLORS = {
-  get ink() { return tok('--rcad-ink', '#e8eef6'); },
-  get sub() { return tok('--rcad-ink-3', '#73849a'); },
+  get ink() { return tok('--rcad-ink', '#dfe3e8'); },
+  get sub() { return tok('--rcad-ink-3', '#858e9d'); },
   get accent() { return tok('--bv-accent', '#4a90d9'); },
   get dim() { return tok('--rcad-dim', '#9aa3b0'); },
-  get conflict() { return tok('--bv-danger', '#e2574c'); },
+  get conflict() { return tok('--bv-danger', '#ff6b6b'); },
   get preview() { return tok('--bv-accent', '#4a90d9'); },
-  get fixed() { return tok('--bv-danger', '#e2574c'); },
-  get free() { return tok('--bv-ok', '#4a9e6f'); }
+  get fixed() { return tok('--bv-danger', '#ff6b6b'); },
+  get free() { return tok('--bv-ok', '#66c97f'); }
 };
 
 /** Шрифт размерных надписей — технический, но без жирности и «плашек». */
@@ -545,7 +545,8 @@ export function drawGlyphs(ctx, sk, project, opts = {}) {
     selected: opts.selected || new Set(),
     ink: opts.ink || OVERLAY_COLORS.dim,
     conflictInk: opts.conflictInk || OVERLAY_COLORS.conflict,
-    sub: opts.sub || OVERLAY_COLORS.sub
+    sub: opts.sub || OVERLAY_COLORS.sub,
+    selectedInk: opts.selectedInk || OVERLAY_COLORS.accent
   });
 }
 

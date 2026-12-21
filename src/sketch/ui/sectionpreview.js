@@ -12,9 +12,9 @@ function tok(name, fallback) {
     return v || fallback;
   } catch { return fallback; }
 }
-const BG = '#12161c';
-const INK = '#e8eef6';
-const PLATE = '#3d4653';
+const BG = '#10141a';   // фолбэк --bv-canvas-2d (тёмная тема)
+const INK = '#dfe3e8';  // фолбэк --rcad-ink = --bv-ink
+const PLATE = '#3a4150'; // фолбэк --rcad-border-strong = --bv-line-strong
 
 /**
  * Нарисовать сечение операции.

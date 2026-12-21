@@ -13,11 +13,13 @@ import { ENTITY_COLORS } from '../colors.js';
  */
 export function createTheme() {
   const theme = {
-    ink: '#e8eef6', sub: '#73849a', select: '#ffb020',
-    preview: '#7fd1ff', fixed: '#ff7b7b', free: '#9fe08a',
-    canvas: '#10141a', panel: '#20242b',
-    edge: '#5ec9a8',  // облицованная кромка
-    aux: '#8f7ad8',   // вспомогательные построения
+    /* фолбэки = значения токенов тёмной темы (tokens.css / theme.css);
+       readTheme() перечитывает токены при старте и по `bv-theme` */
+    ink: '#dfe3e8', sub: '#858e9d', select: '#4a90d9',
+    preview: '#4a90d9', fixed: '#ff6b6b', free: '#66c97f',
+    canvas: '#10141a', panel: '#1b1e24',
+    edge: '#5d9b84',  // облицованная кромка (--rcad-op-edge)
+    aux: '#8b83b8',   // вспомогательные построения (--rcad-op-aux)
     dim: '#9aa3b0',   // размеры — вторичные чернила, не отдельный цвет
     node: '#9aa3b0',  // узловые точки
     grid: 'rgba(140, 160, 190, 0.14)',

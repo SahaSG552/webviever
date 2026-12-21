@@ -3,7 +3,18 @@ import * as M from '../model.js';
 /**
  * Глифы ограничений — маленькие знаки у места приложения, как в rcad.
  * Рисуются в экранных координатах (масштаб фиксированный, независимо от зума).
+ *
+ * Цвета читаются из токенов темы в момент рисования (canvas не понимает
+ * CSS-переменные); литеральные фолбэки — только до первой загрузки CSS,
+ * как в src/sketch/ui/overlays.js → OVERLAY_COLORS.
  */
+
+function tok(name, fallback) {
+  try {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  } catch { return fallback; }
+}
 
 const R = 4.2;          // базовый размер глифа, px
 const S = R / 4.2;      // масштаб под геометрию глифа
@@ -148,16 +159,17 @@ export function constraintAnchor(sk, c) {
  * @param {CanvasRenderingContext2D} ctx
  * @param {object} sk модель скетча
  * @param {(p:{x:number,y:number}) => {x:number,y:number}} project
- * @param {{conflicts?: string[], show?: (c:object) => boolean, selected?: Set<number>, ink?: string, conflictInk?: string, sub?: string}} [opts]
+ * @param {{conflicts?: string[], show?: (c:object) => boolean, selected?: Set<number>, ink?: string, conflictInk?: string, sub?: string, selectedInk?: string}} [opts]
  */
 export function drawConstraintGlyphs(ctx, sk, project, opts = {}) {
   const {
     conflicts = [],
     show = () => true,
     selected = new Set(),
-    ink = '#c9f2a8',
-    conflictInk = '#ff6b6b',
-    sub = '#8b94a3'
+    ink = tok('--rcad-ink-2', '#9aa3b0'),
+    conflictInk = tok('--bv-danger', '#ff6b6b'),
+    sub = tok('--rcad-ink-3', '#858e9d'),
+    selectedInk = tok('--bv-accent', '#4a90d9')
   } = opts;
 
   const conflictSet = new Set(conflicts.map(String));
@@ -183,8 +195,8 @@ export function drawConstraintGlyphs(ctx, sk, project, opts = {}) {
     ctx.arc(0, 0, R + 2.6, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(124, 128, 136, 0.32)';
     ctx.fill();
-    ctx.strokeStyle = isConflict ? conflictInk : (isSel ? '#ffb020' : ink);
-    ctx.fillStyle = isConflict ? conflictInk : (isSel ? '#ffb020' : ink);
+    ctx.strokeStyle = isConflict ? conflictInk : (isSel ? selectedInk : ink);
+    ctx.fillStyle = isConflict ? conflictInk : (isSel ? selectedInk : ink);
     draw(ctx, 0, 0);
     ctx.restore();
   }

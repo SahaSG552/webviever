@@ -366,8 +366,8 @@ export function createSectionEditor(opts) {
   function render() {
     layout();
     const { w, h } = view;
-    const ink = tok('--rcad-ink', '#e8eef6');
-    const ink3 = tok('--rcad-ink-3', '#73849a');
+    const ink = tok('--rcad-ink', '#dfe3e8');
+    const ink3 = tok('--rcad-ink-3', '#858e9d');
     const accent = tok('--bv-accent', '#4a90d9');
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = tok('--rcad-canvas', '#10141a');

@@ -49,7 +49,7 @@
     "node tools/scripts.battle-all.mjs"
   ],
   "baseline": {
-    "tests": "2176 всего / 2174 pass / 0 fail (2 skipped)",
+    "tests": "2182 всего / 2180 pass / 0 fail (2 skipped)",
     "corpus_panels": "817/817, полнота 100 %",
     "corpus_tree": "12 файлов, 22 988 узлов, расхождений 0",
     "export_diff": {
@@ -59,13 +59,13 @@
         "MEBCOM1217": 16,
         "MEBCOM1169": 24
       },
-      "note": "21.12: оба главных эталона — 0; UseIn* — биты BazisFlags; ownGeomBox чертёжных закрыт; далее корпусные matColor/matTex, datum, ccw line-профилей (REA — HANDOVER §4 п.11)"
+      "note": "21.12: оба главных эталона — 0; UseIn* — биты BazisFlags; ownGeomBox и ccw ArtPos закрыт; далее корпусные matColor/matTex, datum, NOR518 AreaStep, primsToContour баг (HANDOVER §4 п.11–12)"
     },
     "corpus_export_diff": {
       "MEBCOM1217": 0, "MEBCOM1169": 0,
       "MEBKOMS1001": 577, "LERCOM1055": 495, "MEBKOM1249": 521, "MEBCOM1222": 463,
-      "NOR475": 371, "LMRF191D1": 327, "LERCOM1058": 214, "LERCOM1059": 187,
-      "NOR518": 233, "LPPF012OBR": 211
+      "NOR475": 363, "LMRF191D1": 327, "LERCOM1058": 214, "LERCOM1059": 187,
+      "NOR518": 233, "LPPF012OBR": 101
     },
     "battle": "225/261 боевых скриптов; недостающих глобалов 17 → 15",
     "open": "модель на экране ~3 с; сборка BREP ~40 мс/панель; нативный документ 674 680 узлов (было 1 986 620)"

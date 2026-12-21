@@ -93,7 +93,7 @@
 ## 3. Проверка (всё зелёное на момент передачи)
 
 ```bash
-node --test 'tools/*.test.mjs'                      # 2176 тестов / 2174 pass / 0 fail (2 skipped)
+node --test 'tools/*.test.mjs'                      # 2182 теста / 2180 pass / 0 fail (2 skipped)
 npm run build                                        # сборка проходит
 node tools/b3d-corpus.mjs                            # 10 файлов с эталоном: 817/817 панелей, полнота 100 %
 node tools/b3d-corpus-tree.mjs                       # 12 файлов: 22 988 узлов, расхождений 0
@@ -147,9 +147,10 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
 9. **Корпусная сверка выгрузки (11 эталонов, 21.12)** — MEBCOM1217=0, MEBCOM1169=0;
    остальные файлы (расхождения | топ-группы):
    * LERCOM1055 495, MEBKOMS1001 577, MEBKOM1249 521, MEBCOM1222 463,
-   * NOR475 371, LMRF191D1 327, LERCOM1058 214, LERCOM1059 187,
-   * NOR518 233, LPPF012OBR 211
-   (числа после ownGeomBox 6258801; правила групп — п.11)
+   * NOR475 363, LMRF191D1 327, LERCOM1058 214, LERCOM1059 187,
+   * NOR518 233, LPPF012OBR 101
+   (замер 21.12 после a865ba5; правила групп — п.11; LPPF012OBR ccw закрыт,
+   NOR518 ccw=3 — AreaStep, отдельное RE)
 10. **Чертёжные сущности (draughts, 21.12)**: импорт атрибутов 100 % (limits
     3581/3581, size3d 151/151, line3d/auxline pos/quat — расхождений 0; инструмент
     tools/b3d-draft-verify.mjs усилен, коммит 40dc6a0). В экспортe неверен bbox
@@ -186,6 +187,10 @@ node tools/scripts.battle-all.mjs                    # 225/261 боевых ск
       материала (0 или 10000), панель «Коврик противоскользящий» matWidth=480.
     * **size3d C** = gsize.y−|len| ∈ {50…111.474} — параметр стиля размера,
       в .b3d не хранится (ownGeomBox 6258801 реализовал выводимое).
+12. **Follow-up 21.12**: в `primsToContour` баг сравнения по identity
+    (`p1 !== a` всегда true → area=0 → raw.ccw всегда true для line-контуров) —
+    экспорт его не использует (идёт через API), исправление в процессе
+    (сессия 04138162). NOR518 AreaStep — отдельное исследование (сессия 4aaa7f11).
 
 ## 5. Ростер агентов
 

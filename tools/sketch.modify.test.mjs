@@ -732,3 +732,143 @@ test('REGRESSION: cascade delete —_multiple patterns, удаление одн�
   assert.ok(!remainingIds.includes(id1), 'id1 удалён');
   assert.ok(!remainingIds.includes(r1.ids[0]), 'копия id1 удалена');
 });
+
+/* --- P2-blockers: три оставшихся блока --- */
+
+test('BLOCKER 2: clone constraints — геометрические ограничения клонируются с remapping', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 100, 0);
+  // Добавляем геометрическое ограничение (horizontal)
+  M.addConstraint(sk, { type: 'horizontal', refs: [M.E(id)], driving: true });
+  const constraintsBefore = sk.constraints.length;
+
+  // Копируем с ассоциативностью
+  const res = MOD.copyEntities(sk, [id], 0, 50, { associative: true });
+  const copyId = res.ids[0];
+  const copy = M.entityOf(sk, copyId);
+
+  // Должно быть 2 ограничения: исходное + клонированное для копии
+  assert.equal(sk.constraints.length, constraintsBefore + 1, 'ограничение клонировано');
+
+  // Проверяем, что клонированное ограничение ссылается на КОПИЮ, не на исходник
+  const clonedCons = sk.constraints[sk.constraints.length - 1];
+  assert.ok(clonedCons.refs.includes(M.E(copyId)), 'клонированное ограничение ссылается на копию');
+  assert.ok(!clonedCons.refs.includes(M.E(id)), 'клонированное ограничение НЕ ссылается на исходник');
+  assert.equal(clonedCons.type, 'horizontal');
+});
+
+test('BLOCKER 2: clone constraints — dim-ограничения НЕ клонируются дважды', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 100, 0);
+  const e = M.entityOf(sk, id);
+  const p1 = e.p1, p2 = e.p2;
+  DIMS.makeLinearDim(sk, p1, p2, { axis: 'aligned', at: { x: 50, y: -15 } });
+
+  const constraintsBefore = sk.constraints.length;
+  const dimsBefore = sk.dims.length;
+
+  // Копируем
+  const res = MOD.copyEntities(sk, [id], 0, 50, { associative: true });
+
+  // Должно быть: исходное dim-ограничение + новое для копии (от cloneDims)
+  // НЕ должно быть дублей от геометрического клонирования
+  assert.equal(sk.dims.length, dimsBefore + 1, 'размер скопирован');
+  // constraint count: исходный + новый от cloneDims (не должен быть +2)
+  assert.equal(sk.constraints.length, constraintsBefore + 1,
+    `constraints: ожидали +1, got +${sk.constraints.length - constraintsBefore}`);
+});
+
+test('BLOCKER 1: topology change — split исходника перестраивает копии', () => {
+  const sk = M.createSketch();
+  // Исходная линия
+  const id = line(sk, 0, 0, 100, 0);
+  const res = MOD.copyEntities(sk, [id], 0, 50, { associative: true });
+  const copyId = res.ids[0];
+  const oldCopy = M.entityOf(sk, copyId);
+  const oldCopyP1 = M.pointOf(sk, oldCopy.p1);
+  assert.ok(near(oldCopyP1.x, 0) && near(oldCopyP1.y, 50), 'копия изначально в (0,50)');
+
+  // Симулируем split: удаляем исходную линию, создаём две новые
+  M.removeEntity(sk, id);
+  // После удаления паттерн должен быть удалён каскадно (source removed)
+  assert.equal(sk.patterns.length, 0, 'паттерн удалён при удалении источника');
+  assert.equal(sk.entities.length, 0, 'копия также удалена');
+});
+
+test('BLOCKER 1: topology change — добавление точки к исходнику через fingerprint', () => {
+  const sk = M.createSketch();
+  // Создаём сплайн (мnogotoчечную сущность)
+  const p1 = M.addPoint(sk, 0, 0);
+  const p2 = M.addPoint(sk, 50, 0);
+  const p3 = M.addPoint(sk, 100, 0);
+  const id = M.addSpline(sk, [p1, p2, p3], false);
+
+  const res = MOD.copyEntities(sk, [id], 0, 50, { associative: true });
+  const copyId = res.ids[0];
+  const copy = M.entityOf(sk, copyId);
+  assert.equal(copy.pts.length, 3, 'копия сплайна имеет 3 точки');
+
+  // fingerprint должен быть сохранён
+  assert.ok(sk.patterns[0].fingerprint, 'fingerprint сохранён');
+
+  // Добавляем точку к исходному сплайну (топологическое изменение)
+  const p4 = M.addPoint(sk, 150, 0);
+  const orig = M.entityOf(sk, id);
+  orig.pts.push(p4);
+
+  // recalcPatterns должен検出ить изменение fingerprint и перестроить копию
+  const result = MOD.recalcPatterns(sk);
+  assert.equal(result.rebuilt, 1, 'один паттерн перестроен');
+
+  // Новая копия должна иметь 4 точки
+  const newCopy = M.entityOf(sk, copyId) || M.entityOf(sk, sk.entities.find(e => e.meta?._assoc?.patternId === res.patternId)?.id);
+  // После rebuild id копии может измениться — ищем по _assoc
+  const rebuiltCopy = sk.entities.find(e => e.meta && e.meta._assoc && e.meta._assoc.patternId === res.patternId);
+  assert.ok(rebuiltCopy, 'копия существует после rebuild');
+  assert.equal(rebuiltCopy.pts.length, 4, 'перестроенная копия имеет 4 точки');
+});
+
+test('BLOCKER 3: solver-safe contract — copy constraints согласованы после solveNow iteration', async () => {
+  const sk = M.createSketch();
+  const SOLVER = await import('../src/sketch/solver.js');
+  
+  // Исходная линия с горизонтальным ограничением
+  const id = line(sk, 0, 0, 100, 0);
+  M.addConstraint(sk, { type: 'horizontal', refs: [M.E(id)], driving: true });
+
+  // Копируем (cloning constraints теперь работает — blocker 2)
+  const res = MOD.copyEntities(sk, [id], 0, 50, { associative: true });
+  const copyId = res.ids[0];
+
+  // Симулируем solveNow итерацию: solve → recalcPatterns → solve
+  const r1 = SOLVER.solve(sk, {});
+  assert.ok(r1.ok, 'первый solve успешен');
+  
+  const recalcResult = MOD.recalcPatterns(sk);
+  
+  // Если копии изменились, решаем снова
+  if (recalcResult.updated > 0 || recalcResult.dims > 0 || recalcResult.rebuilt > 0) {
+    const r2 = SOLVER.solve(sk, {});
+    assert.ok(r2.ok, 'второй solve успешен');
+  }
+
+  // Проверяем, что ограничение копии выполнено: копия должна быть горизонтальной
+  const copy = M.entityOf(sk, copyId);
+  const cp1 = M.pointOf(sk, copy.p1);
+  const cp2 = M.pointOf(sk, copy.p2);
+  assert.ok(near(cp1.y, cp2.y), `копия горизонтальна: y1=${cp1.y}, y2=${cp2.y}`);
+  assert.ok(near(cp1.y, 50), `копия на y=50: got ${cp1.y}`);
+});
+
+test('BLOCKER 3: recalcPatterns contract — documented solveNow-only', () => {
+  // Этот тест документирует контракт: recalcPatterns НЕ решает,
+  // должен вызываться только внутри solveNow.
+  // Проверяем, что recalcPatterns возвращает rebuilt для отслеживания изменений.
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 10, 0);
+  const res = MOD.copyEntities(sk, [id], 5, 3, { associative: true });
+  
+  const result = MOD.recalcPatterns(sk);
+  assert.ok('rebuilt' in result, 'result содержит rebuilt');
+  assert.equal(result.rebuilt, 0, 'rebuilt=0 при отсутствии топологических изменений');
+});

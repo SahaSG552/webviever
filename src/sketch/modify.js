@@ -132,6 +132,15 @@ export function cloneEntities(sk, ids, xf, opts = {}) {
   const entityPointMaps = new Map(); // sourceEntityId → Map(srcPtId → copyPtId)
   let currentSourceId = null;
 
+  // Сбор исходных dim-ограничений ДО cloneDims (чтобы не клонировать их дважды)
+  const origDimConsSet = new Set();
+  if (assoc) {
+    for (const d of (sk.dims || [])) {
+      const dc = M.dimConstraint(sk, d);
+      if (dc) origDimConsSet.add(dc);
+    }
+  }
+
   const pt = oldId => {
     if (map.has(oldId)) return map.get(oldId);
     const p = M.pointOf(sk, oldId);
@@ -261,6 +270,43 @@ export function cloneEntities(sk, ids, xf, opts = {}) {
       nd.meta = { ...(nd.meta || {}), _assoc: { patternId: assoc.patternId, sourceDimId: srcDim.id, slotIndex: assoc.slotIndex } };
     }
   }
+  /* Клонирование геометрических ограничений (P2, blocker 2):
+     ограничения, ссылающиеся ТОЛЬКО на исходные сущности/точки,
+     клонируются с remapping ref'ов на копии.
+     Dim-ограничения пропускаются (cloneDims уже создал их для копий). */
+  if (assoc) {
+    const srcEntSet = new Set(ids || []);
+    const srcPtSet = new Set(map.keys());
+    for (const c of (sk.constraints || [])) {
+      // Пропускаем dim-ограничения исходников
+      if (origDimConsSet.has(c)) continue;
+      // Проверяем, что все ref'ы внутри исходного набора
+      let allInSource = true;
+      const newRefs = [];
+      for (const r of (c.refs || [])) {
+        const pid = M.refPointId(r);
+        const eid = M.refEntityId(r);
+        if (pid != null) {
+          if (!srcPtSet.has(pid)) { allInSource = false; break; }
+          const mapped = map.get(pid);
+          if (mapped == null) { allInSource = false; break; }
+          newRefs.push(M.P(mapped));
+        } else if (eid != null) {
+          if (!srcEntSet.has(eid)) { allInSource = false; break; }
+          const mapped = entMap.get(eid);
+          if (mapped == null) { allInSource = false; break; }
+          newRefs.push(M.E(mapped));
+        } else {
+          newRefs.push(r);
+        }
+      }
+      if (!allInSource || newRefs.length === 0) continue;
+      // Клонируем ограничение с remapped ref'ами
+      const nc = { ...c, refs: newRefs };
+      delete nc.id;  // addConstraint назначит новый id
+      M.addConstraint(sk, nc);
+    }
+  }
   return { ids: newIds, points: newPts, dims, ents: entMap };
 }
 
@@ -295,6 +341,7 @@ export function copyEntities(sk, ids, dx, dy, opts = {}) {
       copyIds: [],
       params: { dx, dy },
       slots: [{ index: 0, xf: null }, { index: 1, offset: { x: dx, y: dy } }],
+      fingerprint: sourceFingerprint(sk, ids),
     });
   }
   const xf = translation(dx, dy);
@@ -488,6 +535,7 @@ export function patternRect(sk, ids, opts = {}) {
       copyIds: [],
       params: { ...opts },
       slots: [{ index: 0, xf: null }, ...slots.map((s, i) => ({ index: i + 1, offset: s.offset }))],
+      fingerprint: sourceFingerprint(sk, ids),
     });
   }
   const all = [];
@@ -527,6 +575,7 @@ export function patternCircular(sk, ids, opts = {}) {
       copyIds: [],
       params: { ...opts },
       slots: [{ index: 0, xf: null }, ...slots.map((s, i) => ({ index: i + 1, deg: s.deg, center: opts.center }))],
+      fingerprint: sourceFingerprint(sk, ids),
     });
   }
   const all = [];
@@ -722,6 +771,26 @@ export function setPointAxis(sk, ids, axis, value) {
 /* ------------------------------------------------------------------ */
 
 /**
+ * Отпечаток топологии исходников паттерна (P2, blocker 1).
+ * Включает id сущностей, их типы и id точек. При изменении топологии
+ * (split/merge/удаление) отпечаток меняется → копии перестраиваются.
+ *
+ * @param {object} sk скетч
+ * @param {number[]} sourceIds id исходных сущностей
+ * @returns {string} отпечаток
+ */
+function sourceFingerprint(sk, sourceIds) {
+  const parts = [];
+  for (const id of [...(sourceIds || [])].sort((a, b) => a - b)) {
+    const e = M.entityOf(sk, id);
+    if (!e) { parts.push(`${id}:MISSING`); continue; }
+    const pts = M.entityPoints(e).slice().sort((a, b) => a - b);
+    parts.push(`${id}:${e.type}:${pts.join(',')}`);
+  }
+  return parts.join('|');
+}
+
+/**
  * Пересчитать все ассоциативные копии по текущей геометрии исходников.
  *
  * Для каждой копии берём её `_assoc` мету (patternId, sourceEntityId, slotIndex,
@@ -735,16 +804,24 @@ export function setPointAxis(sk, ids, axis, value) {
  *  • размеры копий: позиция подписи (at/label) пересчитывается по преобразованию
  *    слота от позиции исходного размера.
  *
- * Вызывается после решателя (solveNow).
+ * TOPOLOGY CHANGE (P2, blocker 1): если отпечаток топологии исходников
+ * изменился (split/merge/удаление), копии ПЕРЕСТРАИВАЮТСЯ с нуля
+ * по текущей source geometry, а не обновляются инкрементально.
+ *
+ * CONTRACT (P2, blocker 3): recalcPatterns НЕ запускает решатель.
+ * Должен вызываться ТОЛЬКО внутри solveNow (который итерирует
+ * solve → recalcPatterns → solve до стабилизации). Прямые вызовы
+ * вне solveNow оставляют ограничения копий несогласованными.
  *
  * @param {object} sk скетч
- * @returns {{updated: number, patterns: number, dims: number}} сколько сущностей/размеров обновлено
+ * @returns {{updated: number, patterns: number, dims: number, rebuilt: number}} сколько сущностей/размеров обновлено, сколько паттернов перестроено
  */
 export function recalcPatterns(sk) {
-  if (!sk.patterns || !sk.patterns.length) return { updated: 0, patterns: 0, dims: 0 };
+  if (!sk.patterns || !sk.patterns.length) return { updated: 0, patterns: 0, dims: 0, rebuilt: 0 };
   let updated = 0;
   let patternsTouched = 0;
   let dimsUpdated = 0;
+  let rebuilt = 0;
 
   // Индекс размеров по id для быстрого доступа
   const dimsById = new Map();
@@ -752,6 +829,20 @@ export function recalcPatterns(sk) {
 
   for (const pat of sk.patterns) {
     let patUpdated = 0;
+
+    // P2 blocker 1: проверка топологии исходников
+    const currentFp = sourceFingerprint(sk, pat.sourceIds);
+    if (pat.fingerprint && pat.fingerprint !== currentFp) {
+      // Топология изменилась — ПЕРЕСТРАИВАЕМ копии с нуля
+      rebuilt++;
+      rebuildPatternCopies(sk, pat);
+      patUpdated++;
+      patternsTouched++;
+      continue;  // после rebuild больше ничего не делаем для этого паттерна
+    }
+    // Обновляем отпечаток (на случай, если он ещё не был сохранён)
+    pat.fingerprint = currentFp;
+
     // Ищем все копии этого паттерна по _assoc мете
     for (const e of sk.entities) {
       if (!e.meta || !e.meta._assoc) continue;
@@ -851,5 +942,53 @@ export function recalcPatterns(sk) {
     if (patUpdated > 0) patternsTouched++;
   }
 
-  return { updated, patterns: patternsTouched, dims: dimsUpdated };
+  return { updated, patterns: patternsTouched, dims: dimsUpdated, rebuilt };
+}
+
+/**
+ * Перестроить копии паттерна с нуля по текущей source geometry (P2, blocker 1).
+ * Вызывается при изменении топологии исходников (split/merge/удаление).
+ *
+ * @param {object} sk скетч
+ * @param {object} pat паттерн
+ */
+function rebuildPatternCopies(sk, pat) {
+  // 1. Временно удаляем паттерн из списка, чтобы избежать рекурсии
+  const idx = sk.patterns.indexOf(pat);
+  if (idx < 0) return;
+  sk.patterns.splice(idx, 1);
+
+  // 2. Удаляем все старые копии
+  const oldCopyIds = [...(pat.copyIds || [])];
+  for (const cid of oldCopyIds) {
+    M.removeEntity(sk, cid);
+  }
+
+  // 3. Пересоздаём копии для каждого слота
+  const allCopyIds = [];
+  for (const slot of (pat.slots || [])) {
+    if (slot.index === 0) continue;  // слот 0 — исходник, не копия
+
+    let xf;
+    if (slot.offset) {
+      xf = translation(slot.offset.x, slot.offset.y);
+    } else if (slot.deg != null && slot.center) {
+      xf = rotation(slot.center, slot.deg);
+    } else {
+      continue;
+    }
+
+    const r = cloneEntities(sk, pat.sourceIds, xf, {
+      assoc: { patternId: pat.id, slotIndex: slot.index },
+      rotDelta: slot.deg || 0,
+    });
+    allCopyIds.push(...r.ids);
+  }
+
+  // 4. Обновляем паттерн
+  pat.copyIds = allCopyIds;
+  pat.fingerprint = sourceFingerprint(sk, pat.sourceIds);
+
+  // 5. Возвращаем паттерн в список
+  sk.patterns.splice(idx, 0, pat);
 }

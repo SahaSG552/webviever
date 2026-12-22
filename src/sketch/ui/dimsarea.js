@@ -6,7 +6,8 @@
 
 export {
   makeLinearDim, makeRadiusDim, makeAngleDim, dimChain, setDimValue, rebuildDims,
-  dimConstraintIds, DIM_TYPES, captureDimRefs, rebindDims,
+  dimConstraintIds, DIM_TYPES, captureDimRefs, rebindDims, dimText,
+  dimGripsOf, dimGripsAll, dimGripTarget, pickDimGrip, pickDim, moveDimLineTo,
 } from '../dims.js';
 export { autoDims, AUTO_DIM_DEFAULTS } from '../autodim.js';
 export { resolveExpressions, constList } from '../consts.js';

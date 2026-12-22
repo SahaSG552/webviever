@@ -139,6 +139,7 @@ export function createPointerHandlers(deps) {
     setActiveEntity, cancel, setFace, applyJoin, circleToArc, resetSplit2,
     clearNonDriving, refreshPanel, modPrompt, setupPatternParams,
     buildDimChain, commitCutout, fitAll, removeSelectedNodes, finishChain,
+    moveDimLineTo,
   } = deps;
 
   function up(ev) {
@@ -170,7 +171,7 @@ export function createPointerHandlers(deps) {
           else { ne.sel.clear(); for (const g of gs) ne.sel.add(gripId(g)); }
         } else if (w < 1e-6 && h < 1e-6) {
           // клик по пустому месту без рамки — снять выделение
-          if (!d.shift && !d.ctrl) { state.sel.clear(); state.selGranular = false; }
+          if (!d.shift && !d.ctrl) { state.sel.clear(); state.selGranular = false; state.activeDim = null; }
     refreshSelectionInfo();
         } else {
           const a = project({ x: b.x0, y: b.y0 }), c = project({ x: b.x1, y: b.y1 });
@@ -347,6 +348,38 @@ export function createPointerHandlers(deps) {
             state.drag.moved = true;
           }
         }
+      } else if (state.drag.gripTarget && state.drag.gripTarget.mode === 'ellipseAxis') {
+        /* Осевая ручка эллипса — меняем rx или ry, центр на месте.
+           Курсор проектируем на ось эллипса (с учётом поворота rot). */
+        const t = state.drag.gripTarget;
+        const e = M.entityOf(deps.sk(), t.entityId);
+        const c = e ? M.pointOf(deps.sk(), e.c) : null;
+        if (e && c) {
+          const rot = e.rot || 0;
+          const cr = Math.cos(rot), sr = Math.sin(rot);
+          // направляющий вектор оси в мировых координатах
+          const ux = t.axis === 'rx' ? cr : -sr;
+          const uy = t.axis === 'rx' ? sr : cr;
+          // проекция курсора на ось от центра (по модулю — полуось всегда положительна)
+          const proj = (raw.x - c.x) * ux + (raw.y - c.y) * uy;
+          const val = Math.abs(proj);
+          if (val > 0.05) {
+            if (t.axis === 'rx') e.rx = val; else e.ry = val;
+            solveNow();
+            state.drag.moved = true;
+          }
+        }
+      } else if (state.drag.dimGripTarget && state.drag.dimGripTarget.mode === 'dimline') {
+        /* Ручка РАЗМЕРНОЙ ЛИНИИ: перетаскивание меняет положение линии,
+           ЗНАЧЕНИЕ РАЗМЕРА НЕ МЕНЯЕТСЯ (ассоциативность сохраняется). */
+        if (moveDimLineTo) {
+          const r = moveDimLineTo(deps.sk(), state.drag.dimId, raw);
+          if (r.ok) {
+            state.drag.moved = true;
+            draw();
+          }
+        }
+        return;
       } else {
         /* узел тянется за курсором и МАГНИТИТСЯ к ближайшему узлу/точке:
            движение считаем по привязанной позиции курсора (s), а не по сырой (raw).

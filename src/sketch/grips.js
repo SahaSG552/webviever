@@ -98,7 +98,26 @@ export function gripsOf(sk, e) {
   }
   if (e.type === 'ellipse') {
     const c = P(e.c);
-    if (c) out.push({ key: 'c', kind: 'center', ptId: e.c, x: c.x, y: c.y });
+    if (!c) return out;
+    out.push({ key: 'c', kind: 'center', ptId: e.c, x: c.x, y: c.y });
+    /* Осевые ручки эллипса (как радиальные у окружности): концы большой и
+       малой полуосей. Перетаскивание меняет rx или ry, центр остаётся на
+       месте. Поворот rot (рад, как в ellipsePts) учитываем при позиционировании. */
+    const rx = e.rx || 0, ry = e.ry || 0;
+    const rot = e.rot || 0;
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    if (rx > 0) {
+      out.push({ key: 'rx+', kind: 'quad', ptId: null, axis: 'rx', sign: 1,
+        x: c.x + rx * cr, y: c.y + rx * sr });
+      out.push({ key: 'rx-', kind: 'quad', ptId: null, axis: 'rx', sign: -1,
+        x: c.x - rx * cr, y: c.y - rx * sr });
+    }
+    if (ry > 0) {
+      out.push({ key: 'ry+', kind: 'quad', ptId: null, axis: 'ry', sign: 1,
+        x: c.x - ry * sr, y: c.y + ry * cr });
+      out.push({ key: 'ry-', kind: 'quad', ptId: null, axis: 'ry', sign: -1,
+        x: c.x + ry * sr, y: c.y - ry * cr });
+    }
     return out;
   }
   if (e.type === 'spline') {
@@ -336,10 +355,11 @@ export function removeGrip(sk, grip) {
  *  - 'apex' — вершина дуги (итерация 46): тянется ТОЛЬКО вершина, дуга
  *    пересчитывается по трём точкам (концы остаются на месте);
  *  - 'mid' — весь элемент едет целиком (mode 'body');
- *  - 'quad' окружности — меняется радиус (центр на месте).
+ *  - 'quad' окружности — меняется радиус (центр на месте);
+ *  - 'quad' эллипса — меняется rx или ry (центр на месте).
  *
- * @returns {{mode:'point'|'body'|'radius'|'arcRadius'|'arcApex', points:number[], centerId?:number,
- *            entityId:number, key:string, apexId?:number}|null}
+ * @returns {{mode:'point'|'body'|'radius'|'arcRadius'|'arcApex'|'ellipseAxis', points:number[], centerId?:number,
+ *            entityId:number, key:string, apexId?:number, axis?:'rx'|'ry', sign?:1|-1}|null}
  */
 export function gripTarget(sk, grip) {
   const e = M.entityOf(sk, grip.entityId);
@@ -373,6 +393,16 @@ export function gripTarget(sk, grip) {
   if (grip.kind === 'quad') {
     if (e.type === 'circle') {
       return { mode: 'radius', points: [], centerId: e.c, entityId: grip.entityId, key: grip.key };
+    }
+    if (e.type === 'ellipse') {
+      /* Осевая ручка эллипса — меняет rx или ry, центр на месте.
+         axis/sign берём из узла (они проставлены в gripsOf). */
+      return {
+        mode: 'ellipseAxis', points: [], centerId: e.c,
+        entityId: grip.entityId, key: grip.key,
+        axis: grip.axis === 'ry' ? 'ry' : 'rx',
+        sign: grip.sign === -1 ? -1 : 1
+      };
     }
     return null;
   }

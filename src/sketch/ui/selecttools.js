@@ -77,6 +77,7 @@ export function createSelectToolsHandler(deps) {
     worldKeyOf, setActiveEntity,
     draw, refreshPanel, toast,
     assignPick,
+    dimGripsAll, dimGripTarget, moveDimLineTo,
   } = deps;
 
   return function handleSelectTool(ev, raw, p) {
@@ -148,10 +149,11 @@ export function createSelectToolsHandler(deps) {
            оба конца едут на одно смещение, а не в точку курсора (иначе отрезок
            схлопывался в точку). Опора смещения — сама середина. */
         const isBody = gTarget.mode === 'body';
+        const isAxis = gTarget.mode === 'ellipseAxis';
         state.drag = {
           grip, gripTarget: gTarget, start: raw,
-          ids: gTarget.mode === 'radius' ? [] : gTarget.points,
-          grabIds: (gTarget.mode === 'radius' || isBody) ? [] : gTarget.points.slice(),
+          ids: (gTarget.mode === 'radius' || isAxis) ? [] : gTarget.points,
+          grabIds: (gTarget.mode === 'radius' || isAxis || isBody) ? [] : gTarget.points.slice(),
           orig,
           // исходная позиция схваченного узла — от неё считается смещение
           grabOrig: isBody
@@ -160,6 +162,11 @@ export function createSelectToolsHandler(deps) {
           stay0: snapPoints(),
           radius0: gTarget.mode === 'radius'
             ? ((M.entityOf(sk, gTarget.entityId) || {}).r || null)
+            : null,
+          /* Осевая ручка эллипса: запоминаем rx/ry — их надо вернуть при
+             отмене перетаскивания (Esc). */
+          ellipse0: isAxis
+            ? (() => { const e = M.entityOf(sk, gTarget.entityId); return e ? { rx: e.rx, ry: e.ry } : null; })()
             : null,
           /* Ручка вершины дуги: запоминаем центр/радиус/направление — их
              надо вернуть при отмене перетаскивания (Esc). */
@@ -171,6 +178,57 @@ export function createSelectToolsHandler(deps) {
         state.snapExclude = new Set(gTarget.points);
         draw();
         return true;
+      }
+      /* УЗЛЫ РАЗМЕРОВ на холсте: ручка размерной линии — всегда доступна;
+         ручка измеряемой точки — только у активного размера (иначе она
+         конфликтовала бы с узлами концов отрезков). Клик по узлу выбирает
+         размер и начинает перетаскивание. */
+      if (dimGripsAll) {
+        const active = state.activeDim;
+        const sp0 = screenPos(ev);
+        let dimGrip = null, bd = GRIP_PX;
+        for (const g of dimGripsAll(sk)) {
+          if (g.kind === 'dimpoint' && g.dimId !== active) continue;
+          const sp = project({ x: g.x, y: g.y });
+          if (!sp) continue;
+          const dd = Math.hypot(sp.x - sp0.x, sp.y - sp0.y);
+          if (dd <= bd) { bd = dd; dimGrip = g; }
+        }
+        if (dimGrip) {
+          state.activeDim = dimGrip.dimId;
+          const dgTarget = dimGripTarget(sk, dimGrip);
+          const dd = (sk.dims || []).find(x => x && x.id === dimGrip.dimId);
+          if (dgTarget && dgTarget.mode === 'dimline' && dd) {
+            state.drag = {
+              dimGrip, dimGripTarget: dgTarget, start: raw,
+              dimId: dgTarget.dimId, stay0: snapPoints(), moved: false,
+              origAt: dd.at ? { x: dd.at.x, y: dd.at.y } : null,
+              origOff: dd.off != null && typeof dd.off === 'object' ? { ...dd.off } : dd.off
+            };
+            state.snapExclude = new Set();
+            draw();
+            return true;
+          }
+          if (dgTarget && dgTarget.mode === 'point' && dgTarget.points.length) {
+            const pid = dgTarget.points[0];
+            const q = M.pointOf(sk, pid);
+            if (q) {
+              state.drag = {
+                grip: dimGrip,
+                gripTarget: { mode: 'point', points: [pid], entityId: null, key: dimGrip.key },
+                start: raw, ids: [pid], grabIds: [pid],
+                orig: [{ x: q.x, y: q.y }], grabOrig: { x: q.x, y: q.y },
+                stay0: snapPoints(), radius0: null, ellipse0: null,
+                arc0: null, arcApexWarned: false
+              };
+              state.snapExclude = new Set([pid]);
+              draw();
+              return true;
+            }
+          }
+          draw();
+          return true;
+        }
       }
       const e = pickEntity(raw);
       /* ponytail: ВЕРШИНА приоритетнее тела элемента (FluidCAD: «Vertices win

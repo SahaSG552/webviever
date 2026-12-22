@@ -75,7 +75,8 @@ import { elementProps, applyProp } from './props.js';
 // Размеры и выражения — одним входом (фасад П4).
 import {
   makeLinearDim, makeRadiusDim, makeAngleDim, dimChain, setDimValue, rebuildDims,
-  dimConstraintIds, DIM_TYPES, captureDimRefs, rebindDims,
+  dimConstraintIds, DIM_TYPES, captureDimRefs, rebindDims, dimText,
+  dimGripsOf, dimGripsAll, dimGripTarget, pickDimGrip, pickDim, moveDimLineTo,
   autoDims, AUTO_DIM_DEFAULTS,
   resolveExpressions, constList,
   looksLikeExpr, evaluate,
@@ -2027,6 +2028,48 @@ export function openSketchMode(node, deps) {
     ctx.restore();
   }
 
+  /** Узлы активного размера на холсте: размерная линия и измеряемые точки.
+      Показываются, когда размер выбран (state.activeDim). */
+  function drawDimGrips() {
+    if (!editable) return;
+    const dimId = state.activeDim;
+    if (dimId == null) return;
+    const d = (sk.dims || []).find(x => x && x.id === dimId);
+    if (!d || d.auto) return;
+    const grips = dimGripsOf(sk, d);
+    if (!grips.length) return;
+    ctx.save();
+    ctx.setLineDash([]);
+    for (const g of grips) {
+      const s = project({ x: g.x, y: g.y });
+      if (!s) continue;
+      const col = THEME.preview;
+      if (g.kind === 'dimpoint') {
+        // измеряемая точка — квадрат, как узел элемента
+        const r = 3;
+        ctx.fillStyle = THEME.canvas;
+        ctx.globalAlpha = 0.85;
+        ctx.fillRect(s.x - r, s.y - r, r * 2, r * 2);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(s.x - r, s.y - r, r * 2, r * 2);
+      } else {
+        // размерная линия — круг с точкой inside (ручка положения)
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 3.4, 0, Math.PI * 2);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 1.2, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
   /* ---------------- сетка узором ---------------- */
 
   /* Узор сетки — canvas-pattern: одна маленькая плитка, повторяемая по экрану.
@@ -2233,6 +2276,7 @@ export function openSketchMode(node, deps) {
     }
     // узловые точки (grips) выделенных элементов — их можно брать и тянуть
     drawGrips();
+    drawDimGrips();   // узлы активного размера (размерная линия, точки)
     drawPreviewPolys();   // фантом операции (смещение, сопряжение)
     if (state.preview && state.preview.length > 1 && state.preview[0] && state.preview[state.preview.length - 1]) {
       const pts = state.preview.map(project);
@@ -2422,6 +2466,24 @@ export function openSketchMode(node, deps) {
       solveNow();
       return;
     }
+    /* Осевая ручка эллипса: возвращаем rx/ry — иначе эллипс останется
+       пересчитанным, а узел вернётся на место. */
+    if (d.gripTarget && d.gripTarget.mode === 'ellipseAxis' && d.ellipse0) {
+      const e = M.entityOf(sk, d.gripTarget.entityId);
+      if (e) { e.rx = d.ellipse0.rx; e.ry = d.ellipse0.ry; }
+      solveNow();
+      return;
+    }
+    /* Ручка РАЗМЕРНОЙ ЛИНИИ: возвращаем исходное положение линии. */
+    if (d.dimGripTarget && d.dimGripTarget.mode === 'dimline' && d.origAt) {
+      const dim = (sk.dims || []).find(x => x && x.id === d.dimId);
+      if (dim) {
+        dim.at = { x: d.origAt.x, y: d.origAt.y };
+        if (d.origOff != null) dim.off = d.origOff;
+        if (dim.label) { dim.label = dim.at; dim.x = dim.at.x; dim.y = dim.at.y; }
+      }
+      return;
+    }
     /* Ручка вершины дуги: откатываем и ЦЕНТР/радиус/направление — иначе
        вершина вернётся на место, а дуга останется пересчитанной. */
     if (d.gripTarget && d.gripTarget.mode === 'arcApex' && d.arc0) {
@@ -2571,6 +2633,7 @@ export function openSketchMode(node, deps) {
     worldKeyOf, setActiveEntity,
     draw, refreshPanel, toast,
     assignPick,
+    dimGripsAll, dimGripTarget, moveDimLineTo,
   });
 
   // Ф1 декомпозиция: curve-tool ветки downInner (join, explode, trim, extend,
@@ -4309,6 +4372,7 @@ export function openSketchMode(node, deps) {
     setActiveEntity, cancel, setFace, applyJoin, circleToArc, resetSplit2,
     clearNonDriving, refreshPanel, modPrompt, setupPatternParams,
     buildDimChain, commitCutout, fitAll, removeSelectedNodes, finishChain,
+    moveDimLineTo,
   });
   const up = pointer.up;
   const move = pointer.move;
@@ -4338,8 +4402,56 @@ export function openSketchMode(node, deps) {
 
   function dbl(ev) {
     if (state.tool === 'select') {
-      // двойной клик — режим редактирования узлов (AutoCAD NODE, SolidWorks)
       const raw = localOf(ev);
+      /* Двойной клик по РАЗМЕРУ — инлайн-правка значения (число или
+         выражение). Ищем размер по его узлам (размерная линия/точки). */
+      if (raw) {
+        const sp = screenPos(ev);
+        let best = null, bd = GRIP_PX + 4;
+        for (const g of dimGripsAll(sk)) {
+          const s = project({ x: g.x, y: g.y });
+          if (!s) continue;
+          const dd = Math.hypot(s.x - sp.x, s.y - sp.y);
+          if (dd <= bd) { bd = dd; best = g; }
+        }
+        if (best) {
+          const d = (sk.dims || []).find(x => x && x.id === best.dimId);
+          if (d) {
+            state.activeDim = d.id;
+            const at = d.at || { x: best.x, y: best.y };
+            const s = screenOf(at);
+            askValue({
+              value: d.value != null ? String(+d.value.toFixed(2)) : '',
+              x: s.x, y: s.y,
+              onCommit: (v, expr) => {
+                if (v == null && !expr) return;
+                if (expr) {
+                  // выражение — записываем в размер, вычисление — в solveNow
+                  d.expr = expr;
+                  const ex = resolveExpressions(sk, systemConsts());
+                  try {
+                    const num = evaluate(expr, n => (ex.values[n] != null ? ex.values[n] : NaN));
+                    if (!isFinite(num)) { toast('Выражение не вычисляется', 'err'); return; }
+                    const c = M.dimConstraint(sk, d);
+                    if (c) c.value = d.type === 'angle' ? num * Math.PI / 180 : num;
+                    d.value = num;
+                    d.text = dimText(d, num);
+                  } catch (e) { toast(e.message, 'err'); return; }
+                } else {
+                  const res = setDimValue(sk, d.id, v);
+                  if (!res.ok) { toast('Размер: ' + res.error, 'err'); return; }
+                }
+                solveNow([], { keepDimTargets: true });
+                hist.sync(); draw(); refreshPanel();
+                toast('Значение размера обновлено', 'ok');
+              }
+            });
+            draw();
+            return;
+          }
+        }
+      }
+      // двойной клик — режим редактирования узлов (AutoCAD NODE, SolidWorks)
       const e = raw ? pickEntity(raw) : null;
       if (e) {
         enterNodeEdit(e.id);
@@ -4980,7 +5092,8 @@ export function openSketchMode(node, deps) {
     const ids = [], orig = [];
     for (const g of list) {
       const tg = gripTarget(sk, g);
-      if (!tg || tg.mode === 'radius' || tg.mode === 'arcRadius' || tg.mode === 'arcApex') continue;
+      if (!tg || tg.mode === 'radius' || tg.mode === 'arcRadius' || tg.mode === 'arcApex'
+        || tg.mode === 'ellipseAxis') continue;
       for (const pid of tg.points) {
         if (ids.includes(pid)) continue;
         const q = M.pointOf(sk, pid);
@@ -4997,7 +5110,7 @@ export function openSketchMode(node, deps) {
     /* Ручка «середина отрезка» (body) — элемент едет целиком: концы не
        привязываются к курсору (иначе отрезок схлопывался в точку). */
     if (tg0 && tg0.mode !== 'radius' && tg0.mode !== 'arcRadius' && tg0.mode !== 'body'
-      && tg0.mode !== 'arcApex') {
+      && tg0.mode !== 'arcApex' && tg0.mode !== 'ellipseAxis') {
       for (const pid of tg0.points) if (!grabbedIds.includes(pid)) grabbedIds.push(pid);
     }
     let grabOrig = null;

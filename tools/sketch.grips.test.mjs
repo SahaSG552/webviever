@@ -63,13 +63,51 @@ test('grips: окружность — центр и четыре радиаль�
   assert.ok(Math.abs(Math.hypot(quad.x - 10, quad.y - 10) - 25) < 1e-9, 'ручка лежит на окружности');
 });
 
-test('grips: эллипс — центр', () => {
+test('grips: эллипс — центр и четыре осевые ручки (rx/ry)', () => {
   const sk = M.createSketch();
   const c = M.addPoint(sk, 0, 0);
   const id = M.addEllipse(sk, c, 30, 20, 0);
   const g = gripsOf(sk, M.entityOf(sk, id));
-  assert.equal(g.length, 1);
+  assert.equal(g.length, 5, 'центр + 4 осевые ручки');
   assert.equal(g[0].kind, 'center');
+  assert.equal(g.filter(x => x.kind === 'quad').length, 4);
+  // rx+ на (30, 0), rx- на (-30, 0), ry+ на (0, 20), ry- на (0, -20)
+  const rxPlus = g.find(x => x.key === 'rx+');
+  assert.ok(rxPlus, 'ручка rx+ есть');
+  assert.ok(Math.abs(rxPlus.x - 30) < 1e-9 && Math.abs(rxPlus.y) < 1e-9, 'rx+ на (30,0)');
+  const ryPlus = g.find(x => x.key === 'ry+');
+  assert.ok(ryPlus, 'ручка ry+ есть');
+  assert.ok(Math.abs(ryPlus.x) < 1e-9 && Math.abs(ryPlus.y - 20) < 1e-9, 'ry+ на (0,20)');
+});
+
+test('grips: осевая ручка эллипса даёт цель ellipseAxis с axis/sign', () => {
+  const sk = M.createSketch();
+  const c = M.addPoint(sk, 10, 10);
+  const id = M.addEllipse(sk, c, 30, 20, 0);
+  const g = gripsForSelection(sk, [id]);
+  const rxPlus = g.find(x => x.key === 'rx+');
+  const t = gripTarget(sk, rxPlus);
+  assert.equal(t.mode, 'ellipseAxis');
+  assert.equal(t.axis, 'rx');
+  assert.equal(t.sign, 1);
+  assert.equal(t.centerId, c);
+  assert.deepEqual(t.points, [], 'осевая ручка не двигает точки');
+  const ryMinus = g.find(x => x.key === 'ry-');
+  const t2 = gripTarget(sk, ryMinus);
+  assert.equal(t2.mode, 'ellipseAxis');
+  assert.equal(t2.axis, 'ry');
+  assert.equal(t2.sign, -1);
+});
+
+test('grips: осевые ручки эллипса с поворотом rot', () => {
+  const sk = M.createSketch();
+  const c = M.addPoint(sk, 0, 0);
+  // rot = π/2 (90°): ось rx поворачивается на ось Y
+  const id = M.addEllipse(sk, c, 30, 20, Math.PI / 2);
+  const g = gripsOf(sk, M.entityOf(sk, id));
+  const rxPlus = g.find(x => x.key === 'rx+');
+  // при rot=π/2: rx+ = c + (rx*cos, rx*sin) = (0, 30)
+  assert.ok(Math.abs(rxPlus.x) < 1e-9 && Math.abs(rxPlus.y - 30) < 1e-9, 'rx+ при повороте 90° на (0,30)');
 });
 
 test('grips: общая точка — одна ручка (склейка совпадающих вершин)', () => {

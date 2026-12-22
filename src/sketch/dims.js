@@ -927,3 +927,160 @@ export function formatDimValue(value, style, kind) {
   else body = num;
   return (st.prefix || '') + body + (st.suffix || '');
 }
+
+/* ============================================================================
+ * УЗЛОВЫЕ ТОЧКИ РАЗМЕРОВ (grips) — редактирование на холсте
+ *
+ * Размер — живая привязка к геометрии (AutoCAD DIMASSOC=2). Узловые ручки:
+ *   * 'dimpoint' — измеряемые точки (p1/p2 у линейного, центр у радиального);
+ *     перетаскивание двигает точку скетча, решатель тянет геометрию,
+ *     размер следует за ней (associativity сохраняется);
+ *   * 'dimline' — позиция размерной линии (at); перетаскивание меняет
+ *     отступ/положение линии, ЗНАЧЕНИЕ РАЗМЕРА НЕ МЕНЯЕТСЯ.
+ * ========================================================================== */
+
+/**
+ * Узловые точки параметричного размера.
+ * @param {object} sk скетч
+ * @param {object} d размер
+ * @returns {Array<{key:string, kind:string, ptId:number|null, dimId:number, x:number, y:number}>}
+ *   kind: 'dimpoint' | 'dimline'
+ */
+export function dimGripsOf(sk, d) {
+  const out = [];
+  if (!d || d.auto) return out;
+  const kind = dimKind(d);
+  if (kind === 'linear' || kind === 'aligned') {
+    const a = P(sk, d.p1), b = P(sk, d.p2);
+    if (a) out.push({ key: 'p1', kind: 'dimpoint', ptId: d.p1, dimId: d.id, x: a.x, y: a.y });
+    if (b) out.push({ key: 'p2', kind: 'dimpoint', ptId: d.p2, dimId: d.id, x: b.x, y: b.y });
+    const at = d.at || d.label;
+    if (at) out.push({ key: 'line', kind: 'dimline', ptId: null, dimId: d.id, x: at.x, y: at.y });
+  } else if (kind === 'radius' || kind === 'diameter') {
+    const e = M.entityOf(sk, d.ent);
+    const c = e ? P(sk, e.c) : null;
+    if (c) out.push({ key: 'center', kind: 'dimpoint', ptId: e.c, dimId: d.id, x: c.x, y: c.y });
+    const at = d.at || d.label;
+    if (at) out.push({ key: 'line', kind: 'dimline', ptId: null, dimId: d.id, x: at.x, y: at.y });
+  } else if (kind === 'angle') {
+    const at = d.at || d.label;
+    if (at) out.push({ key: 'line', kind: 'dimline', ptId: null, dimId: d.id, x: at.x, y: at.y });
+  }
+  return out;
+}
+
+/**
+ * Узлы всех параметричных размеров (для подсветки/подбора).
+ * @param {object} sk скетч
+ * @returns {Array} узлы с dimId
+ */
+export function dimGripsAll(sk) {
+  const out = [];
+  for (const d of (sk.dims || [])) {
+    for (const g of dimGripsOf(sk, d)) out.push(g);
+  }
+  return out;
+}
+
+/**
+ * Цель перетаскивания узла размера.
+ * @returns {{mode:'point'|'dimline', dimId:number, points:number[]}|null}
+ */
+export function dimGripTarget(sk, grip) {
+  const d = (sk.dims || []).find(x => x && x.id === grip.dimId);
+  if (!d) return null;
+  if (grip.kind === 'dimpoint' && grip.ptId != null) {
+    return { mode: 'point', dimId: d.id, points: [grip.ptId] };
+  }
+  if (grip.kind === 'dimline') {
+    return { mode: 'dimline', dimId: d.id, points: [] };
+  }
+  return null;
+}
+
+/**
+ * Ближайший узел размера к курсору (экранные пиксели).
+ * @param {object} sk скетч
+ * @param {{x:number,y:number}} screen курсор в пикселях
+ * @param {(p:object)=>{x:number,y:number}} project мировые → экранные
+ * @param {number} tolPx радиус захвата, px
+ * @returns {{dimId:number, key:string, kind:string, ptId:number|null, x:number, y:number}|null}
+ */
+export function pickDimGrip(sk, screen, project, tolPx = 7) {
+  let best = null, bd = tolPx;
+  for (const g of dimGripsAll(sk)) {
+    const s = project({ x: g.x, y: g.y });
+    if (!s) continue;
+    const d = Math.hypot(s.x - screen.x, s.y - screen.y);
+    if (d <= bd) { bd = d; best = g; }
+  }
+  return best;
+}
+
+/**
+ * Ближайший размер к курсору по его узлам (для клика — выбрать размер).
+ * @returns {{dimId:number}|null}
+ */
+export function pickDim(sk, screen, project, tolPx = 7) {
+  const g = pickDimGrip(sk, screen, project, tolPx);
+  return g ? { dimId: g.dimId } : null;
+}
+
+/**
+ * Переместить размерную линию в новую позицию (значение не меняется).
+ * Отступ пересчитывается от измеряемой геометрии.
+ * @param {object} sk скетч
+ * @param {number} dimId id размера
+ * @param {{x:number,y:number}} at новая позиция линии (мировые координаты)
+ * @returns {{ok:boolean, error?:string}}
+ */
+export function moveDimLineTo(sk, dimId, at) {
+  const d = (sk.dims || []).find(x => x && x.id === dimId);
+  if (!d) return { ok: false, error: 'размер не найден' };
+  const kind = dimKind(d);
+  if (kind === 'linear' || kind === 'aligned') {
+    const a = P(sk, d.p1), b = P(sk, d.p2);
+    if (!a || !b) return { ok: false, error: 'геометрия размера исчезла' };
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    if (d.axis === 'x') {
+      d.off = at.y - mid.y;
+      d.at = { x: mid.x, y: at.y };
+    } else if (d.axis === 'y') {
+      d.off = at.x - mid.x;
+      d.at = { x: at.x, y: mid.y };
+    } else {
+      const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len, ny = dx / len;
+      d.off = (at.x - mid.x) * nx + (at.y - mid.y) * ny;
+      d.at = { x: mid.x + nx * d.off, y: mid.y + ny * d.off };
+    }
+    if (d.label) { d.label = d.at; d.x = d.at.x; d.y = d.at.y; }
+    return { ok: true };
+  }
+  if (kind === 'radius' || kind === 'diameter') {
+    const e = M.entityOf(sk, d.ent);
+    const c = e ? P(sk, e.c) : null;
+    if (!c) return { ok: false, error: 'геометрия размера исчезла' };
+    const r = entityRadius(sk, e);
+    const ang = Math.atan2(at.y - c.y, at.x - c.x);
+    const len = Math.hypot(at.x - c.x, at.y - c.y) - r;
+    d.off = { angle: ang, len };
+    const rr = r + len;
+    d.at = { x: c.x + Math.cos(ang) * rr, y: c.y + Math.sin(ang) * rr };
+    if (d.label) { d.label = d.at; d.x = d.at.x; d.y = d.at.y; }
+    return { ok: true };
+  }
+  if (kind === 'angle') {
+    const a = M.entityOf(sk, d.e1), b = M.entityOf(sk, d.e2);
+    if (!a || !b) return { ok: false, error: 'геометрия размера исчезла' };
+    const pa = P(sk, a.p1), pb = P(sk, a.p2);
+    const qa = P(sk, b.p1), qb = P(sk, b.p2);
+    if (!pa || !pb || !qa || !qb) return { ok: false, error: 'геометрия размера исчезла' };
+    const v = lineIntersect(pa, pb, qa, qb) || pa;
+    d.off = { x: at.x - v.x, y: at.y - v.y };
+    d.at = { x: at.x, y: at.y };
+    if (d.label) { d.label = d.at; d.x = d.at.x; d.y = d.at.y; }
+    return { ok: true };
+  }
+  return { ok: false, error: 'неизвестный тип размера' };
+}

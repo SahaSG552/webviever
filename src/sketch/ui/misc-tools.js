@@ -163,7 +163,12 @@ export function createMiscToolsHandler(deps) {
       return true;
     }
 
-    /* --- convert: эллипс/сплайна → линии и дуги (fitArcs) --- */
+    /* --- convert: эллипс/сплайна → линии и дуги (fitArcs) ---
+       GHOST-PREVIEW: не требуется. CONVERT — одношаговая операция:
+       клик сразу преобразует выбранные эллипсы/сплайны в линии и дуги.
+       Промежуточного состояния нет; результат зависит от fitArcs-толеранса
+       и не может быть предсказан статическим ghost до клика.
+       Зафиксировано в тесте tools/sketch.operation-ghost.test.mjs. */
     if (state.tool === 'convert') {
       if (!state.sel.size) { const e = pickEntity(raw); if (e) state.sel.add(e.id); }
       for (const id of [...state.sel]) {

@@ -79,7 +79,9 @@ export function createOpToolsHandler(deps) {
     /* КРОМКА (облицовка): назначение и снятие на ребре контура детали.
        Кромка принадлежит ГРАНИ детали (наружный периметр или вырез) и ребру
        этой грани — см. §33. Клик по ребру без кромки — назначить; клик по
-       ребру с кромкой — снять. */
+       ребру с кромкой — снять.
+       GHOST-PREVIEW: уже реализован — hoverEdge подсвечивает ребро под
+       курсором в pointer.js (move handler, state.tool === 'edge'). */
     if (state.tool === 'edge') {
       const lp = livePanel();
       const elems = lp.contour.elems;
@@ -204,7 +206,10 @@ export function createOpToolsHandler(deps) {
     /* --- выбор контура целиком (solidcraft: entity list)
        Контур детали переносится/копируется/отражается ГРУППОЙ: сначала
        выбираем контур целиком, потом — операция над выборкой. Размеры контура
-       переезжают вместе с ним (см. rebuildDims). */
+       переезжают вместе с ним (см. rebuildDims).
+       GHOST-PREVIEW: не требуется. LOOP — операция ВЫБОРА, а не создания:
+       клик выделяет контур, результат виден через существующую подсветку
+       выделения (state.sel). Ghost результата «создания» не имеет смысла. */
     if (state.tool === 'loop') {
       const e = pickEntity(raw);
       const loops = loopsOf(getSk());

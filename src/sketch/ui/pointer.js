@@ -16,6 +16,8 @@
 import { syncSessionPreview } from '../session.js';
 import { rubberLinearPreview } from '../rubber.js';
 import { entityToolGhost } from './entitypreview.js';
+import { loopsOf } from '../shapeops.js';
+import { booleanPrims, primsToPoints } from '../geom2d.js';
 
 /** ALL entries of state.tmp are sketch points (finite numeric x/y).
  *  В state.tmp могут лежать НЕ точки: сущности (auxParallel/auxNormal/bisector —
@@ -417,6 +419,76 @@ export function createPointerHandlers(deps) {
     if (state.tool === 'fillet' && state.fillet && state.fillet.ids.length === 2) {
       state.cursor = raw;
       updateFilletPreview(state.fillet, raw);
+      draw();
+      return;
+    }
+    /* ЖИВОЙ ПРЕДПРОСМОТР булевых операций (union/subtract/intersect):
+       после выбора первого контура (state.pick) курсор над вторым контуром
+       показывает реальный результат булевой операции пунктиром. */
+    if ((state.tool === 'union' || state.tool === 'subtract' || state.tool === 'intersect')
+        && state.pick != null) {
+      state.cursor = raw;
+      const sk = deps.sk();
+      const e = pickEntity(raw);
+      const loops = loopsOf(sk);
+      const idx = e ? loops.findIndex(l => l.entities.some(x => x.id === e.id)) : -1;
+      state.previewPolys = null;
+      state.preview = null;
+      state.previewShape = null;
+      if (idx >= 0 && idx !== state.pick) {
+        const A = loops[state.pick], B = loops[idx];
+        if (A && B) {
+          const op = state.tool === 'union' ? 'union'
+            : state.tool === 'subtract' ? 'difference' : 'intersection';
+          const res = booleanPrims(A.prims, B.prims, op);
+          if (res && res.loops && res.loops.length) {
+            state.previewPolys = res.loops
+              .map(l => primsToPoints(l.prims, 0.05))
+              .filter(pts => pts.length >= 3);
+          }
+        }
+      }
+      draw();
+      return;
+    }
+    /* ЖИВОЙ ПРЕДПРОСМОТР join: после выбора элементов курсор над ещё не
+       выбранным элементом подсвечивает его как кандидата на соединение.
+       Само соединение (сварка точек + назначение loop) вычисляется только
+       при коммите через joinEntities — предпросмотр показывает элементы,
+       которые будут объединены. */
+    if (state.tool === 'join' && state.join && state.join.ids.length > 0) {
+      state.cursor = raw;
+      const sk = deps.sk();
+      const e = pickEntity(raw);
+      state.previewPolys = null;
+      state.preview = null;
+      state.previewShape = null;
+      if (e && !state.join.ids.includes(e.id) && (e.type === 'line' || e.type === 'arc')) {
+        const ent = M.entityOf(sk, e.id);
+        if (ent) {
+          if (ent.type === 'line') {
+            const p1 = M.pointOf(sk, ent.p1), p2 = M.pointOf(sk, ent.p2);
+            if (p1 && p2) state.previewPolys = [[p1, p2]];
+          } else if (ent.type === 'arc') {
+            const c = M.pointOf(sk, ent.c);
+            const p1 = M.pointOf(sk, ent.p1), p2 = M.pointOf(sk, ent.p2);
+            if (c && p1 && p2) {
+              const a1 = Math.atan2(p1.y - c.y, p1.x - c.x);
+              const a2 = Math.atan2(p2.y - c.y, p2.x - c.x);
+              let da = a2 - a1;
+              if (ent.dir) { while (da <= 0) da += Math.PI * 2; }
+              else { while (da >= 0) da -= Math.PI * 2; }
+              const steps = 16;
+              const pts = [];
+              for (let i = 0; i <= steps; i++) {
+                const a = a1 + da * i / steps;
+                pts.push({ x: c.x + ent.r * Math.cos(a), y: c.y + ent.r * Math.sin(a) });
+              }
+              state.previewPolys = [pts];
+            }
+          }
+        }
+      }
       draw();
       return;
     }

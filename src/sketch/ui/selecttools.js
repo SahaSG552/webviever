@@ -84,6 +84,12 @@ export function createSelectToolsHandler(deps) {
     const sk = getSk();
 
     if (state.tool === 'assign') {
+      /* GHOST-PREVIEW: частично. ASSIGN — двухфазная операция:
+         1) клик выбирает геометрию (assignPick) — ghost не нужен, geometria
+            и так видна; 2) ввод параметров в панели — результат операции
+            (отверстие/паз/выборка) зависит от параметров и не может быть
+            предсказан статическим ghost до ввода. Зафиксировано в тесте
+            tools/sketch.operation-ghost.test.mjs. */
       assignPick(raw);
       return true;
     }

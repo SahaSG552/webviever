@@ -592,6 +592,8 @@ export function applyConnect(sk, idA, idB) {
   const second = rebuildToTangent(sk, pb, X, farEnd(pb, pa.a), meta);
   if (second) ids.push(second);
   dropEntities(sk, [idA, idB]);
+  // P2: ассоциативные паттерны — обновляем sourceIds на новые сущности
+  M.remapPatternSources(sk, [idA, idB], ids.filter(x => x != null));
   return { ok: true, ids };
 }
 

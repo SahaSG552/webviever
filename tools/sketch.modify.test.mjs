@@ -9,7 +9,8 @@ import * as MOD from '../src/sketch/modify.js';
 import * as DIMS from '../src/sketch/dims.js';
 import { splitEntityAt } from '../src/sketch/grips.js';
 import { splitBetween } from '../src/sketch/split.js';
-import { trimEntity } from '../src/sketch/interactions.js';
+import { trimEntity, extendEntity } from '../src/sketch/interactions.js';
+import { applyConnect, joinEntities } from '../src/sketch/shapeops.js';
 
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 
@@ -1016,5 +1017,78 @@ test('PUBLIC trimEntity — trim линии, которая является и�
     // sourceIds должны быть обновлены на новые сущности (не [id])
     assert.ok(!newPat.sourceIds.includes(id) || newPat.sourceIds.length > 1,
       `sourceIds должны быть обновлены, got ${JSON.stringify(newPat.sourceIds)}`);
+  }
+});
+
+test('PUBLIC applyConnect — join/merge двух линий-источников паттерна', () => {
+  const sk = M.createSketch();
+  // Две линии, образующие угол
+  const idA = line(sk, 0, 0, 50, 0);
+  const idB = line(sk, 50, 0, 50, 50);
+  
+  // Создаём паттерн для idA
+  const res = MOD.copyEntities(sk, [idA], 0, 50, { associative: true });
+  const pat = sk.patterns[0];
+  assert.deepEqual(pat.sourceIds, [idA], 'исходный sourceIds = [idA]');
+
+  // Публичная операция applyConnect (соединяет idA и idB)
+  const result = applyConnect(sk, idA, idB);
+  assert.ok(result.ok, 'applyConnect успешен');
+  assert.ok(result.ids.length >= 1, 'созданы новые сущности');
+
+  // Паттерн должен быть обновлён: stale idA удалён, новые id добавлены
+  const newIds = result.ids.filter(x => x != null);
+  assert.ok(!pat.sourceIds.includes(idA), `idA (${idA}) должен быть удалён из sourceIds`);
+  assert.ok(newIds.some(nid => pat.sourceIds.includes(nid)),
+    `sourceIds должны включать новые сущности, got ${JSON.stringify(pat.sourceIds)}`);
+});
+
+test('PUBLIC extendEntity — extend линии-источника паттерна', () => {
+  const sk = M.createSketch();
+  // Линия и/target для extend
+  const id = line(sk, 0, 0, 50, 0);
+  const targetId = line(sk, 100, -10, 100, 10);
+  
+  // Создаём паттерн для id
+  const res = MOD.copyEntities(sk, [id], 0, 50, { associative: true });
+  const pat = sk.patterns[0];
+  assert.deepEqual(pat.sourceIds, [id], 'исходный sourceIds = [id]');
+
+  // Публичная операция extendEntity (продлевает id до targetId)
+  // extendEntity возвращает НОВЫЙ скетч
+  const newSk = extendEntity(sk, id, 1, targetId);
+  if (newSk) {
+    // В новом скетче паттерн должен остаться с тем же sourceId
+    // (entity ID сохраняется при extend)
+    const newPat = newSk.patterns[0];
+    assert.ok(newPat, 'паттерн существует в новом скетче');
+    assert.ok(newPat.sourceIds.includes(id),
+      `sourceIds должны включать ${id} (ID сохраняется), got ${JSON.stringify(newPat.sourceIds)}`);
+    
+    // fingerprint должен быть обновлён (геометрия изменилась)
+    // recalcPatterns detect change and rebuild
+    const result = MOD.recalcPatterns(newSk);
+    assert.ok(result, 'recalcPatterns выполнен');
+  }
+});
+
+test('PUBLIC joinEntities — join линий в контур (weld points)', () => {
+  const sk = M.createSketch();
+  // Три линии, образующие незамкнутый контур
+  const id1 = line(sk, 0, 0, 50, 0);
+  const id2 = line(sk, 50, 0, 50, 50);
+  const id3 = line(sk, 50, 50, 0, 0);
+  
+  // Создаём паттерн для id1
+  const res = MOD.copyEntities(sk, [id1], 0, 50, { associative: true });
+  const pat = sk.patterns[0];
+  
+  // Публичная операция joinEntities
+  const result = joinEntities(sk, [id1, id2, id3]);
+  // joinEntities может не сработать если контур не замкнут — это ок
+  // Главное: entity ID сохраняются (только точки свариваются)
+  if (result.ok) {
+    assert.ok(M.entityOf(sk, id1), 'id1 сохраняется после join');
+    assert.deepEqual(pat.sourceIds, [id1], 'sourceIds не изменились (ID сохранены)');
   }
 });

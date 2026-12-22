@@ -623,6 +623,48 @@ export function transformInPlace(sk, ids, xf) {
 }
 
 /**
+ * Перенос точек на смещение (move): каждая точка — на исходное место + сдвиг.
+ * Возвращает extra-ограничения fixPoint для solveNow. Живой предпросмотр
+ * (previewMove) и пересборка после коммита (reapplyMove, P2 params after
+ * commit) используют один и тот же код — поведение не расходится.
+ * @param {object} sk скетч
+ * @param {Array<{id:number,x:number,y:number}>} pts исходные координаты точек
+ * @returns {Array<object>} extra-ограничения fixPoint
+ */
+export function translatePoints(sk, pts, dx, dy) {
+  const at = [];
+  for (const q of pts || []) {
+    const p = M.pointOf(sk, q.id);
+    if (p) { p.x = q.x + dx; p.y = q.y + dy; }
+    at.push({ type: 'fixPoint', refs: [M.P(q.id)], at: { x: q.x + dx, y: q.y + dy } });
+  }
+  return at;
+}
+
+/**
+ * Поворот точек вокруг базовой точки (rotate) на deg градусов.
+ * Возвращает extra-ограничения fixPoint для solveNow (previewRotate /
+ * reapplyMove — один код, см. translatePoints).
+ * @param {object} sk скетч
+ * @param {Array<{id:number,x:number,y:number}>} pts исходные координаты точек
+ * @param {{x:number,y:number}} base центр поворота
+ * @returns {Array<object>} extra-ограничения fixPoint
+ */
+export function rotatePoints(sk, pts, base, deg) {
+  const c = base;
+  const rad = deg * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+  const at = [];
+  for (const q of pts || []) {
+    const dx = q.x - c.x, dy = q.y - c.y;
+    const x = c.x + dx * cos - dy * sin, y = c.y + dx * sin + dy * cos;
+    const p = M.pointOf(sk, q.id);
+    if (p) { p.x = x; p.y = y; }
+    at.push({ type: 'fixPoint', refs: [M.P(q.id)], at: { x, y } });
+  }
+  return at;
+}
+
+/**
  * Габарит набора сущностей (по точкам; окружность — с радиусом).
  * @returns {{x0:number,y0:number,x1:number,y1:number}|null}
  */

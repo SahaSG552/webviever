@@ -75,6 +75,10 @@ export function createGeomToolsHandler(deps) {
 
     /* --- перемещение и поворот (БАЗИС §12.3 «Сдвиг и поворот», §12.2) --- */
     if (state.tool === 'move' || state.tool === 'rotate') {
+      /* P2: клик по холсту с активным инструментом — начало НОВОГО цикла.
+         Если комммит ещё висит на панели (moveCommitted), снимаем его и
+         очищаем поля — внутри активного цикла moveCommitted уже null. */
+      if (state.moveCommitted) { state.moveCommitted = null; cmd.param(null); }
       /* Поток — как в AutoCAD/БАЗИС: объекты → базовая точка → конечная точка.
          После базовой точки объект ЖИВЫМ ПРЕДПРОСМОТРОМ следует за курсором
          (FluidCAD: pointermove → dragSolve → перестроение геометрии); клик

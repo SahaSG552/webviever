@@ -498,7 +498,12 @@ export function openSketchMode(node, deps) {
     cutoutCommitted: null,     // { pts:[...], beforeJson }
     // P2: params after commit сессионных операций (chamfer/connect/offsetMultiple,
     // ui/sessions.js): снимок скетча ДО операции + параметры коммита.
-    sessionCommitted: null  // { tool, ids|entityId, params, beforeJson }
+    sessionCommitted: null,  // { tool, ids|entityId, params, beforeJson }
+    // P2: params after commit трансформов (move/rotate, mirror/copy/scale/pattern):
+    // снимок скетча ДО операции + параметры коммита; правка поля в панели
+    // пересобирает геометрию из снимка (reapplyMove/reapplyMod).
+    moveCommitted: null,  // { tool, ids, pts, base, params, beforeJson }
+    modCommitted: null    // { kind, ids, base/axis/center/dir, wholeLoop, params, beforeJson }
   };
   // мир активной сущности — новые построения попадают в него (model.js → ownerOf)
   sk.owner = state.activeEntity;
@@ -542,6 +547,8 @@ export function openSketchMode(node, deps) {
       state.rectRoundedCommitted = null;
       state.cutoutCommitted = null;
       state.sessionCommitted = null;
+      state.moveCommitted = null;
+      state.modCommitted = null;
       if (hasSk) {
         // кромки: обратно в живую панель и в зеркала сеанса
         const lp = livePanel();
@@ -3475,29 +3482,15 @@ export function openSketchMode(node, deps) {
    */
   function previewMove(MV, dx, dy) {
     if (!MV || !MV.pts) return;
-    for (const q of MV.pts) {
-      const p = M.pointOf(sk, q.id);
-      if (p) { p.x = q.x + dx; p.y = q.y + dy; }
-    }
-    solveNow(MV.pts.map(q => ({
-      type: 'fixPoint', refs: [M.P(q.id)], at: { x: q.x + dx, y: q.y + dy }
-    })), { silent: true });
+    MV.applied = { dx, dy };   // P2: последний применённый сдвиг — для коммита
+    solveNow(MOD.translatePoints(sk, MV.pts, dx, dy), { silent: true });
   }
 
   /** Живой предпросмотр поворота вокруг базовой точки. */
   function previewRotate(MV, deg) {
     if (!MV || !MV.pts || !MV.base) return;
-    const c = MV.base;
-    const rad = deg * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
-    const at = MV.pts.map(q => {
-      const dx = q.x - c.x, dy = q.y - c.y;
-      return { id: q.id, x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos };
-    });
-    for (const t of at) {
-      const p = M.pointOf(sk, t.id);
-      if (p) { p.x = t.x; p.y = t.y; }
-    }
-    solveNow(at.map(t => ({ type: 'fixPoint', refs: [M.P(t.id)], at: { x: t.x, y: t.y } })), { silent: true });
+    MV.applied = { angle: deg };   // P2: последний применённый угол — для коммита
+    solveNow(MOD.rotatePoints(sk, MV.pts, MV.base, deg), { silent: true });
   }
 
   /** Зафиксировать перемещение/поворот — одна запись истории на весь жест. */
@@ -3508,12 +3501,105 @@ export function openSketchMode(node, deps) {
     const welded = mvIds.length ? M.weldPoints(sk, undefined, new Set(mvIds)).merged : 0;
     solveNow();
     hist.sync();
+    /* P2: params after commit — снимок скетча ДО операции (MV.snapshot захвачен
+       на шаге базовой точки) и параметры коммита (MV.applied). Панель показывает
+       committed значения; их правка пересобирает геометрию из снимка
+       (reapplyMove) с hist.sync — undo/redo работают. */
+    if (MV && MV.snapshot && MV.applied && MV.pts) {
+      state.moveCommitted = {
+        tool: state.tool,
+        ids: [...(MV.ids || [])],
+        pts: MV.pts.map(q => ({ ...q })),
+        base: MV.base ? { ...MV.base } : null,
+        params: { ...MV.applied },
+        beforeJson: MV.snapshot
+      };
+    }
     state.moveState = newMoveState();
-    cmd.param(null);
-    cmd.set(state.moveState.ids.length ? 1 : 0,
-      state.moveState.ids.length ? 'Укажите базовую точку'
-        : (state.tool === 'move' ? 'Укажите объекты для перемещения' : 'Укажите объекты для поворота'));
+    if (state.moveCommitted && showMoveCommittedParams()) {
+      cmd.set(0, (state.tool === 'move' ? 'Перемещение' : 'Поворот')
+        + ' построено. Измените параметры в панели — геометрия пересчитается,'
+        + ' или укажите новые объекты/точки');
+    } else {
+      cmd.param(null);
+      cmd.set(state.moveState.ids.length ? 1 : 0,
+        state.moveState.ids.length ? 'Укажите базовую точку'
+          : (state.tool === 'move' ? 'Укажите объекты для перемещения' : 'Укажите объекты для поворота'));
+    }
     draw(); refreshPanel();
+    toast(msg + (welded ? ' (склеено точек: ' + welded + ')' : ''), 'ok');
+  }
+
+  /**
+   * P2: params after commit для move/rotate. Поля панели committed-операции:
+   * Dx,Dy (move) или Fi (rotate) со значением коммита; правка пересобирает
+   * геометрию из снимка ДО операции (reapplyMove).
+   */
+  function moveCommittedFields() {
+    const C = state.moveCommitted;
+    if (!C) return [];
+    if (C.tool === 'move') {
+      return [{
+        key: 'Dx,Dy', label: 'Dx,Dy', unit: 'мм',
+        value: `${C.params.dx} ${C.params.dy}`,
+        onEnter: v => {
+          const d = parseXY(v);
+          if (!d) { fail('Нужно два числа: Dx Dy'); return; }
+          reapplyMove({ dx: d.x, dy: d.y });
+        }
+      }];
+    }
+    return [{
+      key: 'Fi', label: 'Fi', unit: '°', value: String(C.params.angle),
+      onEnter: v => {
+        const a = toNumber(v);
+        if (a == null) { fail('Нужен угол в градусах'); return; }
+        reapplyMove({ angle: a });
+      }
+    }];
+  }
+
+  /** Перерисовать панель параметров коммита (true, если поля показаны). */
+  function showMoveCommittedParams() {
+    const fields = moveCommittedFields();
+    if (!fields.length) return false;
+    cmd.setParams(fields);
+    return true;
+  }
+
+  /**
+   * P2: пересобрать комммитнутое перемещение/поворот с новыми параметрами.
+   * Восстанавливаем скетч из снимка ДО операции и применяем заново
+   * (та же схема, что reapplyFillet/reapplyOffset).
+   * @param {object} patch изменения параметров ({dx,dy} для move, {angle} для rotate)
+   */
+  function reapplyMove(patch) {
+    const C = state.moveCommitted;
+    if (!C) return;
+    const next = { ...C.params, ...patch };
+    /* Восстанавливаем скетч ДО операции */
+    sk = JSON.parse(C.beforeJson);
+    sk.owner = state.activeEntity;
+    /* Тот же код трансформации, что в живом предпросмотре (MOD.translatePoints
+       / MOD.rotatePoints) — поведение предпросмотра и пересборки не расходится. */
+    if (C.tool === 'move') {
+      solveNow(MOD.translatePoints(sk, C.pts, next.dx, next.dy), { silent: true });
+    } else {
+      solveNow(MOD.rotatePoints(sk, C.pts, C.base, next.angle), { silent: true });
+    }
+    /* Фиксация как в commitMove: склейка + solve + история */
+    clearNonDriving();
+    const mvIds = C.pts.map(q => q.id);
+    const welded = mvIds.length ? M.weldPoints(sk, undefined, new Set(mvIds)).merged : 0;
+    solveNow();
+    hist.sync();
+    /* Обновляем комммит с новыми параметрами */
+    state.moveCommitted = { ...C, params: next };
+    showMoveCommittedParams();
+    draw(); refreshPanel();
+    const msg = C.tool === 'move'
+      ? `Перемещение пересобрано: Dx ${next.dx.toFixed(1)}, Dy ${next.dy.toFixed(1)}`
+      : `Поворот пересобран: ${next.angle.toFixed(1)}°`;
     toast(msg + (welded ? ' (склеено точек: ' + welded + ')' : ''), 'ok');
   }
 
@@ -3708,6 +3794,10 @@ export function openSketchMode(node, deps) {
    * @param {{x:number,y:number}} raw «сырая» точка курсора (без привязок)
    */
   function modifyClick(ev, p, raw) {
+    /* P2: клик по холсту с активным modify-инструментом — начало НОВОГО
+       цикла. Если комммит ещё висит на панели (modCommitted), снимаем его
+       и очищаем поля — внутри активного цикла modCommitted уже null. */
+    if (state.modCommitted) { state.modCommitted = null; cmd.param(null); }
     const MS = state.mod || (state.mod = newModState());
     const tool = state.tool;
 
@@ -3817,10 +3907,15 @@ export function openSketchMode(node, deps) {
     const MS = state.mod;
     const ids = modTargets();
     if (!ids.length) { fail('Нет объектов для операции'); draw(); return; }
+    /* P2: params after commit — снимок скетча ДО операции (до mutations ниже);
+       при правке параметра в панели восстанавливаем его и пересобираем
+       геометрию (reapplyMod). */
+    const beforeJson = JSON.stringify(sk);
+    const wholeLoop = kind === 'mirror' ? modWholeLoop(ids) : false;
     let made = [];
     let msg = '';
     if (kind === 'mirror') {
-      if (modWholeLoop(ids)) {
+      if (wholeLoop) {
         /* весь контур — отражаем НА МЕСТЕ: деталь становится зеркальной,
            структура петель сохраняется (наше расширение, §46) */
         MOD.mirrorInPlace(sk, ids, MS.axis);
@@ -3851,13 +3946,156 @@ export function openSketchMode(node, deps) {
     clearNonDriving();
     solveNow();  // solveNow уже вызывает MOD.recalcPatterns(sk)
     hist.sync();
+    /* P2: комммит записан — панель показывает committed значения; их правка
+       пересобирает геометрию из снимка ДО операции (reapplyMod). У mirror
+       редактируемых параметров нет — панель не меняется (как у connect). */
+    state.modCommitted = {
+      kind,
+      ids: [...ids],
+      base: MS.base ? { ...MS.base } : null,
+      axis: MS.axis ? { a: { ...MS.axis.a }, b: { ...MS.axis.b } } : null,
+      center: MS.center ? { ...MS.center } : null,
+      dir: (kind === 'patternRect' && MS.base && MS.p2)
+        ? { x: MS.p2.x - MS.base.x, y: MS.p2.y - MS.base.y } : null,
+      wholeLoop,
+      params: kind === 'copy' ? { dx, dy }
+        : kind === 'scale' ? { k: MS.opts && MS.opts.k }
+        : (kind === 'patternRect' || kind === 'patternCirc') ? { ...MS.opts }
+        : {},
+      beforeJson
+    };
     state.sel = new Set(made);
     state.selGranular = false;
     state.mod = newModState();
     state.modGhost = null;
-    cmd.param(null);
-    cmd.set(0, 'Готово');
+    if (!showModCommittedParams()) {
+      cmd.param(null);
+      cmd.set(0, 'Готово');
+    } else {
+      cmd.set(0, 'Готово. Измените параметры в панели — геометрия пересчитается,'
+        + ' или начните новую операцию');
+    }
     draw(); refreshPanel();
+    toast(msg, 'ok');
+  }
+
+  /**
+   * P2: params after commit для modify-операций (mirror/copy/scale/pattern).
+   * Поля панели committed-операции со значениями коммита; правка пересобирает
+   * геометрию из снимка ДО операции (reapplyMod). У mirror полей нет.
+   */
+  function modCommittedFields() {
+    const C = state.modCommitted;
+    if (!C) return [];
+    const num = v => {
+      const s = String(v == null ? '' : v).trim().replace(',', '.');
+      const m = /^[^0-9]*(-?[0-9]+(?:\.[0-9]+)?)/.exec(s);
+      return m ? Number(m[1]) : NaN;
+    };
+    const numField = (key, label, unit, value, hint, apply, min) => ({
+      key, label, unit, value: String(value),
+      onEnter: v => {
+        const n = num(v);
+        if (!isFinite(n) || (min != null && n < min)) { fail(hint); return; }
+        apply(n);
+      }
+    });
+    if (C.kind === 'copy') {
+      return [{
+        key: 'Dx,Dy', label: 'Dx,Dy', unit: 'мм',
+        value: `${C.params.dx} ${C.params.dy}`,
+        onEnter: v => {
+          const raw = String(v == null ? '' : v).trim().replace(',', ' ');
+          const m = /^(-?[0-9]+(?:\.[0-9]+)?)\s+(-?[0-9]+(?:\.[0-9]+)?)$/.exec(raw);
+          if (!m) { fail('Нужно два числа: Dx Dy'); return; }
+          reapplyMod({ dx: Number(m[1]), dy: Number(m[2]) });
+        }
+      }];
+    }
+    if (C.kind === 'scale') {
+      return [numField('K', 'K', '', C.params.k,
+        'Нужно число — коэффициент масштаба', k => reapplyMod({ k }), 0.0001)];
+    }
+    if (C.kind === 'patternRect') {
+      const P = C.params;
+      return [
+        numField('N', 'N', 'шт', P.count, 'Количество — от 1',
+          n => reapplyMod({ count: Math.round(n) }), 1),
+        numField('D', 'D', 'мм', P.spacing, 'Шаг — число',
+          d => reapplyMod({ spacing: d })),
+        numField('N2', 'N2', 'шт', P.count2, 'Количество 2 — от 1',
+          n => reapplyMod({ count2: Math.round(n) }), 1),
+        numField('D2', 'D2', 'мм', P.spacing2, 'Шаг 2 — число',
+          d => reapplyMod({ spacing2: d }))
+      ];
+    }
+    if (C.kind === 'patternCirc') {
+      const P = C.params;
+      return [
+        numField('N', 'N', 'шт', P.count, 'Количество кругового массива — от 2',
+          n => reapplyMod({ count: Math.round(n) }), 2),
+        numField('Fi', 'Fi', '°', P.angle, 'Угол массива — от 1 до 360°',
+          a => reapplyMod({ angle: a }))
+      ];
+    }
+    return [];   // mirror: редактируемых параметров нет — панель не меняем
+  }
+
+  /** Перерисовать панель параметров коммита (true, если поля показаны). */
+  function showModCommittedParams() {
+    const fields = modCommittedFields();
+    if (!fields.length) return false;
+    cmd.setParams(fields);
+    return true;
+  }
+
+  /**
+   * P2: пересобрать комммитнутую modify-операцию с новыми параметрами.
+   * Восстанавливаем скетч из снимка ДО операции и применяем заново
+   * (та же схема, что reapplyFillet/reapplyOffset/reapplyMove).
+   * Ассоциативность copy/pattern сохраняется как при комmite
+   * (associative: true) — модель ассоциативности не меняется.
+   * @param {object} patch изменения параметров
+   */
+  function reapplyMod(patch) {
+    const C = state.modCommitted;
+    if (!C) return;
+    const next = { ...C.params, ...patch };
+    /* Восстанавливаем скетч ДО операции */
+    sk = JSON.parse(C.beforeJson);
+    sk.owner = state.activeEntity;
+    let made = [];
+    if (C.kind === 'copy') {
+      made = MOD.copyEntities(sk, C.ids, next.dx, next.dy, { associative: true }).ids;
+    } else if (C.kind === 'scale') {
+      const r = MOD.scaleEntities(sk, C.ids, C.base, next.k);
+      if (!r.ok) { fail('Масштаб: ' + r.error); draw(); return; }
+    } else if (C.kind === 'patternRect') {
+      const r = MOD.patternRect(sk, C.ids, Object.assign({}, next, { dir: C.dir, associative: true }));
+      if (!r.ok) { fail('Массив: ' + r.error); draw(); return; }
+      made = r.ids;
+    } else if (C.kind === 'patternCirc') {
+      const r = MOD.patternCircular(sk, C.ids, Object.assign({}, next, { center: C.center || { x: 0, y: 0 }, associative: true }));
+      if (!r.ok) { fail('Массив: ' + r.error); draw(); return; }
+      made = r.ids;
+    } else {
+      return;   // mirror: редактируемых параметров нет
+    }
+    clearNonDriving();
+    solveNow();  // solveNow уже вызывает MOD.recalcPatterns(sk)
+    hist.sync();
+    /* Обновляем комммит с новыми параметрами */
+    state.modCommitted = { ...C, params: next };
+    if (made.length) {
+      state.sel = new Set(made);
+      state.selGranular = false;
+    }
+    showModCommittedParams();
+    draw(); refreshPanel();
+    const msg = C.kind === 'copy' ? `Копия пересобрана: Dx ${next.dx.toFixed(1)}, Dy ${next.dy.toFixed(1)}`
+      : C.kind === 'scale' ? 'Масштаб пересобран: K=' + next.k
+      : C.kind === 'patternRect' ? `Массив пересобран: N=${next.count}, D=${next.spacing}`
+      : `Круговой массив пересобран: N=${next.count}, Fi=${next.angle}°`;
     toast(msg, 'ok');
   }
 
@@ -5132,6 +5370,8 @@ export function openSketchMode(node, deps) {
     state.rectRoundedCommitted = null;
     state.cutoutCommitted = null;
     state.sessionCommitted = null;
+    state.moveCommitted = null;
+    state.modCommitted = null;
     state.offset = null;
     state.trim = { boundary: null, boundaryIds: null, keep: 'under' };// граница обрезки (элемент или весь контур) + режим «оставляемые части»
     state.join = { ids: [] };   // элементы для соединения (JOIN)

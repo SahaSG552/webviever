@@ -86,8 +86,12 @@ commit/edit с `hist.sync()` и grips.
      chain mode не запускает dim-сессию и не перехватывает клики; смена linear/aligned
      сохраняет набор точек, unsupported type явно возвращает в single; Esc на первом
      шаге отменяет команду вместо висящей сессии; после Enter цепочка перезапускает
-     единичный dim-сессионный режим. База 2329/2327. Далее — onDynamic
-     chamfer/connect/offsetMultiple, rubber, selecttools.
+     единичный dim-сессионный режим. База 2329/2327.
+  4. **Выполнено P1-4 (`c49e68f`, `d6b57aa`, `9452fdd`):** onDynamic/ghost и live-draft
+     для chamfer/connect/offsetMultiple; rubber получил cmd-подсказки, Dx/Dy,
+     ghost деформации на клоне и hist.sync; selecttools получил cmd, nodeEdit
+     показывает подсказку и сбрасывается в setTool. Новая база 2342/2340.
+     Далее — **P2 edit-after-create** (grips ellipse/размеров, params после коммита).
 - **P2 — edit-after-create:** grips ellipse rx/ry и размеров на холсте; params после коммита
   привязаны к геометрии; решение по ассоциативности copy/pattern; convert в реестр или удалить.
 

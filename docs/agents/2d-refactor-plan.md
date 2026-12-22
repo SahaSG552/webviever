@@ -54,7 +54,9 @@ curvetools, optools, geomtools, drawtools и selecttools.
 Следующий этап — **P1-1**: `dim linear/aligned` → сессии с ghost preview и корректными подсказками —
 выполнен (63aa7af). **P1-2 выполнен (91b1fbc)**: radius/diameter/angle → сессии с variant prompts.
 **P1-3 выполнен (444bf33)**: chain mode lifecycle (startDimChain/setTool/Esc) исправлен.
-Следующий шаг — **P1-4**: onDynamic для chamfer/connect/offsetMultiple, rubber и selecttools.
+**P1-4 выполнен (`c49e68f`, `d6b57aa`, `9452fdd`)**: onDynamic chamfer/connect/offsetMultiple,
+rubber (prompts/Dx/Dy/ghost/hist), selecttools (cmd + сброс nodeEdit). База тестов 2342/2340.
+Следующий этап — **P2**: edit-after-create (grips и params после коммита).
 
 ## 2. Диагноз (факты аудита)
 

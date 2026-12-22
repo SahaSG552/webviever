@@ -392,3 +392,188 @@ test('removePattern — удаление паттерна', () => {
   assert.ok(removed);
   assert.equal(sk.patterns.length, 0);
 });
+
+/* --- P2-fix: регрессия pointMap (cumulative → per-source-entity) --- */
+
+test('REGRESSION: pointMap per source entity — multi-source copy не смешивает точки', () => {
+  const sk = M.createSketch();
+  // Две разные линии с разными точками
+  const id1 = line(sk, 0, 0, 10, 0);      // точки: p1, p2
+  const id2 = line(sk, 100, 100, 110, 100); // точки: p3, p4
+  const e1 = M.entityOf(sk, id1);
+  const e2 = M.entityOf(sk, id2);
+  const srcPts1 = new Set([e1.p1, e1.p2]);
+  const srcPts2 = new Set([e2.p1, e2.p2]);
+
+  // Копируем ОБЕ линии одним вызовом
+  const res = MOD.copyEntities(sk, [id1, id2], 5, 5, { associative: true });
+  assert.equal(res.ids.length, 2, 'две копии');
+
+  // Каждая копия должна иметь pointMap ТОЛЬКО для своих точек исходника
+  const copy1 = M.entityOf(sk, res.ids[0]); // копия id1
+  const copy2 = M.entityOf(sk, res.ids[1]); // копия id2
+
+  const map1 = copy1.meta._assoc.pointMap;
+  const map2 = copy2.meta._assoc.pointMap;
+
+  // map1 содержит только точки id1 (не p3, p4)
+  const map1Keys = new Set(Object.keys(map1).map(Number));
+  for (const k of map1Keys) assert.ok(srcPts1.has(k), `map1 не должен содержать точку ${k} из id2`);
+  assert.equal(map1Keys.size, 2, 'map1 содержит 2 точки id1');
+
+  // map2 содержит только точки id2 (не p1, p2)
+  const map2Keys = new Set(Object.keys(map2).map(Number));
+  for (const k of map2Keys) assert.ok(srcPts2.has(k), `map2 не должен содержать точку ${k} из id1`);
+  assert.equal(map2Keys.size, 2, 'map2 содержит 2 точки id2');
+
+  // Проверка: при правке id1 копия id1 двигается, копия id2 НЕ двигается
+  const origP1 = M.pointOf(sk, e1.p1);
+  origP1.x = 50; origP1.y = 50;
+  MOD.recalcPatterns(sk);
+
+  const c1p1 = M.pointOf(sk, copy1.p1);
+  assert.ok(near(c1p1.x, 55) && near(c1p1.y, 55), `копия 1 должна быть в (55,55), got (${c1p1.x},${c1p1.y})`);
+
+  // Копия 2 не должна была двигаться (её исходник не трогали)
+  const c2p1 = M.pointOf(sk, copy2.p1);
+  assert.ok(near(c2p1.x, 105) && near(c2p1.y, 105), `копия 2 должна остаться в (105,105), got (${c2p1.x},${c2p1.y})`);
+});
+
+/* --- P2-fix: правка радиуса окружности --- */
+
+test('recalcPatterns — копия окружности следует за изменением радиуса', () => {
+  const sk = M.createSketch();
+  const c = M.addPoint(sk, 0, 0);
+  const id = M.addCircle(sk, c, 10);
+  const res = MOD.copyEntities(sk, [id], 50, 0, { associative: true });
+  const copy = M.entityOf(sk, res.ids[0]);
+  assert.ok(near(copy.r, 10), 'радиус копии = 10');
+
+  // Меняем радиус исходника
+  const orig = M.entityOf(sk, id);
+  orig.r = 20;
+
+  MOD.recalcPatterns(sk);
+
+  assert.ok(near(copy.r, 20), `радиус копии должен стать 20, got ${copy.r}`);
+});
+
+/* --- P2-fix: правка поворота эллипса в круговом массиве --- */
+
+test('recalcPatterns — эллипс в круговом массиве получает поворот слота', () => {
+  const sk = M.createSketch();
+  const c = M.addPoint(sk, 10, 0);
+  const id = M.addEllipse(sk, c, 5, 3, 0);
+  const res = MOD.patternCircular(sk, [id], { center: { x: 0, y: 0 }, count: 4, angle: 360, associative: true });
+  assert.ok(res.ok);
+  const [copy1] = res.ids; // поворот на 90°
+  const ce = M.entityOf(sk, copy1);
+  // Изначально rot = 0 + 90 = 90
+  assert.ok(near(ce.rot, 90), `rot копии 1 = 90, got ${ce.rot}`);
+
+  // Меняем rot исходника на 30°
+  const orig = M.entityOf(sk, id);
+  orig.rot = 30;
+
+  MOD.recalcPatterns(sk);
+
+  // Копия 1: rot = 30 + 90 = 120
+  assert.ok(near(ce.rot, 120), `rot копии 1 должен быть 120, got ${ce.rot}`);
+});
+
+/* --- P2-fix: ассоциативные размеры --- */
+
+test('recalcPatterns — размер копии следует за позицией исходного размера', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 100, 0);
+  const p1 = M.entityOf(sk, id).p1, p2 = M.entityOf(sk, id).p2;
+  const dimRes = DIMS.makeLinearDim(sk, p1, p2, { axis: 'aligned', at: { x: 50, y: -15 } });
+  assert.ok(dimRes.ok);
+  const srcDim = sk.dims[0];
+
+  // Копируем с размером
+  const res = MOD.copyEntities(sk, [id], 0, 40, { associative: true });
+  assert.equal(sk.dims.length, 2, 'размер скопирован');
+  const copyDim = sk.dims[1];
+  assert.ok(copyDim.meta && copyDim.meta._assoc, 'у копии размера есть _assoc');
+  assert.equal(copyDim.meta._assoc.sourceDimId, srcDim.id);
+
+  // Изначально at копии = at исходника + (0, 40)
+  assert.ok(near(copyDim.at.x, 50) && near(copyDim.at.y, 25),
+    `at копии: (${copyDim.at.x},${copyDim.at.y}), ожидали (50,25)`);
+
+  // Двигаем исходный размер (at)
+  srcDim.at = { x: 60, y: -20 };
+  srcDim.label = { x: 60, y: -20 };
+
+  MOD.recalcPatterns(sk);
+
+  // at копии должен быть (60, 20) = (60, -20+40)
+  assert.ok(near(copyDim.at.x, 60) && near(copyDim.at.y, 20),
+    `at копии должен быть (60,20), got (${copyDim.at.x},${copyDim.at.y})`);
+});
+
+/* --- P2-fix: персистентность паттернов --- */
+
+test('persistence — паттерны сериализуются и восстанавливаются', async () => {
+  const PERSIST = await import('../src/sketch/persist.js');
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 10, 0);
+  const res = MOD.copyEntities(sk, [id], 5, 3, { associative: true });
+  assert.equal(sk.patterns.length, 1);
+
+  // Сериализуем
+  const json = PERSIST.sketchToJson(sk);
+  assert.ok(json.includes('patterns'), 'JSON содержит patterns');
+
+  // Восстанавливаем
+  const sk2 = PERSIST.sketchFromJson(json);
+  assert.ok(sk2, 'скетч восстановлен');
+  assert.equal(sk2.patterns.length, 1, 'один паттерн восстановлен');
+  assert.equal(sk2.patterns[0].type, 'copy');
+  assert.equal(sk2.patterns[0].id, res.patternId);
+
+  // Копии сохранили _assoc мету
+  const copy2 = M.entityOf(sk2, res.ids[0]);
+  assert.ok(copy2.meta && copy2.meta._assoc, '_assoc мета сохранена');
+  assert.equal(copy2.meta._assoc.patternId, res.patternId);
+});
+
+/* --- P2-fix: undo/redo через снимки --- */
+
+test('undo/redo — паттерны переживают снимки истории', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 10, 0);
+  const res = MOD.copyEntities(sk, [id], 5, 3, { associative: true });
+  const copyId = res.ids[0];
+
+  // Снимок 1: после копирования
+  const snap1 = JSON.stringify(sk);
+
+  // Правим исходник
+  const orig = M.entityOf(sk, id);
+  const p1 = M.pointOf(sk, orig.p1);
+  p1.x = 10; p1.y = 10;
+  MOD.recalcPatterns(sk);
+
+  // Снимок 2: после правки
+  const snap2 = JSON.stringify(sk);
+  assert.notEqual(snap1, snap2, 'снимки различаются');
+
+  // Восстанавливаем снимок 1 (undo)
+  const skRestored = JSON.parse(snap1);
+  const copyRestored = skRestored.entities.find(e => e.id === copyId);
+  const p1Restored = skRestored.points.find(p => p.id === copyRestored.p1);
+  assert.ok(near(p1Restored.x, 5) && near(p1Restored.y, 3),
+    `undo: копия должна быть в (5,3), got (${p1Restored.x},${p1Restored.y})`);
+
+  // Паттерн сохранился в снимке
+  assert.equal(skRestored.patterns.length, 1, 'паттерн в снимке');
+
+  // Восстанавливаем снимок 2 (redo)
+  const skRedone = JSON.parse(snap2);
+  const copyRedone = skRedone.entities.find(e => e.id === copyId);
+  const p1Redone = skRedone.points.find(p => p.id === copyRedone.p1);
+  assert.ok(near(p1Redone.x, 15) && near(p1Redone.y, 13),
+    `redo: копия должна быть в (15,13), got (${p1Redone.x},${p1Redone.y})`);
+});

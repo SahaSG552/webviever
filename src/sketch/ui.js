@@ -3785,8 +3785,7 @@ export function openSketchMode(node, deps) {
       msg = 'Копий кругового массива: ' + r.count;
     }
     clearNonDriving();
-    solveNow();
-    MOD.recalcPatterns(sk);
+    solveNow();  // solveNow уже вызывает MOD.recalcPatterns(sk)
     hist.sync();
     state.sel = new Set(made);
     state.selGranular = false;

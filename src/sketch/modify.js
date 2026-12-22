@@ -127,9 +127,10 @@ export function cloneEntities(sk, ids, xf, opts = {}) {
   const assoc = opts.assoc || null;
   const newIds = [];
   const newPts = [];
-  const map = new Map();          // исходная точка → копия точки
+  const map = new Map();          // исходная точка → копия точки (global, for dims)
   const entMap = new Map();       // исходная сущность → копия сущности
-  const pointMap = new Map();     // для ассоциативной меты: исходная точка → копия точки
+  const entityPointMaps = new Map(); // sourceEntityId → Map(srcPtId → copyPtId)
+  let currentSourceId = null;
 
   const pt = oldId => {
     if (map.has(oldId)) return map.get(oldId);
@@ -138,12 +139,16 @@ export function cloneEntities(sk, ids, xf, opts = {}) {
     const q = xf(p);
     const id = M.addPoint(sk, q.x, q.y);
     map.set(oldId, id);
-    pointMap.set(oldId, id);
+    if (assoc && currentSourceId != null) {
+      if (!entityPointMaps.has(currentSourceId)) entityPointMaps.set(currentSourceId, new Map());
+      entityPointMaps.get(currentSourceId).set(oldId, id);
+    }
     newPts.push(id);
     return id;
   };
 
   for (const id of ids || []) {
+    currentSourceId = id;
     const e = M.entityOf(sk, id);
     if (!e) continue;
     let nid = null;
@@ -182,26 +187,80 @@ export function cloneEntities(sk, ids, xf, opts = {}) {
     if (nid) {
       newIds.push(nid);
       entMap.set(id, nid);
-      /* Ассоциативная мета: связь копии с исходником */
+      /* Ассоциативная мета: связь копии с исходником.
+         pointMap — ТОЛЬКО для точек этого исходника (не cumulative!). */
       if (assoc) {
         const ne = M.entityOf(sk, nid);
         if (ne) {
+          const ptMap = entityPointMaps.get(id) || new Map();
           ne.meta = {
             ...(ne.meta || {}),
             _assoc: {
               patternId: assoc.patternId,
               sourceEntityId: id,
               slotIndex: assoc.slotIndex,
-              pointMap: Object.fromEntries(pointMap),
+              pointMap: Object.fromEntries(ptMap),
             }
           };
         }
       }
     }
   }
+  currentSourceId = null;
   /* Размеры копии — копия детали не должна остаться без размеров
      (solidcraft: копия несёт свои размеры). */
   const dims = opts.dims === false ? [] : cloneDims(sk, { srcEnts: ids || [], entMap, ptMap: map, xf });
+  /* Ассоциативная мета для размеров копий: связь с исходным размером */
+  if (assoc && dims.length) {
+    const srcDimByKey = new Map();
+    for (const d of (sk.dims || [])) {
+      if (d.auto) continue;
+      const kind = d.kind || (d.p1 != null && d.p2 != null ? 'linear' : d.ent != null ? 'radius' : d.e1 != null ? 'angle' : null);
+      if (!kind) continue;
+      let refKey;
+      if (kind === 'linear' || kind === 'aligned') refKey = `L:${d.p1}:${d.p2}`;
+      else if (kind === 'radius' || kind === 'diameter') refKey = `R:${d.ent}`;
+      else if (kind === 'angle') refKey = `A:${d.e1}:${d.e2}`;
+      else continue;
+      srcDimByKey.set(refKey, d);
+    }
+    for (const nd of dims) {
+      const kind = nd.kind || (nd.p1 != null && nd.p2 != null ? 'linear' : nd.ent != null ? 'radius' : nd.e1 != null ? 'angle' : null);
+      if (!kind) continue;
+      let srcKey, copyRef;
+      if (kind === 'linear' || kind === 'aligned') {
+        // Находим исходный размер по обратному отображению точек
+        let srcP1 = null, srcP2 = null;
+        for (const [srcPt, copyPt] of map.entries()) {
+          if (copyPt === nd.p1) srcP1 = srcPt;
+          if (copyPt === nd.p2) srcP2 = srcPt;
+        }
+        if (srcP1 == null || srcP2 == null) continue;
+        srcKey = `L:${srcP1}:${srcP2}`;
+        copyRef = { p1: nd.p1, p2: nd.p2 };
+      } else if (kind === 'radius' || kind === 'diameter') {
+        let srcEnt = null;
+        for (const [srcE, copyE] of entMap.entries()) {
+          if (copyE === nd.ent) srcEnt = srcE;
+        }
+        if (srcEnt == null) continue;
+        srcKey = `R:${srcEnt}`;
+        copyRef = { ent: nd.ent };
+      } else if (kind === 'angle') {
+        let srcE1 = null, srcE2 = null;
+        for (const [srcE, copyE] of entMap.entries()) {
+          if (copyE === nd.e1) srcE1 = srcE;
+          if (copyE === nd.e2) srcE2 = srcE;
+        }
+        if (srcE1 == null || srcE2 == null) continue;
+        srcKey = `A:${srcE1}:${srcE2}`;
+        copyRef = { e1: nd.e1, e2: nd.e2 };
+      } else continue;
+      const srcDim = srcDimByKey.get(srcKey);
+      if (!srcDim) continue;
+      nd.meta = { ...(nd.meta || {}), _assoc: { patternId: assoc.patternId, sourceDimId: srcDim.id, slotIndex: assoc.slotIndex } };
+    }
+  }
   return { ids: newIds, points: newPts, dims, ents: entMap };
 }
 
@@ -475,6 +534,7 @@ export function patternCircular(sk, ids, opts = {}) {
     const s = slots[i];
     const r = cloneEntities(sk, ids, s.xf, {
       meta: opts.meta,
+      rotDelta: s.deg || 0,  // для эллипсов: доворот на угол слота
       assoc: associative ? { patternId, slotIndex: i + 1 } : null,
     });
     all.push(...r.ids);
@@ -669,15 +729,26 @@ export function setPointAxis(sk, ids, axis, value) {
  * исходных точек. Так копия следует за исходником при любом сдвиге/повороте/
  * изменении формы.
  *
- * Вызывается после решателя (solveNow) и перед hist.sync().
+ * Также обновляет:
+ *  • радиусы/полуоси: копируются из исходника (для окружностей/эллипсов);
+ *    для дуг радиус ВЫВОДИТСЯ из точек (syncArcRadii после расчёта).
+ *  • размеры копий: позиция подписи (at/label) пересчитывается по преобразованию
+ *    слота от позиции исходного размера.
+ *
+ * Вызывается после решателя (solveNow).
  *
  * @param {object} sk скетч
- * @returns {{updated: number, patterns: number}} сколько сущностей обновлено
+ * @returns {{updated: number, patterns: number, dims: number}} сколько сущностей/размеров обновлено
  */
 export function recalcPatterns(sk) {
-  if (!sk.patterns || !sk.patterns.length) return { updated: 0, patterns: 0 };
+  if (!sk.patterns || !sk.patterns.length) return { updated: 0, patterns: 0, dims: 0 };
   let updated = 0;
   let patternsTouched = 0;
+  let dimsUpdated = 0;
+
+  // Индекс размеров по id для быстрого доступа
+  const dimsById = new Map();
+  for (const d of (sk.dims || [])) if (d && d.id != null) dimsById.set(d.id, d);
 
   for (const pat of sk.patterns) {
     let patUpdated = 0;
@@ -688,7 +759,7 @@ export function recalcPatterns(sk) {
       if (a.patternId !== pat.id) continue;
 
       const slot = (pat.slots || []).find(s => s.index === a.slotIndex);
-      if (!slot || !slot.xf && slot.offset == null && slot.deg == null) continue;
+      if (!slot) continue;
 
       // Строим преобразование для этого слота
       let xf;
@@ -700,13 +771,12 @@ export function recalcPatterns(sk) {
         continue;
       }
 
-      // Для каждой точки копии находим соответствующую точку исходника
+      // Получаем исходную сущность
       const srcEntity = M.entityOf(sk, a.sourceEntityId);
       if (!srcEntity) continue;
-      const srcPoints = M.entityPoints(srcEntity);
       const pointMap = a.pointMap || {};
 
-      // Обновляем точки копии
+      // Обновляем точки копии по точкам исходника
       for (const [srcPtId, copyPtId] of Object.entries(pointMap)) {
         const srcPt = M.pointOf(sk, +srcPtId);
         const copyPt = M.pointOf(sk, copyPtId);
@@ -720,34 +790,66 @@ export function recalcPatterns(sk) {
         }
       }
 
-      // Обновляем радиусы/полуоси (для окружностей, дуг, эллипсов)
-      if (e.type === 'circle' || e.type === 'arc') {
-        const srcCircle = srcEntity.type === 'circle' || srcEntity.type === 'arc';
-        if (srcCircle && srcEntity.r != null && e.r != null) {
-          // Радиус копии = радиус исходника * масштаб (обычно 1)
-          // Для простоты: копируем радиус исходника
-          if (Math.abs(e.r - srcEntity.r) > 1e-9) {
-            e.r = srcEntity.r;
-            updated++;
-            patUpdated++;
-          }
+      // Обновляем производные величины (радиусы, полуоси)
+      if (e.type === 'circle' && srcEntity.type === 'circle') {
+        if (srcEntity.r != null && e.r != null && Math.abs(e.r - srcEntity.r) > 1e-9) {
+          e.r = srcEntity.r;
+          updated++;
+          patUpdated++;
         }
-      } else if (e.type === 'ellipse') {
-        const srcEllipse = srcEntity.type === 'ellipse';
-        if (srcEllipse) {
-          if (Math.abs(e.rx - srcEntity.rx) > 1e-9) { e.rx = srcEntity.rx; updated++; patUpdated++; }
-          if (Math.abs(e.ry - srcEntity.ry) > 1e-9) { e.ry = srcEntity.ry; updated++; patUpdated++; }
-          const rotDelta = (e.rot || 0) - (srcEntity.rot || 0);
-          // Для кругового массива добавляем угол поворота
-          if (slot.deg != null) {
-            const targetRot = (srcEntity.rot || 0) + slot.deg;
-            if (Math.abs(e.rot - targetRot) > 1e-9) { e.rot = targetRot; updated++; patUpdated++; }
-          }
+      } else if (e.type === 'ellipse' && srcEntity.type === 'ellipse') {
+        if (srcEntity.rx != null && Math.abs(e.rx - srcEntity.rx) > 1e-9) { e.rx = srcEntity.rx; updated++; patUpdated++; }
+        if (srcEntity.ry != null && Math.abs(e.ry - srcEntity.ry) > 1e-9) { e.ry = srcEntity.ry; updated++; patUpdated++; }
+        // Поворот эллипса: для кругового массива добавляем угол слота
+        let targetRot = srcEntity.rot || 0;
+        if (slot.deg != null) targetRot += slot.deg;
+        if (Math.abs((e.rot || 0) - targetRot) > 1e-9) { e.rot = targetRot; updated++; patUpdated++; }
+      }
+      // Для дуг радиус выводится из точек (c, p1) — syncArcRadii в solver.js
+      // обновит e.r после расчёта. Здесь ничего не делаем.
+    }
+
+    // Обновляем размеры копий: позиция подписи следует за исходным размером
+    for (const d of (sk.dims || [])) {
+      if (!d || d.auto || !d.meta || !d.meta._assoc) continue;
+      const da = d.meta._assoc;
+      if (da.patternId !== pat.id) continue;
+      const srcDim = dimsById.get(da.sourceDimId);
+      if (!srcDim) continue;
+      const slot = (pat.slots || []).find(s => s.index === da.slotIndex);
+      if (!slot) continue;
+
+      let xf;
+      if (slot.offset) {
+        xf = translation(slot.offset.x, slot.offset.y);
+      } else if (slot.deg != null && slot.center) {
+        xf = rotation(slot.center, slot.deg);
+      } else {
+        continue;
+      }
+
+      // Пересчитываем позицию подписи копии по позиции исходного размера
+      let changed = false;
+      if (srcDim.at && d.at) {
+        const q = xf(srcDim.at);
+        if (Math.abs(q.x - d.at.x) > 1e-9 || Math.abs(q.y - d.at.y) > 1e-9) {
+          d.at = { x: q.x, y: q.y };
+          changed = true;
         }
       }
+      if (srcDim.label && d.label) {
+        const q = xf(srcDim.label);
+        if (Math.abs(q.x - d.label.x) > 1e-9 || Math.abs(q.y - d.label.y) > 1e-9) {
+          d.label = { x: q.x, y: q.y };
+          d.x = q.x; d.y = q.y;
+          changed = true;
+        }
+      }
+      if (changed) { dimsUpdated++; patUpdated++; }
     }
+
     if (patUpdated > 0) patternsTouched++;
   }
 
-  return { updated, patterns: patternsTouched };
+  return { updated, patterns: patternsTouched, dims: dimsUpdated };
 }

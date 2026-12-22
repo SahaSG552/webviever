@@ -26,7 +26,7 @@ export const DIM_TYPES = {
 const P = (sk, id) => M.pointOf(sk, id);
 
 /** Уникальный id размера. */
-function nextDimId(sk) {
+export function nextDimId(sk) {
   let m = 0;
   for (const d of sk.dims || []) if (d.id > m) m = d.id;
   return m + 1;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import * as M from './model.js';
 import { solve } from './solver.js';
-import { dimStyleOf, setDimStyle } from './dims.js';
+import { dimStyleOf, setDimStyle, nextDimId } from './dims.js';
 import { trimEntity, trimByBoundary, extendEntity, intersectEntities, removedPartByBoundary, extendPreview } from './interactions.js';
 import { sketchToContour, sketchToContourFlat, contourToSketchModel, sketchWithoutOps } from './bazis.js';
 import { remapButts, remapButtsBySource, assignButt, removeButt, buttAt, pickEdgeAt } from './edgeband.js';
@@ -4349,7 +4349,7 @@ export function openSketchMode(node, deps) {
     const off = 12;
     const mid = { x: (a.x + b.x) / 2 + nx * off, y: (a.y + b.y) / 2 + ny * off };
     const dim = {
-      id: sk.dims.length + 1,
+      id: nextDimId(sk),
       constraint: sk.constraints.length,
       // точки измерения — чтобы размер можно было перестроить по геометрии
       p1: pa, p2: pb, axis: 'aligned',
@@ -4359,65 +4359,6 @@ export function openSketchMode(node, deps) {
     if (bind) dim.expr = bind.name;
     sk.dims.push(dim);
     return dim;
-  }
-
-  function dimSelection() {
-    const ents = selectedEntities();
-    const ask = (defValue, at, make, format, refs) => {
-      const s = screenOf(at);
-      askValue({
-        value: format ? format(defValue) : String(defValue),
-        x: s.x,
-        y: s.y,
-        onCommit: (v, expr) => {
-          if (v == null && !expr) return;
-          let num = v;
-          if (expr) {
-            const ex = resolveExpressions(sk, systemConsts());
-            try {
-              num = evaluate(expr, n => (ex.values[n] != null ? ex.values[n] : NaN));
-            } catch (e) { toast(e.message); return; }
-            if (!isFinite(num)) { toast('Выражение не вычисляется'); return; }
-          }
-          M.addConstraint(sk, make(num));
-          const dim = {
-            id: sk.dims.length + 1,
-            constraint: sk.constraints.length,
-            // ссылки на измеряемую геометрию — размер перестраивается по ней
-            ...(refs || {}),
-            x: at.x, y: at.y, label: at,
-            text: expr || (format ? format(num) : num)
-          };
-          if (expr) dim.expr = expr;
-          sk.dims.push(dim);
-          const r = solveNow([], { silent: true });
-          if (!r.ok) toast('Размер не решается: ' + conflictNames(r.conflicts), 'err');
-          draw();
-        }
-      });
-    };
-
-    if (ents.length === 1 && ents[0].type === 'line') {
-      const e = ents[0], a = M.pointOf(sk, e.p1), b = M.pointOf(sk, e.p2);
-      ask(usDist(a, b), { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
-        v => ({ type: 'length', refs: [M.E(e.id)], value: v, driving: true }),
-        null, { p1: e.p1, p2: e.p2, axis: 'aligned' });
-    } else if (ents.length === 1 && (ents[0].type === 'circle' || ents[0].type === 'arc')) {
-      const e = ents[0], c = M.pointOf(sk, e.c);
-      ask(e.r, { x: c.x, y: c.y },
-        v => ({ type: 'radius', refs: [M.E(e.id)], value: v, driving: true }),
-        v => 'R' + v, { ent: e.id });
-    } else if (ents.length === 2 && ents.every(e => e.type === 'line')) {
-      const [e1, e2] = ents;
-      const d = (e) => { const a = M.pointOf(sk, e.p1), b = M.pointOf(sk, e.p2); return { x: b.x - a.x, y: b.y - a.y }; };
-      const u = d(e1), w = d(e2);
-      const cur = Math.atan2(u.x * w.y - u.y * w.x, u.x * w.x + u.y * w.y) * 180 / Math.PI;
-      ask(cur, M.pointOf(sk, e1.p1),
-        v => ({ type: 'angle', refs: [M.E(e1.id), M.E(e2.id)], value: v * Math.PI / 180, driving: true }),
-        v => v + '°', { e1: e1.id, e2: e2.id });
-    } else {
-      toast('Размер: выберите 1 линию, 1 круг/дугу или 2 линии');
-    }
   }
 
   function circleFrom3(a, b, c) {

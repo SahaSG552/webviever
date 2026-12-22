@@ -625,11 +625,19 @@ export function createPointerHandlers(deps) {
         || (T === 'circle' && V === 'circle2tan');
       if (entityTool && s) {
         if (T === 'circle') state.cursor = raw;   // near для commitCircle2tan (как circle3tan)
-        const rv = T === 'circle' ? parseFloat(cmd.paramValueOf()) : NaN;
+        // параметры из панели: R — circle2tan, L (расстояние) — auxParallel (geomtools.js)
+        let radius = null, dist = null;
+        if (T === 'circle') {
+          const rv = parseFloat(cmd.paramValueOf());
+          radius = Number.isFinite(rv) ? rv : null;
+        } else if (T === 'auxParallel') {
+          const lv = parseFloat(cmd.paramValueOf('L'));
+          dist = Number.isFinite(lv) && Math.abs(lv) > 1e-9 ? lv : null;   // NaN guard
+        }
         const g = entityToolGhost({
           sk: deps.sk(), tool: T, variant: V, tmp: state.tmp, cursor: s,
           secondEntity: T === 'bisector' ? pickEntity(raw) : null,
-          radius: Number.isFinite(rv) ? rv : null,
+          radius, dist,
         });
         if (g) { state.previewPolys = g.polys; state.previewShape = g.shape; }
       }

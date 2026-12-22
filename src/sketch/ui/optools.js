@@ -137,7 +137,10 @@ export function createOpToolsHandler(deps) {
       return true;
     }
 
-    /* --- булевы операции над контурами: клик по первому, клик по второму --- */
+    /* --- булевы операции над контурами: клик по первому, клик по второму ---
+       Подсказки шагов — cmd.set (тексты из TOOL_INFO tools.js: у subtract
+       второй шаг свой — 'Укажите контур, который вычитается'); toast — только
+       ошибки и подтверждения. */
     if (state.tool === 'union' || state.tool === 'subtract' || state.tool === 'intersect') {
       const e = pickEntity(raw);
       const loops = loopsOf(getSk());
@@ -145,18 +148,19 @@ export function createOpToolsHandler(deps) {
       if (idx < 0) { toast('Выберите контур (клик по его линии)'); draw(); return true; }
       if (state.pick == null) {
         state.pick = idx;
-        toast('Выберите второй контур');
+        cmd.set(1);   // второй контур (TOOL_INFO, шаг 1)
         draw();
         return true;
       }
       const a = state.pick, b = idx;
       state.pick = null;
-      if (a === b) { toast('Нужны два разных контура'); draw(); return true; }
+      if (a === b) { cmd.set(0); toast('Нужны два разных контура'); draw(); return true; }
       const op = state.tool === 'union' ? 'union' : state.tool === 'subtract' ? 'difference' : 'intersection';
       const { res, rb } = withDimRebind(() => applyBoolean(getSk(), a, b, op));
-      if (!res.ok) { toast('Операция не удалась: ' + res.error); draw(); return true; }
+      if (!res.ok) { cmd.set(0); toast('Операция не удалась: ' + res.error); draw(); return true; }
       clearNonDriving();
       solveNow(); draw(); refreshPanel();
+      cmd.set(0);   // state.pick сброшен — следующий клик снова первый контур
       if (rb.rebound) toast('Размеры перепривязаны: ' + rb.rebound, 'ok');
       return true;
     }

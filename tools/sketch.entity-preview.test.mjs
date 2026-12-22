@@ -69,8 +69,9 @@ function assertGhostValid(g, label) {
 }
 
 /** Harness pointer.js move() с живым скетчом (entity tmp доходит до entity-ghost ветки).
- *  pickEntityResult фиксируется при создании handlers (deps деструктурируются по ссылке). */
-function makeMoveHarness({ pickEntityResult = null, paramValue = '10', cross = null } = {}) {
+ *  pickEntityResult фиксируется при создании handlers (deps деструктурируются по ссылке).
+ *  paramValueOf ключ-evный: 'L' — поле расстояния auxParallel (dist), иначе поле R circle2tan. */
+function makeMoveHarness({ pickEntityResult = null, paramValue = '10', dist = null, cross = null } = {}) {
   const { sk, l1, l2 } = cross || skWithCross();
   const state = {
     pan: null, drag: null, snap: null, cursor: null,
@@ -86,7 +87,7 @@ function makeMoveHarness({ pickEntityResult = null, paramValue = '10', cross = n
     snapPoint: p => p,
     screenOf: p => ({ x: p.x, y: p.y }),
     cmdBar: { setCursor: () => {} },
-    cmd: { paramValue: () => {}, paramValueOf: () => paramValue },
+    cmd: { paramValue: () => {}, paramValueOf: key => (key === 'L' ? (dist == null ? '' : String(dist)) : paramValue) },
     draw: () => {},
     MOD_TOOLS: new Set(),
     usDist: (a, b) => Math.hypot(b.x - a.x, b.y - a.y),

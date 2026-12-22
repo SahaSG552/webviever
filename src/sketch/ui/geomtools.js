@@ -23,6 +23,13 @@
 // или const, объявленные до вызова фабрики; передаются по ссылке.
 // Геометрические функции (addXLine, parallelLines, normalLine, bisectors) —
 // импорты хоста из ui/geomarea.js, передаются по ссылке.
+// lineOf — прямой импорт из construct.js (как в entitypreview.js): нужен
+// onEnter коммита параметра L auxParallel, чтобы взять точку на элементе.
+//
+// Подсказки шагов aux-инструментов — cmd.set (тексты из TOOL_INFO tools.js),
+// toast — только ошибки и подтверждения о построении.
+
+import { lineOf } from '../construct.js';
 
 /**
  * Создать обработчик geometry-tool веток downInner
@@ -135,18 +142,25 @@ export function createGeomToolsHandler(deps) {
       return true;
     }
 
-    /* --- вспомогательные построения (БАЗИС §9.2.4) --- */
+    /* --- вспомогательные построения (БАЗИС §9.2.4) ---
+       Подсказки каждого шага — cmd.set (панель параметров; тексты по умолчанию
+       из TOOL_INFO tools.js), toast — только ошибки и подтверждения. */
     if (state.tool === 'xline') {
       // бесконечная прямая через две точки
-      if (!state.tmp.length) { state.tmp = [p]; draw(); return true; }
+      if (!state.tmp.length) {
+        state.tmp = [p];
+        cmd.set(1);   // TOOL_INFO xline: 'Укажите вторую точку'
+        draw(); return true;
+      }
       const a = state.tmp[0];
       state.tmp = [];
       const dx = p.x - a.x, dy = p.y - a.y;
-      if (Math.hypot(dx, dy) < 1e-6) { toast('Нужны две разные точки'); draw(); return true; }
-      if (!addXLine(sk, a, dx, dy)) { toast('Не удалось построить прямую'); draw(); return true; }
+      if (Math.hypot(dx, dy) < 1e-6) { cmd.set(0); toast('Нужны две разные точки'); draw(); return true; }
+      if (!addXLine(sk, a, dx, dy)) { cmd.set(0); toast('Не удалось построить прямую'); draw(); return true; }
       // вспомогательная геометрия профиль не трогает — ограничения сохраняются
       solveNow(); draw(); refreshPanel();
       toast('Прямая построена (вспомогательная)');
+      cmd.set(0);   // следующий клик — снова первая точка
       return true;
     }
     if (state.tool === 'auxParallel' || state.tool === 'auxNormal') {
@@ -155,16 +169,46 @@ export function createGeomToolsHandler(deps) {
         const e = pickEntity(raw);
         if (!e) { toast('Выберите элемент'); draw(); return true; }
         state.tmp = [e];
-        toast(state.tool === 'auxParallel' ? 'Укажите точку для параллельной' : 'Укажите точку для перпендикуляра');
+        if (state.tool === 'auxParallel') {
+          /* Расстояние L (БАЗИС §9.2.4 «Параллельные линии») — editable-поле
+             панели параметров. Клик строит parallelLines(sk, e, p, L): точка
+             на объекте даёт две прямые ±L, вне объекта — одну со сдвигом.
+             Enter в поле — две прямые ±L по самому элементу (l.p на объекте).
+             Значение читается живьём и ghost-ом (pointer.js → entitypreview.js
+             → construct.parallelGeom — тот же источник, что и commit). */
+          cmd.param({ key: 'L', label: 'L', unit: 'мм', value: '', onEnter: v => {
+            const dist = parseFloat(v);
+            if (!Number.isFinite(dist) || Math.abs(dist) < 1e-9) { fail('Нужно ненулевое расстояние L (мм)'); return; }
+            const live = getSk();   // живой скетч на момент Enter (не snapshot клика)
+            const ent = state.tmp[0];
+            const l = ent ? lineOf(live, ent) : null;
+            if (!l) { fail('Построение невозможно'); return; }
+            const ids = parallelLines(live, ent, l.p, dist);   // l.p на объекте → ±L
+            if (!ids.length) { fail('Построение невозможно'); return; }
+            state.tmp = [];
+            cmd.param(null);
+            solveNow(); draw(); refreshPanel();
+            toast('Параллельные построены: L=' + dist + ' мм (по обе стороны элемента)');
+            cmd.set(0);
+          } });
+        }
+        cmd.set(1);   // TOOL_INFO: auxParallel — '…(или задайте L)', auxNormal — 'Укажите точку…'
         draw();
         return true;
       }
       const e = state.tmp[0];
       state.tmp = [];
-      const ids = state.tool === 'auxParallel' ? parallelLines(sk, e, p) : normalLine(sk, e, p);
-      if (!ids.length) { toast('Построение невозможно'); draw(); return true; }
+      let dist = null;
+      if (state.tool === 'auxParallel') {
+        const lv = parseFloat(cmd.paramValueOf('L'));
+        if (Number.isFinite(lv) && Math.abs(lv) > 1e-9) dist = lv;   // NaN guard: bad/empty L → через точку
+        cmd.param(null);   // поле L снимаем — следующий цикл начнёт заново
+      }
+      const ids = state.tool === 'auxParallel' ? parallelLines(sk, e, p, dist) : normalLine(sk, e, p);
+      if (!ids.length) { cmd.set(0); toast('Построение невозможно'); draw(); return true; }
       solveNow(); draw(); refreshPanel();
       toast(state.tool === 'auxParallel' ? 'Параллельная построена' : 'Перпендикуляр построен');
+      cmd.set(0);
       return true;
     }
     if (state.tool === 'bisector') {
@@ -173,18 +217,19 @@ export function createGeomToolsHandler(deps) {
         const e = pickEntity(raw);
         if (!e) { toast('Выберите первый элемент'); draw(); return true; }
         state.tmp = [e];
-        toast('Выберите второй элемент');
+        cmd.set(1);   // TOOL_INFO bisector: 'Укажите второй элемент'
         draw();
         return true;
       }
       const e1 = state.tmp[0];
       state.tmp = [];
       const e2 = pickEntity(raw);
-      if (!e2 || e2.id === e1.id) { toast('Нужны два разных элемента'); draw(); return true; }
+      if (!e2 || e2.id === e1.id) { cmd.set(0); toast('Нужны два разных элемента'); draw(); return true; }
       const ids = bisectors(sk, e1, e2);
-      if (!ids.length) { toast('Биссектриса не строится (элементы параллельны)'); draw(); return true; }
+      if (!ids.length) { cmd.set(0); toast('Биссектриса не строится (элементы параллельны)'); draw(); return true; }
       solveNow(); draw(); refreshPanel();
       toast('Биссектрисы построены');
+      cmd.set(0);
       return true;
     }
 

@@ -51,7 +51,7 @@ function makeHarness() {
     cmdBar: { setCursor: (x, y) => calls.push(['cmdBar.setCursor', x, y]) },
     cmd: {
       paramValue: (v, k) => calls.push(['cmd.paramValue', v, k]),
-      paramValueOf: () => '10',   // поле R circle2tan (drawtools.js: value '10')
+      paramValueOf: key => (key === 'L' ? '' : '10'),   // 'L' — auxParallel (пусто), иначе поле R circle2tan
     },
     draw: () => calls.push('draw'),
     MOD_TOOLS: new Set(),

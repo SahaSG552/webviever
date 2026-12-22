@@ -122,34 +122,47 @@ export function bisectorLines(l1, l2) {
 }
 
 /**
- * Параллельная прямая через точку (БАЗИС §9.2.4 «Параллельные линии»).
- * Если задано расстояние L и точка лежит на самом объекте — строятся две
- * прямые по обе стороны от объекта (как в БАЗИС).
+ * Параллельные прямые через точку — ЧИСТАЯ геометрия (БАЗИС §9.2.4
+ * «Параллельные линии»). Общий источник для commit (parallelLines) и
+ * ghost-превью (ui/entitypreview.js), чтобы фантом показывал ровно то,
+ * что будет построено по клику.
+ *
+ * dist задан (|dist| > 1e-9): точка на объекте даёт ДВЕ прямые ±dist по
+ * обе стороны (как в БАЗИС), вне объекта — одну со сдвигом n·dist.
+ * dist не задан — параллель через точку (auxThrough).
+ * @returns {Array<{p:{x,y}, d:{x,y}}>}]
  */
-export function parallelLines(sk, e, through, dist) {
-  const l = lineOf(sk, e);
-  if (!l) return [];
+export function parallelGeom(l, through, dist) {
+  if (!l || !through) return [];
   const n = { x: -l.d.y, y: l.d.x };
-  const out = [];
   if (dist != null && Math.abs(dist) > 1e-9) {
     // точка на объекте → две прямые по обе стороны
     const onObject = Math.abs((through.x - l.p.x) * n.x + (through.y - l.p.y) * n.y) < 1e-6;
     if (onObject) {
-      for (const s of [1, -1]) {
-        const p = { x: through.x + n.x * dist * s, y: through.y + n.y * dist * s };
-        const id = addXLine(sk, p, l.d.x, l.d.y);
-        if (id) out.push(id);
-      }
-      return out;
+      return [1, -1].map(s => ({
+        p: { x: through.x + n.x * dist * s, y: through.y + n.y * dist * s },
+        d: { x: l.d.x, y: l.d.y },
+      }));
     }
-    const p = { x: through.x + n.x * dist, y: through.y + n.y * dist };
-    const id = addXLine(sk, p, l.d.x, l.d.y);
-    if (id) out.push(id);
-    return out;
+    return [{ p: { x: through.x + n.x * dist, y: through.y + n.y * dist }, d: { x: l.d.x, y: l.d.y } }];
   }
   const g = auxThrough(l, through);
-  const id = g ? addXLine(sk, g.p, g.d.x, g.d.y) : null;
-  if (id) out.push(id);
+  return g ? [g] : [];
+}
+
+/**
+ * Параллельная прямая через точку (БАЗИС §9.2.4 «Параллельные линии»).
+ * Если задано расстояние L и точка лежит на самом объекте — строятся две
+ * прямые по обе стороны от объекта (как в БАЗИС). Геометрия — parallelGeom.
+ */
+export function parallelLines(sk, e, through, dist) {
+  const l = lineOf(sk, e);
+  if (!l) return [];
+  const out = [];
+  for (const g of parallelGeom(l, through, dist)) {
+    const id = addXLine(sk, g.p, g.d.x, g.d.y);
+    if (id) out.push(id);
+  }
   return out;
 }
 

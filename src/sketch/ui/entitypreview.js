@@ -14,7 +14,7 @@
 // circle3tan имеет собственный оверлей (state.tan3 → overlays.js) — здесь не дублируется.
 
 import * as M from '../model.js';
-import { lineOf, auxThrough, bisectorLines } from '../construct.js';
+import { lineOf, auxThrough, bisectorLines, parallelGeom } from '../construct.js';
 import { circleTangentTwo } from '../families.js';
 
 /** Полу-длина ghost-отрезка бесконечной прямой — по габариту скетча (как xline в ui.js draw). */
@@ -44,16 +44,26 @@ function linePoly(p, d, span) {
  * @param {{x,y}} args.cursor курсор (привязанный, sketch coords)
  * @param {object} [args.secondEntity] сущность под курсором (bisector — второй элемент)
  * @param {number} [args.radius] радиус из панели параметров (circle2tan, поле R)
+ * @param {number} [args.dist] расстояние L из панели параметров (auxParallel, поле L);
+ *   та же чистая геометрия parallelGeom, что и commit (construct.parallelLines)
  * @returns {{polys: Array<Array<{x,y}>>|null, shape: object|null}|null}
  *   polys — для state.previewPolys, shape — для state.previewShape;
  *   null — фантома нет (недостаточно данных / инструмент не entity-based).
  */
-export function entityToolGhost({ sk, tool, variant, tmp, cursor, secondEntity = null, radius = null }) {
+export function entityToolGhost({ sk, tool, variant, tmp, cursor, secondEntity = null, radius = null, dist = null }) {
   if (!sk || !cursor || !tmp || !tmp.length) return null;
 
   if (tool === 'auxParallel' || tool === 'auxNormal') {
     if (tmp.length !== 1) return null;
-    const g = auxThrough(lineOf(sk, tmp[0]), cursor, tool === 'auxNormal');
+    const l = lineOf(sk, tmp[0]);
+    if (tool === 'auxParallel' && dist != null && Math.abs(dist) > 1e-9) {
+      // расстояние L из поля панели — фантом показывает ровно commit parallelLines(sk, e, cursor, L)
+      const geoms = parallelGeom(l, cursor, dist);
+      if (!geoms.length) return null;
+      const span = ghostSpan(sk);
+      return { polys: geoms.map(g => linePoly(g.p, g.d, span)), shape: null };
+    }
+    const g = auxThrough(l, cursor, tool === 'auxNormal');
     if (!g) return null;
     return { polys: [linePoly(g.p, g.d, ghostSpan(sk))], shape: null };
   }

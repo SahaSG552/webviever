@@ -2395,7 +2395,7 @@ export function openSketchMode(node, deps) {
   function sketchSessionCtx() {
     return {
       get sk() { return sk; },     // живой скетч (заменяется при применении правок)
-      state, cmd, fail, toast,
+      state, cmd, fail, toast, draw,
       withDimRebind,
       afterEdit() { clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel(); },
       commitLine, commitRect, commitRectC, commitRect3, commitRectRounded,
@@ -2405,6 +2405,7 @@ export function openSketchMode(node, deps) {
       // dim-сессия (P1-1): коммит через createDim хоста (hist.sync внутри),
       // вершины резолвятся тем же nearestPointId (6 px), что в легаси-потоке
       createDim, nearestPointId: pt => nearestPointId(pt, 6),
+      pickEntity,
       selIds: () => [...state.sel]
     };
   }

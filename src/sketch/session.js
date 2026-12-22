@@ -141,6 +141,7 @@ export function createSession(def, hooks = {}) {
     def,
     results: {},        // ключи шагов → значения
     opts: {},           // name → текущее значение опции
+    draft: {},          // незакоммиченные значения NUMBER-полей для live preview
     idx: 0,             // индекс текущего шага
     done: false,
     cancelled: false,
@@ -174,6 +175,11 @@ export function createSession(def, hooks = {}) {
 
   /** Перейти к следующему шагу или завершить команду. */
   function advance() {
+    const st = step();
+    if (st) {
+      delete s.draft[st.key];
+      if (st.number && st.number.key) delete s.draft[st.number.key];
+    }
     s.idx += 1;
     if (s.idx >= (def.steps || []).length) finish();
     else fireStep();

@@ -13,10 +13,12 @@
  * положение → createDim). Chain mode и остальные команды переходят
  * на сессии в Ф5б–Ф5г.
  */
-import { createSession, GET } from '../session.js';
+import { createSession, GET, parseLength, syncSessionPreview } from '../session.js';
 import { alignEntities, distributeEntities, setPointAxis } from '../modify.js';
 import * as M from '../model.js';
 import { entityRadius } from '../dims.js';
+import { primsOf } from '../shapeops.js';
+import { chamferPreviewPolys, connectPreviewPolys, offsetPreviewPolys } from './session-previews.js';
 
 /**
  * Запустить сессию для инструмента (с вариантом) или null — инструмент
@@ -30,12 +32,40 @@ import { entityRadius } from '../dims.js';
 /** Живой скетч (ui.js пересоздаёт sk при применении правок — берём из ctx). */
 function skSessionSk(ctx) { return ctx.sk; }
 
+/** Примитив одного entity для чистого geometry-preview. */
+function sessionEntityPrim(ctx, e) {
+  if (!e) return null;
+  return primsOf(skSessionSk(ctx), [e])[0] || null;
+}
+
+/** Entity под курсором — для preview до второго клика object-шага. */
+function sessionHoverEntity(ctx, s) {
+  if (!s.cursorPt || typeof ctx.pickEntity !== 'function') return null;
+  return ctx.pickEntity(s.cursorPt);
+}
+
+function clearSessionGhost(s) {
+  s.preview = null;
+  s.previewShape = null;
+  s.previewPolys = null;
+}
+
 export function startSketchSession(tool, variant, ctx) {
   const { state, cmd, fail } = ctx;
   const def = buildDef(tool, variant, ctx);
   if (!def) return null;
   def.tool = tool;
   def.variant = variant || null;
+
+  /** Пересчитать ghost после изменения курсора, числа или опции. */
+  function refreshDynamic(s) {
+    if (!def.onDynamic || !s.cursorPt || s.done) return;
+    def.onDynamic(s, s.cursorPt);
+    if (ctx.state && ctx.state.session === s) {
+      syncSessionPreview(ctx.state);
+      if (typeof ctx.draw === 'function') ctx.draw();
+    }
+  }
 
   /** Панель шага: промпт + числовое поле + опции (генерически из контракта). */
   function stepUi(s) {
@@ -52,6 +82,15 @@ export function startSketchSession(tool, variant, ctx) {
         value: num.default != null ? String(num.default) : '',
         onEnter: v => {
           if (!s.text(v)) fail(num.hint || 'Нужно число');
+        },
+        onChange: v => {
+          // NUMBER-шаг не коммитится при каждом символе: draft используется
+          // только для живого ghost, а Enter по-прежнему вызывает s.text().
+          if (st.get !== GET.NUMBER) return;
+          const parsed = num.parse ? num.parse(v) : parseLength(v);
+          if (parsed == null) return;
+          s.draft[num.key] = parsed;
+          refreshDynamic(s);
         }
       });
     }
@@ -91,6 +130,7 @@ export function startSketchSession(tool, variant, ctx) {
       }
     }
     cmd.setParams(fields.length ? fields : null);
+    refreshDynamic(s);
   }
 
   return createSession(def, {
@@ -459,6 +499,24 @@ function buildDef(tool, variant, ctx) {
           hint: 'Нужно число — отступ фаски'
         }
       ],
+      onDynamic: s => {
+        clearSessionGhost(s);
+        const sk = skSessionSk(ctx);
+        const a = s.results.a ? M.entityOf(sk, s.results.a.id) : null;
+        let b = s.results.b ? M.entityOf(sk, s.results.b.id) : null;
+        // До второго клика показываем фаску с entity под курсором;
+        // после него — с уже выбранным вторым элементом и текущим D.
+        if (a && !b) {
+          const hover = sessionHoverEntity(ctx, s);
+          if (hover && hover.id !== a.id) b = hover;
+        }
+        if (!a || !b || a.id === b.id) return;
+        const pa = sessionEntityPrim(ctx, a), pb = sessionEntityPrim(ctx, b);
+        const d = s.draft.d != null ? s.draft.d
+          : (s.results.d != null ? s.results.d : 8);
+        const polys = chamferPreviewPolys(pa, pb, d);
+        if (polys) s.previewPolys = polys;
+      },
       onDone: s => {
         const { res } = ctx.withDimRebind(() =>
           applyChamferBetween(skSessionSk(ctx), s.results.a.id, s.results.b.id, s.results.d));
@@ -475,6 +533,28 @@ function buildDef(tool, variant, ctx) {
         { get: GET.OBJECT, key: 'a', prompt: 'Укажите первый элемент' },
         { get: GET.OBJECT, key: 'b', prompt: 'Укажите второй элемент' }
       ],
+      onDynamic: s => {
+        clearSessionGhost(s);
+        const sk = skSessionSk(ctx);
+        const a = s.results.a ? M.entityOf(sk, s.results.a.id) : null;
+        let b = s.results.b ? M.entityOf(sk, s.results.b.id) : null;
+        if (a && !b) {
+          const hover = sessionHoverEntity(ctx, s);
+          if (hover && hover.id !== a.id) b = hover;
+        }
+        if (a && b && a.id !== b.id) {
+          const polys = connectPreviewPolys(sessionEntityPrim(ctx, a), sessionEntityPrim(ctx, b));
+          if (polys) { s.previewPolys = polys; return; }
+        }
+        // Пока второй элемент не наведён — резиновая полоса от ближайшего
+        // конца первого отрезка к курсору (продление носителя).
+        const pa = sessionEntityPrim(ctx, a);
+        if (pa && pa.type === 'line' && s.cursorPt) {
+          const da = Math.hypot(pa.a.x - s.cursorPt.x, pa.a.y - s.cursorPt.y);
+          const db = Math.hypot(pa.b.x - s.cursorPt.x, pa.b.y - s.cursorPt.y);
+          s.preview = [da <= db ? pa.a : pa.b, s.cursorPt];
+        }
+      },
       onDone: s => {
         const { res } = ctx.withDimRebind(() =>
           applyConnect(skSessionSk(ctx), s.results.a.id, s.results.b.id));
@@ -501,6 +581,26 @@ function buildDef(tool, variant, ctx) {
       options: [
         { name: 'Углы', type: 'enum', values: ['round', 'sharp', 'chamfer'], value: 'round' }
       ],
+      onDynamic: s => {
+        clearSessionGhost(s);
+        const e = s.results.e ? M.entityOf(skSessionSk(ctx), s.results.e.id) : null;
+        if (!e || !s.cursorPt) return;
+        const sk = skSessionSk(ctx);
+        const loops = loopsOf(sk);
+        const idx = loops.findIndex(l => l.entities.some(x => x.id === e.id));
+        if (idx < 0) return;
+        const L = loops[idx];
+        const n = Math.max(1, Math.round(s.draft.n != null ? s.draft.n : (s.results.n || 1)));
+        const d = s.draft.d != null ? s.draft.d
+          : (s.results.d != null ? s.results.d : 20);
+        const corners = s.opts['Углы'] || 'round';
+        const polys = [];
+        for (let i = 1; i <= n; i++) {
+          const part = offsetPreviewPolys(L.prims, d * i, corners);
+          if (part) polys.push(...part);
+        }
+        if (polys.length) s.previewPolys = polys;
+      },
       onDone: s => {
         const sk = skSessionSk(ctx);
         const idx = loopsOf(sk).findIndex(l => l.entities.some(x => x.id === s.results.e.id));

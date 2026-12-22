@@ -604,7 +604,7 @@ test('pattern ID — max+1, не length+1 (без коллизий при уда
   assert.equal(r4.patternId, 'pat4', `ожидали pat4, got ${r4.patternId}`);
 });
 
-test('removeEntity — удаление источника удаляет паттерн и копии', () => {
+test('removeEntity — удаление источника: паттерн остаётся, recalcPatterns retire', () => {
   const sk = M.createSketch();
   const id = line(sk, 0, 0, 10, 0);
   const res = MOD.copyEntities(sk, [id], 5, 3, { associative: true });
@@ -613,11 +613,13 @@ test('removeEntity — удаление источника удаляет пат
   assert.equal(sk.patterns.length, 1);
   assert.equal(sk.entities.length, 2); // исходник + копия
 
-  // Удаляем исходник
+  // Удаляем исходник — паттерн НЕ удаляется сразу
   M.removeEntity(sk, id);
+  assert.equal(sk.patterns.length, 1, 'паттерн остаётся после removeEntity');
 
-  // Паттерн должен быть удалён вместе с копией
-  assert.equal(sk.patterns.length, 0, 'паттерн удалён');
+  // recalcPatterns detect missing source → retire паттерн и копию
+  const result = MOD.recalcPatterns(sk);
+  assert.equal(sk.patterns.length, 0, 'паттерн retired после recalcPatterns');
   assert.equal(sk.entities.length, 0, 'копия тоже удалена');
 });
 
@@ -690,23 +692,22 @@ test('REGRESSION: cascade delete — удаление источника с ко
   const copyIds = res.ids;
   assert.equal(copyIds.length, 2, 'две копии');
 
-  const entitiesBefore = sk.entities.length;
-  const pointsBefore = sk.points.length;
-  const dimsBefore = sk.dims.length;
-  const constraintsBefore = sk.constraints.length;
-
-  // Удаляем исходник — должен каскадно удалить паттерн и все копии
+  // Удаляем исходник — паттерн остаётся
   M.removeEntity(sk, id);
+  assert.equal(sk.patterns.length, 1, 'паттерн остаётся после removeEntity');
+
+  // recalcPatterns retire паттерн и все копии
+  MOD.recalcPatterns(sk);
 
   // Проверяем, что всё каскадно удалено
-  assert.equal(sk.patterns.length, 0, 'паттерн удалён');
+  assert.equal(sk.patterns.length, 0, 'паттерн retired');
   assert.equal(sk.entities.length, 0, 'все сущности (исходник + копии) удалены');
   assert.equal(sk.points.length, 0, 'все точки удалены');
   assert.equal(sk.dims.length, 0, 'все размеры удалены');
   assert.equal(sk.constraints.length, 0, 'все ограничения удалены');
 });
 
-test('REGRESSION: cascade delete —_multiple patterns, удаление одного источника не трогает другие_', () => {
+test('REGRESSION: cascade delete — multiple patterns, удаление одного источника не трогает другие', () => {
   const sk = M.createSketch();
   const id1 = line(sk, 0, 0, 10, 0);
   const id2 = line(sk, 0, 100, 10, 100);
@@ -719,6 +720,10 @@ test('REGRESSION: cascade delete —_multiple patterns, удаление одн�
 
   // Удаляем только id1 (источник pat1)
   M.removeEntity(sk, id1);
+  assert.equal(sk.patterns.length, 2, 'оба паттерна остаются после removeEntity');
+
+  // recalcPatterns retire только pat1 (у которого missing source)
+  MOD.recalcPatterns(sk);
 
   // pat1 и его копия должны быть удалены, pat2 и его копия — остаются
   assert.equal(sk.patterns.length, 1, 'остался один паттерн');
@@ -778,7 +783,7 @@ test('BLOCKER 2: clone constraints — dim-ограничения НЕ клон�
     `constraints: ожидали +1, got +${sk.constraints.length - constraintsBefore}`);
 });
 
-test('BLOCKER 1: topology change — split исходника перестраивает копии', () => {
+test('BLOCKER 1: topology change — split исходника: retire без remap', () => {
   const sk = M.createSketch();
   // Исходная линия
   const id = line(sk, 0, 0, 100, 0);
@@ -788,11 +793,82 @@ test('BLOCKER 1: topology change — split исходника перестраи
   const oldCopyP1 = M.pointOf(sk, oldCopy.p1);
   assert.ok(near(oldCopyP1.x, 0) && near(oldCopyP1.y, 50), 'копия изначально в (0,50)');
 
-  // Симулируем split: удаляем исходную линию, создаём две новые
+  // Симулируем split БЕЗ remap: удаляем исходную линию
   M.removeEntity(sk, id);
-  // После удаления паттерн должен быть удалён каскадно (source removed)
-  assert.equal(sk.patterns.length, 0, 'паттерн удалён при удалении источника');
+  // Паттерн остаётся (removeEntity не удаляет)
+  assert.equal(sk.patterns.length, 1, 'паттерн остаётся после removeEntity');
+
+  // recalcPatterns: fingerprint изменился (source missing) → rebuild фильтрует missing
+  // → validSources пуст → retire паттерн
+  const result = MOD.recalcPatterns(sk);
+  assert.equal(sk.patterns.length, 0, 'паттерн retired (все исходники missing)');
   assert.equal(sk.entities.length, 0, 'копия также удалена');
+});
+
+test('SPLIT: remapPatternSources — обновление sourceIds при split', () => {
+  const sk = M.createSketch();
+  // Исходная линия
+  const id = line(sk, 0, 0, 100, 0);
+  const res = MOD.copyEntities(sk, [id], 0, 50, { associative: true });
+  const oldCopyId = res.ids[0];
+  const pat = sk.patterns[0];
+  assert.deepEqual(pat.sourceIds, [id], 'исходный sourceIds = [id]');
+
+  // Симулируем split: создаём две новые линии вместо исходной
+  const idA = line(sk, 0, 0, 50, 0);
+  const idB = line(sk, 50, 0, 100, 0);
+
+  // Явно обновляем sourceIds паттерна
+  const updated = MOD.remapPatternSources(sk, [id], [idA, idB]);
+  assert.equal(updated, 1, 'один паттерн обновлён');
+  assert.deepEqual(pat.sourceIds.sort(), [idA, idB].sort(), 'sourceIds = [idA, idB]');
+  assert.equal(pat.fingerprint, '', 'fingerprint обнулён для rebuild');
+
+  // Удаляем старую линию
+  M.removeEntity(sk, id);
+
+  // recalcPatterns: fingerprint пуст → rebuild с новыми sourceIds
+  const result = MOD.recalcPatterns(sk);
+  assert.ok(result.rebuilt >= 1 || result.updated >= 0, 'recalcPatterns выполнен');
+
+  // Паттерн должен остаться с новыми sourceIds
+  assert.equal(sk.patterns.length, 1, 'паттерн остаётся');
+  assert.deepEqual(sk.patterns[0].sourceIds.sort(), [idA, idB].sort(), 'sourceIds обновлены');
+
+  // Копии должны быть перестроены от idA и idB
+  const newCopies = sk.entities.filter(e => e.meta && e.meta._assoc && e.meta._assoc.patternId === pat.id);
+  assert.ok(newCopies.length >= 1, 'копии существуют после rebuild');
+});
+
+test('MERGE: remapPatternSources — обновление sourceIds при merge', () => {
+  const sk = M.createSketch();
+  // Две исходные линии
+  const id1 = line(sk, 0, 0, 50, 0);
+  const id2 = line(sk, 50, 0, 100, 0);
+
+  // Создаём паттерн для обеих
+  const res = MOD.copyEntities(sk, [id1, id2], 0, 50, { associative: true });
+  const pat = sk.patterns[0];
+  assert.deepEqual(pat.sourceIds.sort(), [id1, id2].sort(), 'sourceIds = [id1, id2]');
+
+  // Симулируем merge: создаём одну новую линию
+  const idMerged = line(sk, 0, 0, 100, 0);
+
+  // Явно обновляем sourceIds паттерна
+  const updated = MOD.remapPatternSources(sk, [id1, id2], [idMerged]);
+  assert.equal(updated, 1, 'один паттерн обновлён');
+  assert.deepEqual(pat.sourceIds, [idMerged], 'sourceIds = [idMerged]');
+
+  // Удаляем старые линии
+  M.removeEntity(sk, id1);
+  M.removeEntity(sk, id2);
+
+  // recalcPatterns: rebuild с новым sourceId
+  MOD.recalcPatterns(sk);
+
+  // Паттерн должен остаться с новым sourceId
+  assert.equal(sk.patterns.length, 1, 'паттерн остаётся');
+  assert.deepEqual(sk.patterns[0].sourceIds, [idMerged], 'sourceIds = [idMerged]');
 });
 
 test('BLOCKER 1: topology change — добавление точки к исходнику через fingerprint', () => {

@@ -95,9 +95,10 @@ export function entityPointIds(sk) {
 
 /**
  * Удалить сущность: уносятся её точки, привязанные размеры и ограничения.
- * Также очищаются ассоциативные паттерны (P2): если удалённая сущность —
- * источник паттерна, паттерн удаляется вместе с копиями (рекурсивно через
- * removeEntity); если сущность — копия, она убирается из copyIds паттерна.
+ * Ассоциативные паттерны (P2): если удалённая сущность — источник паттерна,
+ * паттерн НЕ удаляется сразу — он останется с missing source ID и будет
+ * обработан recalcPatterns (rebuild с фильтрацией missing или retire).
+ * Если сущность — копия, она убирается из copyIds паттерна.
  * @returns {boolean} true — сущность была
  */
 export function removeEntity(sk, id) {
@@ -135,32 +136,11 @@ export function removeEntity(sk, id) {
     return (sk.constraints || []).includes(d.constraint);
   });
   // --- P2: очистка ассоциативных паттернов ---
+  // Если удалённая сущность — КОПИЯ паттерна, убираем её из copyIds.
+  // Если это ИСТОЧНИК — паттерн остаётся (recalcPatterns обработает missing).
   if (sk.patterns && sk.patterns.length) {
-    // Находим паттерны, где удалённая сущность — источник
-    const orphanedPatternIds = new Set();
     for (const pat of sk.patterns) {
-      if (pat.sourceIds && pat.sourceIds.includes(id)) orphanedPatternIds.add(pat.id);
-    }
-    if (orphanedPatternIds.size) {
-      // Удаляем паттерн и все его копии РЕКУРСИВНО через removeEntity,
-      // чтобы использовать тот же код очистки (точки/ограничения/размеры)
-      const copiesToRemove = new Set();
-      for (const pat of sk.patterns) {
-        if (orphanedPatternIds.has(pat.id) && pat.copyIds) {
-          for (const cid of pat.copyIds) copiesToRemove.add(cid);
-        }
-      }
-      // Сначала удаляем паттерны из списка, чтобы рекурсия не зациклилась
-      sk.patterns = sk.patterns.filter((p) => !orphanedPatternIds.has(p.id));
-      // Затем рекурсивно удаляем копии
-      for (const cid of copiesToRemove) {
-        removeEntity(sk, cid);
-      }
-    } else {
-      // Удалённая сущность — копия какого-то паттерна: убираем её из copyIds
-      for (const pat of sk.patterns) {
-        if (pat.copyIds) pat.copyIds = pat.copyIds.filter((cid) => cid !== id);
-      }
+      if (pat.copyIds) pat.copyIds = pat.copyIds.filter((cid) => cid !== id);
     }
   }
   return true;

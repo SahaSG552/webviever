@@ -774,16 +774,18 @@ export function setPointAxis(sk, ids, axis, value) {
  * Отпечаток топологии исходников паттерна (P2, blocker 1).
  * Включает id сущностей, их типы и id точек. При изменении топологии
  * (split/merge/удаление) отпечаток меняется → копии перестраиваются.
+ * MISSING сущности ПРОПУСКАЮТ (не включаются в отпечаток), чтобы
+ * избежать повторных rebuild-циклов при удалении источника.
  *
  * @param {object} sk скетч
  * @param {number[]} sourceIds id исходных сущностей
- * @returns {string} отпечаток
+ * @returns {string} отпечаток (только существующие сущности)
  */
 function sourceFingerprint(sk, sourceIds) {
   const parts = [];
   for (const id of [...(sourceIds || [])].sort((a, b) => a - b)) {
     const e = M.entityOf(sk, id);
-    if (!e) { parts.push(`${id}:MISSING`); continue; }
+    if (!e) continue;  // Пропускаем MISSING — не включаем в отпечаток
     const pts = M.entityPoints(e).slice().sort((a, b) => a - b);
     parts.push(`${id}:${e.type}:${pts.join(',')}`);
   }
@@ -827,17 +829,24 @@ export function recalcPatterns(sk) {
   const dimsById = new Map();
   for (const d of (sk.dims || [])) if (d && d.id != null) dimsById.set(d.id, d);
 
-  for (const pat of sk.patterns) {
+  for (let pi = 0; pi < sk.patterns.length; pi++) {
+    const pat = sk.patterns[pi];
     let patUpdated = 0;
 
     // P2 blocker 1: проверка топологии исходников
     const currentFp = sourceFingerprint(sk, pat.sourceIds);
     if (pat.fingerprint && pat.fingerprint !== currentFp) {
       // Топология изменилась — ПЕРЕСТРАИВАЕМ копии с нуля
-      rebuilt++;
-      rebuildPatternCopies(sk, pat);
-      patUpdated++;
-      patternsTouched++;
+      const rebuiltOk = rebuildPatternCopies(sk, pat);
+      if (rebuiltOk) {
+        rebuilt++;
+        patUpdated++;
+        patternsTouched++;
+      } else {
+        // Паттерн retired (все исходники missing) — pi уже указывает на следующий
+        pi--;  // компенсируем сдвиг из-за splice
+        continue;
+      }
       continue;  // после rebuild больше ничего не делаем для этого паттерна
     }
     // Обновляем отпечаток (на случай, если он ещё не был сохранён)
@@ -948,14 +957,29 @@ export function recalcPatterns(sk) {
 /**
  * Перестроить копии паттерна с нуля по текущей source geometry (P2, blocker 1).
  * Вызывается при изменении топологии исходников (split/merge/удаление).
+ * ФИЛЬТРУЕТ missing source ID — если все исходники удалены, паттерн retired.
  *
  * @param {object} sk скетч
  * @param {object} pat паттерн
+ * @returns {boolean} true — паттерн перестроен, false — retired (все исходники missing)
  */
 function rebuildPatternCopies(sk, pat) {
+  // Фильтруем missing source ID
+  const validSources = (pat.sourceIds || []).filter(id => M.entityOf(sk, id));
+  if (validSources.length === 0) {
+    // Все исходники удалены — RETIRE паттерн (удаляем и копии)
+    const oldCopyIds = [...(pat.copyIds || [])];
+    for (const cid of oldCopyIds) M.removeEntity(sk, cid);
+    const idx = sk.patterns.indexOf(pat);
+    if (idx >= 0) sk.patterns.splice(idx, 1);
+    return false;
+  }
+  // Обновляем sourceIds, убирая missing
+  pat.sourceIds = validSources;
+
   // 1. Временно удаляем паттерн из списка, чтобы избежать рекурсии
   const idx = sk.patterns.indexOf(pat);
-  if (idx < 0) return;
+  if (idx < 0) return true;
   sk.patterns.splice(idx, 1);
 
   // 2. Удаляем все старые копии
@@ -978,7 +1002,7 @@ function rebuildPatternCopies(sk, pat) {
       continue;
     }
 
-    const r = cloneEntities(sk, pat.sourceIds, xf, {
+    const r = cloneEntities(sk, validSources, xf, {
       assoc: { patternId: pat.id, slotIndex: slot.index },
       rotDelta: slot.deg || 0,
     });
@@ -987,8 +1011,58 @@ function rebuildPatternCopies(sk, pat) {
 
   // 4. Обновляем паттерн
   pat.copyIds = allCopyIds;
-  pat.fingerprint = sourceFingerprint(sk, pat.sourceIds);
+  pat.fingerprint = sourceFingerprint(sk, validSources);
 
   // 5. Возвращаем паттерн в список
   sk.patterns.splice(idx, 0, pat);
+  return true;
+}
+
+/**
+ * Явно обновить sourceIds паттернов при split/merge (P2, topology review).
+ * Вызывается операциями split/merge ПОСЛЕ создания новых сущностей
+ * и ПЕРЕД удалением старых (или сразу после — рекalcPatterns разберётся).
+ *
+ * Для каждого паттерна, который ссылается на oldIds, заменяет их на newIds.
+ * Если паттерн ссылается на несколько oldIds, все они заменяются на newIds
+ * (split: один старый → несколько новых; merge: несколько старых → один новый).
+ *
+ * После обновления sourceIds паттерн помечается для rebuild:
+ * fingerprint обнуляется, чтобы recalcPatterns перестроил копии.
+ *
+ * @param {object} sk скетч
+ * @param {number[]} oldIds id удаляемых/заменяемых сущностей
+ * @param {number[]} newIds id новых сущностей (результат split/merge)
+ * @returns {number} количество обновлённых паттернов
+ */
+export function remapPatternSources(sk, oldIds, newIds) {
+  if (!sk.patterns || !sk.patterns.length) return 0;
+  const oldSet = new Set(oldIds || []);
+  const newList = [...(newIds || [])].filter(id => M.entityOf(sk, id));
+  if (!newList.length) return 0;  // нет валидных новых сущностей
+
+  let updated = 0;
+  for (const pat of sk.patterns) {
+    if (!pat.sourceIds) continue;
+    const hasOld = pat.sourceIds.some(id => oldSet.has(id));
+    if (!hasOld) continue;
+
+    // Заменяем oldIds на newIds (сохраняем порядок, dedup)
+    const newSources = [];
+    const seen = new Set();
+    for (const id of pat.sourceIds) {
+      if (oldSet.has(id)) {
+        for (const nid of newList) {
+          if (!seen.has(nid)) { seen.add(nid); newSources.push(nid); }
+        }
+      } else if (!seen.has(id)) {
+        seen.add(id);
+        newSources.push(id);
+      }
+    }
+    pat.sourceIds = newSources;
+    pat.fingerprint = '';  // обнуляем → recalcPatterns перестроит
+    updated++;
+  }
+  return updated;
 }

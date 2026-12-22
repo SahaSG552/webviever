@@ -12,6 +12,20 @@
 - **легаси-модули** `ui/drawtools.js`, `curvetools.js`, `optools.js`, `geomtools.js`,
   `misc-tools.js`, `dimtools.js`, `selecttools.js` + inline `downInner`.
 
+## Итог P2 (c022640)
+
+Кодовые gap'ы аудита закрыты: мост session preview, покрытие TOOL_INFO, NaN-guard и hist.sync;
+dim-сессии всех типов + chain ghost, единый `nextDimId`, удалён dead `dimSelection`;
+entity ghost для auxParallel/auxNormal/bisector/circle2tan (circle3tan — существующий overlay);
+params после коммита для fillet/offset, chamfer/connect/offsetMultiple, legacy drawing и трансформов,
+включая сохранение `cutAttach` при пересборке arc; ассоциативные copy/pattern с persistence,
+cloned constraints и topology remap для split/trim/connect; convert в реестре; aux hints/L и boolean ghost.
+
+Явно зафиксированные исключения contract (не silent gap): explode/convert — одношаговые операции,
+loop — операция выбора, assign — результат зависит от параметров, setpt/align/distribute — preselect
+и enum/number-ввод без курсорного шага. Безопасное retirement паттерна остаётся только когда все
+исходники удалены без замены. Ниже — исходный аудит 21.12 как историческая находка.
+
 ## Ключевые находки
 
 | группа | hints | preview | params | edit-after-create |
@@ -92,8 +106,10 @@ commit/edit с `hist.sync()` и grips.
      ghost деформации на клоне и hist.sync; selecttools получил cmd, nodeEdit
      показывает подсказку и сбрасывается в setTool. Новая база 2342/2340.
      Далее — **P2 edit-after-create** (grips ellipse/размеров, params после коммита).
-- **P2 — edit-after-create:** grips ellipse rx/ry и размеров на холсте; params после коммита
-  привязаны к геометрии; решение по ассоциативности copy/pattern; convert в реестр или удалить.
+- **P2 — edit-after-create: завершён.** grips ellipse rx/ry и размеров на холсте; params после
+  коммита привязаны к геометрии для fillet/offset, session operations, legacy drawing и трансформов;
+  copy/pattern ассоциативны с topology/constraint handling; convert добавлен в реестр. Итог и
+  документированные исключения — в разделе «Итог P2» выше.
 
 Критерий готовности каждого будущего tool-модуля: статическая проверка наличия
 def'ов hints/preview/params/edit + динамический e2e ghost preview.

@@ -56,7 +56,8 @@ curvetools, optools, geomtools, drawtools и selecttools.
 **P1-3 выполнен (444bf33)**: chain mode lifecycle (startDimChain/setTool/Esc) исправлен.
 **P1-4 выполнен (`c49e68f`, `d6b57aa`, `9452fdd`)**: onDynamic chamfer/connect/offsetMultiple,
 rubber (prompts/Dx/Dy/ghost/hist), selecttools (cmd + сброс nodeEdit). База тестов 2342/2340.
-Следующий этап — **P2**: edit-after-create (grips и params после коммита).
+**P2 завершён** (итог и документированные исключения — `docs/agents/2d-tool-audit.md`, раздел «Итог P2»).
+Далее по плану остаются Ф1 декомпозиция `ui.js` и Ф2b живой `ext`/синхронизация `panel.sketch ↔ panel.contour`.
 
 ## 2. Диагноз (факты аудита)
 

@@ -221,3 +221,174 @@ test('размер, измеряющий НЕ скопированную гео�
   MOD.copyEntities(sk, [idB], 0, 20);
   assert.equal(sk.dims.length, 1, 'чужой размер не копировался');
 });
+
+/* --- P2: ассоциативные копии --- */
+
+test('copyEntities — ассоциативная копия создаёт паттерн', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 10, 0);
+  const res = MOD.copyEntities(sk, [id], 5, 3, { associative: true });
+  assert.ok(res.patternId, 'patternId создан');
+  assert.equal(sk.patterns.length, 1, 'паттерн добавлен');
+  assert.equal(sk.patterns[0].type, 'copy');
+  assert.deepEqual(sk.patterns[0].sourceIds, [id]);
+  assert.equal(sk.patterns[0].copyIds.length, 1);
+  // Копия помечена _assoc метой
+  const copy = M.entityOf(sk, res.ids[0]);
+  assert.ok(copy.meta && copy.meta._assoc, 'у копии есть _assoc мета');
+  assert.equal(copy.meta._assoc.patternId, res.patternId);
+  assert.equal(copy.meta._assoc.sourceEntityId, id);
+  assert.equal(copy.meta._assoc.slotIndex, 1);
+});
+
+test('recalcPatterns — копия следует за правкой исходника (сдвиг)', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 10, 0);
+  const res = MOD.copyEntities(sk, [id], 5, 3, { associative: true });
+  const copyId = res.ids[0];
+  const copy = M.entityOf(sk, copyId);
+  const copyP1 = M.pointOf(sk, copy.p1);
+  assert.ok(near(copyP1.x, 5) && near(copyP1.y, 3), 'копия на месте (5,3)');
+
+  // Правим исходник: двигаем первую точку на (2, 1)
+  const orig = M.entityOf(sk, id);
+  const origP1 = M.pointOf(sk, orig.p1);
+  origP1.x = 2;
+  origP1.y = 1;
+
+  // Пересчитываем паттерны
+  MOD.recalcPatterns(sk);
+
+  // Копия должна следовать: (2+5, 1+3) = (7, 4)
+  const copyP1After = M.pointOf(sk, copy.p1);
+  assert.ok(near(copyP1After.x, 7) && near(copyP1After.y, 4),
+    `копия должна быть в (7,4), получилось (${copyP1After.x},${copyP1After.y})`);
+});
+
+test('recalcPatterns — копия следует за изменением длины линии', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 10, 0);
+  const res = MOD.copyEntities(sk, [id], 0, 20, { associative: true });
+  const copyId = res.ids[0];
+  const copy = M.entityOf(sk, copyId);
+
+  // Удлиняем исходную линию: вторая точка → (20, 0)
+  const orig = M.entityOf(sk, id);
+  const origP2 = M.pointOf(sk, orig.p2);
+  origP2.x = 20;
+
+  MOD.recalcPatterns(sk);
+
+  // Копия должна удлиниться так же: вторая точка → (20, 20)
+  const copyP2 = M.pointOf(sk, copy.p2);
+  assert.ok(near(copyP2.x, 20) && near(copyP2.y, 20),
+    `копия должна быть (20,20), получилось (${copyP2.x},${copyP2.y})`);
+});
+
+test('patternRect — ассоциативный массив создаёт паттерн', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 10, 0);
+  const res = MOD.patternRect(sk, [id], { count: 3, spacing: 20, dir: { x: 1, y: 0 }, associative: true });
+  assert.ok(res.ok);
+  assert.ok(res.patternId, 'patternId создан');
+  assert.equal(sk.patterns.length, 1);
+  assert.equal(sk.patterns[0].type, 'patternRect');
+  assert.equal(sk.patterns[0].copyIds.length, 2, 'две копии');
+  // Все копии помечены
+  for (const cid of res.ids) {
+    const e = M.entityOf(sk, cid);
+    assert.ok(e.meta && e.meta._assoc, `копия ${cid} имеет _assoc`);
+  }
+});
+
+test('recalcPatterns — прямоугольный массив следует за исходником', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 10, 0);
+  const res = MOD.patternRect(sk, [id], { count: 3, spacing: 20, dir: { x: 1, y: 0 }, associative: true });
+  assert.ok(res.ok);
+  const [copy1, copy2] = res.ids;
+
+  // Правим исходник: двигаем на (5, 5)
+  const orig = M.entityOf(sk, id);
+  const p1 = M.pointOf(sk, orig.p1);
+  p1.x = 5; p1.y = 5;
+  const p2 = M.pointOf(sk, orig.p2);
+  p2.x = 15; p2.y = 5;
+
+  MOD.recalcPatterns(sk);
+
+  // Копия 1 (смещение +20): должна быть в (25, 5)-(35, 5)
+  const c1 = M.entityOf(sk, copy1);
+  const c1p1 = M.pointOf(sk, c1.p1);
+  assert.ok(near(c1p1.x, 25) && near(c1p1.y, 5),
+    `копия 1: ожидали (25,5), got (${c1p1.x},${c1p1.y})`);
+
+  // Копия 2 (смещение +40): должна быть в (45, 5)-(55, 5)
+  const c2 = M.entityOf(sk, copy2);
+  const c2p1 = M.pointOf(sk, c2.p1);
+  assert.ok(near(c2p1.x, 45) && near(c2p1.y, 5),
+    `копия 2: ожидали (45,5), got (${c2p1.x},${c2p1.y})`);
+});
+
+test('patternCircular — ассоциативный круговой массив', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 10, 0, 20, 0);
+  const res = MOD.patternCircular(sk, [id], { center: { x: 0, y: 0 }, count: 4, angle: 360, associative: true });
+  assert.ok(res.ok);
+  assert.ok(res.patternId);
+  assert.equal(sk.patterns.length, 1);
+  assert.equal(sk.patterns[0].type, 'patternCirc');
+  assert.equal(sk.patterns[0].copyIds.length, 3, 'три копии');
+});
+
+test('recalcPatterns — круговой массив следует за правкой исходника', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 10, 0, 20, 0);
+  const res = MOD.patternCircular(sk, [id], { center: { x: 0, y: 0 }, count: 4, angle: 360, associative: true });
+  assert.ok(res.ok);
+  const [copy1] = res.ids; // первая копия повёрнута на 90°
+
+  // Правим исходник: двигаем всю линию на (0, 5)
+  const orig = M.entityOf(sk, id);
+  const p1 = M.pointOf(sk, orig.p1);
+  p1.x = 10; p1.y = 5;
+  const p2 = M.pointOf(sk, orig.p2);
+  p2.x = 20; p2.y = 5;
+
+  MOD.recalcPatterns(sk);
+
+  // Копия 1 (поворот на 90° вокруг (0,0)):
+  // Исходная точка (10,5) → поворот 90° → (-5, 10)
+  const c1 = M.entityOf(sk, copy1);
+  const c1p1 = M.pointOf(sk, c1.p1);
+  assert.ok(near(c1p1.x, -5) && near(c1p1.y, 10),
+    `копия 1: ожидали (-5,10), got (${c1p1.x},${c1p1.y})`);
+});
+
+test('patternById и patternsForEntities — поиск паттернов', () => {
+  const sk = M.createSketch();
+  const id1 = line(sk, 0, 0, 10, 0);
+  const id2 = line(sk, 0, 50, 10, 50);
+  const res1 = MOD.copyEntities(sk, [id1], 5, 0, { associative: true });
+  const res2 = MOD.copyEntities(sk, [id2], 0, 5, { associative: true });
+
+  const pat1 = M.patternById(sk, res1.patternId);
+  assert.ok(pat1);
+  assert.equal(pat1.type, 'copy');
+
+  const patsForId1 = M.patternsForEntities(sk, [id1]);
+  assert.equal(patsForId1.length, 1, 'один паттерн для id1');
+
+  const patsForCopy = M.patternsForEntities(sk, [res1.ids[0]]);
+  assert.equal(patsForCopy.length, 1, 'один паттерн для копии');
+});
+
+test('removePattern — удаление паттерна', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 10, 0);
+  const res = MOD.copyEntities(sk, [id], 5, 0, { associative: true });
+  assert.equal(sk.patterns.length, 1);
+  const removed = M.removePattern(sk, res.patternId);
+  assert.ok(removed);
+  assert.equal(sk.patterns.length, 0);
+});

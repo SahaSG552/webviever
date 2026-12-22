@@ -1631,6 +1631,9 @@ export function openSketchMode(node, deps) {
        и положение размерной линии — по факту. При правке самого размера
        (keepDimTargets) заданные значения не трогаем. */
     rebuildDims(sk, { follow: !keepDimTargets });
+    /* Ассоциативные копии (P2): пересчитываем копии по текущей геометры
+       исходников после каждого расчёта решателя. */
+    if (sk.patterns && sk.patterns.length) MOD.recalcPatterns(sk);
     lastSolve = r;
     return r;
   }
@@ -3763,7 +3766,7 @@ export function openSketchMode(node, deps) {
         msg = 'Зеркальных копий: ' + made.length;
       }
     } else if (kind === 'copy') {
-      made = MOD.copyEntities(sk, ids, dx, dy).ids;
+      made = MOD.copyEntities(sk, ids, dx, dy, { associative: true }).ids;
       msg = 'Копий: ' + made.length;
     } else if (kind === 'scale') {
       const r = MOD.scaleEntities(sk, ids, MS.base, MS.opts && MS.opts.k);
@@ -3771,18 +3774,19 @@ export function openSketchMode(node, deps) {
       msg = 'Масштаб K=' + (MS.opts && MS.opts.k);
     } else if (kind === 'patternRect') {
       const dir = MS.base && MS.p2 ? { x: MS.p2.x - MS.base.x, y: MS.p2.y - MS.base.y } : { x: 1, y: 0 };
-      const r = MOD.patternRect(sk, ids, Object.assign({}, MS.opts, { dir }));
+      const r = MOD.patternRect(sk, ids, Object.assign({}, MS.opts, { dir, associative: true }));
       if (!r.ok) { fail(r.error); draw(); return; }
       made = r.ids;
       msg = 'Копий массива: ' + r.count;
     } else if (kind === 'patternCirc') {
-      const r = MOD.patternCircular(sk, ids, Object.assign({}, MS.opts, { center: MS.center || { x: 0, y: 0 } }));
+      const r = MOD.patternCircular(sk, ids, Object.assign({}, MS.opts, { center: MS.center || { x: 0, y: 0 }, associative: true }));
       if (!r.ok) { fail(r.error); draw(); return; }
       made = r.ids;
       msg = 'Копий кругового массива: ' + r.count;
     }
     clearNonDriving();
     solveNow();
+    MOD.recalcPatterns(sk);
     hist.sync();
     state.sel = new Set(made);
     state.selGranular = false;

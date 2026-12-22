@@ -1,4 +1,4 @@
-const FIELDS = ['points', 'entities', 'constraints', 'dims', 'consts'];
+const FIELDS = ['points', 'entities', 'constraints', 'dims', 'consts', 'patterns'];
 
 function ascii(s) {
   return s.replace(/[\u007f-\uffff]/g, ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));

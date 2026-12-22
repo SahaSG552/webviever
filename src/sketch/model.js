@@ -23,7 +23,55 @@ function nextId(list) {
 }
 
 export function createSketch() {
-  return { v: 1, points: [], entities: [], constraints: [], dims: [] };
+  return { v: 1, points: [], entities: [], constraints: [], dims: [], patterns: [] };
+}
+
+/**
+ * Ассоциативные копии (P2): паттерн хранит связь копий с исходной геометрией.
+ * При правке исходника копии пересчитываются (recalcPatterns).
+ *
+ * Структура паттерна:
+ *   {
+ *     id: 'pat1',
+ *     type: 'copy' | 'patternRect' | 'patternCirc',
+ *     sourceIds: [1, 2],          // id исходных сущностей
+ *     copyIds: [3, 4, 5, 6],      // все id копий (плоский список)
+ *     params: { ... },            // параметры преобразования
+ *     slots: [                    // слоты: 0 — исходник, остальные — копии
+ *       { index: 0, xf: null },
+ *       { index: 1, offset: {x, y} },  // или { deg, center } для круга
+ *     ]
+ *   }
+ *
+ * Каждая копия помечается в meta: `_assoc: { patternId, sourceEntityId, slotIndex, pointMap }`.
+ * pointMap — отображение id точки исходника → id точки копии.
+ */
+
+export function addPattern(sk, pattern) {
+  if (!sk.patterns) sk.patterns = [];
+  const id = pattern.id || ('pat' + (sk.patterns.length + 1));
+  sk.patterns.push({ ...pattern, id });
+  return id;
+}
+
+export function removePattern(sk, patternId) {
+  if (!sk.patterns) return false;
+  const i = sk.patterns.findIndex(p => p.id === patternId);
+  if (i < 0) return false;
+  sk.patterns.splice(i, 1);
+  return true;
+}
+
+export function patternById(sk, patternId) {
+  return (sk.patterns || []).find(p => p.id === patternId) || null;
+}
+
+/** Все паттерны, затронутые набором сущностей (как источник или как копия). */
+export function patternsForEntities(sk, ids) {
+  const idSet = new Set(ids || []);
+  return (sk.patterns || []).filter(p =>
+    p.sourceIds.some(id => idSet.has(id)) || p.copyIds.some(id => idSet.has(id))
+  );
 }
 
 /**

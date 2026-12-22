@@ -85,3 +85,23 @@ test('дубликаты клавиш внутри реестра невозмо
   void COMMANDS;
   void CONSTRAINTS;
 });
+
+test('реестр: convert в COMMANDS (P2-3) — группа, иконка, без хоткея', () => {
+  const c = COMMANDS.find(x => x.id === 'convert');
+  assert.ok(c, 'команда convert есть в реестре');
+  assert.equal(c.tool, 'convert', 'реализация — ui/misc-tools.js (state.tool === «convert»)');
+  assert.equal(c.group, 'edit', 'группа «Правка»');
+  assert.equal(c.icon, 'convert', 'иконка convert');
+  // все буквы и Shift-буквы заняты в реестре — безопасного хоткея нет
+  assert.equal(c.key, null, 'хоткей null (свободных клавиш нет)');
+  assert.equal(findCommand('convert')?.cmd.id, 'convert', 'командная строка: convert');
+  assert.equal(findCommand('cv')?.cmd.id, 'convert', 'командная строка: cv');
+  assert.equal(findCommand('conv')?.cmd.id, 'convert', 'командная строка: conv');
+  assert.equal(titleOf('convert'), c.title, 'название — из реестра');
+  assert.equal(toolName('convert'), c.title, 'toolName читает название из реестра');
+  // палитра генерируется из реестра: convert в группе «Правка», клавиша null
+  const edit = sketchPaletteGroups().find(g => g.id === 'edit');
+  const item = edit.items.find(i => i.id === 'convert');
+  assert.ok(item, 'convert есть в палитре (группа «Правка»)');
+  assert.equal(item.key || null, null, 'в палитре клавиши нет');
+});

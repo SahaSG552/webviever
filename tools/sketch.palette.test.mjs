@@ -15,7 +15,7 @@ test('палитра: состав инструментов', () => {
   const ids = items.map(i => i.id);
   for (const want of [
     'select', 'line', 'polyline', 'rect', 'circle', 'arc', 'ellipse', 'spline',
-    'trim', 'extend', 'offset', 'fillet', 'cutout', 'union', 'subtract', 'intersect',
+    'trim', 'extend', 'offset', 'fillet', 'cutout', 'union', 'subtract', 'intersect', 'convert',
     'xline', 'auxParallel', 'auxNormal', 'bisector', 'rubber',
     'coincident', 'horizontal', 'vertical', 'parallel', 'perpendicular',
     'equalLength', 'equalRadius', 'fixPoint',

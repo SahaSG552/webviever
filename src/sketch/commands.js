@@ -94,6 +94,11 @@ export const COMMANDS = [
   { id: 'connect', title: 'Соединить элементы (угол)', tool: 'connect', aliases: ['cn'], key: null, group: 'edit', icon: 'join' },
   { id: 'join', title: 'Соединить в контур', tool: 'join', aliases: ['jn'], key: 'Shift+O', group: 'edit', icon: 'join' },
   { id: 'explode', title: 'Разорвать контур', tool: 'explode', aliases: ['ex'], key: 'Shift+R', group: 'edit', icon: 'explode' },
+  /* Convert (ui/misc-tools.js): эллипс/сплайн → линии и дуги (fitArcs).
+     Хоткей — null: все буквы и все Shift-буквы заняты в реестре
+     (инструменты > ограничения > действия > панели), свободных нет;
+     как у loop/offsetMultiple/connect/assign/align/distribute/setpt. */
+  { id: 'convert', title: 'Convert в примитивы', tool: 'convert', aliases: ['cv', 'conv'], key: null, group: 'edit', icon: 'convert' },
   { id: 'union', title: 'Объединить контуры', tool: 'union', aliases: ['m'], key: 'M', group: 'edit', icon: 'union' },
   { id: 'subtract', title: 'Вычесть контур', tool: 'subtract', aliases: [], key: 'Shift+U', group: 'edit', icon: 'subtract' },
   { id: 'intersect', title: 'Пересечение контуров', tool: 'intersect', aliases: [], key: 'Shift+I', group: 'edit', icon: 'intersect' },

@@ -2357,8 +2357,10 @@ export function openSketchMode(node, deps) {
   }
 
   /* Названия инструментов — из единого реестра (commands.js: titleOf);
-     здесь только то, чего в реестре нет (устаревшие/служебные id). */
-  const TOOL_TITLE_EXTRA = { convert: 'Convert' };
+     здесь только то, чего в реестре нет (устаревшие/служебные id).
+     P2-3: convert перенесён в реестр (COMMANDS, group 'edit', key null),
+     его title берётся через titleOf — EXTRA больше не нужен. */
+  const TOOL_TITLE_EXTRA = {};
   const toolTitle = id => titleOf(id) || TOOL_TITLE_EXTRA[id] || id || '—';
 
   // инструменты, работающие по РЁБРАМ: им нужен посегментный выбор (Ctrl+Shift).

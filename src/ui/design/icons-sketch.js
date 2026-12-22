@@ -97,6 +97,10 @@ export const SKETCH_ICON_DRAWINGS = {
     `<path d="M2.5 20 6.5 15M10.5 10.5l2-2.6M16.5 4.5 20.5 2"/>` +
     `<g data-role="sub"><path d="M8 21h14M1.5 6l4-1"/></g>` +
     `<g data-role="move"><path d="M7.5 18.5 10 16M14.5 8 17 5.5"/></g>`,
+  convert:
+    `<path d="M2.5 17.5C5 10 8.5 9.5 10.5 14.5"/>` +
+    `<g data-role="sub"><path d="M13.5 19.5h7.5"/><path d="M14 13.5a3.5 3.5 0 0 1 7 0"/></g>` +
+    `<g data-role="move"><path d="M12 5h5M14.5 3l2.5 2-2.5 2"/></g>`,
 
   union:
     `<path d="M3 7h11v3.5h7V18H10v-3H3Z"/>` +

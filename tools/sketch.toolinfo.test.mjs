@@ -9,7 +9,8 @@
  * реестра, набор команд не меняется):
  *  • `dims` — в реестре это ACTION «Размеры по БАЗИС» (панель авторазмеров),
  *    а не команда; справочная запись TOOL_INFO оставлена;
- *  • `convert` — вне реестра (TOOL_TITLE_EXTRA в ui.js), решение в P2 аудита;
+ *  • `convert` — был вне реестра (TOOL_TITLE_EXTRA в ui.js); P2-3: добавлен
+ *    в COMMANDS (group 'edit', key null) с записью TOOL_INFO.convert;
  *  • `nodeEdit`, `grips` — состояния/возможности редактора, не команды.
  */
 import { test } from 'node:test';

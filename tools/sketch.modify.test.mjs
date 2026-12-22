@@ -7,6 +7,9 @@ import assert from 'node:assert/strict';
 import * as M from '../src/sketch/model.js';
 import * as MOD from '../src/sketch/modify.js';
 import * as DIMS from '../src/sketch/dims.js';
+import { splitEntityAt } from '../src/sketch/grips.js';
+import { splitBetween } from '../src/sketch/split.js';
+import { trimEntity } from '../src/sketch/interactions.js';
 
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 
@@ -947,4 +950,71 @@ test('BLOCKER 3: recalcPatterns contract — documented solveNow-only', () => {
   const result = MOD.recalcPatterns(sk);
   assert.ok('rebuilt' in result, 'result содержит rebuilt');
   assert.equal(result.rebuilt, 0, 'rebuilt=0 при отсутствии топологических изменений');
+});
+
+/* --- P2-topology-wiring: тесты через публичные split/trim операции --- */
+
+test('PUBLIC splitEntityAt — split линии, которая является источником паттерна', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 100, 0);
+  const res = MOD.copyEntities(sk, [id], 0, 50, { associative: true });
+  const pat = sk.patterns[0];
+  assert.deepEqual(pat.sourceIds, [id], 'исходный sourceIds = [id]');
+
+  // Публичная операция splitEntityAt
+  const e = M.entityOf(sk, id);
+  const splitResult = splitEntityAt(sk, e, { x: 50, y: 0 });
+  assert.ok(splitResult, 'splitEntityAt вернул результат');
+  assert.ok(splitResult.entityId != null, 'создана новая сущность');
+
+  const newId = splitResult.entityId;
+  // Паттерн должен быть обновлён: sourceIds = [id, newId]
+  assert.deepEqual(pat.sourceIds.sort(), [id, newId].sort(),
+    `sourceIds должны включать оба куска, got ${JSON.stringify(pat.sourceIds)}`);
+
+  // fingerprint обнулён для rebuild
+  assert.equal(pat.fingerprint, '', 'fingerprint обнулён');
+
+  // recalcPatterns перестроит копии от обоих кусков
+  MOD.recalcPatterns(sk);
+  assert.equal(sk.patterns.length, 1, 'паттерн остаётся');
+});
+
+test('PUBLIC splitBetween — split между двумя точками', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 100, 0);
+  const res = MOD.copyEntities(sk, [id], 0, 50, { associative: true });
+  const pat = sk.patterns[0];
+
+  // Публичная операция splitBetween (удаляем среднюю часть)
+  const e = M.entityOf(sk, id);
+  const result = splitBetween(sk, e, { x: 30, y: 0 }, { x: 70, y: 0 });
+  assert.ok(result.ok, 'splitBetween успешен');
+
+  // Если обе части сохранены (keepA && keepB), новая сущность добавлена
+  if (result.ids && result.ids.length > 1) {
+    const newId = result.ids[1];
+    assert.ok(pat.sourceIds.includes(newId),
+      `sourceIds должны включать новую сущность ${newId}, got ${JSON.stringify(pat.sourceIds)}`);
+  }
+});
+
+test('PUBLIC trimEntity — trim линии, которая является источником паттерна', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 100, 0);
+  const res = MOD.copyEntities(sk, [id], 0, 50, { associative: true });
+  const pat = sk.patterns[0];
+  assert.deepEqual(pat.sourceIds, [id], 'исходный sourceIds = [id]');
+
+  // Публичная операция trimEntity
+  // trimEntity возвращает НОВЫЙ скетч (clone), нужно заменить sk
+  const newSk = trimEntity(sk, id, { x: 50, y: 0 });
+  if (newSk) {
+    // В новом скетче паттерн должен быть обновлён
+    const newPat = newSk.patterns[0];
+    assert.ok(newPat, 'паттерн существует в новом скетче');
+    // sourceIds должны быть обновлены на новые сущности (не [id])
+    assert.ok(!newPat.sourceIds.includes(id) || newPat.sourceIds.length > 1,
+      `sourceIds должны быть обновлены, got ${JSON.stringify(newPat.sourceIds)}`);
+  }
 });

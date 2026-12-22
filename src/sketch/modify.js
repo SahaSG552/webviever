@@ -1018,51 +1018,5 @@ function rebuildPatternCopies(sk, pat) {
   return true;
 }
 
-/**
- * Явно обновить sourceIds паттернов при split/merge (P2, topology review).
- * Вызывается операциями split/merge ПОСЛЕ создания новых сущностей
- * и ПЕРЕД удалением старых (или сразу после — рекalcPatterns разберётся).
- *
- * Для каждого паттерна, который ссылается на oldIds, заменяет их на newIds.
- * Если паттерн ссылается на несколько oldIds, все они заменяются на newIds
- * (split: один старый → несколько новых; merge: несколько старых → один новый).
- *
- * После обновления sourceIds паттерн помечается для rebuild:
- * fingerprint обнуляется, чтобы recalcPatterns перестроил копии.
- *
- * @param {object} sk скетч
- * @param {number[]} oldIds id удаляемых/заменяемых сущностей
- * @param {number[]} newIds id новых сущностей (результат split/merge)
- * @returns {number} количество обновлённых паттернов
- */
-export function remapPatternSources(sk, oldIds, newIds) {
-  if (!sk.patterns || !sk.patterns.length) return 0;
-  const oldSet = new Set(oldIds || []);
-  const newList = [...(newIds || [])].filter(id => M.entityOf(sk, id));
-  if (!newList.length) return 0;  // нет валидных новых сущностей
-
-  let updated = 0;
-  for (const pat of sk.patterns) {
-    if (!pat.sourceIds) continue;
-    const hasOld = pat.sourceIds.some(id => oldSet.has(id));
-    if (!hasOld) continue;
-
-    // Заменяем oldIds на newIds (сохраняем порядок, dedup)
-    const newSources = [];
-    const seen = new Set();
-    for (const id of pat.sourceIds) {
-      if (oldSet.has(id)) {
-        for (const nid of newList) {
-          if (!seen.has(nid)) { seen.add(nid); newSources.push(nid); }
-        }
-      } else if (!seen.has(id)) {
-        seen.add(id);
-        newSources.push(id);
-      }
-    }
-    pat.sourceIds = newSources;
-    pat.fingerprint = '';  // обнуляем → recalcPatterns перестроит
-    updated++;
-  }
-  return updated;
-}
+// remapPatternSources определён в model.js (shared) и реэкспортируется отсюда
+export { remapPatternSources } from './model.js';

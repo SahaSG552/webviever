@@ -173,6 +173,7 @@ export function splitBetween(sk, e, pa, pb) {
   const keepB = d1 < 1 - SPLIT_EPS;    // кусок от второй точки до конца
   if (!keepA && !keepB) {
     M.removeEntity(sk, e.id);         // удаляется весь элемент
+    // P2: паттерн будет retired recalcPatterns (все исходники missing)
     return { ok: true, removed: true, ids: [] };
   }
   const ids = [e.id];
@@ -194,8 +195,11 @@ export function splitBetween(sk, e, pa, pb) {
       if (ne) M.setArcApex(sk, ne, null);        // у второй половины — своя
       M.setArcApex(sk, e, e.meta.apex);          // у первой — перенос старой
     }
+    // P2: ассоциативные паттерны — добавляем новую часть к sourceIds
+    if (nid != null) M.remapPatternSources(sk, [e.id], [e.id, nid]);
   } else if (keepA) {
     // обрезан с конца: хвост элемента исчезает вместе с размерами на нём
+    // (исходный ID сохраняется, fingerprint изменится → rebuild автоматически)
     const a1 = sp.at(d0);
     const mid = M.addPoint(sk, a1.x, a1.y);
     const tail = e.p2;
@@ -204,6 +208,7 @@ export function splitBetween(sk, e, pa, pb) {
     if (hadApex) M.setArcApex(sk, e, e.meta.apex);
   } else {
     // обрезан с начала: голова элемента исчезает
+    // (исходный ID сохраняется, fingerprint изменится → rebuild автоматически)
     const a2 = sp.at(d1);
     const mid = M.addPoint(sk, a2.x, a2.y);
     const head = e.p1;

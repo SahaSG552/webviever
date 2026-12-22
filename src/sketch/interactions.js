@@ -1,5 +1,6 @@
 import {
-  cloneSketch, entityOf, pointOf, addPoint, addLine, addArc, removeEntity, arcAngles, entityPoints
+  cloneSketch, entityOf, pointOf, addPoint, addLine, addArc, removeEntity, arcAngles, entityPoints,
+  remapPatternSources
 } from './model.js';
 
 const EPS = 1e-9;
@@ -187,6 +188,8 @@ export function trimEntity(sk, id, pick) {
     }
   }
   removeEntity(out, id);
+  // P2: ассоциативные паттерны — обновляем sourceIds на новые сущности
+  if (made.length) remapPatternSources(out, [id], made.filter(x => x != null));
   return made.length ? out : null;
 }
 

@@ -222,6 +222,8 @@ export function splitEntityAt(sk, e, p) {
     const tail = e.p2;
     e.p2 = mid;
     const nid = M.addLine(sk, mid, tail, e.meta);
+    // P2: ассоциативные паттерны — добавляем новую часть к sourceIds
+    if (nid != null) M.remapPatternSources(sk, [e.id], [e.id, nid]);
     return { pointId: mid, entityId: nid };
   }
   if (e.type === 'arc') {
@@ -248,10 +250,14 @@ export function splitEntityAt(sk, e, p) {
       if (ne) M.setArcApex(sk, ne, null);        // у второй половины — своя
       M.setArcApex(sk, e, e.meta.apex);          // у первой — перенос старой
     }
+    // P2: ассоциативные паттерны — добавляем новую часть к sourceIds
+    if (nid != null) M.remapPatternSources(sk, [e.id], [e.id, nid]);
     return { pointId: mid, entityId: nid };
   }
   if (e.type === 'spline') {
     // сплайн идёт по точкам — вставляем вершину по ближайшему отрезку
+    // (сама сущность модифицируется, ID сохраняется — fingerprint изменится,
+    // recalcPatterns перестроит копии автоматически)
     const pts = e.pts || [];
     for (let i = 0; i < pts.length - 1; i++) {
       const a = M.pointOf(sk, pts[i]), b = M.pointOf(sk, pts[i + 1]);

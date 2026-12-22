@@ -486,6 +486,16 @@ export function openSketchMode(node, deps) {
     // а не только состояние инструмента.
     filletCommitted: null,  // { ids, r, side, mode, which, beforeJson }
     offsetCommitted: null,  // { idx, dist, mode, corners, beforeJson }
+    // P2-3: legacy drawing tools — params after commit привязаны к геометрии.
+    // Каждый комммит хранит снимок скетча ДО операции (beforeJson) и исходные
+    // параметры; правка поля в панели пересобирает геометрию из снимка.
+    ellipseCommitted: null,    // { c:{x,y}, rx, ry, beforeJson }
+    arcCommitted: null,        // { a:{x,y}, b:{x,y}, r, beforeJson }
+    slotCommitted: null,       // { variant, pts:[...], w, beforeJson }
+    polygonCommitted: null,    // { kind, center?|p0,p1?, r, n, beforeJson }
+    circle2tanCommitted: null, // { lineIds:[id1,id2], r, near:{x,y}, beforeJson }
+    rectRoundedCommitted: null,// { a:{x,y}, b:{x,y}, r, beforeJson }
+    cutoutCommitted: null,     // { pts:[...], beforeJson }
     // P2: params after commit сессионных операций (chamfer/connect/offsetMultiple,
     // ui/sessions.js): снимок скетча ДО операции + параметры коммита.
     sessionCommitted: null  // { tool, ids|entityId, params, beforeJson }
@@ -520,10 +530,17 @@ export function openSketchMode(node, deps) {
       const hasSk = snap && typeof snap === 'object' && snap.sk;
       sk = hasSk ? snap.sk : snap;
       sk.owner = state.activeEntity;   // мир активной сущности переживает отмену
-      /* P2-2: отмена/повтор сбрасывает комммитнутые операции — их снимок
+      /* P2-2/P2-3: отмена/повтор сбрасывает комммитнутые операции — их снимок
          beforeJson больше не соответствует текущему скетчу. */
       state.filletCommitted = null;
       state.offsetCommitted = null;
+      state.ellipseCommitted = null;
+      state.arcCommitted = null;
+      state.slotCommitted = null;
+      state.polygonCommitted = null;
+      state.circle2tanCommitted = null;
+      state.rectRoundedCommitted = null;
+      state.cutoutCommitted = null;
       state.sessionCommitted = null;
       if (hasSk) {
         // кромки: обратно в живую панель и в зеркала сеанса
@@ -2484,6 +2501,8 @@ export function openSketchMode(node, deps) {
       commitCircle, commitCircle2, commitCircle3, finishChain,
       parseRadius, parseWH, FAM, circumcircle3,
       applyChamferBetween, applyConnect, applyOffset, loopsOf,
+      // P2-3: params after commit для rectRounded (легаси drawing tool)
+      reapplyRectRounded,
       // dim-сессия (P1-1): коммит через createDim хоста (hist.sync внутри),
       // вершины резолвятся тем же nearestPointId (6 px), что в легаси-потоке
       createDim, nearestPointId: pt => nearestPointId(pt, 6),
@@ -3051,16 +3070,23 @@ export function openSketchMode(node, deps) {
   }
 
   function commitEllipse(c, rx, ry) {
+    /* P2-3: снимок скетча ДО операции — при правке параметра после коммита
+       восстанавливаем его и пересобираем эллипс с новыми полуосями. */
+    const beforeJson = JSON.stringify(sk);
     M.addEllipse(sk, usePoint(c), rx, ry, 0);
     state.tmp = [];
     state.preview = null;
-    cmd.param(null);
-    cmd.set(0, 'Укажите центр эллипса');
-    solveNow(); draw();
-    toast('Эллипс построен', 'ok');
+    state.ellipseCommitted = { c: { x: c.x, y: c.y }, rx, ry, beforeJson };
+    setupEllipseParams();
+    cmd.set(0, 'Эллипс построен. Измените a×b — геометрия пересчитается, или укажите новый центр');
+    solveNow(); hist.sync(); draw(); refreshPanel();
+    toast('Эллипс построен: ' + rx.toFixed(1) + '×' + ry.toFixed(1), 'ok');
   }
 
   function commitArc(a, b, r) {
+    /* P2-3: снимок скетча ДО операции — при правке R пересобираем дугу
+       из снимка с новым радиусом. */
+    const beforeJson = JSON.stringify(sk);
     const c = arcCenterAt(a, b, r);
     if (!c) { fail('Дуга не строится: точки на одной прямой'); return; }
     const dir = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 0;
@@ -3076,9 +3102,10 @@ export function openSketchMode(node, deps) {
     state.tmp = [];
     state.preview = null;
     state.arcRadius = 0;
-    cmd.param(null);
-    cmd.set(0, 'Укажите начало дуги');
-    solveNow(); draw();
+    state.arcCommitted = { a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, r, beforeJson };
+    setupArcParams();
+    cmd.set(0, 'Дуга построена. Измените R — геометрия пересчитается, или укажите начало новой дуги');
+    solveNow(); hist.sync(); draw(); refreshPanel();
     toast('Дуга построена: R' + r.toFixed(2), 'ok');
   }
 
@@ -3104,6 +3131,9 @@ export function openSketchMode(node, deps) {
 
   /** Скруглённый прямоугольник (solidcraft rectangle.rounded). */
   function commitRectRounded(a, b, r) {
+    /* P2-3: снимок скетча ДО операции — при правке R пересобираем
+       скруглённый прямоугольник из снимка. */
+    const beforeJson = JSON.stringify(sk);
     const g = FAM.rectRounded(a, b, r);
     if (!g) { fail('Радиус скругления не помещается в прямоугольник'); return; }
     const ls = g.sides.map(s => M.addLine(sk, usePoint(s.a), usePoint(s.b)));
@@ -3124,60 +3154,71 @@ export function openSketchMode(node, deps) {
       M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(ls[i]), M.E(arc)] });
       M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(ls[(i + 3) % 4]), M.E(arc)] });
     }
-    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
-    cmd.set(0, 'Укажите угол прямоугольника');
-    solveNow(); draw();
+    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null;
+    state.rectRoundedCommitted = { a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, r: g.r, beforeJson };
+    setupRectRoundedParams();
+    cmd.set(0, 'Скруглённый прямоугольник построен. Измените R — геометрия пересчитается, или укажите новый угол');
+    solveNow(); hist.sync(); draw(); refreshPanel();
     toast('Скруглённый прямоугольник построен: R' + g.r.toFixed(2), 'ok');
   }
 
   /** Слот (solidcraft slot.*): lines + arcs + касание. */
-  function commitSlot(g) {
+  function commitSlot(g, raw) {
     if (!g) { fail('Слот не строится: проверьте размеры'); return; }
-    const ls = g.lines.map(s => M.addLine(sk, usePoint(s.a), usePoint(s.b)));
-    /* Вершина дуги (итерация 46): у дуги скругления/слота — своя
-       точка-вершина (её можно перетащить — инверсия четверти). */
-    const as = g.arcs.map(x => {
-      const id = M.addArc(sk, usePoint(x.c), usePoint(x.a), usePoint(x.b), x.r, x.dir);
-      const ent = id != null ? M.entityOf(sk, id) : null;
-      if (ent) M.setArcApex(sk, ent, null);
-      return id;
-    });
-    // касание: каждая прямая — с обеими дугами (solidcraft: tangent × 4)
-    for (const l of ls) {
-      if (!l) continue;
-      for (const a of as) {
-        if (!a) continue;
-        M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(l), M.E(a)] });
-      }
-    }
-    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
-    cmd.set(0, 'Укажите точку');
-    solveNow(); draw();
+    /* P2-3: снимок скетча ДО операции — при правке W пересобираем слот
+       из снимка с новой шириной. raw — исходные параметры построения. */
+    const beforeJson = JSON.stringify(sk);
+    applySlotGeometry(g);
+    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null;
+    const committedW = raw && raw.w != null ? raw.w
+      : (g.arcs.length === 2 && Math.abs(g.arcs[0].c.x - g.arcs[1].c.x) < 1e-9
+        && Math.abs(g.arcs[0].c.y - g.arcs[1].c.y) < 1e-9
+        ? g.arcs[0].r - g.arcs[1].r  // slotArc: outer.r − inner.r
+        : g.arcs[0] ? g.arcs[0].r * 2 : 10);  // stadium: 2 * r
+    state.slotCommitted = { raw: raw || null, w: committedW, beforeJson };
+    setupSlotParams();
+    cmd.set(0, 'Слот построен. Измените W — геометрия пересчитается, или укажите новую точку');
+    solveNow(); hist.sync(); draw(); refreshPanel();
     toast('Слот построен', 'ok');
   }
 
   /** Многоугольник (solidcraft polygon.*). */
-  function commitPolygon(pts) {
+  function commitPolygon(pts, raw) {
     if (!pts || pts.length < 3) { fail('Многоугольник не строится'); return; }
+    /* P2-3: снимок скетча ДО операции — при правке R*N пересобираем
+       многоугольник из снимка с новыми параметрами. */
+    const beforeJson = JSON.stringify(sk);
     const ids = pts.map(q => usePoint(q));
     for (let i = 0; i < ids.length; i++) M.addLine(sk, ids[i], ids[(i + 1) % ids.length]);
-    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
-    cmd.set(0, 'Укажите центр многоугольника');
-    solveNow(); draw();
+    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null;
+    state.polygonCommitted = { raw: raw || null, n: pts.length, beforeJson };
+    setupPolygonParams();
+    cmd.set(0, 'Многоугольник построен. Измените R*N — геометрия пересчитается, или укажите новый центр');
+    solveNow(); hist.sync(); draw(); refreshPanel();
     toast('Многоугольник построен: ' + pts.length + ' сторон', 'ok');
   }
 
   /** Окружность, касательная к двум сторонам (solidcraft circle.two_tangent). */
   function commitCircle2tan(lines, r, near) {
+    /* P2-3: снимок скетча ДО операции — при правке R пересобираем окружность
+       из снимка с новым радиусом. Стороны — по lineId (существуют в снимке). */
+    const beforeJson = JSON.stringify(sk);
     const c = FAM.circleTangentTwo(lines, r, near);
     if (!c) { fail('Нет окружности, касательной к обеим сторонам'); return; }
     const cid = M.addCircle(sk, usePoint({ x: c.x, y: c.y }), c.r);
     for (const l of lines) {
       M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(l.lineId), M.E(cid)] });
     }
-    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null; cmd.param(null);
-    cmd.set(0, 'Укажите центр окружности');
-    solveNow(); draw();
+    state.tmp = []; state.preview = null; state.previewShape = null; state.previewPolys = null;
+    state.circle2tanCommitted = {
+      lineIds: lines.map(l => l.lineId),
+      r: c.r,
+      near: near ? { x: near.x, y: near.y } : null,
+      beforeJson
+    };
+    setupCircle2tanParams();
+    cmd.set(0, 'Окружность построена. Измените R — геометрия пересчитается, или укажите новые стороны');
+    solveNow(); hist.sync(); draw(); refreshPanel();
     toast('Окружность построена: R' + c.r.toFixed(2), 'ok');
   }
 
@@ -3845,11 +3886,12 @@ export function openSketchMode(node, deps) {
 
   /** Вырез: прямоугольник по двум точкам или произвольный контур. */
   function commitCutout(pts) {
+    /* P2-3: снимок скетча ДО операции — при правке Ш×В пересобираем вырез
+       из снимка с новыми размерами. */
+    const beforeJson = JSON.stringify(sk);
     state.cutState = { pts: [] };
     state.tmp = [];
     state.preview = null;
-    cmd.param(null);
-    cmd.set(0, 'Укажите первый угол выреза');
     if (!pts || pts.length < 2) { fail('Нужны две точки выреза'); draw(); return; }
     const xs = pts.map(q => q.x), ys = pts.map(q => q.y);
     const x0 = Math.min(...xs), x1 = Math.max(...xs);
@@ -3865,6 +3907,17 @@ export function openSketchMode(node, deps) {
     const { res, rb } = withDimRebind(() => applyCutout(sk, prims));
     if (!res.ok) { fail('Вырез: ' + res.error); draw(); return; }
     clearNonDriving();
+    // для прямоугольного выреза храним угол и размеры — для правки Ш×В
+    const isSimpleRect = pts.length === 2;
+    state.cutoutCommitted = {
+      pts: pts.map(q => ({ x: q.x, y: q.y })),
+      w: x1 - x0,
+      h: y1 - y0,
+      isRect: isSimpleRect,
+      beforeJson
+    };
+    setupCutoutParams();
+    cmd.set(0, 'Вырез построен. Измените Ш×В — геометрия пересчитается, или укажите новый угол');
     solveNow(); hist.sync(); draw(); refreshPanel();
     toast(res.mode === 'notch'
       ? 'Частичный вырез в торце — выемка вычтена из контура'
@@ -4125,6 +4178,325 @@ export function openSketchMode(node, deps) {
       oneArc: F.mode === 'one',
       which: F.which || 'a'
     };
+  }
+
+  /* ========================================================================
+     P2-3: legacy drawing tools — params after commit.
+     Паттерн как reapplyFillet/reapplyOffset: комммит хранит снимок скетча
+     ДО операции (beforeJson) и исходные параметры; правка поля в панели
+     восстанавливает снимок и пересобирает геометрию с новыми параметрами.
+     ======================================================================== */
+
+  /** Панель эллипса после коммита: a×b. */
+  function setupEllipseParams() {
+    const C = state.ellipseCommitted;
+    if (!C) return;
+    cmd.setParams([{
+      key: 'ab', label: 'a×b', unit: 'мм',
+      value: `${C.rx.toFixed(1)}×${C.ry.toFixed(1)}`,
+      onEnter: v => {
+        const wh = parseWH(v);
+        if (!wh) { fail('Нужно два числа: a*b (например 120*60)'); return; }
+        reapplyEllipse({ rx: wh.w, ry: wh.h });
+      }
+    }]);
+  }
+
+  /** Пересобрать комммитнутый эллипс с новыми полуосями. */
+  function reapplyEllipse(patch) {
+    const C = state.ellipseCommitted;
+    if (!C) return;
+    const rx = patch.rx != null ? patch.rx : C.rx;
+    const ry = patch.ry != null ? patch.ry : C.ry;
+    sk = JSON.parse(C.beforeJson);
+    sk.owner = state.activeEntity;
+    M.addEllipse(sk, usePoint(C.c), rx, ry, 0);
+    clearNonDriving();
+    solveNow(); hist.sync(); draw(); refreshPanel();
+    state.ellipseCommitted = { ...C, rx, ry };
+    setupEllipseParams();
+    toast('Эллипс пересобран: ' + rx.toFixed(1) + '×' + ry.toFixed(1), 'ok');
+  }
+
+  /** Панель дуги после коммита: R. */
+  function setupArcParams() {
+    const C = state.arcCommitted;
+    if (!C) return;
+    cmd.setParams([{
+      key: 'R', label: 'R', unit: 'мм',
+      value: C.r.toFixed(2),
+      onEnter: v => {
+        const r = parseRadius(v);
+        if (r == null) { fail('Нужно число — радиус дуги'); return; }
+        reapplyArc({ r });
+      }
+    }]);
+  }
+
+  /** Пересобрать комммитнутую дугу с новым радиусом. */
+  function reapplyArc(patch) {
+    const C = state.arcCommitted;
+    if (!C) return;
+    const r = patch.r != null ? patch.r : C.r;
+    sk = JSON.parse(C.beforeJson);
+    sk.owner = state.activeEntity;
+    const a = C.a, b = C.b;
+    const c = arcCenterAt(a, b, r);
+    if (!c) { fail('Дуга не строится: точки на одной прямой'); draw(); return; }
+    const dir = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 0;
+    const mid = arcMidPoint(c, a, b, dir);
+    const apex = mid ? usePoint(mid) : null;
+    M.addArc(sk, usePoint(c), usePoint(a), usePoint(b), r, dir,
+      M.arcMeta(curveMeta(), apex));
+    clearNonDriving();
+    solveNow(); hist.sync(); draw(); refreshPanel();
+    state.arcCommitted = { ...C, r };
+    setupArcParams();
+    toast('Дуга пересобрана: R' + r.toFixed(2), 'ok');
+  }
+
+  /** Панель слота после коммита: W. */
+  function setupSlotParams() {
+    const C = state.slotCommitted;
+    if (!C) return;
+    cmd.setParams([{
+      key: 'W', label: 'W', unit: 'мм',
+      value: C.w.toFixed(1),
+      onEnter: v => {
+        const w = parseRadius(v);
+        if (w == null || w <= 0) { fail('Нужно число — ширина слота'); return; }
+        reapplySlot({ w });
+      }
+    }]);
+  }
+
+  /** Пересобрать комммитнутый слот с новой шириной. */
+  function reapplySlot(patch) {
+    const C = state.slotCommitted;
+    if (!C) return;
+    const w = patch.w != null ? patch.w : C.w;
+    const raw = C.raw;
+    if (!raw) { fail('Слот: исходные параметры утеряны'); draw(); return; }
+    sk = JSON.parse(C.beforeJson);
+    sk.owner = state.activeEntity;
+    let g = null;
+    if (raw.variant === 'slotArc') {
+      g = FAM.slotArc(raw.centre, raw.r, raw.a1, raw.a2, w, raw.dir);
+    } else if (raw.variant === 'slotOverall') {
+      g = FAM.slotOverall(raw.a, raw.b, w);
+    } else if (raw.variant === 'slotCenterPoint') {
+      g = FAM.slotCenterPoint(raw.a, raw.b, w);
+    } else {
+      g = FAM.slotStadium(raw.a, raw.b, w);
+    }
+    if (!g) { fail('Слот не строится: проверьте размеры'); draw(); return; }
+    applySlotGeometry(g);
+    clearNonDriving();
+    solveNow(); hist.sync(); draw(); refreshPanel();
+    state.slotCommitted = { ...C, w };
+    setupSlotParams();
+    toast('Слот пересобран: W' + w.toFixed(1), 'ok');
+  }
+
+  /** Применить геометрию слота (lines + arcs + касание) к текущему скетчу. */
+  function applySlotGeometry(g) {
+    const ls = g.lines.map(s => M.addLine(sk, usePoint(s.a), usePoint(s.b)));
+    const as = g.arcs.map(x => {
+      const id = M.addArc(sk, usePoint(x.c), usePoint(x.a), usePoint(x.b), x.r, x.dir);
+      const ent = id != null ? M.entityOf(sk, id) : null;
+      if (ent) M.setArcApex(sk, ent, null);
+      return id;
+    });
+    for (const l of ls) {
+      if (!l) continue;
+      for (const a of as) {
+        if (!a) continue;
+        M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(l), M.E(a)] });
+      }
+    }
+  }
+
+  /** Панель многоугольника после коммита: R*N. */
+  function setupPolygonParams() {
+    const C = state.polygonCommitted;
+    if (!C) return;
+    const raw = C.raw;
+    if (!raw) return;
+    let value, label;
+    if (raw.kind === 'edge') {
+      value = String(raw.n);
+      label = 'N';
+    } else {
+      value = `${raw.r.toFixed(1)}*${raw.n}`;
+      label = 'R*N';
+    }
+    cmd.setParams([{
+      key: raw.kind === 'edge' ? 'N' : 'RN', label, unit: raw.kind === 'edge' ? 'шт' : '',
+      value,
+      onEnter: v => {
+        if (raw.kind === 'edge') {
+          const n = parseInt(v, 10);
+          if (!(n >= 3)) { fail('Число сторон — от 3'); return; }
+          reapplyPolygon({ n });
+        } else {
+          const m = String(v).match(/(-?[0-9.]+)\s*\*\s*(-?[0-9]+)/);
+          if (!m) { fail('Нужно два числа: R*N (например 50*6)'); return; }
+          const r = Number(m[1]), n = parseInt(m[2], 10);
+          if (!(r > 0) || !(n >= 3)) { fail('Радиус — число, сторон — от 3'); return; }
+          reapplyPolygon({ r, n });
+        }
+      }
+    }]);
+  }
+
+  /** Пересобрать комммитнутый многоугольник с новыми параметрами. */
+  function reapplyPolygon(patch) {
+    const C = state.polygonCommitted;
+    if (!C) return;
+    const raw = C.raw;
+    if (!raw) { fail('Многоугольник: исходные параметры утеряны'); draw(); return; }
+    const n = patch.n != null ? patch.n : raw.n;
+    const r = patch.r != null ? patch.r : raw.r;
+    sk = JSON.parse(C.beforeJson);
+    sk.owner = state.activeEntity;
+    let pts = null;
+    if (raw.kind === 'edge') {
+      pts = FAM.polygonPoints('edge', { p0: raw.p0, p1: raw.p1, sides: n });
+    } else {
+      pts = FAM.polygonPoints(raw.kind, { center: raw.center, radius: r, sides: n });
+    }
+    if (!pts || pts.length < 3) { fail('Многоугольник не строится'); draw(); return; }
+    const ids = pts.map(q => usePoint(q));
+    for (let i = 0; i < ids.length; i++) M.addLine(sk, ids[i], ids[(i + 1) % ids.length]);
+    clearNonDriving();
+    solveNow(); hist.sync(); draw(); refreshPanel();
+    state.polygonCommitted = { ...C, raw: { ...raw, n, r: r != null ? r : raw.r } };
+    setupPolygonParams();
+    toast('Многоугольник пересобран: ' + pts.length + ' сторон', 'ok');
+  }
+
+  /** Панель окружности к двум сторонам после коммита: R. */
+  function setupCircle2tanParams() {
+    const C = state.circle2tanCommitted;
+    if (!C) return;
+    cmd.setParams([{
+      key: 'R', label: 'R', unit: 'мм',
+      value: C.r.toFixed(2),
+      onEnter: v => {
+        const r = parseRadius(v);
+        if (r == null || r <= 0) { fail('Нужно число — радиус окружности'); return; }
+        reapplyCircle2tan({ r });
+      }
+    }]);
+  }
+
+  /** Пересобрать комммитнутую окружность к двум сторонам с новым радиусом. */
+  function reapplyCircle2tan(patch) {
+    const C = state.circle2tanCommitted;
+    if (!C) return;
+    const r = patch.r != null ? patch.r : C.r;
+    sk = JSON.parse(C.beforeJson);
+    sk.owner = state.activeEntity;
+    /* Стороны восстанавливаем по lineId из снимка. */
+    const lines = [];
+    for (const id of C.lineIds) {
+      const ln = lineOf(id);
+      if (!ln) { fail('Сторона не найдена в снимке'); draw(); return; }
+      lines.push(ln);
+    }
+    const c = FAM.circleTangentTwo(lines, r, C.near);
+    if (!c) { fail('Нет окружности, касательной к обеим сторонам'); draw(); return; }
+    const cid = M.addCircle(sk, usePoint({ x: c.x, y: c.y }), c.r);
+    for (const l of lines) {
+      M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(l.lineId), M.E(cid)] });
+    }
+    clearNonDriving();
+    solveNow(); hist.sync(); draw(); refreshPanel();
+    state.circle2tanCommitted = { ...C, r: c.r };
+    setupCircle2tanParams();
+    toast('Окружность пересобрана: R' + c.r.toFixed(2), 'ok');
+  }
+
+  /** Панель скруглённого прямоугольника после коммита: R. */
+  function setupRectRoundedParams() {
+    const C = state.rectRoundedCommitted;
+    if (!C) return;
+    cmd.setParams([{
+      key: 'R', label: 'R', unit: 'мм',
+      value: C.r.toFixed(2),
+      onEnter: v => {
+        const r = parseRadius(v);
+        if (r == null || r <= 0) { fail('Нужен радиус скругления'); return; }
+        reapplyRectRounded({ r });
+      }
+    }]);
+  }
+
+  /** Пересобрать комммитнутый скруглённый прямоугольник с новым радиусом. */
+  function reapplyRectRounded(patch) {
+    const C = state.rectRoundedCommitted;
+    if (!C) return;
+    const r = patch.r != null ? patch.r : C.r;
+    sk = JSON.parse(C.beforeJson);
+    sk.owner = state.activeEntity;
+    const g = FAM.rectRounded(C.a, C.b, r);
+    if (!g) { fail('Радиус скругления не помещается в прямоугольник'); draw(); return; }
+    const ls = g.sides.map(s => M.addLine(sk, usePoint(s.a), usePoint(s.b)));
+    const as = g.arcs.map(x => {
+      const id = M.addArc(sk, usePoint(x.c), usePoint(x.a), usePoint(x.b), x.r, x.dir);
+      const ent = id != null ? M.entityOf(sk, id) : null;
+      if (ent) M.setArcApex(sk, ent, null);
+      return id;
+    });
+    for (let i = 0; i < 4; i++) {
+      const arc = as[i];
+      if (!arc) continue;
+      M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(ls[i]), M.E(arc)] });
+      M.addConstraint(sk, { type: 'tangentLineCircle', refs: [M.E(ls[(i + 3) % 4]), M.E(arc)] });
+    }
+    clearNonDriving();
+    solveNow(); hist.sync(); draw(); refreshPanel();
+    state.rectRoundedCommitted = { ...C, r: g.r };
+    setupRectRoundedParams();
+    toast('Скруглённый прямоугольник пересобран: R' + g.r.toFixed(2), 'ok');
+  }
+
+  /** Панель выреза после коммита: Ш×В. */
+  function setupCutoutParams() {
+    const C = state.cutoutCommitted;
+    if (!C || !C.isRect) return;
+    cmd.setParams([{
+      key: 'wh', label: 'Ш×В', unit: 'мм',
+      value: `${C.w.toFixed(1)}×${C.h.toFixed(1)}`,
+      onEnter: v => {
+        const wh = parseWH(v);
+        if (!wh) { fail('Нужно два числа: Ш*В (например 100*60)'); return; }
+        reapplyCutout({ w: wh.w, h: wh.h });
+      }
+    }]);
+  }
+
+  /** Пересобрать комммитнутый прямоугольный вырез с новыми размерами. */
+  function reapplyCutout(patch) {
+    const C = state.cutoutCommitted;
+    if (!C || !C.isRect) return;
+    const w = patch.w != null ? patch.w : C.w;
+    const h = patch.h != null ? patch.h : C.h;
+    if (w < 0.5 || h < 0.5) { fail('Вырез: слишком маленький'); draw(); return; }
+    sk = JSON.parse(C.beforeJson);
+    sk.owner = state.activeEntity;
+    /* Угол — минимальные координаты исходного прямоугольника. */
+    const xs = C.pts.map(q => q.x), ys = C.pts.map(q => q.y);
+    const x0 = Math.min(...xs), y0 = Math.min(...ys);
+    const prims = rectPrims(x0, y0, x0 + w, y0 + h);
+    const { res, rb } = withDimRebind(() => applyCutout(sk, prims));
+    if (!res.ok) { fail('Вырез: ' + res.error); draw(); return; }
+    clearNonDriving();
+    solveNow(); hist.sync(); draw(); refreshPanel();
+    state.cutoutCommitted = { ...C, w, h };
+    setupCutoutParams();
+    toast('Вырез пересобран: ' + w.toFixed(1) + '×' + h.toFixed(1), 'ok');
+    if (rb.rebound) toast('Размеры перепривязаны: ' + rb.rebound, 'ok');
   }
 
   /**
@@ -4748,10 +5120,17 @@ export function openSketchMode(node, deps) {
     state.pick = null;          // первый контур булевой операции — с новым инструментом сбрасывается
     state.rubber = null;        // состояние «резиновой нити»
     state.fillet = { ids: [], side: 'in', mode: 'both', which: 'a' };// сопряжение: элементы + сторона/режим
-    /* P2-2: смена инструмента сбрасывает комммитнутые операции — иначе панель
+    /* P2-2/P2-3: смена инструмента сбрасывает комммитнутые операции — иначе панель
        продолжала бы показывать параметры старой геометрии. */
     state.filletCommitted = null;
     state.offsetCommitted = null;
+    state.ellipseCommitted = null;
+    state.arcCommitted = null;
+    state.slotCommitted = null;
+    state.polygonCommitted = null;
+    state.circle2tanCommitted = null;
+    state.rectRoundedCommitted = null;
+    state.cutoutCommitted = null;
     state.sessionCommitted = null;
     state.offset = null;
     state.trim = { boundary: null, boundaryIds: null, keep: 'under' };// граница обрезки (элемент или весь контур) + режим «оставляемые части»

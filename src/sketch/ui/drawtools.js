@@ -61,6 +61,8 @@ export function createDrawToolsHandler(deps) {
        ------------------------------------------------------------------ */
     /* окружность, касательная к двум сторонам (solidcraft circle.two_tangent) */
     if (state.tool === 'circle' && state.variant === 'circle2tan') {
+      /* P2-3: клик начинает НОВУЮ операцию — сбрасываем комммитнутое. */
+      if (!state.tmp.length) state.circle2tanCommitted = null;
       const e = pickEntity(raw);
       const ln = e ? lineOf(e.id) : null;
       if (!ln) { fail('Укажите прямую сторону'); draw(); return true; }
@@ -102,6 +104,8 @@ export function createDrawToolsHandler(deps) {
 
     if (state.tool === 'ellipse') {
       if (!state.tmp.length) {
+        /* P2-3: клик начинает НОВУЮ операцию — сбрасываем комммитнутое. */
+        state.ellipseCommitted = null;
         state.tmp = [p];
         cmd.set(1, 'Задайте полуоси: ведите мышь или введите «a*b» и Enter');
         cmd.param({ label: 'a×b', unit: 'мм', value: '', onEnter: v => {
@@ -150,6 +154,8 @@ export function createDrawToolsHandler(deps) {
         return true;
       }
       if (!state.tmp.length) {
+        /* P2-3: клик начинает НОВУЮ операцию — сбрасываем комммитнутое. */
+        state.arcCommitted = null;
         state.tmp = [p];
         cmd.set(1, 'Задайте радиус (R): ведите мышь или введите значение и Enter');
         cmd.param({ label: 'R', unit: 'мм', value: '', onEnter: v => {
@@ -170,6 +176,8 @@ export function createDrawToolsHandler(deps) {
     }
     /* --- семейства solidcraft: слот, многоугольник, касательные --- */
     if (state.tool === 'slot') {
+      /* P2-3: клик начинает НОВУЮ операцию — сбрасываем комммитнутое. */
+      if (!state.tmp.length) state.slotCommitted = null;
       const SV = state.variant || 'slotC2C';
       if (SV === 'slotArc3pt') {
         state.tmp.push(p);
@@ -182,7 +190,8 @@ export function createDrawToolsHandler(deps) {
           cmd.param({ label: 'W', unit: 'мм', value: '10', onEnter: v => {
             const w = parseRadius(v);
             if (w == null || w <= 0) { fail('Нужно число — ширина слота'); return; }
-            commitSlot(FAM.slotArc(arc.centre, arc.r, arc.a1, arc.a2, w, arc.dir));
+            commitSlot(FAM.slotArc(arc.centre, arc.r, arc.a1, arc.a2, w, arc.dir),
+              { variant: 'slotArc', centre: { ...arc.centre }, r: arc.r, a1: arc.a1, a2: arc.a2, dir: arc.dir, w });
           } });
         }
         draw(); return true;
@@ -201,7 +210,8 @@ export function createDrawToolsHandler(deps) {
           const w = parseRadius(v);
           if (w == null || w <= 0) { fail('Нужно число — ширина слота'); return; }
           const sweep = Math.PI / 2;
-          commitSlot(FAM.slotArc(c, r, a1, a1 + sweep, w, true));
+          commitSlot(FAM.slotArc(c, r, a1, a1 + sweep, w, true),
+            { variant: 'slotArc', centre: { x: c.x, y: c.y }, r, a1, a2: a1 + sweep, dir: true, w });
         } });
         draw(); return true;
       }
@@ -220,7 +230,7 @@ export function createDrawToolsHandler(deps) {
             if (SV === 'slotOverall') g = FAM.slotOverall(a, b, w);
             else if (SV === 'slotCenterPoint') g = FAM.slotCenterPoint(a, b, w);
             else g = FAM.slotStadium(a, b, w);
-            commitSlot(g);
+            commitSlot(g, { variant: SV, a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, w });
           } });
         }
         draw(); return true;
@@ -229,6 +239,8 @@ export function createDrawToolsHandler(deps) {
       // как в inline-версии (ветка завершается без return, cascade идёт дальше).
     }
     if (state.tool === 'polygon') {
+      /* P2-3: клик начинает НОВУЮ операцию — сбрасываем комммитнутое. */
+      if (!state.tmp.length) state.polygonCommitted = null;
       const PV = state.variant || 'polyInscribed';
       if (PV === 'polyEdge') {
         if (state.tmp.length < 2) {
@@ -238,7 +250,8 @@ export function createDrawToolsHandler(deps) {
             cmd.param({ label: 'N', unit: 'шт', value: '6', onEnter: v => {
               const n = parseInt(v, 10);
               if (!(n >= 3)) { fail('Число сторон — от 3'); return; }
-              commitPolygon(FAM.polygonPoints('edge', { p0: state.tmp[0], p1: state.tmp[1], sides: n }));
+              commitPolygon(FAM.polygonPoints('edge', { p0: state.tmp[0], p1: state.tmp[1], sides: n }),
+                { kind: 'edge', p0: { ...state.tmp[0] }, p1: { ...state.tmp[1] }, n });
             } });
           }
           draw(); return true;
@@ -254,7 +267,9 @@ export function createDrawToolsHandler(deps) {
           const r = Number(m[1]), n = parseInt(m[2], 10);
           if (!(r > 0) || !(n >= 3)) { fail('Радиус — число, сторон — от 3'); return; }
           commitPolygon(FAM.polygonPoints(PV === 'polyCircumscribed' ? 'circumscribed' : 'inscribed',
-            { center: state.tmp[0], radius: r, sides: n }));
+            { center: state.tmp[0], radius: r, sides: n }),
+            { kind: PV === 'polyCircumscribed' ? 'circumscribed' : 'inscribed',
+              center: { ...state.tmp[0] }, r, n });
         } });
         draw(); return true;
       }

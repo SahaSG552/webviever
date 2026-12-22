@@ -197,6 +197,26 @@ export function startSketchSession(tool, variant, ctx) {
       refreshDynamic(s);
       return;
     }
+    /* P2-3: rectRounded — params после коммита легаси drawing tool.
+       На первом шаге перезапущенной сессии показываем комммитнутый R
+       вместо полей шага; правка пересобирает геометрию из снимка.
+       Как только сессия берёт новые точки (шаг > 0), комммит снимается. */
+    const RC = ctx.state && ctx.state.rectRoundedCommitted;
+    if (s.idx > 0 && RC) ctx.state.rectRoundedCommitted = null;
+    if (s.idx === 0 && s.def.tool === 'rect' && (s.def.variant === 'rectRounded' || !s.def.variant)
+      && RC) {
+      cmd.set(0, 'Скруглённый прямоугольник построен. Измените R — геометрия пересчитается, или укажите первый угол');
+      cmd.setParams([{
+        key: 'R', label: 'R', unit: 'мм',
+        value: RC.r.toFixed(2),
+        onEnter: v => {
+          const r = ctx.parseRadius(v);
+          if (r == null || r <= 0) { ctx.fail('Нужен радиус скругления'); return; }
+          if (ctx.reapplyRectRounded) ctx.reapplyRectRounded({ r });
+        }
+      }]);
+      return;
+    }
     /* числовая альтернатива точечного шага — st.number; сам NUMBER-шаг —
        своя спецификация (label/parse/min прямо на шаге) */
     const num = st && st.get === GET.NUMBER ? st : (st && st.number);

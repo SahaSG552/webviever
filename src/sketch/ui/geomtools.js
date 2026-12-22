@@ -126,6 +126,8 @@ export function createGeomToolsHandler(deps) {
          либо произвольный контур — последовательностью вершин (Enter — замкнуть). */
       const C = state.cutState || (state.cutState = { pts: [] });
       if (!C.pts.length) {
+        /* P2-3: клик начинает НОВУЮ операцию — сбрасываем комммитнутое. */
+        state.cutoutCommitted = null;
         C.pts = [p];
         cmd.set(1, 'Задайте размеры выреза (Ш*В) или укажите вершины контура (Enter — замкнуть)');
         cmd.param({ label: 'Ш×В', unit: 'мм', value: '', onEnter: v => {

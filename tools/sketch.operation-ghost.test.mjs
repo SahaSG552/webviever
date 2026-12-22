@@ -76,7 +76,7 @@ function makeHarness(overrides = {}) {
     view3d: { pan: () => {} },
     draw: () => calls.push('draw'),
     localOf: () => overrides.raw || { x: 5, y: 5 },
-    isManipulating: () => false,
+    isManipulating: () => state.tool !== 'select' || !!state.session || !!state.drag,
     snapPoint: p => p,
     screenOf: p => p,
     cmdBar: { setCursor: () => {} },
@@ -332,6 +332,132 @@ test('D5: edge — задокументировано, что hover preview уж
     new URL('../src/sketch/ui/optools.js', import.meta.url), 'utf-8');
   assert.ok(src.includes('hoverEdge подсвечивает ребро'),
     'optools.js содержит комментарий про edge hover preview');
+});
+
+// --- Dim chain ghost preview ---
+
+/** Создать скетч с точками для dim chain тестов. */
+function makeSketchWithPoints() {
+  const sk = M.createSketch();
+  const p1 = M.addPoint(sk, 0, 0);
+  const p2 = M.addPoint(sk, 50, 0);
+  const p3 = M.addPoint(sk, 100, 0);
+  const p4 = M.addPoint(sk, 100, 50);
+  return { sk, pointIds: [p1, p2, p3, p4] };
+}
+
+test('DC1: dim chain — после выбора вершин ghost показывает цепочку размеров', () => {
+  const { sk, pointIds } = makeSketchWithPoints();
+  const h = makeHarness({ sk });
+  h.state.tool = 'dim';
+  h.state.dimChainMode = 'chain';
+  h.state.dimType = 'linear';
+  h.state.dimAxis = 'x';
+  h.state.tmp = [pointIds[0], pointIds[1]]; // две вершины уже выбраны
+
+  h.move(ev(75, 30)); // курсор в позиции третьей вершины
+
+  assert.ok(h.state.preview, 'preview установлен (chain polyline)');
+  assert.ok(Array.isArray(h.state.preview), 'preview — массив точек');
+  assert.equal(h.state.preview.length, 3, 'chain polyline: 2 выбранные + курсор');
+  assert.ok(h.state.previewPolys, 'previewPolys установлен (dimension ghosts)');
+  assert.ok(h.state.previewPolys.length > 0, 'есть dimension ghost полилинии');
+});
+
+test('DC2: dim chain — base mode ghost от первой вершины', () => {
+  const { sk, pointIds } = makeSketchWithPoints();
+  const h = makeHarness({ sk });
+  h.state.tool = 'dim';
+  h.state.dimChainMode = 'base';
+  h.state.dimType = 'linear';
+  h.state.dimAxis = 'x';
+  h.state.tmp = [pointIds[0], pointIds[1], pointIds[2]];
+
+  h.move(ev(100, 30));
+
+  assert.ok(h.state.preview, 'preview установлен');
+  assert.ok(h.state.previewPolys, 'previewPolys установлен');
+  // base mode: размеры от первой точки до каждой следующей
+  assert.ok(h.state.previewPolys.length >= 2, 'как минимум 2 dimension ghost');
+});
+
+test('DC3: dim chain — aligned axis ghost', () => {
+  const { sk, pointIds } = makeSketchWithPoints();
+  const h = makeHarness({ sk });
+  h.state.tool = 'dim';
+  h.state.dimChainMode = 'chain';
+  h.state.dimType = 'aligned';
+  h.state.tmp = [pointIds[0], pointIds[1]];
+
+  h.move(ev(75, 30));
+
+  assert.ok(h.state.preview, 'preview установлен');
+  assert.ok(h.state.previewPolys, 'previewPolys установлен для aligned');
+});
+
+test('DC4: dim chain — курсор не рядом с вершиной, preview всё ещё показывает chain', () => {
+  const { sk, pointIds } = makeSketchWithPoints();
+  const h = makeHarness({ sk });
+  h.state.tool = 'dim';
+  h.state.dimChainMode = 'chain';
+  h.state.dimType = 'linear';
+  h.state.dimAxis = 'x';
+  h.state.tmp = [pointIds[0]]; // одна вершина
+
+  h.move(ev(200, 200)); // курсор далеко
+
+  assert.ok(h.state.preview, 'preview установлен (chain до курсора)');
+  assert.equal(h.state.preview.length, 2, 'одна вершина + курсор');
+});
+
+test('DC5: dim chain — ghost/commit согласованность (та же геометрия offset)', () => {
+  const { sk, pointIds } = makeSketchWithPoints();
+  const h = makeHarness({ sk });
+  h.state.tool = 'dim';
+  h.state.dimChainMode = 'chain';
+  h.state.dimType = 'linear';
+  h.state.dimAxis = 'x';
+  h.state.tmp = [pointIds[0], pointIds[1]];
+
+  h.move(ev(75, 30));
+
+  // Ghost должен содержать полилинии размерных линий
+  // (выносная + выносная + размерная = 3 полилинии на сегмент)
+  assert.ok(h.state.previewPolys, 'previewPolys установлен');
+  // Для 2 вершин + курсор = 2 сегмента, каждый даёт 3 полилинии = 6 всего
+  assert.equal(h.state.previewPolys.length, 6, '2 сегмента × 3 полилинии');
+});
+
+// --- Documentation tests: setpt/align/distribute — причина отсутствия ghost ---
+
+test('D6: setpt — задокументирована причина отсутствия ghost preview', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(
+    new URL('../src/sketch/ui/sessions.js', import.meta.url), 'utf-8');
+  assert.ok(src.includes('GHOST-PREVIEW: не требуется'),
+    'sessions.js содержит комментарий про setpt без ghost');
+  assert.ok(src.includes('pre-select'),
+    'причина: оперирует предвыбранным выделением');
+});
+
+test('D7: align — задокументирована причина отсутствия ghost preview', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(
+    new URL('../src/sketch/ui/sessions.js', import.meta.url), 'utf-8');
+  assert.ok(src.includes('GHOST-PREVIEW: не требуется'),
+    'sessions.js содержит комментарий про align без ghost');
+  assert.ok(src.includes('enum/number ввод'),
+    'причина: enum/number ввод через панель');
+});
+
+test('D8: distribute — задокументирована причина отсутствия ghost preview', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(
+    new URL('../src/sketch/ui/sessions.js', import.meta.url), 'utf-8');
+  assert.ok(src.includes('GHOST-PREVIEW: не требуется'),
+    'sessions.js содержит комментарий про distribute без ghost');
+  assert.ok(src.includes('ОДНОШАГОВАЯ'),
+    'причина: одношаговая операция');
 });
 
 // --- Preservation: существующие preview не сломаны ---

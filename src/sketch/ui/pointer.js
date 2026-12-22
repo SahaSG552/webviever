@@ -31,6 +31,47 @@ function tmpAllPoints(tmp) {
 }
 
 /**
+ * Ghost-полилинии для одного сегмента dim chain (аналог dimGhostPolys в
+ * sessions.js, но для цепочки). Строит выносные линии из вершин a/b к
+ * размерной линии на offset от базы и саму размерную линию.
+ *
+ * @param {object} a первая вершина {x,y}
+ * @param {object} b вторая вершина {x,y}
+ * @param {object} cursor текущая позиция курсора (для aligned — направление offset)
+ * @param {string} axis 'x'|'y'|'aligned'
+ * @param {number} offset расстояние размерной линии от вершин (мм)
+ * @param {number} side знак offset (+1/-1)
+ * @param {object|null} basePoint базовая точка для chain mode (первая вершина цепочки);
+ *   для axis 'x'/'y' размерная линия строится на одном уровне от basePoint
+ * @returns {Array<Array<{x,y}>>|null} полилинии [выносная a, выносная b, размерная] или null
+ */
+function dimChainSegGhost(a, b, cursor, axis, offset, side, basePoint) {
+  if (!a || !b) return null;
+  let a1, a2;
+  if (axis === 'x') {
+    const yLevel = basePoint ? basePoint.y + side * offset : (a.y + b.y) / 2 + side * offset;
+    a1 = { x: a.x, y: yLevel };
+    a2 = { x: b.x, y: yLevel };
+  } else if (axis === 'y') {
+    const xLevel = basePoint ? basePoint.x - side * offset : (a.x + b.x) / 2 - side * offset;
+    a1 = { x: xLevel, y: a.y };
+    a2 = { x: xLevel, y: b.y };
+  } else {
+    /* aligned: offset перпендикулярно отрезку a→b, направление от курсора */
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-9) return null;
+    const nx = -dy / len, ny = dx / len;
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const off = (cursor.x - mid.x) * nx + (cursor.y - mid.y) * ny;
+    const sign = off >= 0 ? 1 : -1;
+    a1 = { x: a.x + nx * offset * sign, y: a.y + ny * offset * sign };
+    a2 = { x: b.x + nx * offset * sign, y: b.y + ny * offset * sign };
+  }
+  return [[a, a1], [b, a2], [a1, a2]];
+}
+
+/**
  * Создать обработчики pointer-событий 2D-редактора.
  *
  * @param {object} deps явный интерфейс сессии (src/sketch/ui.js):
@@ -488,6 +529,53 @@ export function createPointerHandlers(deps) {
             }
           }
         }
+      }
+      draw();
+      return;
+    }
+    /* ЖИВОЙ ПРЕДПРОСМОТР dim chain: после выбора вершин курсор показывает
+       цепочку размеров, которая будет построена по Enter (buildDimChain).
+       state.tmp хранит ID вершин (не точки), поэтому tmpAllPoints=false —
+       нужна отдельная ветка. Фантом использует ту же геометрию offset,
+       что и dimChain (src/sketch/dims.js): выносные линии из вершин к
+       размерной линии на offset=20 мм, размерная линия между проекциями. */
+    if (state.tool === 'dim' && state.dimChainMode && state.dimChainMode !== 'single'
+        && state.tmp.length > 0) {
+      state.cursor = raw;
+      const sk = deps.sk();
+      state.preview = null;
+      state.previewShape = null;
+      state.previewPolys = null;
+      /* Resolve vertex IDs to points */
+      const pts = [];
+      for (const id of state.tmp) {
+        const p = M.pointOf(sk, id);
+        if (p) pts.push({ x: p.x, y: p.y });
+      }
+      if (pts.length > 0 && s) {
+        const cur = { x: s.x, y: s.y };
+        const axis = state.dimType === 'aligned' ? 'aligned' : (state.dimAxis || 'x');
+        const mode = state.dimChainMode === 'base' ? 'base' : 'chain';
+        const offset = 20, side = 1;
+        /* Chain polyline: picked points + cursor (prospective next point) */
+        const chainPts = pts.concat([cur]);
+        state.preview = chainPts;
+        /* Dimension ghost lines for each segment */
+        const polys = [];
+        if (mode === 'chain') {
+          for (let i = 0; i < chainPts.length - 1; i++) {
+            const gp = dimChainSegGhost(chainPts[i], chainPts[i + 1], cur, axis, offset, side, i === 0 ? pts[0] : null);
+            if (gp) polys.push(...gp);
+          }
+        } else {
+          /* base mode: from first point to each subsequent */
+          const base = pts[0];
+          for (let i = 1; i < chainPts.length; i++) {
+            const gp = dimChainSegGhost(base, chainPts[i], cur, axis, offset, side, base);
+            if (gp) polys.push(...gp);
+          }
+        }
+        if (polys.length) state.previewPolys = polys;
       }
       draw();
       return;

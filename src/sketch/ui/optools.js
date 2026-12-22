@@ -120,6 +120,9 @@ export function createOpToolsHandler(deps) {
     if (state.tool === 'offset') {
       const O = state.offset || (state.offset = { idx: -1, dist: 10, mode: 'free', corners: 'round' });
       if (O.idx < 0) {
+        /* P2-2: клик по холсту начинает НОВОЕ смещение — сбрасываем
+           комммитнутое, чтобы панель вернулась в режим нового построения. */
+        state.offsetCommitted = null;
         const e = pickEntity(raw);
         const loops = loopsOf(getSk());
         const idx = e ? loops.findIndex(l => l.entities.some(x => x.id === e.id)) : -1;
@@ -166,6 +169,9 @@ export function createOpToolsHandler(deps) {
          числом в панели параметров. */
       const F = state.fillet || (state.fillet = { ids: [], side: 'in', mode: 'both', which: 'a' });
       if (F.ids.length < 2) {
+        /* P2-2: клик по холсту начинает НОВОЕ скругление — сбрасываем
+           комммитнутое, чтобы панель вернулась в режим нового построения. */
+        state.filletCommitted = null;
         const cand = filletCandidates(s, raw);
         if (!cand.length) {
           fail('Укажите отрезок или вершину угла контура');

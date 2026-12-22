@@ -479,7 +479,13 @@ export function openSketchMode(node, deps) {
     mod: null,               // modify-операция solidcraft (зеркало/копия/масштаб/массив)
     lineType: 'normal',      // тип создаваемой линии: normal | aux | center | infinite
     modGhost: null,          // фантом результата modify-операции (solidcraft preview)
-    previewShape: null     // предпросмотр фигуры (окружность/эллипс/дуга)
+    previewShape: null,     // предпросмотр фигуры (окружность/эллипс/дуга)
+    // P2-2: параметры после коммита привязаны к созданной геометрии.
+    // filletCommitted/offsetCommitted хранят снимок скетча ДО операции и
+    // параметры коммита — правка поля в панели пересобирает геометрию,
+    // а не только состояние инструмента.
+    filletCommitted: null,  // { ids, r, side, mode, which, beforeJson }
+    offsetCommitted: null   // { idx, dist, mode, corners, beforeJson }
   };
   // мир активной сущности — новые построения попадают в него (model.js → ownerOf)
   sk.owner = state.activeEntity;
@@ -511,6 +517,10 @@ export function openSketchMode(node, deps) {
       const hasSk = snap && typeof snap === 'object' && snap.sk;
       sk = hasSk ? snap.sk : snap;
       sk.owner = state.activeEntity;   // мир активной сущности переживает отмену
+      /* P2-2: отмена/повтор сбрасывает комммитнутые операции — их снимок
+         beforeJson больше не соответствует текущему скетчу. */
+      state.filletCommitted = null;
+      state.offsetCommitted = null;
       if (hasSk) {
         // кромки: обратно в живую панель и в зеркала сеанса
         const lp = livePanel();
@@ -4093,51 +4103,132 @@ export function openSketchMode(node, deps) {
    * Панель сопряжения (БАЗИС §13.3.12): сторона (внутрь/наружу) и режим
    * «только одна дуга» — сопрягается ОДИН элемент из двух, второй остаётся
    * как был (НАША трактовка: в БАЗИС режим описан словами «одна дуга»).
+   *
+   * P2-2: если есть комммитнутое скругление (state.filletCommitted), панель
+   * показывает его параметры — их изменение пересобирает геометрию
+   * (reapplyFillet), а не только состояние инструмента.
    */
   function setupFilletParams() {
+    const C = state.filletCommitted;
     const F = state.fillet;
-    if (!F) return;
-    const prevR = cmd.paramValueOf('R');
+    if (!F && !C) return;
+    /* Режим правки комммитнутого скругления: параметры берём из комммита. */
+    const src = C || F;
+    const prevR = C ? String(C.r) : (cmd.paramValueOf('R') || '');
     /* Поле R — ПЕРВОЕМ: общий селектор параметра (.rcad-cmd-in) берёт первое
        поле, а «Сторона»/«Режим» — выпадающие списки. Порядок «сначала
        значение, потом варианты» — как у смещения (Dl первым). */
     const params = [
       {
-        key: 'R', label: 'R', unit: 'мм', value: prevR || '',
+        key: 'R', label: 'R', unit: 'мм', value: prevR,
         onEnter: v => {
           const r = parseRadius(v);
           if (r == null) { fail('Нужен радиус скругления'); return; }
-          commitFillet(F.ids, r, filletOpts());
+          if (C) reapplyFillet({ r });
+          else commitFillet(F.ids, r, filletOpts());
         }
       },
       {
-        key: 'side', label: 'Сторона', value: F.side,
+        key: 'side', label: 'Сторона', value: src.side,
         options: [{ v: 'in', t: 'Внутрь' }, { v: 'out', t: 'Наружу' }],
-        onChange: v => { F.side = v; draw(); }
+        onChange: v => {
+          if (C) reapplyFillet({ side: v });
+          else { F.side = v; draw(); }
+        }
       },
       {
-        key: 'mode', label: 'Режим', value: F.mode,
+        key: 'mode', label: 'Режим', value: src.mode,
         options: [{ v: 'both', t: 'Оба элемента' }, { v: 'one', t: 'Только одна дуга' }],
-        onChange: v => { F.mode = v; setupFilletParams(); draw(); }
+        onChange: v => {
+          if (C) reapplyFillet({ mode: v });
+          else { F.mode = v; setupFilletParams(); draw(); }
+        }
       }
     ];
-    if (F.mode === 'one') {
+    if (src.mode === 'one') {
       params.push({
         /* Выбор — ПО ОБХОДУ угла (каноническая пара filletPair), а не по порядку
            клика: результат не должен зависеть от того, что выбрано первым. */
-        key: 'which', label: 'Элемент', value: F.which,
+        key: 'which', label: 'Элемент', value: src.which,
         options: [{ v: 'a', t: 'До угла' }, { v: 'b', t: 'После угла' }],
-        onChange: v => { F.which = v; draw(); }
+        onChange: v => {
+          if (C) reapplyFillet({ which: v });
+          else { F.which = v; draw(); }
+        }
       });
     }
     cmd.setParams(params);
   }
 
+  /**
+   * P2-2: пересобрать комммитнутое скругление с новыми параметрами.
+   * Восстанавливаем скетч из снимка ДО операции и применяем заново.
+   * @param {object} patch { r?, side?, mode?, which? }
+   */
+  function reapplyFillet(patch) {
+    const C = state.filletCommitted;
+    if (!C) return;
+    const next = {
+      r: patch.r != null ? patch.r : C.r,
+      side: patch.side != null ? patch.side : C.side,
+      mode: patch.mode != null ? patch.mode : C.mode,
+      which: patch.which != null ? patch.which : C.which
+    };
+    /* Восстанавливаем скетч ДО операции */
+    sk = JSON.parse(C.beforeJson);
+    sk.owner = state.activeEntity;
+    const o = {
+      side: next.side,
+      oneArc: next.mode === 'one',
+      which: next.which
+    };
+    const shared = sharedVertex(C.ids[0], C.ids[1]);
+    const { res, rb } = withDimRebind(() => (shared
+      ? applyFillet(sk, C.ids[0], C.ids[1], next.r, o)
+      : applyFilletBetween(sk, C.ids[0], C.ids[1], next.r, o)));
+    if (!res.ok) { fail('Скругление: ' + res.error); draw(); return; }
+    clearNonDriving();
+    solveNow(); hist.sync(); draw(); refreshPanel();
+    /* Обновляем комммит с новыми параметрами */
+    state.filletCommitted = { ...C, ...next };
+    state.fillet = {
+      ids: [],
+      side: next.side,
+      mode: next.mode,
+      which: next.which
+    };
+    setupFilletParams();
+    const side = next.side === 'out' ? ', наружу' : '';
+    const mode = next.mode === 'one' ? ', одна дуга' : '';
+    toast('Скругление пересобрано: R' + next.r.toFixed(2) + side + mode, 'ok');
+    if (rb.rebound) toast('Размеры перепривязаны: ' + rb.rebound, 'ok');
+  }
+
   /** Применить сопряжение: общая вершина — скругление угла, иначе — тангенциальное. */
   function commitFillet(ids, r, opts) {
     const o = opts || {};
-    /* Настройки сохраняем для следующего сопряжения: инструмент остаётся
-       активным, и выбор «наружу»/«одна дуга» не должен слетать (CAD). */
+    if (!ids || ids.length < 2) { fail('Нужны два элемента для сопряжения'); draw(); return; }
+    /* P2-2: снимок скетча ДО операции — при правке параметра после коммита
+       восстанавливаем его и пересобираем геометрию с новыми параметрами. */
+    const beforeJson = JSON.stringify(sk);
+    const shared = sharedVertex(ids[0], ids[1]);
+    const { res, rb } = withDimRebind(() => (shared
+      ? applyFillet(sk, ids[0], ids[1], r, o)
+      : applyFilletBetween(sk, ids[0], ids[1], r, o)));
+    if (!res.ok) { fail('Скругление: ' + res.error); draw(); return; }
+    clearNonDriving();
+    solveNow(); hist.sync(); draw(); refreshPanel();
+    /* Параметры привязаны к созданной геометрии: инструмент остаётся в режиме
+       правки — панель показывает комммитнутые значения, их изменение
+       пересобирает скругление (см. reapplyFillet). */
+    state.filletCommitted = {
+      ids: [...ids],
+      r,
+      side: o.side || 'in',
+      mode: o.oneArc ? 'one' : 'both',
+      which: o.which || 'a',
+      beforeJson
+    };
     state.fillet = {
       ids: [],
       side: o.side || 'in',
@@ -4146,15 +4237,7 @@ export function openSketchMode(node, deps) {
     };
     state.previewShape = null;
     setupFilletParams();
-    cmd.set(0, 'Укажите первый элемент для сопряжения');
-    if (!ids || ids.length < 2) { fail('Нужны два элемента для сопряжения'); draw(); return; }
-    const shared = sharedVertex(ids[0], ids[1]);
-    const { res, rb } = withDimRebind(() => (shared
-      ? applyFillet(sk, ids[0], ids[1], r, o)
-      : applyFilletBetween(sk, ids[0], ids[1], r, o)));
-    if (!res.ok) { fail('Скругление: ' + res.error); draw(); return; }
-    clearNonDriving();
-    solveNow(); hist.sync(); draw(); refreshPanel();
+    cmd.set(0, 'Скругление построено. Измените R/сторона/режим — геометрия пересчитается, или укажите новые элементы');
     const side = o.side === 'out' ? ', наружу' : '';
     const mode = o.oneArc ? ', одна дуга' : '';
     toast('Скругление построено: R' + r.toFixed(2) + side + mode, 'ok');
@@ -4696,6 +4779,11 @@ export function openSketchMode(node, deps) {
     state.pick = null;          // первый контур булевой операции — с новым инструментом сбрасывается
     state.rubber = null;        // состояние «резиновой нити»
     state.fillet = { ids: [], side: 'in', mode: 'both', which: 'a' };// сопряжение: элементы + сторона/режим
+    /* P2-2: смена инструмента сбрасывает комммитнутые операции — иначе панель
+       продолжала бы показывать параметры старой геометрии. */
+    state.filletCommitted = null;
+    state.offsetCommitted = null;
+    state.offset = null;
     state.trim = { boundary: null, boundaryIds: null, keep: 'under' };// граница обрезки (элемент или весь контур) + режим «оставляемые части»
     state.join = { ids: [] };   // элементы для соединения (JOIN)
     state.explode = null;       // контур для разрыва (EXPLODE)
@@ -5185,45 +5273,98 @@ export function openSketchMode(node, deps) {
     ]);
   }
 
-  /** Панель параметров смещения: Dl + направление + соединения (БАЗИС §12.4). */
+  /**
+   * Панель параметров смещения: Dl + направление + соединения (БАЗИС §12.4).
+   *
+   * P2-2: если есть комммитнутое смещение (state.offsetCommitted), панель
+   * показывает его параметры — их изменение пересобирает геометрию
+   * (reapplyOffset), а не только состояние инструмента.
+   */
   function setupOffsetParams() {
+    const C = state.offsetCommitted;
     const O = state.offset;
-    if (!O) return;
+    if (!O && !C) return;
+    /* Режим правки комммитнутого смещения: параметры берём из комммита. */
+    const src = C || O;
     cmd.setParams([
       {
-        key: 'dist', label: 'Dl', unit: 'мм', value: String(O.dist),
+        key: 'dist', label: 'Dl', unit: 'мм', value: String(src.dist),
         onEnter: v => {
           const n = toNumber(v);
           if (n == null) { fail('Нужно расстояние'); return; }
-          O.dist = n;
-          updateOffsetPreview();
-          draw();
+          if (C) reapplyOffset({ dist: n });
+          else { O.dist = n; updateOffsetPreview(); draw(); }
         }
       },
       {
-        key: 'mode', label: 'Направление', value: O.mode,
+        key: 'mode', label: 'Направление', value: src.mode,
         options: [{ v: 'free', t: 'Свободное' }, { v: 'x', t: 'По X' }, { v: 'y', t: 'По Y' }],
-        onChange: v => { O.mode = v; updateOffsetPreview(); draw(); }
+        onChange: v => {
+          if (C) reapplyOffset({ mode: v });
+          else { O.mode = v; updateOffsetPreview(); draw(); }
+        }
       },
       {
-        key: 'corners', label: 'Соединения', value: O.corners,
+        key: 'corners', label: 'Соединения', value: src.corners,
         options: [
           { v: 'round', t: 'Сглаженная' },
           { v: 'sharp', t: 'Угловая' },
           { v: 'chamfer', t: 'Фаска' }
         ],
-        onChange: v => { O.corners = v; updateOffsetPreview(); draw(); }
+        onChange: v => {
+          if (C) reapplyOffset({ corners: v });
+          else { O.corners = v; updateOffsetPreview(); draw(); }
+        }
       }
     ]);
+  }
+
+  /**
+   * P2-2: пересобрать комммитнутое смещение с новыми параметрами.
+   * Восстанавливаем скетч из снимка ДО операции и применяем заново.
+   * @param {object} patch { dist?, mode?, corners? }
+   */
+  function reapplyOffset(patch) {
+    const C = state.offsetCommitted;
+    if (!C) return;
+    const next = {
+      dist: patch.dist != null ? patch.dist : C.dist,
+      mode: patch.mode != null ? patch.mode : C.mode,
+      corners: patch.corners != null ? patch.corners : C.corners
+    };
+    /* Восстанавливаем скетч ДО операции */
+    sk = JSON.parse(C.beforeJson);
+    sk.owner = state.activeEntity;
+    const loops = loopsOf(sk);
+    const L = loops[C.idx];
+    if (!L) { fail('Смещение: контур не найден'); draw(); return; }
+    const O = { idx: C.idx, dist: next.dist, mode: next.mode, corners: next.corners };
+    const d = signedOffsetDist(O, L, state.cursor);
+    const { res, rb } = withDimRebind(() =>
+      applyOffset(sk, C.idx, d, false, { mode: next.mode, corners: next.corners || 'round' }));
+    if (!res.ok) { toast('Смещение: ' + res.error, 'err'); draw(); return; }
+    clearNonDriving();
+    solveNow();
+    hist.sync();
+    draw();
+    refreshPanel();
+    /* Обновляем комммит с новыми параметрами */
+    state.offsetCommitted = { ...C, ...next };
+    state.offset = null;
+    state.previewPolys = null;
+    setupOffsetParams();
+    const dir = next.mode === 'x' ? 'по X ' : next.mode === 'y' ? 'по Y ' : '';
+    toast('Смещение пересобрано: ' + dir + Math.abs(d).toFixed(2) + ' мм', 'ok');
+    if (rb.rebound) toast('Размеры перепривязаны: ' + rb.rebound, 'ok');
   }
 
   /** Построить смещение по текущим параметрам. */
   function commitOffset() {
     const O = state.offset;
-    state.offset = null;
-    state.previewPolys = null;
-    cmd.setParams(null);
     if (!O) { draw(); return; }
+    /* P2-2: снимок скетча ДО операции — при правке параметра после коммита
+       восстанавливаем его и пересобираем геометрию с новыми параметрами. */
+    const beforeJson = JSON.stringify(sk);
     const loops = loopsOf(sk);
     const L = loops[O.idx];
     if (!L) { draw(); return; }
@@ -5236,6 +5377,19 @@ export function openSketchMode(node, deps) {
     hist.sync();
     draw();
     refreshPanel();
+    /* Параметры привязаны к созданной геометрии: инструмент остаётся в режиме
+       правки — панель показывает комммитнутые значения, их изменение
+       пересобирает смещение (см. reapplyOffset). */
+    state.offsetCommitted = {
+      idx: O.idx,
+      dist: O.dist,
+      mode: O.mode,
+      corners: O.corners || 'round',
+      beforeJson
+    };
+    state.offset = null;
+    state.previewPolys = null;
+    setupOffsetParams();
     const dir = O.mode === 'x' ? 'по X ' : O.mode === 'y' ? 'по Y ' : '';
     toast('Смещение построено: ' + dir + Math.abs(d).toFixed(2) + ' мм', 'ok');
     if (rb.rebound) toast('Размеры перепривязаны: ' + rb.rebound, 'ok');

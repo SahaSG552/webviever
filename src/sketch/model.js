@@ -49,7 +49,16 @@ export function createSketch() {
 
 export function addPattern(sk, pattern) {
   if (!sk.patterns) sk.patterns = [];
-  const id = pattern.id || ('pat' + (sk.patterns.length + 1));
+  let id = pattern.id;
+  if (!id) {
+    // max+1 по числовой части id, чтобы не было коллизий при удалении паттернов
+    let maxN = 0;
+    for (const p of sk.patterns) {
+      const m = /^pat(\d+)$/.exec(p.id || '');
+      if (m) maxN = Math.max(maxN, +m[1]);
+    }
+    id = 'pat' + (maxN + 1);
+  }
   sk.patterns.push({ ...pattern, id });
   return id;
 }

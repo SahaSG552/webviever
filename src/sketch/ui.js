@@ -1611,33 +1611,49 @@ export function openSketchMode(node, deps) {
       return { ok: false, residual: NaN, conflicts: [], sketch: sk, iterations: 0, dof: 0 };
     }
     let r;
-    try {
-      r = solve(sk, { extra, exclude: keepDimTargets ? null : dimConstraintIds(sk), ...sopt });
-    } catch (e) {
-      // неразрешимые/битые ограничения — не роняем редактор
-      toast('Расчёт не выполнен: ' + (e && e.message ? e.message : e));
-      return { ok: false, residual: NaN, conflicts: [], sketch: sk, iterations: 0, dof: 0 };
-    }
-    if (r.ok && Math.abs(r.residual) < 1e-4) sk = Object.assign(sk, r.sketch);
-    else if (!silent && !state.drag) {
-      /* Угол сложился (solidcraft §4.18): скругления больше нет — расчёт
-         отклонён, геометрия осталась прежней. Это не конфликт размеров,
-         а отказ: сообщаем отдельно. */
-      if (r.folded && r.folded.length) {
-        toast('Угол сложился — изменение отменено: ' + conflictNames(r.folded), 'err');
-      } else {
-        // конфликт ограничений больше не «молчит» (во время перетаскивания
-        // сообщаем один раз — по отпусканию кнопки)
-        toast('Конфликт ограничений: ' + conflictNames(r.conflicts), 'err');
+    const hasPatterns = () => sk.patterns && sk.patterns.length > 0;
+    const MAX_PATTERN_ITER = 3;  // предохранитель от бесконечного цикла
+    let patternIter = 0;
+    let recalcChanged = false;
+
+    do {
+      recalcChanged = false;
+      try {
+        r = solve(sk, { extra, exclude: keepDimTargets ? null : dimConstraintIds(sk), ...sopt });
+      } catch (e) {
+        // неразрешимые/битые ограничения — не роняем редактор
+        toast('Расчёт не выполнен: ' + (e && e.message ? e.message : e));
+        return { ok: false, residual: NaN, conflicts: [], sketch: sk, iterations: 0, dof: 0 };
       }
-    }
-    /* Размеры перестраиваются под изменившуюся геометрию: значение, подпись
-       и положение размерной линии — по факту. При правке самого размера
-       (keepDimTargets) заданные значения не трогаем. */
-    rebuildDims(sk, { follow: !keepDimTargets });
-    /* Ассоциативные копии (P2): пересчитываем копии по текущей геометры
-       исходников после каждого расчёта решателя. */
-    if (sk.patterns && sk.patterns.length) MOD.recalcPatterns(sk);
+      if (r.ok && Math.abs(r.residual) < 1e-4) sk = Object.assign(sk, r.sketch);
+      else if (!silent && !state.drag) {
+        /* Угол сложился (solidcraft §4.18): скругления больше нет — расчёт
+           отклонён, геометрия осталась прежней. Это не конфликт размеров,
+           а отказ: сообщаем отдельно. */
+        if (r.folded && r.folded.length) {
+          toast('Угол сложился — изменение отменено: ' + conflictNames(r.folded), 'err');
+        } else {
+          // конфликт ограничений больше не «молчит» (во время перетаскивания
+          // сообщаем один раз — по отпусканию кнопки)
+          toast('Конфликт ограничений: ' + conflictNames(r.conflicts), 'err');
+        }
+        break;
+      }
+      /* Размеры перестраиваются под изменившуюся геометрию: значение, подпись
+         и положение размерной линии — по факту. При правке самого размера
+         (keepDimTargets) заданные значения не трогаем. */
+      rebuildDims(sk, { follow: !keepDimTargets });
+      /* Ассоциативные копии (P2): пересчитываем копии по текущей геометры
+         исходников. Если копии изменились — решаем заново, чтобы
+         ограничения копий были согласованы (итерация до стабилизации). */
+      if (hasPatterns()) {
+        const rr = MOD.recalcPatterns(sk);
+        if (rr.updated > 0 || rr.dims > 0) {
+          recalcChanged = true;
+          patternIter++;
+        }
+      }
+    } while (recalcChanged && patternIter < MAX_PATTERN_ITER);
     lastSolve = r;
     return r;
   }

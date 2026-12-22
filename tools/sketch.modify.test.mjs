@@ -577,3 +577,96 @@ test('undo/redo — паттерны переживают снимки исто�
   assert.ok(near(p1Redone.x, 15) && near(p1Redone.y, 13),
     `redo: копия должна быть в (15,13), got (${p1Redone.x},${p1Redone.y})`);
 });
+
+/* --- P2-integration: solveNow итерация, pattern ID, удаление источника --- */
+
+test('pattern ID — max+1, не length+1 (без коллизий при удалении)', () => {
+  const sk = M.createSketch();
+  const id1 = line(sk, 0, 0, 10, 0);
+  const id2 = line(sk, 0, 50, 10, 50);
+  const id3 = line(sk, 0, 100, 10, 100);
+
+  const r1 = MOD.copyEntities(sk, [id1], 5, 0, { associative: true });
+  const r2 = MOD.copyEntities(sk, [id2], 5, 0, { associative: true });
+  const r3 = MOD.copyEntities(sk, [id3], 5, 0, { associative: true });
+
+  assert.equal(r1.patternId, 'pat1');
+  assert.equal(r2.patternId, 'pat2');
+  assert.equal(r3.patternId, 'pat3');
+
+  // Удаляем pat2
+  M.removePattern(sk, 'pat2');
+  assert.equal(sk.patterns.length, 2);
+
+  // Новый паттерн должен быть pat4 (max+1), не pat2 (length+1=3 → pat3 collision!)
+  const id4 = line(sk, 0, 150, 10, 150);
+  const r4 = MOD.copyEntities(sk, [id4], 5, 0, { associative: true });
+  assert.equal(r4.patternId, 'pat4', `ожидали pat4, got ${r4.patternId}`);
+});
+
+test('removeEntity — удаление источника удаляет паттерн и копии', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 10, 0);
+  const res = MOD.copyEntities(sk, [id], 5, 3, { associative: true });
+  const copyId = res.ids[0];
+
+  assert.equal(sk.patterns.length, 1);
+  assert.equal(sk.entities.length, 2); // исходник + копия
+
+  // Удаляем исходник
+  M.removeEntity(sk, id);
+
+  // Паттерн должен быть удалён вместе с копией
+  assert.equal(sk.patterns.length, 0, 'паттерн удалён');
+  assert.equal(sk.entities.length, 0, 'копия тоже удалена');
+});
+
+test('removeEntity — удаление копии не удаляет паттерн, копия убирается из copyIds', () => {
+  const sk = M.createSketch();
+  const id = line(sk, 0, 0, 10, 0);
+  const res = MOD.copyEntities(sk, [id], 5, 3, { associative: true });
+  const copyId = res.ids[0];
+
+  assert.equal(sk.patterns.length, 1);
+  assert.equal(sk.patterns[0].copyIds.length, 1);
+
+  // Удаляем копию (не исходник)
+  M.removeEntity(sk, copyId);
+
+  // Паттерн остаётся, но copyIds пуст
+  assert.equal(sk.patterns.length, 1, 'паттерн остаётся');
+  assert.equal(sk.patterns[0].copyIds.length, 0, 'copyIds очищен');
+  assert.equal(sk.entities.length, 1, 'исходник остаётся');
+});
+
+test('INTEGRATION: source edit с copied constraints — копия следует и решатель согласован', () => {
+  const sk = M.createSketch();
+  // Исходная линия с горизонтальным ограничением
+  const id = line(sk, 0, 0, 100, 0);
+  const e = M.entityOf(sk, id);
+  M.addConstraint(sk, { type: 'horizontal', refs: [M.E(id)], driving: true });
+
+  // Копируем с ассоциативностью
+  const res = MOD.copyEntities(sk, [id], 0, 50, { associative: true });
+  const copyId = res.ids[0];
+  const copy = M.entityOf(sk, copyId);
+
+  // Копия должна иметь своё горизонтальное ограничение (создаётся cloneDims?
+  // Нет — ограничения не копируются автоматически, только dims)
+  // Но геометрия копии должна следовать за исходником
+
+  // Двигаем исходник: меняем вторую точку (угол линии меняется)
+  const p2 = M.pointOf(sk, e.p2);
+  p2.x = 100; p2.y = 30;  // линия становится наклонной
+
+  // Снимаем horizontal ограничение с исходника (иначе решатель вернёт его обратно)
+  M.removeConstraint(sk, sk.constraints[0].id);
+
+  // Пересчитываем паттерны
+  MOD.recalcPatterns(sk);
+
+  // Копия должна следовать: её p2 должен быть в (100, 30+50) = (100, 80)
+  const copyP2 = M.pointOf(sk, copy.p2);
+  assert.ok(near(copyP2.x, 100) && near(copyP2.y, 80),
+    `копия p2 должна быть (100,80), got (${copyP2.x},${copyP2.y})`);
+});

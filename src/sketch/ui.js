@@ -2629,7 +2629,7 @@ export function openSketchMode(node, deps) {
   // передаются по ссылке без TDZ-проблем. sk — let хоста: читается
   // через getSk в месте использования.
   const miscTools = createMiscToolsHandler({
-    state,
+    state, cmd, hist,
     getSk: () => sk,
     pickEntity, ellipsePts, catmull,
     clearNonDriving, solveNow, draw, refreshPanel, toast,

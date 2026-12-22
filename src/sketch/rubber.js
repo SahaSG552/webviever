@@ -170,6 +170,48 @@ export function rubberLinear(sk, box, vec, entities) {
   return { ok: true, changed };
 }
 
+/** Полилиния entity для geometry-preview (линия или дуга). */
+function entityPreviewPolyline(sk, e) {
+  if (e.type === 'line') {
+    const a = M.pointOf(sk, e.p1), b = M.pointOf(sk, e.p2);
+    return a && b ? [a, b] : null;
+  }
+  if (e.type === 'arc') {
+    const c = M.pointOf(sk, e.c);
+    if (!c) return null;
+    const { a1, a2, r } = M.arcAngles(sk, e);
+    const pts = [];
+    for (let i = 0; i <= 24; i++) {
+      const a = a1 + (a2 - a1) * (i / 24);
+      pts.push({ x: c.x + r * Math.cos(a), y: c.y + r * Math.sin(a) });
+    }
+    return pts;
+  }
+  return null;
+}
+
+/**
+ * Фантом линейной резиновой нити: работает на клоне скетча и возвращает
+ * только новые (смещённые/соединительные) полилинии. Исходный sk не мутируется.
+ */
+export function rubberLinearPreview(sk, box, vec, entities) {
+  if (!sk || !box || !vec) return { ok: false, changed: 0, polys: [] };
+  const work = M.cloneSketch(sk);
+  const before = new Set(work.entities);
+  const list = (entities || work.entities.filter(e => e.type === 'line' || e.type === 'arc'))
+    .map(e => M.entityOf(work, typeof e === 'number' ? e : e.id))
+    .filter(Boolean);
+  const res = rubberLinear(work, box, vec, list);
+  if (!res.ok || !res.changed) return { ok: res.ok, changed: res.changed || 0, polys: [] };
+  const polys = [];
+  for (const e of work.entities) {
+    if (before.has(e)) continue;
+    const poly = entityPreviewPolyline(work, e);
+    if (poly) polys.push(poly);
+  }
+  return { ok: true, changed: res.changed, polys };
+}
+
 /** Добавить часть (отрезок или дугу) в скетч с сохранением meta. */
 function addPart(sk, p, meta) {
   if (p.kind === 'line') {

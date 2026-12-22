@@ -14,6 +14,7 @@
 // их можно передавать в createPointerHandlers-вызов до их текстового объявления).
 
 import { syncSessionPreview } from '../session.js';
+import { rubberLinearPreview } from '../rubber.js';
 
 /** ALL entries of state.tmp are sketch points (finite numeric x/y).
  *  В state.tmp могут лежать НЕ точки: сущности (auxParallel/auxNormal/bisector —
@@ -437,9 +438,22 @@ export function createPointerHandlers(deps) {
           x1: Math.max(R.corner.x, s.x), y1: Math.max(R.corner.y, s.y)
         };
         state.preview = null;
+        state.previewPolys = null;
       } else if (R.phase === 3) {
-        state.preview = [R.base, { x: s.x, y: s.y }];
-      } else state.preview = null;
+        // Курсор имеет приоритет над числовым draft: ghost показывает
+        // реальную деформацию на клоне, а не только вектор смещения.
+        R.vec = null;
+        const cur = { x: s.x, y: s.y };
+        const vec = { x: cur.x - R.base.x, y: cur.y - R.base.y };
+        const sk = deps.sk();
+        const ghost = rubberLinearPreview(sk, R.box, vec,
+          sk.entities.filter(e => e.meta && e.meta.loop != null));
+        state.previewPolys = ghost.polys.length ? ghost.polys : null;
+        state.preview = [R.base, cur];
+      } else {
+        state.preview = null;
+        state.previewPolys = null;
+      }
     } else if (state.tool === 'cutout' && state.cutState && state.cutState.pts.length >= 1) {
       // предпросмотр выреза: ломаная до курсора + замыкание
       const c = state.cutState.pts;

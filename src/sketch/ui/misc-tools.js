@@ -7,9 +7,9 @@
 // true, если ветка инструмента отработала (downInner должен вернуться),
 // false, если ни одна ветка не подошла (downInner падает в конец).
 //
-// Поведение не меняется: state.rubber phases (окно → базовая точка →
-// смещение), convert-параметры (fitArcs tolerances), cmd.param callbacks,
-// solveNow/hist/draw/refreshPanel/toast/fail и правило стороны сохранены.
+// rubber: фазы окна → база → смещение, подсказки cmd, числовые Dx/Dy,
+// ghost деформации на клоне и hist.sync при коммите. convert-параметры
+// (fitArcs tolerances) и правило стороны сохранены.
 // `return` из downInner заменён на `return true` (ветка отработала).
 //
 // sk — let хоста, читается через deps.getSk() в месте использования —
@@ -22,13 +22,15 @@
 
 import * as M from '../model.js';
 import { fitArcs } from '../../geom/curves.js';
-import { rubberLinear } from './snaparea.js';
+import { rubberLinear, rubberLinearPreview } from '../rubber.js';
 
 /**
  * Создать обработчик «прочие» веток downInner (rubber/convert).
  *
  * @param {object} deps явный интерфейс сессии (src/sketch/ui.js):
  * @param {object} deps.state общее состояние 2D-редактора (const, mutable-поля)
+ * @param {object} deps.cmd панель подсказок и параметров команды
+ * @param {object} deps.hist undo-история (sync после коммита rubber)
  * @param {Function} deps.getSk getter текущего скетча (sk — let хоста)
  * @param {Function} deps.pickEntity сущность под курсором
  * @param {Function} deps.ellipsePts точки эллипса (локальная функция хоста)
@@ -43,6 +45,8 @@ import { rubberLinear } from './snaparea.js';
 export function createMiscToolsHandler(deps) {
   const {
     state,
+    cmd,
+    hist,
     getSk,
     pickEntity,
     ellipsePts,
@@ -54,33 +58,108 @@ export function createMiscToolsHandler(deps) {
     toast,
   } = deps;
 
+  const RUBBER_PROMPTS = [
+    'Укажите первый угол окна',
+    'Укажите второй угол окна',
+    'Укажите базовую точку смещения',
+    'Укажите конечную точку смещения (или введите Dx и Dy)',
+  ];
+  const rubberEntities = sk => sk.entities.filter(e => e.meta && e.meta.loop != null);
+  const rubberNumber = v => {
+    const n = parseFloat(String(v == null ? '' : v).replace(',', '.'));
+    return isFinite(n) ? n : null;
+  };
+
+  /** Ghost деформации на клоне скетча + вектор базовой точки. */
+  function updateRubberGhost(R, vec) {
+    const sk = getSk();
+    const ghost = rubberLinearPreview(sk, R.box, vec, rubberEntities(sk));
+    state.previewPolys = ghost.polys.length ? ghost.polys : null;
+    state.preview = R.base && vec
+      ? [R.base, { x: R.base.x + vec.x, y: R.base.y + vec.y }]
+      : null;
+    draw();
+  }
+
+  /** Коммит резиновой нити с обязательной записью в undo-историю. */
+  function commitRubber(R, vec) {
+    const sk = getSk();
+    const res = rubberLinear(sk, R.box, vec, rubberEntities(sk));
+    state.rubber = { phase: 0 };
+    state.preview = null;
+    state.previewPolys = null;
+    if (cmd) { cmd.setParams(null); cmd.set(0, RUBBER_PROMPTS[0]); }
+    if (!res.ok || !res.changed) { toast('Резиновая нить: нечего смещать'); draw(); return; }
+    clearNonDriving();
+    solveNow();
+    hist.sync();
+    draw();
+    refreshPanel();
+    toast('Резиновая нить: смещено фрагментов — ' + res.changed);
+  }
+
+  /** Dx/Dy — числовая альтернатива конечной точки (Enter применяет вектор). */
+  function setupRubberVectorParams(R) {
+    if (!cmd) return;
+    const field = (key, label) => ({
+      key, label, unit: 'мм',
+      value: R[key] != null ? String(R[key]) : '',
+      onChange: v => {
+        R[key] = rubberNumber(v);
+        const vec = { x: R.dx || 0, y: R.dy || 0 };
+        R.vec = vec;
+        updateRubberGhost(R, vec);
+      },
+      onEnter: v => {
+        const n = rubberNumber(v);
+        if (n == null) { toast('Нужно число — Dx/Dy', 'err'); return; }
+        R[key] = n;
+        if (R.dx != null && R.dy != null) {
+          commitRubber(R, { x: R.dx, y: R.dy });
+        } else {
+          const vec = { x: R.dx || 0, y: R.dy || 0 };
+          R.vec = vec;
+          updateRubberGhost(R, vec);
+          toast('Задайте Dx и Dy', 'info');
+        }
+      },
+    });
+    cmd.setParams([field('dx', 'Dx'), field('dy', 'Dy')]);
+  }
+
   return function handleMiscTool(ev, raw, p) {
     const sk = getSk();
 
     /* --- резиновая нить (БАЗИС §10.1.8): окно → базовая точка → смещение --- */
     if (state.tool === 'rubber') {
       const R = state.rubber || (state.rubber = { phase: 0 });
-      if (R.phase === 0) { R.corner = p; R.phase = 1; draw(); return true; }
+      if (R.phase === 0) {
+        R.corner = p;
+        R.phase = 1;
+        state.previewPolys = null;
+        if (cmd) { cmd.set(1, RUBBER_PROMPTS[1]); cmd.setParams(null); }
+        draw(); return true;
+      }
       if (R.phase === 1) {
         R.box = {
           x0: Math.min(R.corner.x, p.x), y0: Math.min(R.corner.y, p.y),
           x1: Math.max(R.corner.x, p.x), y1: Math.max(R.corner.y, p.y)
         };
         R.phase = 2;
-        toast('Укажите начальную точку смещения');
-        draw();
-        return true;
+        state.previewPolys = null;
+        if (cmd) { cmd.set(2, RUBBER_PROMPTS[2]); cmd.setParams(null); }
+        draw(); return true;
       }
-      if (R.phase === 2) { R.base = p; R.phase = 3; toast('Укажите конечную точку смещения'); draw(); return true; }
-      const vec = { x: p.x - R.base.x, y: p.y - R.base.y };
-      const ents = sk.entities.filter(e => e.meta && e.meta.loop != null);
-      const res = rubberLinear(sk, R.box, vec, ents);
-      state.rubber = { phase: 0 };
-      state.preview = null;
-      if (!res.ok || !res.changed) { toast('Резиновая нить: нечего смещать'); draw(); return true; }
-      clearNonDriving();
-      solveNow(); draw(); refreshPanel();
-      toast('Резиновая нить: смещено фрагментов — ' + res.changed);
+      if (R.phase === 2) {
+        R.base = p;
+        R.phase = 3;
+        R.vec = null;
+        R.dx = null;
+        R.dy = null;
+        if (cmd) { cmd.set(3, RUBBER_PROMPTS[3]); setupRubberVectorParams(R); }
+        draw(); return true;
+      }
+      commitRubber(R, { x: p.x - R.base.x, y: p.y - R.base.y });
       return true;
     }
 

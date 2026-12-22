@@ -33,6 +33,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPointerHandlers } from '../src/sketch/ui/pointer.js';
+import * as SketchModel from '../src/sketch/model.js';
 
 function makeHarness(overrides = {}) {
   const calls = [];
@@ -729,4 +730,21 @@ test('K18: хоткей-реестр — hotkeyOf → entryForHotkey → runRegi
   assert.ok(h.calls.includes('placeAutoDims'));
   assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'toast' && c[1] === 'Размеров поставлено: 3'));
   assert.ok(h.calls.some(c => Array.isArray(c) && c[0] === 'togglePanel' && c[1] === 'dims'));
+});
+
+test('M8: rubber phase 3 — ghost деформации на клоне, без mutations sk', () => {
+  const sk = SketchModel.createSketch();
+  const pts = [[0, 0], [100, 0], [100, 100], [0, 100]]
+    .map(([x, y]) => SketchModel.addPoint(sk, x, y));
+  const ids = [];
+  for (let i = 0; i < 4; i++) ids.push(SketchModel.addLine(sk, pts[i], pts[(i + 1) % 4], { loop: 0 }));
+  const h = makeMoveHarness({ manipulating: true });
+  h.target._sk = sk;
+  h.state.tool = 'rubber';
+  h.state.rubber = { phase: 3, box: { x0: -10, y0: 30, x1: 5, y1: 70 }, base: { x: 0, y: 50 } };
+  const before = JSON.stringify(sk);
+  h.move(ev());
+  assert.ok(h.state.previewPolys && h.state.previewPolys.length >= 3);
+  assert.deepEqual(h.state.preview, [{ x: 0, y: 50 }, { x: 5, y: 5 }]);
+  assert.equal(JSON.stringify(sk), before, 'pointer preview не меняет исходный скетч');
 });

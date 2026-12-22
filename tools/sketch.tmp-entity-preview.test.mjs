@@ -14,7 +14,10 @@
  * у не-точки x/y undefined → NaN на холсте.
  *
  * Контракт исправления: generic preview строится только когда ВСЕ записи
- * state.tmp — точки (конечные числовые x/y); иначе preview запрещён (null).
+ * state.tmp — точки (конечные числовые x/y); иначе generic preview запрещён (null).
+ * Entity-инструменты (auxParallel/auxNormal/bisector/circle2tan) получают свой
+ * фантом через ui/entitypreview.js (state.previewPolys/previewShape из валидных
+ * точек) — см. tools/sketch.entity-preview.test.mjs.
  * Тесты проверяют: при не-точке в state.tmp preview НЕ содержит NaN —
  * либо запрещён (null), либо состоит из валидных точек.
  *
@@ -24,8 +27,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPointerHandlers } from '../src/sketch/ui/pointer.js';
+import * as M from '../src/sketch/model.js';
 
-/** Harness move(): ни одна спец-ветка не срабатывает — доходит до generic preview. */
+/** Harness move(): ни одна спец-ветка не срабатывает — доходит до generic/entity preview. */
 function makeHarness() {
   const calls = [];
   const state = {
@@ -34,30 +38,42 @@ function makeHarness() {
     sel: new Set(), rubber: null, cutState: null, trim: null,
     moveState: null, mod: null, split2: null, fillet: null, offset: null,
   };
+  // реальный скетч: entity-моки (p1:1, p2:2) резолвятся lineOf через живой sk
+  const sk = M.createSketch();
+  for (let i = 0; i < 10; i++) M.addPoint(sk, i * 10, (i % 3) * 7);
   const deps = {
+    sk: () => sk,
     state,
     localOf: () => ({ x: 5, y: 5 }),
     isManipulating: () => true,
     snapPoint: p => p,
     screenOf: p => ({ x: p.x, y: p.y }),
     cmdBar: { setCursor: (x, y) => calls.push(['cmdBar.setCursor', x, y]) },
-    cmd: { paramValue: (v, k) => calls.push(['cmd.paramValue', v, k]) },
+    cmd: {
+      paramValue: (v, k) => calls.push(['cmd.paramValue', v, k]),
+      paramValueOf: () => '10',   // поле R circle2tan (drawtools.js: value '10')
+    },
     draw: () => calls.push('draw'),
     MOD_TOOLS: new Set(),
     usDist: (a, b) => Math.hypot(b.x - a.x, b.y - a.y),
+    pickEntity: () => null,       // bisector: второй элемент под курсором не найден
     // проекция как в draw() ui.js: читает p.x/p.y — у не-точки их нет → NaN
     project: p => ({ x: p.x * 2, y: p.y * 2 }),
   };
   const handlers = createPointerHandlers(deps);
-  return { calls, state, deps, move: handlers.move };
+  return { calls, state, deps, sk, move: handlers.move };
 }
 
 const ev = () => ({ clientX: 100, clientY: 100 });
 
 /** Сущность (как из pickEntity): НЕ точка — нет числовых x/y. */
 const entity = (id = 7) => ({ id, type: 'line', p1: 1, p2: 2 });
-/** Result lineOf (как кладёт circle2tan/circle3tan в tmp): {lineId,a,b} — не точка. */
-const lineSide = (id = 7) => ({ lineId: id, a: { x: 0, y: 0 }, b: { x: 10, y: 0 } });
+/** Result lineOf (как кладёт circle2tan/circle3tan в tmp): {lineId,a,b} — не точка.
+ *  Чётный id — вертикальная сторона, нечётный — горизонтальная (чтобы две стороны
+ *  были неколлинеарны и circle2tan фантом действительно строился). */
+const lineSide = (id = 7) => id % 2
+  ? { lineId: id, a: { x: 0, y: 0 }, b: { x: 10, y: 0 } }
+  : { lineId: id, a: { x: 0, y: 0 }, b: { x: 0, y: 10 } };
 
 const isPoint = p => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
 

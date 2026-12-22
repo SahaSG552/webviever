@@ -85,6 +85,43 @@ export function intersectLines(l1, l2) {
 }
 
 /**
+ * Прямая через точку, параллельная (normal=false) или перпендикулярная
+ * (normal=true) линии l = {p,d} (БАЗИС §9.2.4 «Параллельные линии», §9.2.5
+ * «Нормаль к элементу»). Чистая геометрия — без записи в sk; общий источник
+ * для commit (parallelLines/normalLine) и ghost-превью (ui/entitypreview.js),
+ * чтобы фантом показывал ровно то, что будет построено по клику.
+ * @returns {{p:{x,y}, d:{x,y}}|null}
+ */
+export function auxThrough(l, through, normal = false) {
+  if (!l || !through) return null;
+  const d = normal ? { x: -l.d.y, y: l.d.x } : { x: l.d.x, y: l.d.y };
+  return { p: { x: through.x, y: through.y }, d };
+}
+
+/**
+ * Две взаимно перпендикулярные биссектрисы угла между прямыми l1, l2
+ * (БАЗИС §9.2.4 «Биссектриса»). Чистая геометрия — без записи в sk; общий
+ * источник для commit (bisectors) и ghost-превью. Прямые проходят через
+ * точку пересечения объектов (или их продолжений), при параллельных — через l1.p.
+ * @returns {Array<{p:{x,y}, d:{x,y}}>} 1–2 прямой (одна — элементы параллельны)
+ */
+export function bisectorLines(l1, l2) {
+  if (!l1 || !l2) return [];
+  const ip = intersectLines(l1, l2);
+  const base = ip || l1.p;
+  const out = [];
+  for (const v of [
+    { x: l1.d.x + l2.d.x, y: l1.d.y + l2.d.y },
+    { x: l1.d.x - l2.d.x, y: l1.d.y - l2.d.y }
+  ]) {
+    const len = Math.hypot(v.x, v.y);
+    if (len < 1e-9) continue;   // сонаправлены/противоположно направлены
+    out.push({ p: { x: base.x, y: base.y }, d: { x: v.x / len, y: v.y / len } });
+  }
+  return out;
+}
+
+/**
  * Параллельная прямая через точку (БАЗИС §9.2.4 «Параллельные линии»).
  * Если задано расстояние L и точка лежит на самом объекте — строятся две
  * прямые по обе стороны от объекта (как в БАЗИС).
@@ -110,7 +147,8 @@ export function parallelLines(sk, e, through, dist) {
     if (id) out.push(id);
     return out;
   }
-  const id = addXLine(sk, through, l.d.x, l.d.y);
+  const g = auxThrough(l, through);
+  const id = g ? addXLine(sk, g.p, g.d.x, g.d.y) : null;
   if (id) out.push(id);
   return out;
 }
@@ -122,7 +160,8 @@ export function parallelLines(sk, e, through, dist) {
 export function normalLine(sk, e, through) {
   const l = lineOf(sk, e);
   if (!l) return [];
-  const id = addXLine(sk, through, -l.d.y, l.d.x);
+  const g = auxThrough(l, through, true);
+  const id = g ? addXLine(sk, g.p, g.d.x, g.d.y) : null;
   return id ? [id] : [];
 }
 
@@ -134,15 +173,9 @@ export function normalLine(sk, e, through) {
 export function bisectors(sk, e1, e2) {
   const l1 = lineOf(sk, e1), l2 = lineOf(sk, e2);
   if (!l1 || !l2) return [];
-  const ip = intersectLines(l1, l2);
-  const base = ip || l1.p;
-  const s = { x: l1.d.x + l2.d.x, y: l1.d.y + l2.d.y };
-  const d = { x: l1.d.x - l2.d.x, y: l1.d.y - l2.d.y };
   const out = [];
-  for (const v of [s, d]) {
-    const len = Math.hypot(v.x, v.y);
-    if (len < 1e-9) continue;
-    const id = addXLine(sk, base, v.x / len, v.y / len);
+  for (const g of bisectorLines(l1, l2)) {
+    const id = addXLine(sk, g.p, g.d.x, g.d.y);
     if (id) out.push(id);
   }
   return out;

@@ -15,6 +15,7 @@
 
 import { syncSessionPreview } from '../session.js';
 import { rubberLinearPreview } from '../rubber.js';
+import { entityToolGhost } from './entitypreview.js';
 
 /** ALL entries of state.tmp are sketch points (finite numeric x/y).
  *  В state.tmp могут лежать НЕ точки: сущности (auxParallel/auxNormal/bisector —
@@ -612,6 +613,25 @@ export function createPointerHandlers(deps) {
         cmd.paramValue(r > 0.05 ? r.toFixed(2) : '');
       } else if (T === 'line' && state.tmp.length === 1) {
         cmd.paramValue(usDist(a, { x: s.x, y: s.y }).toFixed(2));
+      }
+    } else if (state.tmp.length) {
+      /* Entity-ghost (gap 2D-аудита P0-3 #4): в state.tmp лежат сущности/стороны,
+         а не точки — generic preview запрещён (tmpAllPoints). Строим фантом
+         результата самого инструмента (auxParallel/auxNormal/bisector/circle2tan);
+         click/commit не меняются — фантом использует те же чистые функции геометрии. */
+      state.preview = null; state.previewShape = null; state.previewPolys = null;
+      const T = state.tool, V = state.variant || '';
+      const entityTool = T === 'auxParallel' || T === 'auxNormal' || T === 'bisector'
+        || (T === 'circle' && V === 'circle2tan');
+      if (entityTool && s) {
+        if (T === 'circle') state.cursor = raw;   // near для commitCircle2tan (как circle3tan)
+        const rv = T === 'circle' ? parseFloat(cmd.paramValueOf()) : NaN;
+        const g = entityToolGhost({
+          sk: deps.sk(), tool: T, variant: V, tmp: state.tmp, cursor: s,
+          secondEntity: T === 'bisector' ? pickEntity(raw) : null,
+          radius: Number.isFinite(rv) ? rv : null,
+        });
+        if (g) { state.previewPolys = g.polys; state.previewShape = g.shape; }
       }
     } else { state.preview = null; state.previewShape = null; state.previewPolys = null; }
     draw();

@@ -3109,7 +3109,8 @@ export function openSketchMode(node, deps) {
     state.tmp = [];
     state.preview = null;
     state.arcRadius = 0;
-    state.arcCommitted = { a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, r, beforeJson };
+    state.arcCommitted = { a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, r, beforeJson,
+      attach: at ? { ...at, meta: at.meta ? { ...at.meta } : null } : null };
     setupArcParams();
     cmd.set(0, 'Дуга построена. Измените R — геометрия пересчитается, или укажите начало новой дуги');
     solveNow(); hist.sync(); draw(); refreshPanel();
@@ -4484,8 +4485,11 @@ export function openSketchMode(node, deps) {
     const dir = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 0;
     const mid = arcMidPoint(c, a, b, dir);
     const apex = mid ? usePoint(mid) : null;
-    M.addArc(sk, usePoint(c), usePoint(a), usePoint(b), r, dir,
-      M.arcMeta(curveMeta(), apex));
+    const at = C.attach;
+    const arcId = M.addArc(sk, usePoint(c),
+      at && at.pid != null ? at.pid : usePoint(a), usePoint(b), r, dir,
+      M.arcMeta(at ? at.meta : curveMeta(), apex));
+    if (at && at.note) { freeOfWorld(arcId); toast(at.note, 'info'); }
     clearNonDriving();
     solveNow(); hist.sync(); draw(); refreshPanel();
     state.arcCommitted = { ...C, r };

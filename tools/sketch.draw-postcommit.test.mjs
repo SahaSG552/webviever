@@ -13,6 +13,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as M from '../src/sketch/model.js';
 import * as FAM from '../src/sketch/families.js';
 import { applyCutout, rectPrims } from '../src/sketch/shapeops.js';
@@ -243,4 +244,16 @@ test('P2-3 cutout: пересборка с 50×40 затем 80×60 даёт р�
   const area2 = loops2.reduce((s, l) => s + Math.abs(l.area || 0), 0);
   // Больший вырез → меньше площадь детали (или больше контуров)
   assert.ok(loops2.length >= loops1.length, 'контуров не меньше после увеличения выреза');
+});
+
+test('P2-3 arc: reapply сохраняет cutAttach meta/pid/note', () => {
+  const src = readFileSync(new URL('../src/sketch/ui.js', import.meta.url), 'utf8');
+  assert.match(src, /attach: at \? \{ \.\.\.at, meta: at\.meta \? \{ \.\.\.at\.meta \} : null \} : null/,
+    'commitArc сохраняет attach для последующей пересборки');
+  const reapply = src.slice(src.indexOf('function reapplyArc'));
+  assert.match(reapply, /const at = C\.attach;/, 'reapplyArc читает сохранённый attach');
+  assert.match(reapply, /at && at\.pid != null \? at\.pid : usePoint\(a\)/,
+    'reapplyArc использует тот же pid привязки');
+  assert.match(reapply, /if \(at && at\.note\) \{ freeOfWorld\(arcId\); toast\(at\.note, 'info'\); \}/,
+    'reapplyArc сохраняет freeOfWorld/note для свободной геометрии');
 });

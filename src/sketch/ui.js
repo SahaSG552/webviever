@@ -30,7 +30,7 @@ import { createSectionPanelController } from './ui/sectionpanel.js';
 import { createPanelCtx } from './ui/session-context.js';
 import { createPointerHandlers } from './ui/pointer.js';
 import { createDrawToolsHandler } from './ui/drawtools.js';
-import { createSelectToolsHandler } from './ui/selecttools.js';
+import { createSelectToolsHandler, NODE_EDIT_PROMPT, resetNodeEditState } from './ui/selecttools.js';
 import { createCurveToolsHandler } from './ui/curvetools.js';
 import { createOpToolsHandler } from './ui/optools.js';
 import { createGeomToolsHandler } from './ui/geomtools.js';
@@ -2562,7 +2562,7 @@ export function openSketchMode(node, deps) {
   // isSolid) уже объявлены; function declarations хоста (hoisted) и импорты
   // передаются по ссылке без TDZ-проблем. sk читается через getter getSk.
   const selectTools = createSelectToolsHandler({
-    state, getSk: () => sk, M, project, screenPos, GRIP_PX, WORLD_FREE, hist,
+    state, cmd, getSk: () => sk, M, project, screenPos, GRIP_PX, WORLD_FREE, hist,
     pickGrip, gripId, gripTarget, splitEntityAt,
     unitOf, unitElements, selectUnit, selectElements, toggleElement,
     isSolid, pickEntity, startNodeDrag,
@@ -4551,6 +4551,7 @@ export function openSketchMode(node, deps) {
     }
     activeEditor = null;
     state.tool = t;
+    resetNodeEditState(state);
     // инструменты по рёбрам работают с посегментным выбором (итерация 44)
     if (EDGE_TOOLS.has(t)) edgesHint();
     // вариант построения: у команды бывает несколько способов (arc2pt/arc3pt/…)
@@ -4931,12 +4932,14 @@ export function openSketchMode(node, deps) {
     state.sel.clear();
     state.sel.add(entityId);
     state.selGranular = false;
+    if (cmd) cmd.set(0, NODE_EDIT_PROMPT);
     draw();
   }
 
   function exitNodeEdit() {
     state.nodeEdit = null;
     state.hoverGrip = null;
+    if (cmd) cmd.set(0, toolStep('select', 0));
     draw();
   }
 

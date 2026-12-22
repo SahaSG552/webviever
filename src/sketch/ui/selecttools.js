@@ -19,6 +19,14 @@
 // declarations хоста (hoisted) или импорты, передаются по ссылке;
 // TDZ-проблем нет: фабрика вызывается после объявления всех const deps.
 
+export const NODE_EDIT_PROMPT = 'Режим узлов: выберите узлы, перетащите их или кликните по ребру для вставки вершины';
+
+/** Сброс режима узлов при смене инструмента; выделение сущностей сохраняется. */
+export function resetNodeEditState(state) {
+  state.nodeEdit = null;
+  state.hoverGrip = null;
+}
+
 /**
  * Создать обработчик assign/select веток downInner.
  *
@@ -60,7 +68,7 @@
  */
 export function createSelectToolsHandler(deps) {
   const {
-    state, getSk, M, project, screenPos, GRIP_PX, WORLD_FREE, hist,
+    state, cmd, getSk, M, project, screenPos, GRIP_PX, WORLD_FREE, hist,
     pickGrip, gripId, gripTarget, splitEntityAt,
     unitOf, unitElements, selectUnit, selectElements, toggleElement,
     isSolid, pickEntity, startNodeDrag,
@@ -84,6 +92,7 @@ export function createSelectToolsHandler(deps) {
          FluidCAD Split+Trim): рамка выбирает узлы, клик по ребру вставляет вершину,
          Delete удаляет выбранные узлы, перетаскивание двигает их все. */
       if (state.nodeEdit) {
+        if (cmd) cmd.set(0, NODE_EDIT_PROMPT);
         const ne = state.nodeEdit;
         const ngrip = pickGrip(sk, [...ne.ids], screenPos(ev), project, GRIP_PX);
         if (ngrip) {

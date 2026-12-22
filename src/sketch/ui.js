@@ -485,7 +485,10 @@ export function openSketchMode(node, deps) {
     // параметры коммита — правка поля в панели пересобирает геометрию,
     // а не только состояние инструмента.
     filletCommitted: null,  // { ids, r, side, mode, which, beforeJson }
-    offsetCommitted: null   // { idx, dist, mode, corners, beforeJson }
+    offsetCommitted: null,  // { idx, dist, mode, corners, beforeJson }
+    // P2: params after commit сессионных операций (chamfer/connect/offsetMultiple,
+    // ui/sessions.js): снимок скетча ДО операции + параметры коммита.
+    sessionCommitted: null  // { tool, ids|entityId, params, beforeJson }
   };
   // мир активной сущности — новые построения попадают в него (model.js → ownerOf)
   sk.owner = state.activeEntity;
@@ -521,6 +524,7 @@ export function openSketchMode(node, deps) {
          beforeJson больше не соответствует текущему скетчу. */
       state.filletCommitted = null;
       state.offsetCommitted = null;
+      state.sessionCommitted = null;
       if (hasSk) {
         // кромки: обратно в живую панель и в зеркала сеанса
         const lp = livePanel();
@@ -2454,6 +2458,9 @@ export function openSketchMode(node, deps) {
   function sketchSessionCtx() {
     return {
       get sk() { return sk; },     // живой скетч (заменяется при применении правок)
+      // P2: params after commit сессионных операций — восстановление снимка
+      // ДО операции (reapplySessionCommit в ui/sessions.js)
+      restoreSk(json) { sk = JSON.parse(json); sk.owner = state.activeEntity; },
       state, cmd, fail, toast, draw,
       withDimRebind,
       afterEdit() { clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel(); },
@@ -4729,6 +4736,7 @@ export function openSketchMode(node, deps) {
        продолжала бы показывать параметры старой геометрии. */
     state.filletCommitted = null;
     state.offsetCommitted = null;
+    state.sessionCommitted = null;
     state.offset = null;
     state.trim = { boundary: null, boundaryIds: null, keep: 'under' };// граница обрезки (элемент или весь контур) + режим «оставляемые части»
     state.join = { ids: [] };   // элементы для соединения (JOIN)

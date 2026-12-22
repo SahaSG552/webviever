@@ -50,6 +50,110 @@ function clearSessionGhost(s) {
   s.previewPolys = null;
 }
 
+/**
+ * Точка числовой альтернативы текущего шага (line: L → конец отрезка,
+ * rect: Ш×В → противоположный угол) по незакоммиченному draft-значению.
+ * null — альтернатива не заполнена или шаг её не имеет.
+ */
+function draftNumberPoint(s) {
+  const st = s.def.steps[s.idx];
+  if (!st || !st.number || s.done) return null;
+  const v = s.draft[st.number.key];
+  if (v == null) return null;
+  const q = st.number.to(s, v);
+  return q && isFinite(q.x) && isFinite(q.y) ? q : null;
+}
+
+/* ------------------------------------------------------------------ *
+ * P2: params after commit для сессионных операций (chamfer, connect,
+ * offsetMultiple). Коммит записывает снимок скетча ДО операции
+ * (state.sessionCommitted); правка параметров на первом шаге
+ * перезапущенной сессии пересобирает геометрию из снимка — как
+ * reapplyFillet/reapplyOffset в ui.js (P2-2, tools/sketch.postcommit.test.mjs).
+ * ------------------------------------------------------------------ */
+
+/** Поля параметров комммитнутой операции для панели (пусто — параметров нет). */
+function committedFields(ctx) {
+  const C = ctx.state && ctx.state.sessionCommitted;
+  if (!C) return [];
+  const P = C.params || {};
+  const numField = (key, label, value, hint, parse, min) => ({
+    key, label, unit: 'мм', value: String(value),
+    onEnter: v => {
+      const n = parse ? parse(v) : parseLength(v);
+      if (n == null || (min != null && n < min)) { ctx.fail(hint); return; }
+      reapplySessionCommit(ctx, { [key]: n });
+    }
+  });
+  if (C.tool === 'chamfer') {
+    return [numField('d', 'D', P.d, 'Нужно число — отступ фаски', null, 0.05)];
+  }
+  if (C.tool === 'offsetMultiple') {
+    return [
+      numField('n', 'N', P.n, 'Нужно целое число слоёв (N)',
+        raw => { const v = parseInt(raw, 10); return v >= 1 ? v : null; }, 1),
+      numField('d', 'Dl', P.d, 'Нужно число — шаг эквидистанты', null, 0.05),
+      {
+        key: 'corners', label: 'Углы', value: P.corners,
+        options: [
+          { v: 'round', t: 'Сглаженная' }, { v: 'sharp', t: 'Угловая' },
+          { v: 'chamfer', t: 'Фаска' }
+        ],
+        onChange: v => reapplySessionCommit(ctx, { corners: v })
+      }
+    ];
+  }
+  return [];   // connect: редактируемых параметров нет — панель не меняем
+}
+
+/** Перерисовать панель параметров коммита (после reapply — новые значения). */
+function showCommittedParams(ctx) {
+  const fields = committedFields(ctx);
+  if (fields.length) ctx.cmd.setParams(fields);
+}
+
+/**
+ * P2: пересобрать комммитнутую сессионную операцию с новыми параметрами.
+ * Восстанавливаем скетч из снимка ДО операции и применяем заново.
+ * @param {object} patch изменения параметров ({d} для chamfer,
+ *   {n?, d?, corners?} для offsetMultiple)
+ */
+function reapplySessionCommit(ctx, patch) {
+  const C = ctx.state && ctx.state.sessionCommitted;
+  if (!C) return;
+  const next = { ...C.params, ...patch };
+  /* Восстанавливаем скетч ДО операции */
+  ctx.restoreSk(C.beforeJson);
+  const sk = ctx.sk;
+  let res = { ok: true };
+  if (C.tool === 'chamfer') {
+    ({ res } = ctx.withDimRebind(() =>
+      ctx.applyChamferBetween(sk, C.ids[0], C.ids[1], next.d)));
+    if (!res.ok) { ctx.fail('Фаска: ' + res.error); ctx.draw(); return; }
+    ctx.afterEdit();
+    ctx.state.sessionCommitted = { ...C, params: next };
+    showCommittedParams(ctx);
+    ctx.toast('Фаска пересобрано: D' + next.d.toFixed(2), 'ok');
+    return;
+  }
+  if (C.tool === 'offsetMultiple') {
+    const idx = ctx.loopsOf(sk).findIndex(l => l.entities.some(x => x.id === C.entityId));
+    if (idx < 0) { ctx.fail('Эквидистанта: контур не найден'); ctx.draw(); return; }
+    const n = Math.max(1, Math.round(next.n));
+    const corners = next.corners || 'round';
+    for (let i = 1; i <= n; i++) {
+      ({ res } = ctx.withDimRebind(() =>
+        ctx.applyOffset(sk, idx, next.d * i, true, { mode: 'free', corners })));
+      if (!res.ok) break;
+    }
+    if (!res.ok) { ctx.fail('Эквидистанта: ' + res.error); ctx.draw(); return; }
+    ctx.afterEdit();
+    ctx.state.sessionCommitted = { ...C, params: { ...next, n } };
+    showCommittedParams(ctx);
+    ctx.toast('Эквидистанта пересобрано: слоёв ' + n + ', Dl ' + next.d.toFixed(2), 'ok');
+  }
+}
+
 export function startSketchSession(tool, variant, ctx) {
   const { state, cmd, fail } = ctx;
   const def = buildDef(tool, variant, ctx);
@@ -59,8 +163,14 @@ export function startSketchSession(tool, variant, ctx) {
 
   /** Пересчитать ghost после изменения курсора, числа или опции. */
   function refreshDynamic(s) {
-    if (!def.onDynamic || !s.cursorPt || s.done) return;
-    def.onDynamic(s, s.cursorPt);
+    if (!def.onDynamic || s.done) return;
+    /* Live ghost по числовому draft (L у line, Ш×В у rect): точка ввода
+       заменяет курсор, иначе ghost обновился бы только на следующем
+       mousemove. Для шагов без числовой альтернативы draftNumberPoint = null
+       — поведение как раньше (только по позиции курсора). */
+    const p = draftNumberPoint(s) || s.cursorPt;
+    if (!p) return;
+    def.onDynamic(s, p);
     if (ctx.state && ctx.state.session === s) {
       syncSessionPreview(ctx.state);
       if (typeof ctx.draw === 'function') ctx.draw();
@@ -72,6 +182,21 @@ export function startSketchSession(tool, variant, ctx) {
     const st = s.def.steps[s.idx];
     cmd.set(s.idx, s.prompt());
     const fields = [];
+    /* P2: params after commit (chamfer/offsetMultiple) — на первом шаге
+       перезапущенной сессии панель показывает параметры комммитнутой
+       операции вместо полей шага; их правка пересобирает геометрию из
+       снимка ДО операции (reapplySessionCommit). Как только сессия берёт
+       новые элементы (шаг > 0), комммит снимается с панели. */
+    const C = ctx.state && ctx.state.sessionCommitted;
+    if (s.idx > 0 && C) ctx.state.sessionCommitted = null;
+    const committed = (s.idx === 0 && C && C.tool === s.def.tool)
+      ? committedFields(ctx) : [];
+    if (committed.length) {
+      fields.push(...committed);
+      cmd.setParams(fields);
+      refreshDynamic(s);
+      return;
+    }
     /* числовая альтернатива точечного шага — st.number; сам NUMBER-шаг —
        своя спецификация (label/parse/min прямо на шаге) */
     const num = st && st.get === GET.NUMBER ? st : (st && st.number);
@@ -84,9 +209,9 @@ export function startSketchSession(tool, variant, ctx) {
           if (!s.text(v)) fail(num.hint || 'Нужно число');
         },
         onChange: v => {
-          // NUMBER-шаг не коммитится при каждом символе: draft используется
-          // только для живого ghost, а Enter по-прежнему вызывает s.text().
-          if (st.get !== GET.NUMBER) return;
+          // Ни NUMBER-шаг, ни числовая альтернатива точечного шага не
+          // коммитятся при каждом символе: draft используется только для
+          // живого ghost, а Enter по-прежнему вызывает s.text().
           const parsed = num.parse ? num.parse(v) : parseLength(v);
           if (parsed == null) return;
           s.draft[num.key] = parsed;
@@ -141,6 +266,13 @@ export function startSketchSession(tool, variant, ctx) {
       state.session = (state.tool === s.def.tool)
         ? startSketchSession(s.def.tool, state.variant, ctx)
         : null;
+      /* P2: params after commit — перезапущенная сессия показывает на первом
+         шаге параметры коммита; подсказка сообщает о пересчёте геометрии. */
+      const C = state.sessionCommitted;
+      if (state.session && C && C.tool === s.def.tool && committedFields(ctx).length) {
+        cmd.set(0, state.session.prompt()
+          + ' · параметры коммита в панели пересчитывают геометрию');
+      }
     },
     onCancel: () => { state.session = null; },
     /* отклонение object-шага по filter (dim radius/angle) — сообщение, как в легаси */
@@ -206,8 +338,11 @@ function buildDef(tool, variant, ctx) {
         }
       ],
       onDone: s => commitLine(s.results.a, s.results.b),
-      onDynamic: s => {
-        if (s.results.a) s.preview = [s.results.a, s.cursorPt];
+      onDynamic: (s, p) => {
+        /* p — точка шага: позиция курсора или draft числовой альтернативы
+           (L), поданная refreshDynamic при live-вводе в поле L. */
+        const pt = p || s.cursorPt;
+        if (s.results.a && pt) s.preview = [s.results.a, pt];
       }
     };
   }
@@ -361,9 +496,11 @@ function buildDef(tool, variant, ctx) {
         }
       ],
       onDone: s => commitRect(s.results.a, s.results.b),
-      onDynamic: s => {
+      onDynamic: (s, p) => {
+        /* p — точка шага: курсор или draft числовой альтернативы (Ш×В). */
         if (!s.results.a) return;
-        const a = s.results.a, b = s.cursorPt;
+        const a = s.results.a, b = p || s.cursorPt;
+        if (!b) return;
         s.preview = [
           { x: a.x, y: a.y }, { x: b.x, y: a.y }, { x: b.x, y: b.y },
           { x: a.x, y: b.y }, { x: a.x, y: a.y }
@@ -518,9 +655,17 @@ function buildDef(tool, variant, ctx) {
         if (polys) s.previewPolys = polys;
       },
       onDone: s => {
+        /* P2: params after commit — снимок ДО операции и запись коммита;
+           правка D на первом шаге перезапущенной сессии пересобирает
+           геометрию из снимка (reapplySessionCommit). */
+        const beforeJson = JSON.stringify(skSessionSk(ctx));
         const { res } = ctx.withDimRebind(() =>
           applyChamferBetween(skSessionSk(ctx), s.results.a.id, s.results.b.id, s.results.d));
         if (!res.ok) { fail('Фаска: ' + res.error); return; }
+        if (ctx.state) ctx.state.sessionCommitted = {
+          tool: 'chamfer', ids: [s.results.a.id, s.results.b.id],
+          params: { d: s.results.d }, beforeJson
+        };
         ctx.afterEdit();
         ctx.toast('Фаска построена: D' + s.results.d.toFixed(2), 'ok');
       }
@@ -556,9 +701,17 @@ function buildDef(tool, variant, ctx) {
         }
       },
       onDone: s => {
+        /* P2: params after commit — снимок ДО операции записывается для
+           единого контракта (редактируемых параметров у connect нет,
+           панель не меняется). */
+        const beforeJson = JSON.stringify(skSessionSk(ctx));
         const { res } = ctx.withDimRebind(() =>
           applyConnect(skSessionSk(ctx), s.results.a.id, s.results.b.id));
         if (!res.ok) { fail('Соединение: ' + res.error); return; }
+        if (ctx.state) ctx.state.sessionCommitted = {
+          tool: 'connect', ids: [s.results.a.id, s.results.b.id],
+          params: {}, beforeJson
+        };
         ctx.afterEdit();
         ctx.toast('Элементы соединены в угол', 'ok');
       }
@@ -603,18 +756,29 @@ function buildDef(tool, variant, ctx) {
       },
       onDone: s => {
         const sk = skSessionSk(ctx);
+        /* P2: params after commit — снимок ДО операции (до первого слоя);
+           правка N/Dl/углов на первом шаге перезапущенной сессии
+           пересобирает геометрию из снимка (reapplySessionCommit). */
+        const beforeJson = JSON.stringify(sk);
         const idx = loopsOf(sk).findIndex(l => l.entities.some(x => x.id === s.results.e.id));
         if (idx < 0) { fail('Эквидистанта: контур не найден'); return; }
         const n = Math.max(1, Math.round(s.results.n));
+        const corners = s.opts['Углы'] || 'round';
         let done = 0;
         for (let i = 1; i <= n; i++) {
           const { res } = ctx.withDimRebind(() =>
-            applyOffset(sk, idx, s.results.d * i, true,
-              { mode: 'free', corners: s.opts['Углы'] || 'round' }));
+            applyOffset(sk, idx, s.results.d * i, true, { mode: 'free', corners }));
           if (!res.ok) { fail('Слой ' + i + ': ' + res.error); break; }
           done = i;
         }
-        if (done) { ctx.afterEdit(); ctx.toast('Эквидистанта: слоёв ' + done, 'ok'); }
+        if (done) {
+          if (ctx.state) ctx.state.sessionCommitted = {
+            tool: 'offsetMultiple', entityId: s.results.e.id,
+            params: { n: done, d: s.results.d, corners }, beforeJson
+          };
+          ctx.afterEdit();
+          ctx.toast('Эквидистанта: слоёв ' + done, 'ok');
+        }
       }
     };
   }

@@ -2803,7 +2803,7 @@ export function openSketchMode(node, deps) {
     // Ф1 декомпозиция: assign/select ветки делегируются ui/selecttools.js.
     // Если ни одна ветка не подошла — handler вернёт false, downInner
     // падает в конец (как inline).
-    if (selectTools(ev, raw, p)) return;
+    if (selectTools(ev, raw, p, s)) return;
     // Ф1 декомпозиция: curve-tool ветки (join/explode/trim/extend/split2)
     // делегируются ui/curvetools.js. Если ни одна ветка не подошла —
     // handler вернёт false, downInner падает в конец (как inline).

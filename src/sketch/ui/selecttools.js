@@ -3,7 +3,7 @@
 // assign (assignPick), select (nodeEdit, grip-логика, box selection).
 //
 // createSelectToolsHandler(deps) принимает явный deps-интерфейс хоста
-// (src/sketch/ui.js) и возвращает функцию handleSelectTool(ev, raw, p) → boolean:
+// (src/sketch/ui.js) и возвращает функцию handleSelectTool(ev, raw, p, s) → boolean:
 // true, если ветка инструмента отработала (downInner должен вернуться),
 // false, если ни одна ветка не подошла (downInner падает в конец).
 //
@@ -64,7 +64,7 @@ export function resetNodeEditState(state) {
  * @param {Function} deps.refreshPanel обновить панель
  * @param {Function} deps.toast всплывающее сообщение
  * @param {Function} deps.assignPick выбор геометрии для назначения
- * @returns {(ev: object, raw: object, p: object) => boolean} handleSelectTool(ev, raw, p)
+ * @returns {(ev: object, raw: object, p: object, s: object) => boolean} handleSelectTool(ev, raw, p, s)
  */
 export function createSelectToolsHandler(deps) {
   const {
@@ -80,7 +80,7 @@ export function createSelectToolsHandler(deps) {
     dimGripsAll, dimGripTarget, moveDimLineTo,
   } = deps;
 
-  return function handleSelectTool(ev, raw, p) {
+  return function handleSelectTool(ev, raw, p, s) {
     const sk = getSk();
 
     if (state.tool === 'assign') {

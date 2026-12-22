@@ -44,3 +44,35 @@ test('P1-4c.2: nodeEdit handler показывает cmd-подсказку пе
   assert.equal(state.drag.box, true);
   assert.equal(state.drag.grips, true);
 });
+
+test('P1-4d: select handler принимает snapped point и не теряет рамку выделения', () => {
+  const state = {
+    tool: 'select',
+    nodeEdit: null,
+    sel: new Set(),
+    selGranular: false,
+    drag: null,
+    selBox: null,
+  };
+  const handler = createSelectToolsHandler({
+    state,
+    getSk: () => ({ entities: [] }),
+    M: { pointOf: () => null },
+    pickGrip: () => null,
+    pickEntity: () => null,
+    screenPos: () => ({ x: 0, y: 0 }),
+    project: p => p,
+    GRIP_PX: 10,
+    snapPoints: () => ({}),
+    draw: () => {},
+  });
+  const handled = handler(
+    { ctrlKey: false, shiftKey: false },
+    { x: 10, y: 10 },
+    { x: 10, y: 10 },
+    { kind: 'none' },
+  );
+  assert.equal(handled, true);
+  assert.equal(state.drag.box, true);
+  assert.deepEqual(state.selBox, { x0: 10, y0: 10, x1: 10, y1: 10 });
+});

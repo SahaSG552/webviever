@@ -829,7 +829,12 @@ body.sk2d .drop-edge { z-index: 71; }
   background: transparent;
   border: none;
   border-radius: 0;
+  box-shadow: none;
 }
+
+/* Заголовок даёт общий движок .panel > .phead; второй h4 внутри
+   содержимого панели дублирует его и ломает единый стиль 2D/3D. */
+.panel .pbody > .rcad-panel > h4:first-child { display: none; }
 
 /* ===================== инлайн-редактор размера ===================== */
 
@@ -1086,7 +1091,9 @@ body.sk2d .rcad-panel-row > span:first-child { color: var(--rcad-ink-3); }
 .rcad-skoptions {
   position: absolute;
   left: 92px;
-  top: 64px;
+  /* ниже двух рядов тулбаров (52..104px), как и палитра:
+     карточка не должна перекрывать кнопки «Рисование/Правка/...». */
+  top: 112px;
   display: flex;
   flex-direction: column;
   gap: 6px;

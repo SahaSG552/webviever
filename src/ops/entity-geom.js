@@ -96,8 +96,8 @@ export function entityPointIds(sk) {
 /**
  * Удалить сущность: уносятся её точки, привязанные размеры и ограничения.
  * Также очищаются ассоциативные паттерны (P2): если удалённая сущность —
- * источник паттерна, паттерн удаляется вместе с копиями; если сущность —
- * копия, её _assoc мета снимается с оставшихся сущностей.
+ * источник паттерна, паттерн удаляется вместе с копиями (рекурсивно через
+ * removeEntity); если сущность — копия, она убирается из copyIds паттерна.
  * @returns {boolean} true — сущность была
  */
 export function removeEntity(sk, id) {
@@ -142,43 +142,22 @@ export function removeEntity(sk, id) {
       if (pat.sourceIds && pat.sourceIds.includes(id)) orphanedPatternIds.add(pat.id);
     }
     if (orphanedPatternIds.size) {
-      // Удаляем паттерн и все его копии
+      // Удаляем паттерн и все его копии РЕКУРСИВНО через removeEntity,
+      // чтобы использовать тот же код очистки (точки/ограничения/размеры)
       const copiesToRemove = new Set();
       for (const pat of sk.patterns) {
         if (orphanedPatternIds.has(pat.id) && pat.copyIds) {
           for (const cid of pat.copyIds) copiesToRemove.add(cid);
         }
       }
-      // Удаляем копии рекурсивно (их точки/ограничения/размеры тоже)
-      for (const cid of copiesToRemove) {
-        const ci = sk.entities.findIndex((e) => e.id === cid);
-        if (ci >= 0) {
-          const ce = sk.entities[ci];
-          sk.entities.splice(ci, 1);
-          const cPts = new Set(entityPoints(ce));
-          sk.constraints = sk.constraints.filter((c) => {
-            if ((c.refs || []).includes(E(cid))) return false;
-            if (!c.driving) return true;
-            const refsPts = (c.refs || []).map(refPointId).filter((x) => x != null);
-            return !refsPts.some((pid) => cPts.has(pid));
-          });
-        }
-      }
-      // Обновляем used points после удаления копий
-      const used2 = entityPointIds(sk);
-      for (const c of sk.constraints) for (const r of (c.refs || [])) {
-        const pid = refPointId(r);
-        if (pid != null) used2.add(pid);
-      }
-      const gone2 = new Set();
-      for (const p of sk.points) if (!used2.has(p.id)) gone2.add(p.id);
-      sk.points = sk.points.filter((p) => !gone2.has(p.id));
-      if (gone2.size) sk.constraints = sk.constraints.filter((c) => !(c.refs || []).some((r) => gone.has(refPointId(r))));
-      // Удаляем паттерны
+      // Сначала удаляем паттерны из списка, чтобы рекурсия не зациклилась
       sk.patterns = sk.patterns.filter((p) => !orphanedPatternIds.has(p.id));
+      // Затем рекурсивно удаляем копии
+      for (const cid of copiesToRemove) {
+        removeEntity(sk, cid);
+      }
     } else {
-      // Удалённая сущность — копия какого-то паттерна: снимаем _assoc с метаданных
-      // (сами копии остаются, но больше не привязаны)
+      // Удалённая сущность — копия какого-то паттерна: убираем её из copyIds
       for (const pat of sk.patterns) {
         if (pat.copyIds) pat.copyIds = pat.copyIds.filter((cid) => cid !== id);
       }

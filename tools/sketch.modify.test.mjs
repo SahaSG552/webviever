@@ -670,3 +670,65 @@ test('INTEGRATION: source edit с copied constraints — копия следуе
   assert.ok(near(copyP2.x, 100) && near(copyP2.y, 80),
     `копия p2 должна быть (100,80), got (${copyP2.x},${copyP2.y})`);
 });
+
+/* --- P2-final: cascade-delete регрессия (bug: gone vs gone2) --- */
+
+test('REGRESSION: cascade delete — удаление источника с копиями, constraints и dims', () => {
+  const sk = M.createSketch();
+  // Исходная линия с размером
+  const id = line(sk, 0, 0, 100, 0);
+  const e = M.entityOf(sk, id);
+  const p1 = e.p1, p2 = e.p2;
+  const dimRes = DIMS.makeLinearDim(sk, p1, p2, { axis: 'aligned', at: { x: 50, y: -15 } });
+  assert.ok(dimRes.ok);
+  // Добавляем ограничение
+  M.addConstraint(sk, { type: 'horizontal', refs: [M.E(id)], driving: true });
+
+  // Создаём прямоугольный массив (несколько копий)
+  const res = MOD.patternRect(sk, [id], { count: 3, spacing: 50, dir: { x: 1, y: 0 }, associative: true });
+  assert.ok(res.ok);
+  const copyIds = res.ids;
+  assert.equal(copyIds.length, 2, 'две копии');
+
+  const entitiesBefore = sk.entities.length;
+  const pointsBefore = sk.points.length;
+  const dimsBefore = sk.dims.length;
+  const constraintsBefore = sk.constraints.length;
+
+  // Удаляем исходник — должен каскадно удалить паттерн и все копии
+  M.removeEntity(sk, id);
+
+  // Проверяем, что всё каскадно удалено
+  assert.equal(sk.patterns.length, 0, 'паттерн удалён');
+  assert.equal(sk.entities.length, 0, 'все сущности (исходник + копии) удалены');
+  assert.equal(sk.points.length, 0, 'все точки удалены');
+  assert.equal(sk.dims.length, 0, 'все размеры удалены');
+  assert.equal(sk.constraints.length, 0, 'все ограничения удалены');
+});
+
+test('REGRESSION: cascade delete —_multiple patterns, удаление одного источника не трогает другие_', () => {
+  const sk = M.createSketch();
+  const id1 = line(sk, 0, 0, 10, 0);
+  const id2 = line(sk, 0, 100, 10, 100);
+
+  const r1 = MOD.copyEntities(sk, [id1], 5, 0, { associative: true });
+  const r2 = MOD.copyEntities(sk, [id2], 5, 0, { associative: true });
+
+  assert.equal(sk.patterns.length, 2);
+  assert.equal(sk.entities.length, 4); // 2 исходника + 2 копии
+
+  // Удаляем только id1 (источник pat1)
+  M.removeEntity(sk, id1);
+
+  // pat1 и его копия должны быть удалены, pat2 и его копия — остаются
+  assert.equal(sk.patterns.length, 1, 'остался один паттерн');
+  assert.equal(sk.patterns[0].id, r2.patternId, 'остался паттерн для id2');
+  assert.equal(sk.entities.length, 2, 'остались id2 и его копия');
+
+  // Проверяем, что оставшиеся сущности корректны
+  const remainingIds = sk.entities.map(e => e.id);
+  assert.ok(remainingIds.includes(id2), 'id2 остаётся');
+  assert.ok(remainingIds.includes(r2.ids[0]), 'копия id2 остаётся');
+  assert.ok(!remainingIds.includes(id1), 'id1 удалён');
+  assert.ok(!remainingIds.includes(r1.ids[0]), 'копия id1 удалена');
+});

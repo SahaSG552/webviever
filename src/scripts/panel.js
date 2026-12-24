@@ -130,6 +130,7 @@ const CSS = `
 .bv-scr-bottom.expanded .bv-scr-bottom-drag{display:block}
 .bv-scr-bottom:not(.expanded) .bv-scr-bottom-drag{display:none}
 .bv-scr-bottom .bv-scr-log{max-height:none;min-height:0;border:none;padding:6px 8px}
+`;
 
 let styleAdded = false;
 function ensureStyle(doc) {

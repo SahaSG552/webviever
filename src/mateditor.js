@@ -45,7 +45,6 @@ export function openMatEditor(nodes, api, options = {}) {
   const tree = modal.querySelector('.mattree');
   const buildTree = () => {
     tree.innerHTML = '';
-    const gt = groupTree(db);
     const item = (label, active, fn, indent) => {
       const d = document.createElement('div');
       d.className = 'matnode' + (active ? ' sel' : '');
@@ -54,14 +53,20 @@ export function openMatEditor(nodes, api, options = {}) {
       d.addEventListener('click', () => { fn(); buildTree(); render(); });
       tree.appendChild(d);
     };
-    item('Все материалы', !selType, () => { selType = ''; selGroup = ''; }, 0);
-    for (const t of Object.keys(gt).sort()) {
-      item(gt[t].name, selType === t && !selGroup, () => { selType = t; selGroup = ''; }, 0);
-      if (selType === t) {
-        const gs = Object.entries(gt[t].groups).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
-        for (const [gid, g] of gs) item(g.name + ' (' + g.count + ')', selGroup === gid, () => { selGroup = gid; }, 1);
+    item('Все материалы', !selType && !selGroup, () => { selType = ''; selGroup = ''; }, 0);
+    // Иерархическое дерево групп
+    const roots = groupTree(db);
+    const renderNodes = (nodes, indent) => {
+      for (const n of nodes) {
+        const hasChildren = n.children && n.children.length > 0;
+        const label = n.name + (n.count > 0 ? ' (' + n.count + ')' : '');
+        item(label, selGroup === n.id, () => { selGroup = n.id; selType = n.type; }, indent);
+        if (hasChildren && selGroup === n.id) {
+          renderNodes(n.children, indent + 1);
+        }
       }
-    }
+    };
+    renderNodes(roots, 0);
   };
   const render = () => {
     if (!db) return;

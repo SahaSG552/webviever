@@ -350,8 +350,19 @@ export function makeToolbar(cfg) {
         m.id = 'tmenu';
         const r = btn.getBoundingClientRect();
         const vert = el.classList.contains('side-left') || (el.closest('.tb-band.v') !== null);
-        if (vert) { m.style.left = (r.right + 6) + 'px'; m.style.top = Math.max(46, Math.min(r.top, innerHeight - 40 - list.length * 30)) + 'px'; }
-        else { m.style.left = Math.max(4, Math.min(r.left - 40, innerWidth - 220)) + 'px'; m.style.top = (r.bottom + 4) + 'px'; }
+        const MENU_W = 220; // примерная ширина меню
+        if (vert) {
+          // Вертикальная панель: меню открывается сбоку от кнопки.
+          // Если кнопка у ПРАВОГО края экрана — открываем СЛЕВА, иначе справа.
+          const openLeft = r.right + MENU_W + 12 > innerWidth;
+          m.style.left = openLeft
+            ? Math.max(4, r.left - MENU_W - 6) + 'px'
+            : (r.right + 6) + 'px';
+          m.style.top = Math.max(46, Math.min(r.top, innerHeight - 40 - list.length * 30)) + 'px';
+        } else {
+          m.style.left = Math.max(4, Math.min(r.left - 40, innerWidth - MENU_W)) + 'px';
+          m.style.top = (r.bottom + 4) + 'px';
+        }
         for (const it of list) {
           if (it.sep) { const s = document.createElement('div'); s.className = 'tmenu-sep'; m.appendChild(s); continue; }
           const d = document.createElement('div');

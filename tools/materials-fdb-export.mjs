@@ -113,7 +113,7 @@ LEFT JOIN MATERIAL_ADVANCE a ON a.ID_M = m.ID_M
 LEFT JOIN MEASURE ms ON ms.ID_MS = m.ID_MS
 LEFT JOIN PARAM_TEXTURE t ON t.ID_M = m.ID_M
 ORDER BY m.ID_M;
-SELECT 'G' || '${SEP}' || g.ID_GRM || '${SEP}' || g.ENTRY || '${SEP}' || g.ID_TM
+SELECT 'G' || '${SEP}' || g.ID_GRM || '${SEP}' || g.NAME_GROUP || '${SEP}' || coalesce(cast(g.ENTRY as varchar(10)),'0') || '${SEP}' || g.ID_TM
   FROM GROUP_MATERIAL g ORDER BY g.ID_GRM;
 EXIT;
 `;
@@ -151,7 +151,37 @@ export function normalizeTexturePath(p) {
   return p.startsWith('ЛАЙТ\\') ? 'Текстура\\' + p.slice('ЛАЙТ\\'.length) : p;
 }
 
-/** Прочитать FDB через isql → массив строк. */
+/** Построить полный путь группы через '/' (как в LM.xml). */
+export function groupPath(id, groups) {
+  const parts = [];
+  const seen = new Set();
+  let cur = id;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const g = groups.get(cur);
+    if (!g) break;
+    parts.unshift(g.name);
+    cur = g.entry;
+  }
+  return parts.join('/');
+}
+
+/** Собрать массив групп с полными путями. */
+export function buildGroupsList(groups) {
+  const list = [];
+  for (const [id, g] of groups) {
+    list.push({
+      id: String(g.id),
+      name: g.name,
+      entry: g.entry ? String(g.entry) : '',
+      type: String(g.type),
+      path: groupPath(id, groups),
+    });
+  }
+  return list.sort((a, b) => Number(a.id) - Number(b.id));
+}
+
+/** Прочитать FDB через isql → { rows, groups }. */
 export function readMaterialsFdb(dbFile = DB, opts = {}) {
   const fb = opts.fb || FB;
   const port = opts.port || PORT;
@@ -169,7 +199,15 @@ export function readMaterialsFdb(dbFile = DB, opts = {}) {
   } finally {
     try { fs.rmSync(sqlFile, { force: true }); } catch { /* нет файла */ }
   }
-  const raw = fs.readFileSync(outFile, 'utf8');
+  // isql.exe на Windows пишет вывод в кодировке консоли (cp1251), а не UTF-8.
+  // Читаем как windows-1251, иначе кириллица искажается (����).
+  const buf = fs.readFileSync(outFile);
+  let raw;
+  try {
+    raw = new TextDecoder('windows-1251').decode(buf);
+  } catch {
+    raw = buf.toString('utf8');
+  }
   try { fs.rmSync(outFile, { force: true }); } catch { /* нет файла */ }
   const rows = [];
   const groups = new Map();
@@ -178,8 +216,13 @@ export function readMaterialsFdb(dbFile = DB, opts = {}) {
     if (!line.includes(SEP)) continue;
     const cols = line.split(SEP);
     if (cols[0] === 'G') {
-      if (cols.length < 4) continue;
-      groups.set(Number(cols[1]), { entry: Number(cols[2]) || 0, type: Number(cols[3]) || 1 });
+      if (cols.length < 5) continue;
+      groups.set(Number(cols[1]), {
+        id: Number(cols[1]),
+        name: String(cols[2] || '').trim(),
+        entry: Number(cols[3]) || 0,
+        type: Number(cols[4]) || 1,
+      });
       continue;
     }
     if (cols.length < MATERIAL_FIELDS.length) continue;
@@ -198,11 +241,11 @@ export function readMaterialsFdb(dbFile = DB, opts = {}) {
     row[iTape] = type === 3 && row[iTape] === '1' ? '1' : '0';
     row[iTexture] = normalizeTexturePath(row[iTexture]);
   }
-  return rows;
+  return { rows, groups: buildGroupsList(groups) };
 }
 
 /** Собрать JSON базы (формат публикации). */
-export function buildMaterialsDb(rows, meta = {}) {
+export function buildMaterialsDb(rows, groups, meta = {}) {
   const total = rows.length;
   const price = rows.reduce((s, r) => s + (Number(r[3]) || 0), 0);
   return {
@@ -212,6 +255,7 @@ export function buildMaterialsDb(rows, meta = {}) {
     stamp: `${total};${total};${price.toFixed(2)}`,
     fields: MATERIAL_FIELDS.slice(),
     rows,
+    groups: groups || [],
     total,
   };
 }
@@ -221,25 +265,25 @@ function main() {
     console.log('usage: node tools/materials-fdb-export.mjs [--db PATH] [--out PATH] [--port 14357] [--fb PATH] [--check]');
     return;
   }
-  const rows = readMaterialsFdb(DB, { fb: FB, port: PORT });
-  const db = buildMaterialsDb(rows, { source: DB });
+  const { rows, groups } = readMaterialsFdb(DB, { fb: FB, port: PORT });
+  const db = buildMaterialsDb(rows, groups, { source: DB });
   if (has('--check')) {
     const byType = {};
     for (const r of rows) byType[r[13]] = (byType[r[13]] || 0) + 1;
-    console.log(`Строк: ${db.total}; типы: ${JSON.stringify(byType)}`);
+    console.log(`Строк: ${db.total}; групп: ${groups.length}; типы: ${JSON.stringify(byType)}`);
     const expected = { 1: 78, 2: 2182, 3: 2120, 4: 578 };
     const bad = Object.entries(expected).filter(([k, v]) => byType[k] !== v);
     if (bad.length) {
       console.error('Расхождение по типам: ' + bad.map(([k, v]) => `${k}: ${byType[k]} != ${v}`).join(', '));
       process.exit(1);
     }
-    console.log('OK: 4958 материалов');
+    console.log('OK: 4958 материалов, ' + groups.length + ' групп');
     return;
   }
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   const json = JSON.stringify(db);
   fs.writeFileSync(OUT, json, 'utf8');
-  console.log(`Записано: ${OUT} (${(json.length / 1048576).toFixed(2)} МБ, строк ${db.total})`);
+  console.log(`Записано: ${OUT} (${(json.length / 1048576).toFixed(2)} МБ, строк ${db.total}, групп ${groups.length})`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) main();

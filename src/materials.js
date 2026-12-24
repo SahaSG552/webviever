@@ -13,7 +13,7 @@ export async function loadMaterials() {
   const j = await r.json();
   const F = {};
   j.fields.forEach((f, i) => { F[f] = i; });
-  let db = { F, fields: j.fields, rows: j.rows || [], stamp: j.stamp || '', total: j.total || 0, source: j.source || null };
+  let db = { F, fields: j.fields, rows: j.rows || [], groups: j.groups || [], stamp: j.stamp || '', total: j.total || 0, source: j.source || null };
   try { db = applyMaterialCatalog(db); } catch { /* локальный слой не должен ломать базу */ }
   cache = db;
   return cache;
@@ -70,18 +70,68 @@ export const TYPENAMES = {
   4: 'Фурнитура',
 };
 
-// дерево групп как в БАЗИС: тип → группы (ID_GRM + имя)
+/**
+ * Дерево групп как в БАЗИС: иерархия из db.groups (поле entry — родитель).
+ * Возвращает массив корневых узлов с вложенными children.
+ * Каждый узел: { id, name, entry, type, path, count, children }.
+ * count — количество материалов в группе (прямых, без потомков).
+ */
 export function groupTree(db) {
-  const types = {};
+  if (!db.groups || !db.groups.length) return [];
+  // Счётчики материалов по ID_GRM
+  const counts = new Map();
   for (const r of db.rows) {
     if (r.length <= Math.max(...Object.values(db.F))) continue;
-    const t = r[db.F.GROUP_TYPE] || '?', g = r[db.F.ID_GRM] || '?', gn = r[db.F.GROUP_NAME] || '?';
-    const tn = db.F.TYPE_NAME != null ? r[db.F.TYPE_NAME] : '';
-    if (!types[t]) types[t] = { name: tn || TYPENAMES[t] || ('Тип ' + t), groups: {} };
-    if (!types[t].groups[g]) types[t].groups[g] = { name: gn, count: 0 };
-    types[t].groups[g].count++;
+    const gid = String(r[db.F.ID_GRM] || '');
+    if (gid) counts.set(gid, (counts.get(gid) || 0) + 1);
   }
-  return types;
+  // Строим Map id → узел
+  const nodes = new Map();
+  for (const g of db.groups) {
+    nodes.set(g.id, {
+      id: g.id,
+      name: g.name,
+      entry: g.entry || '',
+      type: g.type,
+      path: g.path || g.name,
+      count: counts.get(g.id) || 0,
+      children: [],
+    });
+  }
+  // Связываем дети с родителями
+  const roots = [];
+  for (const node of nodes.values()) {
+    if (node.entry && nodes.has(node.entry)) {
+      nodes.get(node.entry).children.push(node);
+    } else {
+      roots.push(node);
+    }
+  }
+  // Сортируем по имени
+  const sortRecursive = (list) => {
+    list.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    for (const n of list) if (n.children.length) sortRecursive(n.children);
+  };
+  sortRecursive(roots);
+  return roots;
+}
+
+/** Плоский список групп с полными путями (для совместимости). */
+export function groupList(db) {
+  if (!db.groups) return [];
+  return db.groups.map(g => ({ ...g, count: 0 }));
+}
+
+/** Найти группу по ID. */
+export function groupById(db, id) {
+  if (!db.groups) return null;
+  return db.groups.find(g => g.id === String(id)) || null;
+}
+
+/** Найти группу по полному пути. */
+export function groupByPath(db, path) {
+  if (!db.groups) return null;
+  return db.groups.find(g => g.path === path) || null;
 }
 
 export function searchSheets(db, q, thick, type, group) {

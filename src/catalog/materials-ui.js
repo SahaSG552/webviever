@@ -7,7 +7,7 @@
 
 import { icon } from '../ui/design/icons.js';
 import {
-  loadMaterials, invalidateMaterials, thickList, tcolorCss, TYPENAMES,
+  loadMaterials, invalidateMaterials, thickList, tcolorCss, TYPENAMES, groupTree,
 } from '../materials.js';
 import { resolveMaterial, loadMaterialMap } from '../mattex.js';
 import {
@@ -144,19 +144,6 @@ export function openMaterialCatalogEditor(opts = {}) {
       status.className = 'bv-cat-status' + (kind ? ' ' + kind : '');
     };
 
-    function groups() {
-      const out = new Map();
-      for (const r of allRows()) {
-        const type = String(get(r, 'GROUP_TYPE') || '');
-        const id = String(get(r, 'ID_GRM') || '');
-        const name = String(get(r, 'GROUP_NAME') || '(без группы)');
-        const key = type + '\u0000' + id;
-        if (!out.has(key)) out.set(key, { type, id, name, count: 0 });
-        out.get(key).count++;
-      }
-      return [...out.values()].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, 'ru') : a.type.localeCompare(b.type)));
-    }
-
     function renderTree() {
       tree.innerHTML = '';
       const add = (label, active, fn, indent) => {
@@ -166,17 +153,18 @@ export function openMaterialCatalogEditor(opts = {}) {
         tree.appendChild(d);
       };
       add('Все материалы', !selType && !selGroup, () => { selType = ''; selGroup = ''; }, 0);
-      const gs = groups();
-      for (const t of TYPES) {
-        const count = gs.filter(g => g.type === t[0]).reduce((s, g) => s + g.count, 0);
-        if (!count) continue;
-        add(t[1] + ' (' + count + ')', selType === t[0] && !selGroup, () => { selType = t[0]; selGroup = ''; }, 0);
-        if (selType === t[0]) {
-          for (const g of gs.filter(x => x.type === t[0])) {
-            add(g.name + ' (' + g.count + ')', selGroup === g.id, () => { selGroup = g.id; }, 1);
-          }
+      // Иерархическое дерево групп из db.groups.
+      // Показываем ВСЕ уровни (развёрнуто по умолчанию), как в БАЗИС:
+      // клик по группе фильтрует список материалов, но не скрывает ветки.
+      const roots = groupTree(db);
+      const renderNodes = (nodes, indent) => {
+        for (const n of nodes) {
+          const label = n.name + (n.count > 0 ? ' (' + n.count + ')' : '');
+          add(label, selGroup === n.id, () => { selGroup = n.id; selType = n.type; }, indent);
+          if (n.children && n.children.length) renderNodes(n.children, indent + 1);
         }
-      }
+      };
+      renderNodes(roots, 0);
       const local = el('div', 'bv-cat-note', 'Локальные правки: ' + (readMaterialCatalog().items ? Object.keys(readMaterialCatalog().items).length : 0));
       tree.appendChild(local);
     }
@@ -194,7 +182,8 @@ export function openMaterialCatalogEditor(opts = {}) {
       });
       // локально добавленные — сверху: после «Сохранить» новая строка видна сразу
       rows.sort((a, b) => (String(get(b, 'ID_M')).startsWith('m_') ? 1 : 0) - (String(get(a, 'ID_M')).startsWith('m_') ? 1 : 0));
-      return rows.slice(0, 300);
+      // Лимит 500 — достаточно для просмотра; при необходимости можно убрать.
+      return rows.slice(0, 500);
     }
 
     const tools = el('div', 'bv-cat-tools');
@@ -252,7 +241,7 @@ export function openMaterialCatalogEditor(opts = {}) {
 
     function freshDraft() {
       const type = selType || '2';
-      const g = groups().find(x => x.id === selGroup && x.type === type);
+      const g = db.groups ? db.groups.find(x => x.id === selGroup && x.type === type) : null;
       return newMaterial({
         GROUP_TYPE: type,
         TYPE_NAME: typeLabel(type),
@@ -421,7 +410,7 @@ export function openMaterialCatalogEditor(opts = {}) {
 
     async function saveDraft() {
       if (!draft || !String(draft.NAME || '').trim()) { setStatus('Укажите наименование материала', 'err'); return; }
-      const gs = groups();
+      const gs = db.groups || [];
       const g = gs.find(x => x.name === draft.GROUP_NAME && x.type === draft.GROUP_TYPE);
       if (g) draft.ID_GRM = g.id;
       else if (!draft.ID_GRM || !gs.some(x => x.id === draft.ID_GRM)) draft.ID_GRM = 'u_' + Date.now().toString(36);

@@ -9,6 +9,9 @@
 // - иконки типов элементов (папка, панель, блок, кромка, лист, фурнитура,
 //   отверстие, скрипт и т.д.)
 // - клик по узлу — выбор; клик по стрелке — разворот/сворачивание
+
+import { icon } from './design/icons.js';
+
 export const TREE_STORE_PREFIX = 'bv.tree.v1.';
 
 /** Иконки типов элементов (из src/ui/design/icons.js). */
@@ -133,9 +136,7 @@ export function createTree(opts) {
       const iconName = n.icon || nodeTypeIcon(n);
       const iconSpan = document.createElement('span');
       iconSpan.style.cssText = 'flex:none;width:16px;height:16px;display:inline-flex;';
-      import('../design/icons.js').then(({ icon }) => {
-        iconSpan.innerHTML = icon(iconName, { size: 14 });
-      }).catch(() => {});
+      iconSpan.innerHTML = icon(iconName, { size: 14 });
       row.appendChild(iconSpan);
 
       // Подпись

@@ -527,6 +527,7 @@ export function openMaterialCatalogEditor(opts = {}) {
 
     host.appendChild(wrap);
     reload().then(async () => {
+      renderTree();
       if (opts.initialId) {
         const r = db.rows.find(x => rowId(x) === String(opts.initialId));
         if (r) selectRow(r);

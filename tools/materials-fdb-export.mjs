@@ -189,26 +189,21 @@ export function readMaterialsFdb(dbFile = DB, opts = {}) {
   if (!fs.existsSync(isql)) throw new Error('нет isql.exe: ' + isql);
   if (!fs.existsSync(dbFile)) throw new Error('нет файла базы: ' + dbFile);
   const sqlFile = path.join(os.tmpdir(), 'materials-export-' + process.pid + '.sql');
+  const outFile = path.join(os.tmpdir(), 'materials-export-' + process.pid + '.out');
   fs.writeFileSync(sqlFile, SQL, 'utf8');
+  try { fs.rmSync(outFile, { force: true }); } catch { /* нет файла */ }
   const env = { ...process.env, FIREBIRD: fb, ISC_PATH: path.join(fb, 'intl') };
-  let raw;
   try {
-    // ВАЖНО: isql.exe при записи в ФАЙЛ (-o) искажает кириллицу на Windows.
-    // При выводе в STDOUT (без -o) — корректный UTF-8 (благодаря SET NAMES utf8).
-    // Поэтому читаем stdout напрямую, без временного файла.
-    const result = execFileSync(isql, ['-user', 'SYSDBA', '-password', 'masterkey', '-i', sqlFile,
-      `localhost/${port}:${dbFile}`], {
-      env,
-      encoding: 'buffer',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    raw = result.toString('utf8');
-  } catch (e) {
-    if (e.stdout) raw = e.stdout.toString('utf8');
-    else throw e;
+    // isql.exe на Windows использует codepage консоли для чтения SQL-файла
+    // и вывода. Устанавливаем UTF-8 (chcp 65001), иначе кириллица в данных
+    // искажается при чтении SQL-файла (который мы пишем в UTF-8).
+    const cmd = `chcp 65001 >nul && "${isql}" -user SYSDBA -password masterkey -i "${sqlFile}" -o "${outFile}" "localhost/${port}:${dbFile}"`;
+    execFileSync('cmd', ['/c', cmd], { env, stdio: ['ignore', 'ignore', 'pipe'] });
   } finally {
     try { fs.rmSync(sqlFile, { force: true }); } catch { /* нет файла */ }
   }
+  const raw = fs.readFileSync(outFile, 'utf8');
+  try { fs.rmSync(outFile, { force: true }); } catch { /* нет файла */ }
   const rows = [];
   const groups = new Map();
   for (const rawLine of raw.split(String.fromCharCode(10))) {

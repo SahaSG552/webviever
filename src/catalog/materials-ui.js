@@ -6,6 +6,7 @@
 // JSON, а публикация остаётся неизменной.
 
 import { icon } from '../ui/design/icons.js';
+import { createTree } from '../ui/tree.js';
 import {
   loadMaterials, invalidateMaterials, thickList, tcolorCss, TYPENAMES, groupTree,
 } from '../materials.js';
@@ -99,7 +100,6 @@ export function openMaterialCatalogEditor(opts = {}) {
     let draft = null, dirty = false;
     let selType = '', selGroup = '', query = '';
     let done = false;
-    const expandedGroups = new Set(['__root__']); // корень «База материалов» развернут по умолчанию
 
     const wrap = el('div', 'bv-cat');
     const box = el('div', 'bv-cat-box');
@@ -151,57 +151,50 @@ export function openMaterialCatalogEditor(opts = {}) {
       status.className = 'bv-cat-status' + (kind ? ' ' + kind : '');
     };
 
+    let treeInstance = null;
+
     function renderTree() {
-      tree.innerHTML = '';
-      const add = (nodeId, label, active, fn, indent, hasChildren, isExpanded) => {
-        const d = el('div', 'bv-cat-node' + (active ? ' sel' : ''));
-        d.style.paddingLeft = (7 + indent * 12) + 'px';
-        d.style.display = 'flex';
-        d.style.alignItems = 'center';
-        // Стрелка разворота для групп с детьми
-        if (hasChildren) {
-          const arrow = el('span', 'bv-cat-arrow', isExpanded ? '▼' : '▶');
-          arrow.style.cssText = 'display:inline-block;width:14px;cursor:pointer;user-select:none;flex:none;';
-          arrow.addEventListener('click', (e) => {
-            e.stopPropagation();
-            if (isExpanded) expandedGroups.delete(nodeId);
-            else expandedGroups.add(nodeId);
-            renderTree();
-          });
-          d.appendChild(arrow);
-        } else {
-          const spacer = el('span');
-          spacer.style.cssText = 'display:inline-block;width:14px;flex:none;';
-          d.appendChild(spacer);
-        }
-        const labelSpan = el('span', null, label);
-        labelSpan.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-        d.appendChild(labelSpan);
-        d.addEventListener('click', () => { fn(); renderTree(); renderList(); });
-        tree.appendChild(d);
-      };
-      // Корневой узел «База материалов» — как в БАЗИС (LM.xml пути начинаются
-      // со 2-го уровня, корень добавляем вручную).
-      const rootExpanded = expandedGroups.has('__root__');
-      add('__root__', 'База материалов', !selType && !selGroup,
-        () => { selType = ''; selGroup = ''; }, 0, true, rootExpanded);
-      // Дочерние узлы корня — верхний уровень групп из db.groups
+      if (!db) return;
+      // Строим узлы для единого компонента дерева (src/ui/tree.js)
       const roots = groupTree(db);
-      const renderNodes = (nodes, indent) => {
-        for (const n of nodes) {
-          const hasChildren = n.children && n.children.length > 0;
-          const isExpanded = expandedGroups.has(n.id);
-          const label = n.name + (n.count > 0 ? ' (' + n.count + ')' : '');
-          add(n.id, label, selGroup === n.id, () => { selGroup = n.id; selType = n.type; }, indent, hasChildren, isExpanded);
-          if (hasChildren && isExpanded) {
-            renderNodes(n.children, indent + 1);
-          }
-        }
+      const rootNode = {
+        id: '__root__',
+        name: 'База материалов',
+        icon: 'folder',
+        children: roots,
       };
-      // Корень развёрнут — показываем верхний уровень групп
-      if (rootExpanded) {
-        renderNodes(roots, 1);
+      const allNode = {
+        id: '__all__',
+        name: 'Все материалы',
+        icon: 'material',
+        children: [],
+      };
+      const nodes = [allNode, rootNode];
+
+      if (treeInstance) treeInstance.refresh();
+      else {
+        treeInstance = createTree({
+          container: tree,
+          scope: 'materials-catalog',
+          nodes,
+          selectedId: selGroup || (selType === '' && selGroup === '' ? '__all__' : null),
+          onSelect: (node) => {
+            if (node.id === '__all__') {
+              selType = ''; selGroup = '';
+            } else if (node.id === '__root__') {
+              selType = ''; selGroup = '';
+            } else {
+              selGroup = node.id;
+              selType = node.type || '';
+            }
+            renderList();
+          },
+        });
       }
+      // Обновляем выбранный узел
+      const selId = selGroup || (selType === '' && selGroup === '' ? '__all__' : null);
+      if (selId) treeInstance.setSelected(selId);
+      // Примечание о локальных правках
       const local = el('div', 'bv-cat-note', 'Локальные правки: ' + (readMaterialCatalog().items ? Object.keys(readMaterialCatalog().items).length : 0));
       tree.appendChild(local);
     }

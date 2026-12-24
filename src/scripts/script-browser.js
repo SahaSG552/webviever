@@ -306,9 +306,22 @@ export function createScriptBrowser(opts = {}) {
   else root.append(tools, table);
 
   /** Перерисовать дерево по новому списку файлов. */
+  let collapsedInitialized = false;
+
   function setFiles(list) {
     files = list || [];
     tree = buildTree(files);
+    // При первой загрузке (нет сохранённого стейта) — свернуть все корневые папки
+    if (!collapsedInitialized) {
+      collapsedInitialized = true;
+      try {
+        const raw = localStorage.getItem(COLLAPSED_KEY);
+        if (!raw && tree.length) {
+          for (const n of tree) if (n.kind === 'dir') collapsed.add(n.path);
+          saveCollapsed();
+        }
+      } catch { /* ignore */ }
+    }
     render();
   }
 

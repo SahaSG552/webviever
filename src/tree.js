@@ -1,5 +1,6 @@
 import { icon } from './ui/design/icons.js';
 import { emptyState } from './ui/design/empty.js';
+import { nodeTypeIcon } from './ui/tree.js';
 // tree.js — «Структура модели» как в БАЗИС (3.1)
 // Колонки: Элемент|Поз.|Обозн.|Видим.|Цвет|Сб.ед.|Смета|Раскрой|ЧПУ|Докум.|Польз.
 // Отступ вложенности — внутри ячейки Элемент (сетка не съезжает).
@@ -609,7 +610,7 @@ function appendKids(node, ul, api, keepOpen, depth) {
     row.className = 'trow';
     row.innerHTML =
       '<span class="ttoggle"></span>' +
-      '<span class="tc c-label"><button class="teye" title="Видимость">' + icon('eye') + '</button><span class="tlabel"></span></span>' +
+      '<span class="tc c-label"><span class="ticon"></span><button class="teye" title="Видимость">' + icon('eye') + '</button><span class="tlabel"></span></span>' +
       '<span class="tc c-artPos"></span>' +
       '<span class="tc c-desig"></span>' +
       '<span class="tc c-color"></span>' +
@@ -701,6 +702,9 @@ export function tcolorHex(mc) {
 function paintRow(row, c) {
   const hidden = isHidden(c.visible);
   row.classList.toggle('dim', hidden);
+  // Иконка типа элемента
+  const iconEl = row.querySelector('.ticon');
+  if (iconEl) iconEl.innerHTML = icon(nodeTypeIcon(c), { size: 14 });
   row.querySelector('.tlabel').textContent = c.name || c.type || '?';
   row.querySelector('.c-artPos').textContent = c.artPos || '';
   row.querySelector('.c-desig').textContent = c.desig || '';

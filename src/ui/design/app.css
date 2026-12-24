@@ -400,7 +400,19 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #tree li.haskids.closed > .trow > .ttoggle::before { transform: rotate(-45deg); }
 #tree li.closed > ul { display: none; }
 #tree .tc { overflow: hidden; text-overflow: ellipsis; }
-#tree .c-label { display: flex; align-items: center; gap: 5px; min-width: 0; padding-left: calc(var(--d, 0) * 14px); }
+/* Отступ вложенности применяется ко всей ячейке (стрелка + иконка + лейбл) */
+#tree .c-label { display: flex; align-items: center; gap: 4px; min-width: 0; padding-left: calc(var(--d, 0) * 14px); }
+/* Иконка типа элемента */
+#tree .c-label .ticon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--bv-ink-3);
+}
+#tree .c-label .ticon .bv-icon { width: 14px; height: 14px; }
 #tree .teye {
   display: inline-flex;
   align-items: center;

@@ -246,7 +246,7 @@ export function readMaterialsFdb(dbFile = DB, opts = {}) {
     if (type !== 3) row[iTape] = '0';
   }
 
-  // Группы с полными путями
+  // Полный путь группы через '/' (как в LM.xml)
   const groupPath = (id) => {
     const parts = [];
     const seen = new Set();
@@ -260,11 +260,14 @@ export function readMaterialsFdb(dbFile = DB, opts = {}) {
     }
     return parts.join('/');
   };
+  // Группы с полными путями. Тип группы — EFFECTIVE (через иерархию),
+  // а не прямой ID_TM: иначе группы вроде «06. ALVIC» с ID_TM=1, но
+  // содержащие кромочные материалы, получают тип «1» вместо «3».
   const groupsList = [...groups.values()].map(g => ({
     id: String(g.id),
     name: g.name,
     entry: g.entry ? String(g.entry) : '',
-    type: String(g.type),
+    type: String(effectiveGroupType(g.id)),
     path: groupPath(g.id),
   })).sort((a, b) => Number(a.id) - Number(b.id));
 

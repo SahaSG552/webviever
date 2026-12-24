@@ -141,96 +141,78 @@ function box(elems) {
 const profEnts = sk => sk.entities.filter(e => e.meta && e.meta.role === 'profile');
 const cutEnts = sk => sk.entities.filter(e => e.meta && e.meta.role === 'cut');
 
-test('opsToSketch: сечение паза с профилем выходит на чертеж ролью profile', () => {
+test('opsToSketch: сечение остаётся только в cut.prof, без сущностей на канвасе', () => {
   const p = panel();
+  const before = JSON.stringify(p.cuts[0].prof);
   const sk = opsToSketch(p, 16);
   assert.equal(cutEnts(sk).length, 1);      // траектория — один отрезок
-  const prof = profEnts(sk);
-  assert.equal(prof.length, 4);             // сечение 8×6 — четыре стороны
-  assert.ok(prof.every(e => e.meta.idx === 0));
-  /* Грань сечения (y1 = 16 при thk 16) ⇒ сторона 'top' — на ней сечение и правится. */
-  assert.ok(prof.every(e => e.meta.side === 'top'));
+  assert.equal(profEnts(sk).length, 0);     // профиль не создаётся как сущности
+  assert.equal(JSON.stringify(p.cuts[0].prof), before);
 });
 
-test('sketchToOps: сечение пишет prof, а траектория остаётся траекторией', () => {
+test('sketchToOps: траектория переписывается, cut.prof не затрётся', () => {
   const p = panel();
+  const before = JSON.stringify(p.cuts[0].prof);
   const out = sketchToOps(opsToSketch(p, 16), p, 16);
   const c = out.cuts[0];
   assert.equal(c.traj.elems.length, 1);
   assert.equal(c.traj.elems[0].p1.x, 100);
   assert.equal(c.traj.elems[0].p2.x, 160);
-  assert.equal(c.traj.elems[0].p1.y, 50);   // не 10 ⇒ prof поверх traj не лёг
-  const b = box(c.prof.elems);
-  assert.equal(c.prof.elems.length, 4);
-  assert.equal(b.x0, 0, 'X сечения локальный (поперёк траектории) — как в эталоне');
-  assert.equal(b.y1, 16);                   // грань сохранена
+  assert.equal(c.traj.elems[0].p1.y, 50);
+  assert.equal(JSON.stringify(c.prof), before, 'профиль редактируется только в панели сечения');
   assert.equal(c.w, 8);
   assert.equal(c.d, 6);
-  assert.equal(c.ptype, '1');               // своё сечение ⇒ параметры у профиля
+  assert.equal(c.ptype, '3');
 });
 
-test('sketchToOps: правка сечения — w/d пересчитаны, грань возвращена', () => {
+test('sketchToOps: правка траектории не меняет профиль операции', () => {
   const p = panel();
-  p.cuts[0].prof = rect(100, 4, 108, 10);   // середина толщины ⇒ сторона 'both'
-  assert.equal(cutSide(p.cuts[0], 16), 'both');
+  p.cuts[0].prof = rect(100, 4, 108, 10);
+  const before = JSON.stringify(p.cuts[0].prof);
   const sk = opsToSketch(p, 16);
-  const prof = profEnts(sk);
-  // верхняя сторона сечения — на 4 мм ниже: было 4..10 (h 6), станет 4..14 (h 10)
-  for (const e of prof) {
-    for (const id of [e.p1, e.p2]) {
-      const q = M.pointOf(sk, id);
-      if (Math.abs(q.y - 10) < 1e-9) M.setPoint(sk, id, q.x, 14);
-    }
-  }
+  const trajectory = cutEnts(sk)[0];
+  M.setPoint(sk, trajectory.p2, 190, 50);
   const out = sketchToOps(sk, p, 16);
-  const c = out.cuts[0];
-  const b = box(c.prof.elems);
-  assert.equal(c.d, 10);
-  assert.equal(c.w, 8);
-  /* placeProfileToFace для 'mid' держит СЕРЕДИНУ прежнего сечения (7 мм):
-     h 10 ⇒ 2..12, а не 4..14, куда сечение утащил правкой. */
-  assert.ok(Math.abs(b.y0 - 2) < 1e-9, 'y0 ' + b.y0);
-  assert.ok(Math.abs(b.y1 - 12) < 1e-9, 'y1 ' + b.y1);
+  assert.equal(JSON.stringify(out.cuts[0].prof), before);
+  assert.equal(out.cuts[0].traj.elems[0].p2.x, 190);
 });
 
-test('sketchToOps: окружность в сечении — не сторона (в prof не попадает)', () => {
+test('sketchToOps:legacy profile entities не переписывают cut.prof', () => {
   const p = panel();
+  const before = JSON.stringify(p.cuts[0].prof);
   const sk = opsToSketch(p, 16);
   M.addCircle(sk, M.addPoint(sk, 200, 60), 5, { role: 'profile', idx: 0, side: 'top', kind: 'groove' });
   const out = sketchToOps(sk, p, 16);
-  const c = out.cuts[0];
-  assert.equal(c.prof.elems.length, 4);
-  assert.ok(c.prof.elems.every(e => e.t !== 'circle'));
+  assert.equal(JSON.stringify(out.cuts[0].prof), before);
+  assert.ok(out.cuts[0].prof.elems.every(e => e.t !== 'circle'));
 });
 
-test('sketchToOps: оторванный сегмент сечения отцепляется и предупреждает', () => {
+test('opsToSketch: legacy profile entities удаляются при повторном открытии', () => {
   const p = panel();
   const sk = opsToSketch(p, 16);
-  const strayId = M.addLine(sk, M.addPoint(sk, 400, 60), M.addPoint(sk, 460, 60),
+  M.addLine(sk, M.addPoint(sk, 400, 60), M.addPoint(sk, 460, 60),
     { role: 'profile', idx: 0, side: 'top', kind: 'groove', seg: 9 });
-  const stray = sk.entities.find(e => e.id === strayId);
-  const warn = [];
-  const out = sketchToOps(sk, p, 16, undefined, warn);
-  assert.equal(out.cuts[0].prof.elems.length, 4);   // замкнутый профиль — без баллыша
-  assert.equal(stray.meta.role, undefined);         // свободная геометрия
-  assert.equal(stray.meta.idx, undefined);
-  assert.equal(stray.meta.seg, undefined);
-  assert.ok(warn.some(t => t.includes('Сегмент сечения отсоединён')), warn.join(' | '));
+  assert.equal(profEnts(sk).length, 1);
+  opsToSketch(p, 16, sk);
+  assert.equal(profEnts(sk).length, 0);
+  assert.equal(cutEnts(sk).length, 1);
 });
 
-test('sketchToOps: сечение чужой стороны не переписывается', () => {
+test('sketchToOps: профиль не переписывается даже при правке чужой стороны', () => {
   const p = panel();
+  const before = JSON.stringify(p.cuts[0].prof);
   const sk = opsToSketch(p, 16);
-  const prof = profEnts(sk);
-  M.setPoint(sk, prof[0].p1, 120, 10);
-  const out = sketchToOps(sk, p, 16, 'bottom');     // сечение на 'top' — чужая грань
+  const trajectory = cutEnts(sk)[0];
+  M.setPoint(sk, trajectory.p2, 120, 10);
+  const out = sketchToOps(sk, p, 16, 'bottom');
+  assert.equal(JSON.stringify(out.cuts[0].prof), before);
   assert.equal(out.cuts[0].ptype, '3');
-  assert.equal(box(out.cuts[0].prof.elems).x0, 100);
   assert.equal(out.cuts[0].w, 8);
 });
 
-test('sketchToOps: своё (не прямоугольное) сечение ⇒ вид «паз с профилем»', () => {
+test('sketchToOps: нестандартный cut.prof сохраняет вид «паз с профилем»', () => {
   const p = panel();
+  p.cuts[0].ptype = '1';
   p.cuts[0].prof = {
     ccw: true,
     elems: [

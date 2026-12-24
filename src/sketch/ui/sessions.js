@@ -221,8 +221,12 @@ export function startSketchSession(tool, variant, ctx) {
        своя спецификация (label/parse/min прямо на шаге) */
     const num = st && st.get === GET.NUMBER ? st : (st && st.number);
     if (num) {
+      const derivedAlias = num.alias
+        || (num.label ? num.label.toLowerCase()
+          : (num.key ? num.key.charAt(0).toLowerCase() : null));
       fields.push({
         key: num.key, label: num.label || num.key.toUpperCase(),
+        alias: derivedAlias,
         unit: num.unit || 'мм',
         value: num.default != null ? String(num.default) : '',
         onEnter: v => {
@@ -244,6 +248,7 @@ export function startSketchSession(tool, variant, ctx) {
       const titles = st.titles || {};
       fields.push({
         key: st.key, label: st.label || st.key,
+        alias: st.alias || (st.label ? st.label.toLowerCase() : null),
         options: (st.values || []).map(v => ({ v, t: titles[v] || String(v) })),
         value: s.results[st.key] != null ? s.results[st.key] : (st.values || [])[0],
         onChange: v => {
@@ -256,6 +261,7 @@ export function startSketchSession(tool, variant, ctx) {
         const values = o.type === 'enum' ? o.values : ['вкл', 'выкл'];
         fields.push({
           key: o.name, label: o.name,
+          alias: o.alias || o.name.charAt(0).toLowerCase(),
           options: values.map(v => ({ v, t: String(v) })),
           value: o.type === 'enum' ? s.opts[o.name] : (s.opts[o.name] ? 'вкл' : 'выкл'),
           onChange: v => {
@@ -265,7 +271,9 @@ export function startSketchSession(tool, variant, ctx) {
         });
       } else if (o.type === 'number') {
         fields.push({
-          key: o.name, label: o.name, unit: o.unit || 'мм',
+          key: o.name, label: o.name,
+          alias: o.alias || o.name.charAt(0).toLowerCase(),
+          unit: o.unit || 'мм',
           value: s.opts[o.name] != null ? String(s.opts[o.name]) : '',
           onEnter: v => {
             const n = parseFloat(String(v).replace(',', '.'));
@@ -295,6 +303,16 @@ export function startSketchSession(tool, variant, ctx) {
       }
     },
     onCancel: () => { state.session = null; },
+    /* Числовой шаг с fromPoint (окружность R/D) обновляет поле во время
+       движения курсора. Раньше сессионная ветка pointer.move возвращалась
+       раньше легаси-обновления cmd.paramValue, и поле оставалось пустым. */
+    onCursor: (s, p) => {
+      const st = s.def.steps[s.idx];
+      const num = st && (st.get === GET.NUMBER ? st : st.number);
+      if (!num || typeof num.fromPoint !== 'function' || !p) return;
+      const value = num.fromPoint(s, p);
+      cmd.paramValue(Number.isFinite(value) ? value.toFixed(2) : '', num.key);
+    },
     /* отклонение object-шага по filter (dim radius/angle) — сообщение, как в легаси */
     onReject: msg => fail(msg)
   });
@@ -340,9 +358,52 @@ function buildDef(tool, variant, ctx) {
   const {
     commitLine, commitRect, commitRectC, commitRect3, commitRectRounded,
     commitCircle, commitCircle2, commitCircle3, finishChain,
+    commitPoint, commitText, commitHatch,
     parseRadius, parseWH, fail,
     applyChamferBetween, applyConnect, applyOffset, loopsOf
   } = ctx;
+
+  /* --- Примитивы (Rhino: Point, Text, Hatch) --- */
+  if (tool === 'point') {
+    return {
+      steps: [
+        { get: GET.POINT, key: 'p', prompt: 'Укажите положение точки' }
+      ],
+      onDone: s => commitPoint(s.results.p),
+      onDynamic: s => {
+        // Точка не рисуется как preview — только маркер при наведении
+      }
+    };
+  }
+
+  if (tool === 'text') {
+    return {
+      steps: [
+        { get: GET.POINT, key: 'p', prompt: 'Укажите положение текста' }
+      ],
+      onDone: s => {
+        const text = window.prompt('Введите текст:', '');
+        if (text && text.trim()) commitText(s.results.p, text.trim(), {});
+      },
+      onDynamic: s => {
+        if (s.results.p && s.cursorPt) s.preview = [s.results.p, s.cursorPt];
+      }
+    };
+  }
+
+  if (tool === 'hatch') {
+    return {
+      steps: [
+        { get: GET.OBJECT, key: 'contour', prompt: 'Выберите замкнутый контур для штриховки',
+          filter: oe => oe && oe.type === 'contour' }
+      ],
+      onDone: s => {
+        const oe = s.results.contour;
+        if (oe) commitHatch([oe.id], {});
+      },
+      onDynamic: s => {}
+    };
+  }
 
   if (tool === 'line') {
     return {
@@ -380,7 +441,16 @@ function buildDef(tool, variant, ctx) {
       onDone: s => finishChain(s.results.pts),
       onDynamic: s => {
         const pts = s.results.pts || [];
-        if (pts.length) s.preview = [pts[pts.length - 1], s.cursorPt];
+        // Накопленная геометрия: все уже поставленные точки + текущий сегмент
+        // до курсора. Для polyline — ломаная; для spline — контрольный
+        // многоугольник (гладкая кривая строится при коммите).
+        if (pts.length && s.cursorPt) {
+          s.preview = [...pts, s.cursorPt];
+        } else if (pts.length) {
+          s.preview = [...pts];
+        } else {
+          s.preview = null;
+        }
       }
     };
   }
@@ -642,6 +712,52 @@ function buildDef(tool, variant, ctx) {
         onDone: s => ctx.createDim('angle', { picks: [s.results.e1.id, s.results.e2.id] }, s.results.at)
       };
     }
+    if (V === 'dimordinate') {
+      return {
+        steps: [
+          { get: GET.POINT, key: 'p', prompt: 'Укажите точку (вершину детали)' },
+          {
+            get: GET.ENUM, key: 'axis', label: 'Ось', values: ['x', 'y'],
+            titles: { x: 'X', y: 'Y' },
+            prompt: 'Ось ординаты (X или Y)', hint: 'Выберите ось'
+          },
+          { get: GET.POINT, key: 'at', prompt: 'Укажите положение размера' }
+        ],
+        onDynamic: s => {
+          const p = s.results.p, c = s.cursorPt;
+          if (!p || !c) return;
+          const axis = s.results.axis || 'x';
+          if (axis === 'x') {
+            s.preview = [{ x: p.x, y: p.y }, { x: p.x, y: c.y }, { x: c.x, y: c.y }];
+          } else {
+            s.preview = [{ x: p.x, y: p.y }, { x: c.x, y: p.y }, c];
+          }
+        },
+        onDone: s => {
+          const id = ctx.nearestPointId(s.results.p);
+          if (id == null) { fail('Укажите точку (вершину) детали — привяжитесь к ней'); return; }
+          ctx.createDim('ordinate', { picks: [id], axis: s.results.axis }, s.results.at);
+        }
+      };
+    }
+    if (V === 'leader') {
+      return {
+        steps: [
+          { get: GET.POINT, key: 'from', prompt: 'Укажите точку выноски (на элементе)' },
+          { get: GET.POINT, key: 'to', prompt: 'Укажите положение текста выноски' }
+        ],
+        onDynamic: s => {
+          const from = s.results.from, c = s.cursorPt;
+          if (!from || !c) return;
+          s.preview = [from, c];
+        },
+        onDone: s => {
+          const id = ctx.nearestPointId(s.results.from);
+          if (id == null) { fail('Укажите точку на элементе — привяжитесь к ней'); return; }
+          ctx.createLeader({ picks: [id] }, s.results.to);
+        }
+      };
+    }
     return null;
   }
 
@@ -876,6 +992,139 @@ function buildDef(tool, variant, ctx) {
         if (!res.ok) { fail('Распределение: ' + res.error); return; }
         ctx.afterEdit();
         ctx.toast('Распределено по оси ' + s.results.axis.toUpperCase(), 'ok');
+      }
+    };
+  }
+
+  /* --- Команды анализа (эталон Rhino: Analyze) ---
+     Работают с геометрией: точки, элементы, контуры.
+     Результат показывается в cmdbar/toast, не создаёт геометрию. --- */
+
+  if (tool === 'distance') {
+    return {
+      steps: [
+        { get: GET.POINT, key: 'p1', prompt: 'Укажите первую точку' },
+        { get: GET.POINT, key: 'p2', prompt: 'Укажите вторую точку' }
+      ],
+      onDynamic: s => {
+        const p1 = s.results.p1, c = s.cursorPt;
+        if (!p1 || !c) return;
+        s.preview = [p1, c];
+      },
+      onDone: s => {
+        const d = Math.hypot(s.results.p2.x - s.results.p1.x, s.results.p2.y - s.results.p1.y);
+        const dx = Math.abs(s.results.p2.x - s.results.p1.x);
+        const dy = Math.abs(s.results.p2.y - s.results.p1.y);
+        const ang = Math.atan2(s.results.p2.y - s.results.p1.y, s.results.p2.x - s.results.p1.x) * 180 / Math.PI;
+        ctx.toast(`Расстояние: ${d.toFixed(2)} мм (ΔX=${dx.toFixed(2)}, ΔY=${dy.toFixed(2)}, ∠=${ang.toFixed(1)}°)`, 'ok');
+      }
+    };
+  }
+
+  if (tool === 'area') {
+    return {
+      steps: [
+        {
+          get: GET.OBJECT, key: 'e', prompt: 'Укажите замкнутый контур',
+          filter: e => e.meta && e.meta.loop != null,
+          reject: 'Укажите контур (замкнутую геометрию)'
+        }
+      ],
+      onDone: s => {
+        const sk = skSessionSk(ctx);
+        const loops = loopsOf(sk);
+        const idx = loops.findIndex(l => l.entities.some(x => x.id === s.results.e.id));
+        if (idx < 0) { fail('Площадь: контур не найден'); return; }
+        const L = loops[idx];
+        const area = ctx.polygonArea ? ctx.polygonArea(L.prims) : 0;
+        ctx.toast(`Площадь: ${area.toFixed(2)} мм²`, 'ok');
+      }
+    };
+  }
+
+  if (tool === 'length') {
+    return {
+      steps: [
+        { get: GET.OBJECT, key: 'e', prompt: 'Укажите элемент или контур' }
+      ],
+      onDone: s => {
+        const sk = skSessionSk(ctx);
+        const e = M.entityOf(sk, s.results.e.id);
+        if (!e) { fail('Длина: элемент не найден'); return; }
+        let len = 0;
+        if (e.type === 'line') {
+          const p1 = M.pointOf(sk, e.p1), p2 = M.pointOf(sk, e.p2);
+          if (p1 && p2) len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        } else if (e.type === 'arc' || e.type === 'circle') {
+          const r = entityRadius(sk, e);
+          if (e.type === 'circle') len = 2 * Math.PI * r;
+          else {
+            const c = M.pointOf(sk, e.c), p1 = M.pointOf(sk, e.p1), p2 = M.pointOf(sk, e.p2);
+            if (c && p1 && p2) {
+              const a1 = Math.atan2(p1.y - c.y, p1.x - c.x);
+              const a2 = Math.atan2(p2.y - c.y, p2.x - c.x);
+              let da = a2 - a1;
+              if (da < 0) da += 2 * Math.PI;
+              len = r * da;
+            }
+          }
+        } else if (e.type === 'spline') {
+          const pts = (e.pts || []).map(id => M.pointOf(sk, id)).filter(Boolean);
+          for (let i = 1; i < pts.length; i++) {
+            len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+          }
+        }
+        ctx.toast(`Длина: ${len.toFixed(2)} мм`, 'ok');
+      }
+    };
+  }
+
+  if (tool === 'boundingbox') {
+    return {
+      steps: [
+        { get: GET.OBJECT, key: 'e', prompt: 'Укажите элемент (или выделите несколько)' }
+      ],
+      onDone: s => {
+        const sk = skSessionSk(ctx);
+        const ids = selIds().length ? selIds() : [s.results.e.id];
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const id of ids) {
+          const e = M.entityOf(sk, id);
+          if (!e) continue;
+          for (const pid of M.entityPoints(e)) {
+            const p = M.pointOf(sk, pid);
+            if (!p) continue;
+            if (p.x < x0) x0 = p.x;
+            if (p.x > x1) x1 = p.x;
+            if (p.y < y0) y0 = p.y;
+            if (p.y > y1) y1 = p.y;
+          }
+        }
+        if (!isFinite(x0)) { fail('Габарит: нет геометрии'); return; }
+        const w = x1 - x0, h = y1 - y0;
+        ctx.toast(`Габарит: ${w.toFixed(2)} × ${h.toFixed(2)} мм (X: ${x0.toFixed(2)}…${x1.toFixed(2)}, Y: ${y0.toFixed(2)}…${y1.toFixed(2)})`, 'ok');
+      }
+    };
+  }
+
+  if (tool === 'areacentroid') {
+    return {
+      steps: [
+        {
+          get: GET.OBJECT, key: 'e', prompt: 'Укажите замкнутый контур',
+          filter: e => e.meta && e.meta.loop != null,
+          reject: 'Укажите контур (замкнутую геометрию)'
+        }
+      ],
+      onDone: s => {
+        const sk = skSessionSk(ctx);
+        const loops = loopsOf(sk);
+        const idx = loops.findIndex(l => l.entities.some(x => x.id === s.results.e.id));
+        if (idx < 0) { fail('Центроид: контур не найден'); return; }
+        const L = loops[idx];
+        const c = ctx.polygonCentroid ? ctx.polygonCentroid(L.prims) : null;
+        if (!c) { fail('Центроид: не удалось вычислить'); return; }
+        ctx.toast(`Центроид: X=${c.x.toFixed(2)}, Y=${c.y.toFixed(2)}`, 'ok');
       }
     };
   }

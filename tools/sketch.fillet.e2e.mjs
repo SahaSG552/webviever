@@ -96,7 +96,7 @@ const moveM = async (page, x, y) => {
   await page.waitForTimeout(90);
 };
 const pickTool = async (page, id) => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(120);
 };
 /** Значение поля параметра по ключу (cmdbar помечает поля data-key). */
@@ -296,7 +296,10 @@ async function scenarioRebind() {
 
   // размер между концами самого длинного ребра контура
   await pickTool(page, 'dim');
-  await setSelect(page, 'Тип', 'aligned');      // параллельный — работает для любого ребра
+  // Варианты размера собраны в общем dropdown тулбара (P1-2), а не в старом
+  // поле панели «Тип».
+  await page.click('.sk2d-tb button[data-id="dimVariants"]');
+  await page.locator('.tmenu-item').filter({ hasText: 'Параллельный размер' }).click();
   await clickM(page, edge.a.x, edge.a.y);
   await clickM(page, edge.b.x, edge.b.y);
   await clickM(page, (edge.a.x + edge.b.x) / 2, edge.a.y - 120);

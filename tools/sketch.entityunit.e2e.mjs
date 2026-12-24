@@ -51,7 +51,7 @@ const clickM = async (x, y) => {
   await page.waitForTimeout(160);
 };
 const pickTool = async id => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(220);
 };
 const sel = () => page.evaluate(() => ({
@@ -112,7 +112,7 @@ await page.keyboard.up('Shift');
 await page.keyboard.up('Control');
 await page.waitForTimeout(250);
 const msgBefore = await page.textContent('.rcad-cmd-msg').catch(() => '');
-await page.click('.rcad-palette button[data-id="trim"]');
+await page.click('.sk2d-tb button[data-id="trim"]');
 await page.waitForTimeout(300);
 const msgAfter = await page.textContent('.rcad-cmd-msg').catch(() => '');
 check('при посегментном выделении подсказки нет',
@@ -121,7 +121,7 @@ check('при посегментном выделении подсказки н�
 
 /* 8) выделена ЕДИНИЦА (контур детали) — подсказка есть.
       Сообщение должно ИЗМЕНИТЬСЯ и содержать 'Ctrl+Shift'. */
-await page.click('.rcad-palette button[data-id="select"]');
+await page.click('.sk2d-tb button[data-id="select"]');
 await page.waitForTimeout(200);
 await page.evaluate(() => {
   const m = window.__viewer.sketchMode;
@@ -130,13 +130,13 @@ await page.evaluate(() => {
   m.setSelection(ids);
 });
 const msgB2 = await page.textContent('.rcad-cmd-msg').catch(() => '');
-await page.click('.rcad-palette button[data-id="trim"]');
+await page.click('.sk2d-tb button[data-id="trim"]');
 await page.waitForTimeout(300);
 const msgA2 = await page.textContent('.rcad-cmd-msg').catch(() => '');
 check('инструмент по рёбрам подсказывает посегментный выбор',
   (msgA2 || '').includes('Ctrl+Shift') && msgA2 !== msgB2,
   'стало: ' + (msgA2 || '').slice(0, 60));
-await page.click('.rcad-palette button[data-id="select"]');
+await page.click('.sk2d-tb button[data-id="select"]');
 await page.waitForTimeout(200);
 
 /* публичный API: вся единица выделена — ключ есть */
@@ -273,7 +273,7 @@ check('сообщение о непримыкании к траектории',
    В панели «Сущности» под параметрами активной операции — маленький холст с
    сечением (локальная СК: X поперёк, Y по толщине). Правка параметра должна
    менять картинку сразу. */
-await page.click('.rcad-palette button[data-id="entities"]');
+await page.click('.sk2d-tb button[data-id="entities"]');
 await page.waitForTimeout(700);
 const readSection = () => page.evaluate(() => {
   const cv = document.querySelector('.panel[data-pid="sk-entities"] canvas.rcad-tree-section');

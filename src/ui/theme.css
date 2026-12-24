@@ -1,4 +1,4 @@
-/* Палитра 2D-редактора. Общая система — src/ui/design/tokens.css:
+/* Хром 2D-редактора. Общая система — src/ui/design/tokens.css:
    поверхности, чернила, линии, акцент, шрифты и метрики берутся оттуда,
    чтобы 2D и 3D читались как один продукт. Здесь остаются только имена,
    которыми пользуется код редактора, и то, что относится к чертежу
@@ -58,6 +58,12 @@
   --rcad-fg-dim: var(--bv-ink-2);
   --rcad-bg: var(--bv-bg-app);
   --rcad-bg-raised: var(--bv-bg-panel);
+  --rcad-bg-control: var(--bv-bg-control);
+  --rcad-bg-hover: var(--bv-bg-hover);
+  --rcad-fs-xs: var(--bv-fs-xs);
+  --rcad-fs-sm: var(--bv-fs-sm);
+  --rcad-fs: var(--bv-fs);
+  --rcad-control-h: var(--bv-control-h);
 }
 
 /* ===================== иконки ===================== */
@@ -104,121 +110,6 @@
 .rcad-icon [data-t="sub"] [data-solid],
 .rcad-icon [data-t="sub-dash"] [data-solid] { fill: var(--rcad-ink-3); }
 .rcad-icon [data-t="sub-fill"] [data-solid] { fill: var(--rcad-ink-3); }
-
-/* ===================== палитра инструментов ===================== */
-
-.rcad-palette {
-  position: absolute;
-  left: 12px;
-  /* ниже ДВУХ рядов тулбаров 2д (Ф5д): командные бэнды «Рисование/Правка/
-     Трансформ/Размеры» — второй ряд сверху (y 52..104), палитра не должна
-     перекрывать его левые кнопки */
-  top: 112px;
-  /* низ — 96px, а не 58px: в левом нижнем углу висит чип «Скрипты»
-     (src/scripts/panel.js, z-index 519) — он перекрывал нижние кнопки
-     палитры (fillet/edge/cons) и глушил клики. Палитра уступает ему
-     полосу; сдвинуть вправо нельзя — там строка состояния (left:96px). */
-  bottom: 100px;
-  width: 72px;
-  padding: var(--rcad-sp-1) 0;
-  background: color-mix(in srgb, var(--rcad-panel) 92%, transparent);
-  border: 1px solid var(--rcad-border);
-  border-radius: var(--rcad-radius);
-  box-shadow: var(--rcad-shadow);
-  overflow-y: auto;
-  overflow-x: hidden;
-  pointer-events: auto;
-  scrollbar-width: thin;
-}
-
-.rcad-palette-group {
-  padding: var(--rcad-sp-1) 0 var(--rcad-sp-2);
-  border-bottom: 1px solid var(--rcad-border);
-}
-
-.rcad-palette-group:last-child { border-bottom: 0; }
-
-.rcad-palette-label {
-  font: 500 8px/1 var(--rcad-font-ui);
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: var(--rcad-ink-3);
-  text-align: center;
-  padding: 2px 0 4px;
-  user-select: none;
-  white-space: nowrap;
-}
-
-.rcad-tool {
-  width: var(--rcad-btn);
-  height: var(--rcad-btn);
-  margin: 1px auto;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--rcad-ink);
-  cursor: pointer;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
-}
-
-.rcad-tool:hover { background: color-mix(in srgb, var(--rcad-ink) 8%, transparent); }
-.rcad-tool:focus-visible { outline: 2px solid var(--rcad-accent); outline-offset: -2px; }
-
-.rcad-tool[aria-pressed="true"] {
-  background: var(--rcad-accent);
-  border-color: var(--rcad-accent);
-  color: var(--bv-accent-ink);
-}
-
-.rcad-tool[disabled] { opacity: 0.35; cursor: default; }
-.rcad-tool[disabled]:hover { background: transparent; }
-
-/* кнопка с выпадающим набором (как caret у rcad) */
-.rcad-tool-caret { position: relative; }
-
-/* кнопка семейства инструментов: основная + шеврон со списком вариантов
-   (solidcraft: family button + chevron, toolbar.rs:1732-1759) */
-.rcad-tool-wrap { position: relative; width: var(--rcad-btn); margin: 1px auto; }
-.rcad-tool-wrap > .rcad-tool { margin: 0; }
-.rcad-tool-caret-btn {
-  position: absolute;
-  right: 0; bottom: 0;
-  width: 11px; height: 11px;
-  padding: 0;
-  border: none;
-  border-radius: 0 0 4px 0;
-  background: transparent;
-  color: var(--rcad-ink-2);
-  font: 8px/9px var(--rcad-font-ui);
-  cursor: pointer;
-}
-.rcad-tool-caret-btn:hover { background: color-mix(in srgb, var(--rcad-ink) 16%, transparent); }
-.rcad-variant-menu {
-  position: fixed;
-  z-index: 80;
-  display: flex;
-  flex-direction: column;
-  min-width: 190px;
-  padding: 4px;
-  background: var(--rcad-panel);
-  border: 1px solid var(--rcad-border);
-  border-radius: var(--rcad-radius);
-  box-shadow: var(--rcad-shadow);
-}
-.rcad-variant-menu button {
-  text-align: left;
-  padding: 5px 8px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--rcad-ink);
-  font: 11px var(--rcad-font-ui);
-  cursor: pointer;
-}
-.rcad-variant-menu button:hover { background: color-mix(in srgb, var(--rcad-ink) 10%, transparent); }
 
 /* ===================== верхняя панель ===================== */
 
@@ -287,18 +178,12 @@
 /* ===================== панели ===================== */
 
 .rcad-panel {
-  position: absolute;
-  right: 12px;
-  top: 64px;
-  width: 300px;
-  max-height: 62vh;
-  overflow: auto;
+  /* Позиционирование принадлежит общему dock/float-движку (.panel),
+     а не содержимому панели: иначе карточка перекрывает тулбары. */
+  box-sizing: border-box;
   padding: var(--rcad-sp-2);
-  background: color-mix(in srgb, var(--rcad-panel) 94%, transparent);
-  border: 1px solid var(--rcad-border);
-  border-radius: var(--rcad-radius);  box-shadow: var(--rcad-shadow);
   color: var(--rcad-ink);
-  font: 12px/1.45 var(--rcad-font-ui);
+  font: var(--rcad-fs)/var(--bv-lh) var(--rcad-font-ui);
   pointer-events: auto;
 }
 
@@ -307,7 +192,7 @@
 
 .rcad-panel h4 {
   margin: 0 0 6px;
-  font: 600 11px/1 var(--rcad-font-ui);
+  font: 600 var(--rcad-fs-sm)/1 var(--rcad-font-ui);
   letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--rcad-ink-2);
@@ -775,7 +660,29 @@
 .rcad-cmd-coords { font: 11px/1 var(--rcad-font-mono); color: var(--rcad-ink-2); white-space: nowrap; }
 
 .rcad-cmd-param { display: inline-flex; align-items: center; gap: 4px; }
+.rcad-cmd-paramstrip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 0 4px;
+}
+.rcad-cmd-field { display: inline-flex; align-items: center; gap: 3px; flex: none; }
 .rcad-cmd-plabel { font: 11px/1 var(--rcad-font-mono); color: var(--rcad-ink-2); white-space: nowrap; }
+.rcad-cmd-plabel.rcad-cmd-alias {
+  cursor: pointer;
+  color: var(--rcad-accent);
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+.rcad-cmd-plabel.rcad-cmd-alias::after {
+  content: attr(data-alias);
+  font-size: 9px;
+  margin-left: 2px;
+  opacity: 0.7;
+}
 .rcad-cmd-in {
   width: 68px;
   padding: 2px 4px;
@@ -810,11 +717,12 @@
 
 /* ===================== 2D-режим: панели в общих колонках ===================== */
 
-/* колонки панелей поднимаем над холстом редактора — панели сворачиваются
-   кликом по заголовку и стыкуются перетаскиванием, как в основном интерфейсе.
-   В 2D-режиме колонки скрыты правилом index.html (body.sk2d .dockcol) —
-   здесь возвращаем их: панели редактора живут в тех же колонках. */
-body.sk2d .dockcol { display: flex !important; z-index: 72; }
+/* 2D и главное окно используют один dock-контракт: колонки не скрываются
+   CSS, а их фактические отступы задаёт updateChrome() по видимым полосам. */
+body.sk2d .dockcol {
+  display: flex !important;
+  z-index: 72;
+}
 body.sk2d .drop-edge { z-index: 71; }
 
 /* содержимое панели внутри .pbody — без собственного позиционирования */
@@ -824,7 +732,8 @@ body.sk2d .drop-edge { z-index: 71; }
   min-width: 0;
   box-sizing: border-box;
   max-height: none;
-  overflow: visible;
+  min-height: 0;
+  overflow: auto;
   padding: var(--rcad-sp-2);
   background: transparent;
   border: none;
@@ -835,6 +744,21 @@ body.sk2d .drop-edge { z-index: 71; }
 /* Заголовок даёт общий движок .panel > .phead; второй h4 внутри
    содержимого панели дублирует его и ломает единый стиль 2D/3D. */
 .panel .pbody > .rcad-panel > h4:first-child { display: none; }
+
+/* Sketch Options — уже dock-панель, а не плавающая карточка над холстом. */
+.panel .pbody > .rcad-skoptions {
+  position: static;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: var(--rcad-sp-2);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  pointer-events: auto;
+}
 
 /* ===================== инлайн-редактор размера ===================== */
 
@@ -1089,24 +1013,15 @@ body.sk2d .rcad-panel-row > span:first-child { color: var(--rcad-ink-3); }
 
 /* --- карточка «Sketch Options» (solidcraft: панель опций эскиза) --- */
 .rcad-skoptions {
-  position: absolute;
-  left: 92px;
-  /* ниже двух рядов тулбаров (52..104px), как и палитра:
-     карточка не должна перекрывать кнопки «Рисование/Правка/...». */
-  top: 112px;
+  /* Содержимое dock-панели «Опции эскиза»; внешнее позиционирование —
+     у общего .panel, поэтому старый absolute/top больше не нужен. */
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  max-width: 320px;
-  background: color-mix(in srgb, var(--rcad-panel) 92%, transparent);
-  border: 1px solid var(--rcad-border);
-  border-radius: var(--rcad-radius);
-  box-shadow: var(--rcad-shadow);
-  font-size: 12px;
+  gap: var(--bv-sp-3);
+  padding: var(--bv-sp-4) var(--bv-sp-5);
+  font-size: var(--rcad-fs);
   color: var(--rcad-fg);
-  /* карточка не должна перехватывать клики по холсту — только её кнопки */
-  pointer-events: none;
+  pointer-events: auto;
 }
 .rcad-skoptions button { pointer-events: auto; }
 .rcad-skopt-fam, .rcad-skopt-type, .rcad-skopt-dof {
@@ -1121,34 +1036,35 @@ body.sk2d .rcad-panel-row > span:first-child { color: var(--rcad-ink-3); }
 }
 .rcad-skopt-btns { display: flex; gap: 4px; flex-wrap: wrap; }
 .rcad-skopt-btn {
-  padding: 2px 7px;
-  font-size: 11px;
+  height: var(--rcad-control-h);
+  padding: 0 var(--bv-sp-3);
+  font-size: var(--rcad-fs-sm);
   color: var(--rcad-fg);
-  background: var(--rcad-bg);
+  background: var(--rcad-bg-control);
   border: 1px solid var(--rcad-border);
-  border-radius: 3px;
+  border-radius: var(--bv-r-xs);
   cursor: pointer;
 }
-.rcad-skopt-btn:hover { border-color: var(--rcad-accent, #4a90d9); }
+.rcad-skopt-btn:hover { border-color: var(--rcad-accent); background: var(--rcad-bg-hover); }
 .rcad-skopt-btn.is-on {
   color: var(--bv-accent-ink);
-  background: var(--rcad-accent, #4a90d9);
-  border-color: var(--rcad-accent, #4a90d9);
+  background: var(--rcad-accent);
+  border-color: var(--rcad-accent);
 }
 .rcad-skopt-bar {
   position: relative;
   display: inline-block;
   width: 110px;
   height: 8px;
-  background: var(--rcad-bg);
+  background: var(--rcad-bg-control);
   border: 1px solid var(--rcad-border);
-  border-radius: 4px;
+  border-radius: var(--bv-r-sm);
   overflow: hidden;
 }
 .rcad-skopt-bar i {
   display: block;
   height: 100%;
-  background: var(--rcad-accent, #4a90d9);
+  background: var(--rcad-accent);
   transition: width .12s linear;
 }
 .rcad-skopt-bar i.is-zero { background: var(--bv-danger); }
@@ -1190,7 +1106,7 @@ body.sk2d .rcad-panel-row > span:first-child { color: var(--rcad-ink-3); }
 }
 .rcad-ctxmenu-item:hover:not([disabled]),
 .rcad-ctxmenu-item:focus:not([disabled]) {
-  background: var(--rcad-accent, #4a90d9);
+  background: var(--rcad-accent);
   color: var(--bv-accent-ink);
   outline: none;
 }
@@ -1221,4 +1137,73 @@ body.sk2d .rcad-panel-row > span:first-child { color: var(--rcad-ink-3); }
   --rcad-op-end: #806a25;
   --rcad-op-edge: #2f6e57;
   --rcad-op-aux: #665d96;
+}
+
+/* --- 2D: одна общая статусная строка с главным окном --- */
+body.sk2d #statusbar {
+  display: flex !important;
+  height: 30px;
+  z-index: 72;
+  gap: var(--bv-sp-3);
+}
+body.sk2d #statusbar .st-stats,
+body.sk2d #statusbar .st-flex { display: none; }
+body.sk2d #statusbar .st-hint { flex: 1 1 auto; min-width: 80px; }
+body.sk2d #statusbar .sk-status-dof {
+  position: static;
+  left: auto;
+  bottom: auto;
+  padding: 0 6px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  white-space: nowrap;
+}
+body.sk2d #statusbar .sk-status-cmdbar {
+  position: static;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 0;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+body.sk2d #statusbar .sk-status-cmdbar .rcad-cmd-line {
+  width: 170px;
+  height: 22px;
+  padding: 2px 6px;
+}
+body.sk2d #statusbar .sk-status-cmdbar .rcad-cmd-acts { gap: 2px; }
+body.sk2d #statusbar .sk-status-cmdbar .rcad-cmd-btn {
+  min-width: 24px;
+  min-height: 22px;
+  padding: 2px 4px;
+  justify-content: center;
+}
+body.sk2d #statusbar .sk-status-cmdbar .rcad-cmd-btn span { display: none; }
+body.sk2d #projtabs { display: none !important; }
+
+/* Dock-панель привязок и временных опорных точек */
+.rcad-panel-note {
+  color: var(--rcad-ink-3);
+  font-size: var(--rcad-fs-xs);
+  line-height: 1.35;
+  margin: var(--bv-sp-2) 0;
+}
+.rcad-panel-subhead {
+  color: var(--rcad-ink-2);
+  font-size: var(--rcad-fs-sm);
+  font-weight: 600;
+  margin: var(--bv-sp-4) 0 var(--bv-sp-2);
+}
+.rcad-temp-points {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bv-sp-1);
+  margin-bottom: var(--bv-sp-2);
 }

@@ -1,5 +1,5 @@
-import { makeToolbar, ensureBand, unmountToolbar, setForeignToolbarsHidden, mergeBand } from '../../toolbar.js';
-import { COMMANDS } from '../commands.js';
+import { makeToolbar, ensureBand, unmountToolbar, setForeignToolbarsHidden, groupBand } from '../../toolbar.js';
+import { COMMANDS, CONSTRAINTS, ACTIONS, PANELS } from '../commands.js';
 
 /** Команды бэнда из реестра (группы §3.1, как тулбары Rhino). */
 const groupCmds = group => COMMANDS.filter(c => c.group === group);
@@ -22,16 +22,69 @@ export function mountSketchToolbars(ctx) {
     editable, getFace, SIDE_NAME, setFace, fitAll, view3d, rw, rh, draw, state,
     toast, setSnapMode, snapUi, syncSnapUi, toggleSnapMenu,
     undo, redo, refreshSelectionInfo, apply, saveModel, syncThemeButton,
-    cancel, setTool
+    cancel, setTool, applyConstraint, applyTangency, removeConstraintsOnSelection,
+    placeAutoDims, togglePanel, openSketchPanel
   } = ctx;
 
-  // ссылка для кнопок командных бэндов (setTool синхронизирует палитру сам)
+  // ссылка для кнопок командных бэндов (setTool синхронизирует их состояние сам)
   let setToolRef = () => {};
   if (setTool) setToolRef = setTool;
-  const toolBtn = c => ({
+  /**
+   * Кнопка инструмента. Если у команды есть варианты построения — split-кнопка
+   * с выпадающим списком (Rhino: шеврон на кнопке инструмента).
+   * Основной клик — последний использованный вариант (или первый),
+   * стрелка — меню всех вариантов с иконками и тултипами.
+   */
+  const toolBtn = c => {
+    const variants = c.variants || [];
+    if (!variants.length) {
+      return {
+        entryId: c.id,
+        entryKind: 'tool',
+        icon: c.icon,
+        title: c.title + (c.key ? ` (${c.key})` : ''),
+        onClick: () => setToolRef(c.tool)
+      };
+    }
+    // Split-кнопка: items — варианты, cur — последняя иконка варианта
+    const items = variants.map(v => ({
+      icon: c.icon,  // TODO: своя иконка для каждого варианта
+      title: v.title + (v.aliases && v.aliases.length ? ` (${v.aliases[0]})` : ''),
+      onClick: () => setToolRef(c.tool, v.id)
+    }));
+    return {
+      entryId: c.id,
+      entryKind: 'tool',
+      icon: c.icon,
+      title: c.title + (c.key ? ` (${c.key})` : ''),
+      items,
+      cur: () => {
+        // TODO: вернуть иконку текущего варианта
+        return c.icon;
+      },
+      onClick: () => setToolRef(c.tool)
+    };
+  };
+  const panelBtn = p => ({
+    entryId: p.id,
+    entryKind: 'panel',
+    icon: p.icon,
+    title: p.title + (p.key ? ` (${p.key})` : ''),
+    onClick: () => openSketchPanel(p.id)
+  });
+  const constraintBtn = c => ({
+    entryId: c.id,
+    entryKind: 'constraint',
     icon: c.icon,
     title: c.title + (c.key ? ` (${c.key})` : ''),
-    onClick: () => setToolRef(c.tool)
+    onClick: () => applyConstraint(c.id, c.arity)
+  });
+  const actionBtn = (a, onClick) => ({
+    entryId: a.id,
+    entryKind: 'action',
+    icon: a.icon,
+    title: a.title + (a.key ? ` (${a.key})` : ''),
+    onClick
   });
 
   const mark = tb => {
@@ -50,6 +103,8 @@ export function mountSketchToolbars(ctx) {
       { icon: 'fit', title: 'Показать всё', onClick: fitAll },
       zoom(1 / 1.25, 'zoomIn', 'Приблизить'),
       zoom(1.25, 'zoomOut', 'Отдалить'),
+      { sep: 1 },
+      toolBtn(COMMANDS.find(c => c.id === 'select')),
       { sep: 1 },
       { icon: 'moon', title: 'Тема', onClick: () => {} }
     ]
@@ -99,9 +154,29 @@ export function mountSketchToolbars(ctx) {
     /* --- Правка кривых (Rhino Curve Tools): trim/extend/offset/fillet/… --- */
     const curvetb = mark(makeToolbar({
       ls: 'bv.sk2d.curvetb', side: 'top', title: '2D: Правка кривых', icon: 'trim',
-      buttons: groupCmds('edit').filter(c => c.id !== 'assign' && c.id !== 'edge').map(toolBtn)
+      buttons: groupCmds('edit').map(toolBtn)
     }));
     ensureBand('bv.sk2d.curvetb', 'top');
+
+    /* --- Построения: вспомогательная геометрия --- */
+    const constructtb = mark(makeToolbar({
+      ls: 'bv.sk2d.constructtb', side: 'top', title: '2D: Построения', icon: 'xline',
+      buttons: groupCmds('construct').map(toolBtn)
+    }));
+    ensureBand('bv.sk2d.constructtb', 'top');
+
+    /* --- Ограничения и действия над выделением --- */
+    const constrainttb = mark(makeToolbar({
+      ls: 'bv.sk2d.constrainttb', side: 'top', title: '2D: Ограничения', icon: 'constraints',
+      buttons: [
+        ...CONSTRAINTS.map(constraintBtn),
+        ...ACTIONS.filter(a => a.group === 'constraints').map(a => actionBtn(a, () => {
+          if (a.id === 'tangent') applyTangency();
+          else if (a.id === 'unconstrain') removeConstraintsOnSelection();
+        }))
+      ]
+    }));
+    ensureBand('bv.sk2d.constrainttb', 'top');
 
     /* --- Трансформ (Rhino Transform): move/rotate/mirror/scale/array/… --- */
     const transtb = mark(makeToolbar({
@@ -122,11 +197,21 @@ export function mountSketchToolbars(ctx) {
     const dimtb = mark(makeToolbar({
       ls: DIM_LS, side: 'top', title: '2D: Размеры', icon: 'dimension',
       buttons: [
-        ...DIM_VARIANTS.map(dv => ({
-          icon: 'dim',
-          title: dv.t,
-          onClick: () => setToolRef('dim', dv.id)
-        })),
+        toolBtn(COMMANDS.find(c => c.id === 'dim')),
+        {
+          entryId: 'dimVariants', entryKind: 'variant', icon: 'dim',
+          title: 'Тип размера — варианты',
+          items: DIM_VARIANTS.map(dv => ({
+            icon: 'dim', title: dv.t,
+            onClick: () => setToolRef('dim', dv.id)
+          }))
+        },
+        { sep: 1 },
+        actionBtn(ACTIONS.find(a => a.id === 'dims'), () => {
+          const n = placeAutoDims();
+          toast(n ? 'Размеров поставлено: ' + n : 'Размеры не поставлены', n ? 'ok' : 'info');
+          togglePanel('dims');
+        }),
         { sep: 1 },
         {
           icon: 'dimension',
@@ -165,7 +250,8 @@ export function mountSketchToolbars(ctx) {
             draw();
           }
         },
-        { icon: 'snap', title: 'Состав активных привязок', onClick: ev => toggleSnapMenu(ev.currentTarget) }
+        { icon: 'snap', title: 'Состав активных привязок', onClick: ev => toggleSnapMenu(ev.currentTarget) },
+        { icon: 'snap', title: 'Панель привязок и временных опорных точек', onClick: () => openSketchPanel('snaps') }
       ]
     }));
     ensureBand(SNAP_LS, 'top');
@@ -187,15 +273,36 @@ export function mountSketchToolbars(ctx) {
     ensureBand('bv.sk2d.edittb', 'top');
   }
 
+  /* --- Панели: постоянный вход даже после закрытия всех dock-панелей --- */
+  const paneltb = mark(makeToolbar({
+    ls: 'bv.sk2d.paneltb', side: 'top', title: '2D: Панели', icon: 'panel',
+    buttons: PANELS.map(panelBtn)
+  }));
+  ensureBand('bv.sk2d.paneltb', 'top');
+
   syncSnapUi();
 
-  // два ряда сверху (Ф5д): командные бэнды отдельным рядом, служебные — своим;
-  // растащенные пользователем полосы не трогаем
-  const ROW_UTIL = ['bv.sk2d.viewtb', 'bv.sk2d.doctb', 'bv.sk2d.snaptb', 'bv.sk2d.edittb'];
-  const ROW_CMD = ['bv.sk2d.drawtb', 'bv.sk2d.curvetb', 'bv.sk2d.transtb', 'bv.sk2d.dimtb'];
-  mergeBand(ROW_UTIL);
-  mergeBand(ROW_CMD);
-  const KEYS = [...ROW_UTIL, ...ROW_CMD];
+  // Четыре ряда вместо переполненного одного командного: все кнопки
+  // остаются видимыми и кликабельными даже на ширине 1366 px. Группировка
+  // делается один раз; дальнейшую раскладку пользователя не перезаписываем.
+  const BAND_GROUPS_KEY = 'bv.sk2d.bandgroups.v1';
+  let bandsMigrated = false;
+  try { bandsMigrated = localStorage.getItem(BAND_GROUPS_KEY) === '1'; } catch (e) {}
+  if (!bandsMigrated) {
+    const rows = [
+      ['bv.sk2d.viewtb', 'bv.sk2d.doctb', 'bv.sk2d.snaptb', 'bv.sk2d.edittb'],
+      ['bv.sk2d.paneltb', 'bv.sk2d.drawtb'],
+      ['bv.sk2d.curvetb', 'bv.sk2d.constructtb'],
+      ['bv.sk2d.transtb', 'bv.sk2d.dimtb', 'bv.sk2d.constrainttb']
+    ];
+    rows.forEach(groupBand);
+    try { localStorage.setItem(BAND_GROUPS_KEY, '1'); } catch (e) {}
+  }
+  const KEYS = [
+    'bv.sk2d.viewtb', 'bv.sk2d.doctb', 'bv.sk2d.snaptb', 'bv.sk2d.edittb',
+    'bv.sk2d.paneltb', 'bv.sk2d.drawtb', 'bv.sk2d.curvetb', 'bv.sk2d.constructtb',
+    'bv.sk2d.transtb', 'bv.sk2d.dimtb', 'bv.sk2d.constrainttb'
+  ];
   // тулбары 3D в режиме скетча скрыты из реестра — их полосы не занимают строки
   setForeignToolbarsHidden(true);
   return {

@@ -170,6 +170,46 @@ test('sketchWithoutOps: ограничения на удалённые опер�
   assert.equal(clean.dims.length, 0, 'размер на операцию убран');
 });
 
+test('profile stays in cut.prof and never becomes sketch entities', () => {
+  const p = {
+    thickness: 16,
+    contour: { ccw: true, elems: [
+      { t: 'line', p1: { x: 0, y: 0 }, p2: { x: 300, y: 0 } },
+      { t: 'line', p1: { x: 300, y: 0 }, p2: { x: 300, y: 200 } },
+      { t: 'line', p1: { x: 300, y: 200 }, p2: { x: 0, y: 200 } },
+      { t: 'line', p1: { x: 0, y: 200 }, p2: { x: 0, y: 0 } }
+    ] },
+    holes: [],
+    cuts: [{
+      type: '0', front: 1, ptype: '1', w: 8, d: 6,
+      traj: { ccw: true, elems: [{ t: 'line', p1: { x: 100, y: 50 }, p2: { x: 160, y: 50 } }] },
+      prof: { ccw: true, elems: [
+        { t: 'line', p1: { x: 0, y: 10 }, p2: { x: 8, y: 10 } },
+        { t: 'line', p1: { x: 8, y: 10 }, p2: { x: 8, y: 16 } },
+        { t: 'line', p1: { x: 8, y: 16 }, p2: { x: 0, y: 16 } },
+        { t: 'line', p1: { x: 0, y: 16 }, p2: { x: 0, y: 10 } }
+      ] }
+    }]
+  };
+  const sk = contourToSketchModel(p.contour);
+  opsToSketch(p, 16, sk);
+  const profileCount = () => sk.entities.filter(e => e.meta && e.meta.role === 'profile').length;
+  assert.equal(profileCount(), 0, 'профиль не создаёт сущности скетча');
+
+  // Сохранение панели хранит только чертёж; профиль остаётся в cut.prof.
+  const saved = sketchWithoutOps(sk);
+  assert.equal(saved.entities.some(e => e.meta && e.meta.role === 'profile'), false);
+  assert.equal(saved.entities.some(e => e.meta && (e.meta.role === 'cut' || e.meta.role === 'hole')), false);
+
+  // Повторное открытие не добавляет ни траекторию, ни профиль дважды.
+  opsToSketch(p, 16, saved);
+  assert.equal(saved.entities.filter(e => e.meta && e.meta.role === 'profile').length, 0);
+  const total = sk.entities.length;
+  opsToSketch(p, 16, sk);
+  assert.equal(profileCount(), 0, 'profile entities must not be appended');
+  assert.equal(sk.entities.length, total, 'reopening must be idempotent');
+});
+
 // contourArea: знак = положительный для counter-clockwise, дуги считаются по dir
 test('contourArea: прямые и дуги в одном масштабе', () => {
   const rect = elems => contourArea(elems);

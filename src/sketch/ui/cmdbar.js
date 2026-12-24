@@ -24,7 +24,11 @@ import { matchCommands } from '../commands.js';
  * @param {object} handlers { onParam, onFinish, onUndoStep, onCancel, onHelp, onRun }
  */
 export function createCmdBar(root, handlers = {}) {
-  const bar = el('div', 'rcad-cmdbar');
+  const statusHost = handlers.statusbar || null;
+  const hostHint = statusHost ? statusHost.querySelector('#stHint') : null;
+  const hostHover = statusHost ? statusHost.querySelector('#stHover') : null;
+  const defaultHint = hostHint ? hostHint.textContent : '';
+  const bar = el('div', statusHost ? 'rcad-cmdbar sk-status-cmdbar' : 'rcad-cmdbar');
   bar.title = 'Tab / Shift+Tab — переход по опциям команды (поля параметров)';
 
   const tool = el('span', 'rcad-cmd-tool', '—');
@@ -73,17 +77,30 @@ export function createCmdBar(root, handlers = {}) {
 
   const left = el('span', 'rcad-cmd-left');
   left.append(tool, variant, prompt);
+  // Полоса параметров команды (Rhino: инлайн-параметры в командной строке).
+  // Появляется при запуске команды: поля ввода / списки / флаги.
+  const paramStrip = el('span', 'rcad-cmd-paramstrip');
+  paramStrip.style.display = 'none';
   const right = el('span', 'rcad-cmd-right');
   right.append(msg, coords, cmdIn, acts);
-  bar.append(left, right);
-  root.append(bar);
+  bar.append(left, paramStrip, right);
+  if (statusHost) {
+    // В общей статусной строке видны только командная строка и действия.
+    // left/right остаются в DOM как скрытые источники текстов для автотестов;
+    // живые подсказки идут в #stHint/#stHover главного окна.
+    left.style.display = 'none';
+    right.style.display = 'none';
+    bar.append(cmdIn, acts);
+    statusHost.appendChild(bar);
+  } else {
+    root.append(bar);
+  }
 
-  /* --- блок у курсора: подсказка шага + поля параметров --- */
+  /* --- блок у курсора: только подсказка шага (параметры — в нижней полосе) --- */
   const dyn = el('div', 'rcad-cmd-dyn');
   dyn.style.display = 'none';
   const dynPrompt = el('div', 'rcad-cmd-dynprompt', '');
-  const pWrap = el('span', 'rcad-cmd-param');
-  dyn.append(dynPrompt, pWrap);
+  dyn.append(dynPrompt);
   root.append(dyn);
 
   /* --- палитра команд (выпадающий список) --- */
@@ -121,7 +138,7 @@ export function createCmdBar(root, handlers = {}) {
       });
       wrap.appendChild(sel);
       return {
-        key, type: 'select', node: sel, label,
+        key, type: 'select', node: sel, label, _alias: p.alias || null,
         get: () => sel.value,
         set: v => { sel.value = v == null ? '' : String(v); },
         onEnter: p.onEnter || null, onChange: p.onChange || null
@@ -139,7 +156,7 @@ export function createCmdBar(root, handlers = {}) {
        фокуса выделяется целиком: ввод ЗАМЕНЯЕТ его, а не дописывает в конец
        («1025» вместо «25»). */
     const f = {
-      key, type: 'text', node: inp, label,
+      key, type: 'text', node: inp, label, _alias: p.alias || null,
       dirty: false,
       get: () => inp.value.trim(),
       set: v => { inp.value = v == null ? '' : String(v); },
@@ -258,18 +275,21 @@ export function createCmdBar(root, handlers = {}) {
     setTool(name) {
       tool.textContent = name || '—';
       bar.classList.toggle('rcad-cmd-active', !!name);
+      if (hostHover) hostHover.textContent = name || '';
     },
 
     /** Что делать дальше (следующее действие). */
     setPrompt(text) {
       prompt.textContent = text || '';
       dynPrompt.textContent = text || '';
+      if (hostHint && !msg.textContent) hostHint.textContent = text || defaultHint;
     },
 
     /** Сообщение (ошибка/подсказка). kind: '' | 'err' | 'ok' | 'info' */
     setMessage(text, kind = '') {
       msg.textContent = text || '';
       msg.className = 'rcad-cmd-msg' + (kind ? ' rcad-' + kind : '');
+      if (hostHint) hostHint.textContent = text || defaultHint;
     },
 
     /** Живые координаты курсора, мм. */
@@ -278,23 +298,32 @@ export function createCmdBar(root, handlers = {}) {
     },
 
     /**
-     * Поля параметров. Список (БАЗИС: «появляются элементы управления»):
-     *   [{key:'R', label:'R', unit:'мм', value:'12', onEnter(v)},
-     *    {key:'dir', label:'Направление', options:[{v,t}], value:'x', onChange(v)}]
+     * Поля параметров. Рендерятся в нижнюю полосу командной строки
+     * (Rhino: инлайн-параметры команды), а не во floating-блок у курсора.
+     * Список (БАЗИС: «появляются элементы управления»):
+     *   [{key:'R', label:'R', unit:'мм', value:'12', alias:'r', onEnter(v)},
+     *    {key:'dir', label:'Направление', options:[{v,t}], value:'x', alias:'d', onChange(v)}]
      * Одно поле — частный случай (см. setParam).
      */
     setParams(list) {
-      pWrap.innerHTML = '';
+      paramStrip.innerHTML = '';
       fields = [];
-      if (!list || !list.length) { api.showDyn(false); return; }
+      if (!list || !list.length) { paramStrip.style.display = 'none'; api.showDyn(false); return; }
       const arr = Array.isArray(list) ? list : [list];
       for (const p of arr) {
         if (!p) continue;
         const f = makeField(p);
         fields.push(f);
         f.label.textContent = p.unit ? `${p.label || p.key} (${p.unit})` : (p.label || p.key || '');
-        pWrap.appendChild(f.node.parentNode);
+        // Алиас — горячая клавиша для фокуса поля (Rhino: _Radius, _Diameter)
+        if (p.alias) {
+          f.label.title = `Алиас: ${p.alias} — нажмите для фокуса поля`;
+          f.label.classList.add('rcad-cmd-alias');
+          f.label.dataset.alias = p.alias;
+        }
+        paramStrip.appendChild(f.node.parentNode);
       }
+      paramStrip.style.display = '';
       api.showDyn(true);
     },
 
@@ -366,8 +395,22 @@ export function createCmdBar(root, handlers = {}) {
     /** Фокус в командную строку. */
     focusCommand() { cmdIn.focus(); },
 
+    /** Фокус в командную строку и вставка текста (Rhino: начало набора команды). */
+    focusCommandWithText(text) {
+      cmdIn.focus();
+      if (text) {
+        cmdIn.value = text;
+        cmdIn.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    },
+
     /** Убрать элементы палитры из DOM (при закрытии 2D-режима). */
-    destroy() { if (palette.parentNode) palette.parentNode.removeChild(palette); },
+    destroy() {
+      if (palette.parentNode) palette.parentNode.removeChild(palette);
+      if (bar.parentNode) bar.parentNode.removeChild(bar);
+      if (hostHint) hostHint.textContent = defaultHint;
+      if (hostHover) hostHover.textContent = '';
+    },
 
     /** Фокус в текстовое поле параметра (живое значение выделяется). */
     focusParam(key) {
@@ -376,6 +419,20 @@ export function createCmdBar(root, handlers = {}) {
       if (!f) return false;
       f.node.focus();
       f.node.select();
+      return true;
+    },
+
+    /** Фокус в поле параметра по алиасу (Rhino: _Radius, _Diameter). */
+    focusParamByAlias(alias) {
+      if (!alias) return false;
+      const a = String(alias).toLowerCase();
+      const f = fields.find(x => {
+        const p = x._alias;
+        return p && String(p).toLowerCase() === a;
+      });
+      if (!f) return false;
+      f.node.focus();
+      if (f.node.select) f.node.select();
       return true;
     },
 

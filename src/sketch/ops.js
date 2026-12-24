@@ -1,12 +1,11 @@
 // Операции панели (отверстия, пазы) как сущности 2D-скетча.
 import * as M from './model.js';
-import { cutMetrics, contourSign } from '../ops/edit.js';
-import { chainElems, arcXmlAngles, contourArea } from '../contour.js';
+import { sketchWithoutOps } from './bazis.js';
+import { contourSign } from '../ops/edit.js';
+import { chainElems, arcXmlAngles } from '../contour.js';
 import { holeAxis, holeType, HOLE } from '../ops/holetable.js';
 import { kindOfCut } from '../ops/kinds.js';
 import { arcMidPoint } from '../geom/arc3.js';
-import { placeSectionOnFace } from '../ops/assign.js';
-import { anchorProfile } from './profilelib.js';
 import { cutSide, holeSide, opSide, sideState } from '../ops/side.js';
 
 /* ПРАВИЛО СТОРОНЫ живёт в side.js — здесь только реэкспорт (публичные имена
@@ -14,9 +13,6 @@ import { cutSide, holeSide, opSide, sideState } from '../ops/side.js';
 export { cutSide, holeSide, opSide, sideState };
 
 const TAU = 2 * Math.PI;
-// Округление как у строителей профилей (3 знака) — иначе w/d не сходятся с профилем.
-const r3 = v => Math.round(Number(v) * 1000) / 1000;
-
 /* ДОПУСК СКЛЕЙКИ точек операции. Координаты в XML округлены до 3 знаков
    (0.001 мм), а после подтягивания решателем (жёсткое «|c−a|=|c−b|»)
    расходятся ещё на ~1e-4 мм. 1e-3 мм переживает и то, и другое, и при этом
@@ -98,7 +94,13 @@ function flattenProf(prof) {
 }
 
 export function opsToSketch(panel, thk, sk = M.createSketch()) {
-  sk.ops = sk.ops || [];
+  /* panel.sketch может содержать операции из старого файла или от предыдущей
+     сессии (в том числе роль profile). Они не являются чертежом панели: перед
+     добавлением текущих operations удаляем старые, иначе при повторном открытии
+     траектория и сечение размножаются. sketchWithoutOps также очищает точки,
+     ограничения и размеры, ссылающиеся на удалённые сущности. */
+  Object.assign(sk, sketchWithoutOps(sk));
+  sk.ops = [];
   (panel.holes || []).forEach((h, i) => {
     const scope = [];                       // каждое отверстие — свой мир
     const c = addPointDedup(sk, h.x, h.y, scope);
@@ -119,15 +121,9 @@ export function opsToSketch(panel, thk, sk = M.createSketch()) {
     const scope = [];                       // каждый паз — свой мир (сегменты связаны)
     if (cut.traj && cut.traj.elems && cut.traj.elems.length) {
       cut.traj.elems.forEach((e, s) => { if (addElem(sk, e, { role: 'cut', idx: i, side, kind, seg: s }, scope)) sk.ops.push({ k: 'cut', i }); });
-      /* У паза с профилем есть И траектория, И сечение — последнее раньше на
-         чертеж не попадало вовсе (его рисовал только 2D-редактор при назначении).
-         Роль у сечения СВОЯ ('profile'): оно лежит на той же грани ровно там,
-         где начинается траектория, и в общем мире «cut:idx» склеилось бы с её
-         вершинами (worlds.js → worldOf даёт ему отдельный мир «cut:idx:prof»). */
-      const pscope = [];
-      flattenProf(cut.prof).forEach((e, s) => {
-        if (addElem(sk, e, { role: 'profile', idx: i, side, kind, seg: s }, pscope)) sk.ops.push({ k: 'cut', i });
-      });
+      /* Сечение паза живёт только в cut.prof и в панели «Сечение паза».
+         Не создаём из него сущности скетча: на канвасе детали остаётся
+         только траектория операции. */
     } else if (cut.prof && cut.prof.elems) {
       // выборка: prof — замкнутая ОБЛАСТЬ в координатах панели, а не сечение
       flattenProf(cut.prof).forEach((e, s) => { if (addElem(sk, e, { role: 'cut', idx: i, side, kind, seg: s, loop: 0 }, scope)) sk.ops.push({ k: 'cut', i }); });
@@ -252,44 +248,8 @@ export function sketchToOps(sk, panel, thk, face, warn) {
     return cut;
   });
 
-  /* СЕЧЕНИЕ паза с профилем — отдельный проход (роль 'profile'). У операции
-     траектория важнее сечения (ветка выше пишет cut.traj), поэтому сечение
-     пишет СЮДА: иначе оно легло бы поверх траектории и паз потерял траекторию.
-     Отдельная роль ⇒ в cutEnts её нет вовсе (opsOf группирует по meta.role). */
-  const profEnts = opsOf(sk, 'profile');
-  panel.cuts = (panel.cuts || []).map((cut, i) => {
-    const ents = profEnts.get(i);
-    if (!ents) return cut;
-    if (!opEditable(cutSide(cut, thk), face)) return cut;
-    const seq = ordered(sk, ents);
-    const elems = seq.filter(e => e.t !== 'circle');   // окружность — не сторона сечения (нет p1/p2 для a1/a2)
-    if (!elems.length) return cut;
-    const used = new Set(seq.map(e => e._e).filter(Boolean));
-    const dropped = ents.filter(e => !used.has(e));
-    if (dropped.length) {
-      for (const e of dropped) {
-        const m = { ...(e.meta || {}) };
-        delete m.role; delete m.idx; delete m.seg; delete m.side; delete m.kind; delete m.loop;
-        e.meta = m;
-      }
-      if (warn) warn.push('Сегмент сечения отсоединён — не примыкает к профилю');
-    }
-    /* сечение собирается в каноне (привязка к (0;0) — как при назначении
-       сечения через applySectionEdit) и кладётся на грань операции: на нижней
-       грани — как есть, на верхней — зеркально относительно середины толщины
-       (docs/agents/cuts.md, «Паз с профилем»: front="1" ⇒ Y[thk−d…thk]) */
-    const before = cutMetrics(cut, thk);
-    const area = contourArea(elems);
-    const ccw = area ? area >= 0 : !!(cut.prof && cut.prof.ccw !== undefined ? cut.prof.ccw : true);
-    const drawn = elemsToContour(elems, ccw);
-    const anchored = anchorProfile(drawn);
-    cut.prof = anchored ? anchored.prof : drawn;
-    placeSectionOnFace(cut, thk, before);
-    const bb = cutMetrics(cut, thk);
-    if (bb) { cut.w = r3(bb.w); cut.d = r3(bb.d); }
-    cut.ptype = '1';    // своё сечение ⇒ параметры задает профиль, а не w/d
-    return cut;
-  });
+  /* cut.prof не переписываем из скетча: профиль редактируется только в
+     панели «Сечение паза» и переносится через cutEdits.applySectionEdit. */
   return panel;
 }
 

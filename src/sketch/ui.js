@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import * as M from './model.js';
 import { solve } from './solver.js';
 import { dimStyleOf, setDimStyle, nextDimId } from './dims.js';
-import { trimEntity, trimByBoundary, extendEntity, intersectEntities, removedPartByBoundary, extendPreview } from './interactions.js';
+import { dimsInBox } from './dims.js';
+import { trimEntity, trimByBoundary, extendEntity, intersectSnapEntities, removedPartByBoundary, extendPreview } from './interactions.js';
 import { sketchToContour, sketchToContourFlat, contourToSketchModel, sketchWithoutOps } from './bazis.js';
 import { remapButts, remapButtsBySource, assignButt, removeButt, buttAt, pickEdgeAt } from './edgeband.js';
 import { facesOfPanel, bindButts, loopTitle, panelLoops, flattenLoops } from './contours.js';
@@ -13,13 +14,16 @@ import { edgeGeometry, edgeRows, edgeSummary, elemPoints, edgeFaces } from './ed
 import { loadMaterials, edgeMaterialByName } from '../materials.js';
 import { profElems, elemsBBox, grooveInfo } from './grooves.js';
 import { anchorCuts, remapGrooves } from './grooveanchor.js';
+import { openMaterialPicker } from '../mateditor.js';
+import { openEdgeEditor } from '../edgeeditor.js';
 // Модель вида 2D-редактора (src/sketch/nav.js) удалена (подпроект C): кадром
 // владеет камера 3D — 2D-слой проецируется той же камерой, что и сама деталь.
-import { createPalette, sketchPaletteGroups } from './ui/palette.js';
+import { sketchPaletteGroups } from './ui/palette.js';
 import { icon } from '../ui/design/icons.js';
 import { syncThemeButton } from '../ui/design/theme.js';
 import { announce } from '../ui/design/a11y.js';
 import { createOptionsCard } from './ui/options.js';
+import { buildSnapPanel } from './ui/snappanel.js';
 // Модификации и семейства дуг — как namespace (используются как MOD./FAM.).
 import { MOD, FAM } from './ui/geomarea.js';
 import { drawSketchOverlays } from './ui/overlays.js';
@@ -27,6 +31,7 @@ import { conflictTitles } from './ui/panels.js';
 import { openCtxMenu, closeCtxMenu } from './ui/ctxmenu.js';
 import { buildStandardPanel } from './ui/panelbuild.js';
 import { createSectionPanelController } from './ui/sectionpanel.js';
+import { SECTION_TOOLS, sectionToEditor } from './section-editor.js';
 import { createPanelCtx } from './ui/session-context.js';
 import { createPointerHandlers } from './ui/pointer.js';
 import { createDrawToolsHandler } from './ui/drawtools.js';
@@ -63,12 +68,13 @@ import {
   gripsForSelection, pickGrip, gripTarget, gripId, gripsInBox, splitEntityAt,
   removeGrip, GRIP_PX,
 } from './ui/geomarea.js';
-import { addPanel, removePanel, setPanelTempVisible, isPanelVisible, onLayout, panelMenuEntries } from '../panels.js';
+import { addPanel, removePanel, setPanelVisible, setPanelScope, isPanelVisible, onLayout } from '../panels.js';
 import { createCmdBar } from './ui/cmdbar.js';
 import { COMMANDS, findCommand, variantsOf, rememberVariant, lastVariant,
   CONSTRAINTS, entryForHotkey, titleOf } from './commands.js';
 import { toolName, toolHelp, toolStep, toolSteps } from './tools.js';
 import { mountSketchToolbars } from './ui/toolbands.js';
+import { toolbarLayout } from '../toolbar.js';
 import { createTheme } from './ui/theme.js';
 import { createHistory } from './ui/history.js';
 import { elementProps, applyProp } from './props.js';
@@ -95,6 +101,7 @@ import {
   snapModel,
 } from './ui/snaparea.js';
 import { pickOsnap, dragSuppress } from './osnap.js';
+import { tempReferenceSnapCandidates, nearestTempPoint } from './temp-points.js';
 import { startSketchSession } from './ui/sessions.js';
 import { syncSessionPreview } from './session.js';
 import '../ui/theme.css';
@@ -387,22 +394,27 @@ export function openSketchMode(node, deps) {
   root.id = 'skmode';
   const cv = el('canvas', 'position:absolute;inset:0;pointer-events:none');
   cv.id = 'skcanvas';
-  const paletteEl = el('div', '');
-  paletteEl.className = 'rcad-palette';
   const status = el('div', '');
-  status.className = 'rcad-status';
-  root.append(cv, paletteEl, status);
+  status.className = 'rcad-status sk-status-dof';
+  root.append(cv);
+  const statusHost = document.getElementById('statusbar');
+  if (statusHost) statusHost.appendChild(status); else root.append(status);
   document.body.append(root);
   // 2D-режим: прячем интерфейс 3D (панели дерева/свойств, панели инструментов) — как в ClassCAD
   document.body.classList.add('sk2d');
+  setPanelScope('sketch');
   const ctx = cv.getContext('2d');
 
   /* --- панель параметров (консоль инструмента) --- */
   const cmdBar = createCmdBar(root, {
-    onUndoStep: () => cancelStep(),
-    onFinish: () => finishCommand(),
-    onCancel: () => cancelCommand(),
-    onHelp: () => cmdBar.setMessage(toolHelp(state.tool), 'info'),
+    statusbar: statusHost,
+    onUndoStep: () => (state.target === 'section' && sectionController.hasEditor()
+      ? sectionController.cancel() : cancelStep()),
+    onFinish: () => (state.target === 'section' && sectionController.hasEditor()
+      ? sectionController.finish() : finishCommand()),
+    onCancel: () => (state.target === 'section' && sectionController.hasEditor()
+      ? sectionController.cancel() : cancelCommand()),
+    onHelp: () => cmdBar.setMessage(toolHelp(state.target === 'section' ? sectionController.getState()?.tool || state.tool : state.tool), 'info'),
     // командная строка: имя команды или варианта («arc», «arc3pt», «l»)
     onRun: text => runCommand(text)
   });
@@ -439,8 +451,11 @@ export function openSketchMode(node, deps) {
        state.sel и state.selGranular — кэш расходился с выделением. */
     selGranular: false,       // режим выделения: Ctrl+Shift — посегментно
     drag: null, preview: null, snap: null, value: null,
-    showConstr: false, activeDim: null, showEdges: true,
+    showConstr: false, activeDim: null, showEdges: true, showLeaders: true,
     hoverEdge: null, selEdge: null,   // ребро под курсором / выбранное из таблицы кромок
+    selEdges: new Set(),              // выбранные выносные линии (multi-select)
+    hoverLeader: null,                // выносная линия под курсором
+    leaderLabels: [],                 // rect'ы выносных линий для hit-testing (заполняются в draw)
     edgeAllow: 1, edgeClip: true, edgeOver: 0, // припуск/подрезка/свес новой кромки
     // рабочие кромки детали (правятся в 2D-режиме, применяются в «Применить»)
     butts: (panel.butts || []).map(b => ({ ...b })),
@@ -465,6 +480,10 @@ export function openSketchMode(node, deps) {
     nodeEdit: null,       // режим редактирования узлов: {ids:Set, sel:Set}
     keys: new Set(),       // нажатые клавиши (горячие привязки БАЗИС: Alt/Ctrl/F8)
     cursor: null,         // последняя позиция курсора (мировые координаты)
+    cursorRaw: null,      // сырая позиция курсора без привязки
+    tempPoints: [],       // временные опорные точки Rhino (Ctrl — поставить/снять)
+    tempPointSeq: 1,
+    ctrlUsed: false,      // Ctrl использовался как модификатор, не как tap-точка
     offset: null,         // состояние инструмента «Смещение»
     previewPolys: null,   // фантом результата операции (ломаные, мировые координаты)
     hoverTrim: null,       // элемент под курсором в режиме обрезки (подсветка)
@@ -707,6 +726,17 @@ export function openSketchMode(node, deps) {
     state.sel = new Set(ents.map(e => e.id));
     state.selGranular = false;
     draw();
+    openSectionForCutEntity(ents[0]);
+  }
+
+  /** Выбор траектории паза открывает его профиль в отдельном редакторе.
+   *  Сам профиль не создаётся в sk.entities и никогда не попадает на канвас детали. */
+  function openSectionForCutEntity(e) {
+    if (!e || !e.meta || e.meta.role !== 'cut') return false;
+    const idx = e.meta.idx;
+    const cut = (panel.cuts || [])[idx];
+    if (!cut || !cut.traj || !cut.traj.elems || !cut.traj.elems.length) return false;
+    return sectionController.openEditor(idx);
   }
 
   /* --- константы и именованные размеры (выражения) --- */
@@ -825,32 +855,38 @@ export function openSketchMode(node, deps) {
     // сопоставляем с ПРЕДЫДУЩИМ кадром правки — тогда изменения накапливаются.
     // ВАЖНО: предыдущий кадр — последний ПОСЧИТАННЫЙ контур (liveCache), а не
     // исходный контур модели: индексы кромок (b.elem) и их источники (buttEid)
-    // относятся именно к нему. Иначе после правки, создавшей новый объект
-    // скетча (обрезка, скругление), кромка сверялась с чужим ребром и «уезжала»
-    // на него (582 мм → 2606 мм).
+    // относятся именно к нему.
     const prev = (liveCache && liveCache.panel && liveCache.panel.contour)
       ? liveCache.panel.contour : panel.contour;
     const prevIds = (liveCache && liveCache.panel && liveCache.panel.ids)
       ? liveCache.panel.ids : [];
+    // Исходные butts — из КЭША (live-результат предыдущего пересчёта), а не из
+    // state.butts: state.butts обновляется только в commitButts(), иначе
+    // livePanel() при каждом draw() кумулятивно пересчитывает кромки → дубли.
+    const prevButts = (liveCache && liveCache.panel && liveCache.panel.butts)
+      ? liveCache.panel.butts
+      : (state.butts || []);
+    const prevButtEid = (liveCache && liveCache.buttEid)
+      ? liveCache.buttEid
+      : (state.buttEid || []);
     // контур — плоским списком (как в БАЗИС): элементы всех граней подряд,
     // кромка адресуется парой (elem — индекс в списке, cutIndex — номер грани)
     const p = {
       ...panel,
       contour: { ccw: flat.ccw !== false, elems: flat.elems },
       ids: flat.ids,
-      butts: (state.butts || []).map(b => ({ ...b }))
+      butts: prevButts.map(b => ({ ...b }))
     };
     // пересчёт кромок: сначала по ИСТОЧНИКУ ребра (id сущности — кромка едет
     // за своим ребром даже при растяжении стороны), затем по геометрии
     const r = remapButtsBySource(p, p.contour, { elems: flatContour({ contour: prev }).elems }, {
       inherit: true,
-      src: state.buttEid || [],
+      src: prevButtEid,
       oldSrc: prevIds,
       newSrc: flat.ids
     });
-    state.butts = r.butts.map(b => ({ ...b }));
-    state.buttEid = r.src.slice();
-    liveCache = { rev: skRev, sk, panel: p, ids: flat.ids };
+    // НЕ обновляем state.butts здесь — только кэш. state.butts меняет commitButts().
+    liveCache = { rev: skRev, sk, panel: p, ids: flat.ids, buttEid: r.src.slice() };
     return p;
   }
 
@@ -874,7 +910,7 @@ export function openSketchMode(node, deps) {
       const s = ids[Number(b.elem)];
       return s != null ? s : null;
     });
-    liveCache = { rev: skRev, sk, panel: lp, ids };
+    liveCache = { rev: skRev, sk, panel: lp, ids, buttEid: state.buttEid.slice() };
   }
 
   /**
@@ -1014,10 +1050,11 @@ export function openSketchMode(node, deps) {
        создаётся в редакторе сечения до операции — переносим его в запись.
        keep — без привязки к началу: позиция поперёк траектории живёт в X. */
     const pending = kind === 'profileGroove' ? state.sectionPending : null;
+    const operationSide = pending ? (pending.front === 'top' ? 'top' : 'bottom') : side;
     const p2 = pending ? { ...p, profile: '' } : p;
     const rec = buildNewCut(kind, {
       traj, thk: t,
-      side: pending ? (pending.front === 'top' ? 'top' : 'bottom') : side,
+      side: operationSide,
       params: p2,
       prof: pending ? pending.prof : undefined,
       keep: !!pending,
@@ -1035,7 +1072,7 @@ export function openSketchMode(node, deps) {
     const kindName = kindOfCut(rec);
     chain.forEach((step, i) => {
       const e = step.e;
-      e.meta = { ...(e.meta || {}), role: 'cut', idx, side, kind: kindName, seg: i };
+      e.meta = { ...(e.meta || {}), role: 'cut', idx, side: operationSide, kind: kindName, seg: i };
     });
     state.assign = null;
     state.variant = null;
@@ -1044,6 +1081,10 @@ export function openSketchMode(node, deps) {
     setActiveEntity('cut:' + idx);
     toast('Операция создана: ' + kindLabel(kind), 'ok');
     draw(); refreshPanel();
+    if (pending) {
+      const created = sk.entities.find(e => e.meta && e.meta.role === 'cut' && e.meta.idx === idx);
+      if (created) openSectionForCutEntity(created);
+    }
   }
 
   /**
@@ -1129,6 +1170,81 @@ export function openSketchMode(node, deps) {
      и поздно объявленные const (cmd, sectionController, autoDimOpts)
      передаются getter'ами — callback'ы панелей читают живые значения, а не
      снимки. Поведение и публичный контракт панелей не изменились. */
+
+  /**
+   * Открыть редактор кромок для 2D-скетча: настроить кромку (материал,
+   * артикул, толщина, ширина, припуск, подрез, свес) или выбрать из каталога.
+   * После «Применить» параметры сохраняются в state.edge* (текущая кромка).
+   * @param {object} [opts] { activateTool: boolean } — активировать инструмент
+   *   нанесения кромки после применения (по умолчанию true).
+   */
+  function openEdgeConfig2D(opts = {}) {
+    const activateTool = opts.activateTool !== false;
+    const lp = livePanel();
+    const pseudoNode = { panel: lp, artPos: 'Деталь', name: 'Деталь' };
+    openEdgeEditor([pseudoNode], {
+      applyEdges: (nodes, o) => {
+        // сохраняем параметры кромки в state для инструмента «edge»
+        state.edgeMat = o.mat || 'Кромка 1×19';
+        state.edgeMatArt = o.matArt || '';
+        state.edgeSign = o.sign || '';
+        state.edgeThick = o.thick || 1;
+        state.edgeWidth = o.width || 19;
+        state.edgeAllow = o.allow != null ? o.allow : 1;
+        state.edgeClip = o.clip !== false;
+        state.edgeOver = o.over != null ? o.over : 0;
+        if (activateTool) {
+          // активируем инструмент нанесения кромки на рёбра контура
+          setTool('edge');
+          toast('Кромка настроена. Кликайте по рёбрам контура (ESC — завершить)', 'ok');
+        } else {
+          toast('Текущая кромка выбрана. Параметры — в панели «Новая кромка»', 'ok');
+          refreshPanel();
+        }
+      }
+    });
+  }
+
+  /** Назначить текущую кромку (state.edge*) на все рёбра всех граней детали. */
+  function addEdgeToAllFaces() {
+    const lp = livePanel();
+    const prevButts = (lp.butts || []).map(x => ({ ...x }));
+    const prevSrc = (state.buttEid || []).slice();
+    const targets = [];
+    for (const f of facesOfPanel(lp)) {
+      for (const i of (f.idx || [])) targets.push({ elem: i, cutIndex: f.cutIndex });
+    }
+    assignButtsTo(lp, targets, {
+      mat: state.edgeMat || 'Кромка 1×19',
+      matArt: state.edgeMatArt || '',
+      sign: state.edgeSign || state.edgeMat || '',
+      thick: state.edgeThick || 1,
+      width: state.edgeWidth || 19,
+      allow: state.edgeAllow != null ? state.edgeAllow : 1,
+      clip: state.edgeClip !== false,
+      over: state.edgeOver != null ? state.edgeOver : 0,
+    });
+    commitButts(lp, prevButts, prevSrc);
+    draw();
+    refreshPanel();
+    toast('Текущая кромка назначена на все грани', 'ok');
+  }
+
+  /** Снять все кромки со всех граней детали. */
+  function clearAllEdges() {
+    const lp = livePanel();
+    const prevButts = (lp.butts || []).map(x => ({ ...x }));
+    const prevSrc = (state.buttEid || []).slice();
+    lp.butts = [];
+    state.buttEid = [];
+    commitButts(lp, prevButts, prevSrc);
+    state.selEdges.clear();
+    state.selEdge = null;
+    draw();
+    refreshPanel();
+    toast('Все кромки сняты', 'ok');
+  }
+
   const panelCtx = createPanelCtx({
     sk: () => sk, panel, face: () => face, thick, ext: () => ext, cutEdits,
     state, hist, node, M,
@@ -1150,11 +1266,14 @@ export function openSketchMode(node, deps) {
     setOpKind, assignSectionToActiveOp, saveSectionToLibrary,
     renameProfileInLibrary, deleteProfileInLibrary, exportProfileLibrary,
     importProfileLibrary, openCtxMenuAt, openSketchPanel,
+    openEdgeConfig2D, addEdgeToAllFaces, clearAllEdges,
   });
 
   /* --- панели редактора: как в основном интерфейсе — колонка справа,
          сворачиваются кликом по заголовку, стыкуются перетаскиванием --- */
   const SK_PANELS = [
+    { id: 'options', title: 'Опции эскиза' },
+    { id: 'snaps', title: 'Привязки' },
     { id: 'edit', title: 'Редактирование детали' },
     { id: 'mat', title: 'Материал' },
     { id: 'furn', title: 'Фурнитура' },
@@ -1169,73 +1288,50 @@ export function openSketchMode(node, deps) {
     { id: 'entities', title: 'Сущности' },
     { id: 'section', title: 'Сечение паза' }
   ];
-  // Панели 3D, скрываемые на время 2D-режима: ВСЕ панели registry, кроме
-  // временных панелей самого 2D-режима ('sk-*'). Ручной список не заводим —
-  // он разъезжался с registry (панель «Диагностика» оставалась висеть поверх
-  // чертежа). Новая панель addPanel() попадает сюда автоматически.
-  const main3dPanelIds = () => panelMenuEntries().map(e => e.id).filter(id => !id.startsWith('sk-'));
-
   function mountDockPanels() {
-    // 2D-панели — плавающие, как инструменты в основном канвасе: их можно
-    // перетащить в колонку или оставить поверх чертежа. Каскад по индексу,
-    // чтобы открытые подряд панели не вставали ровно друг на друга.
-    SK_PANELS.forEach((p, i) => {
-      const box = el('div', '');
-      box.className = 'rcad-panel';
+    // У 2D свой постоянный набор панелей и своя сохранённая раскладка.
+    // options/edit открыты только при первом создании; дальше видимость
+    // принадлежит пользователю и переживает выход из редактора.
+    SK_PANELS.forEach(p => {
+      let box = panelBoxes.get(p.id);
+      if (!box) { box = el('div', ''); box.className = 'rcad-panel'; }
       panelBoxes.set(p.id, box);
-      const w = 360;
-      const x = Math.max(80, innerWidth - w - 24 - (i % 3) * 22);
-      const y = 76 + (i % 7) * 22;
       addPanel('sk-' + p.id, p.title, box, 'right', {
-        temp: true,
-        float: { x, y, w, h: 460 },
+        scope: 'sketch',
+        defaultHidden: p.id !== 'options' && p.id !== 'edit'
       });
-      setPanelTempVisible('sk-' + p.id, false);
     });
-    // основные панели 3D на время 2D-режима убираем — освобождаем колонки.
-    // Скрытие ВРЕМЕННОЕ: в раскладку (localStorage) оно не попадает, иначе
-    // после перезагрузки страницы панели остались бы скрытыми (итерация 49).
-    for (const id of main3dPanelIds()) setPanelTempVisible(id, false);
-    // сброс раскладки (Ctrl+Shift+P) не должен выводить панели 3D поверх чертежа
-    document.addEventListener('bv-layout-reset', onLayoutReset);
-  }
-
-  function onLayoutReset() {
-    for (const id of main3dPanelIds()) setPanelTempVisible(id, false);
-    const wasVisible = [...panelBoxes.keys()].filter(id => isPanelVisible('sk-' + id));
-    closePanels();
-    wasVisible.forEach(togglePanel);
   }
 
   function unmountDockPanels() {
-    document.removeEventListener('bv-layout-reset', onLayoutReset);
     for (const p of SK_PANELS) {
+      // removePanel оставляет запись раскладки: следующее открытие 2D
+      // восстановит положение и видимость, а не создаст панель заново.
       removePanel('sk-' + p.id);
       panelBoxes.delete(p.id);
     }
-    // основные панели возвращаются в том виде, в каком их оставил пользователь:
-    // сохранённая раскладка не менялась, снимаем только ВРЕМЕННОЕ скрытие
-    for (const id of main3dPanelIds()) setPanelTempVisible(id, true);
     opsBox = null;
-  }
-
-  function closePanels() {
-    for (const [id] of panelBoxes) setPanelTempVisible('sk-' + id, false);
   }
 
   /** Открыть панель 2D-режима (Ф3b: панели не исключают друг друга). */
   function openSketchPanel(id) {
     if (!isPanelVisible('sk-' + id)) togglePanel(id);
     else draw();
+    // При нескольких открытых панелях колонка прокручивается: не оставляем
+    // открытую панель (в частности «Сечение паза») за нижним краем окна.
+    requestAnimationFrame(() => {
+      const wrap = document.querySelector('.panel[data-pid="sk-' + id + '"]');
+      if (wrap) wrap.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
   }
 
   function togglePanel(id) {
     const key = 'sk-' + id;
     const vis = !isPanelVisible(key);
-    setPanelTempVisible(key, vis);
+    setPanelVisible(key, vis);
     if (vis) {
       const box = panelBoxes.get(id);
-      if (box) { box.innerHTML = ''; buildPanel(id, box); }
+      if (box && id !== 'options') { box.innerHTML = ''; buildPanel(id, box); }
     }
     draw();
   }
@@ -1254,9 +1350,22 @@ export function openSketchMode(node, deps) {
     getSectionBox: () => panelBoxes.get('section'),
     isPanelVisible,
     saveSectionToLibrary,
+    commitPendingSection: () => {
+      if (!state.assign || state.assign.kind !== 'profileGroove' || !state.sectionPending) return false;
+      const before = (panel.cuts || []).length;
+      commitAssign();
+      return (panel.cuts || []).length === before + 1;
+    },
   });
 
   function buildPanel(id, box) {
+    if (id === 'options') return; // карточка создана один раз и обновляется в draw()
+    if (id === 'snaps') {
+      buildSnapPanel(box, {
+        state, setSnapMode, draw, clearTempPoints,
+      });
+      return;
+    }
     const ctx = panelCtx();
     if (id === 'section') { sectionController.buildPanel(box); return; }
     buildStandardPanel(id, box, ctx, { onOpsBox: b => { opsBox = b; } });
@@ -1265,6 +1374,7 @@ export function openSketchMode(node, deps) {
   /** Пересобрать открытые панели — после правки операции, константы или выражения. */
   function refreshPanel() {
     for (const [id, box] of panelBoxes) {
+      if (id === 'options') continue; // не пересоздаём статическую карточку опций
       if (!isPanelVisible('sk-' + id)) continue;
       const scroll = box.scrollTop;
       box.innerHTML = '';
@@ -1288,12 +1398,44 @@ export function openSketchMode(node, deps) {
     cv.style.height = r.height + 'px';
     ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
     rw = r.width; rh = r.height;
-    // Зона чертежа: консоль параметров снизу и правые панели — их место не
-    // участвует в чертеже (БАЗИС: панель параметров — отдельная строка под чертежом).
+    // Зона чертежа: консоль параметров, док-панели и докированные полосы
+    // инструментов не участвуют в чертеже. Особенно важен верхний отступ:
+    // два ряда тулбаров иначе перекрывают геометрию и перехватывают клики.
+    const tb = toolbarLayout();
+    const bandPx = 52; // фиксированная высота/ширина dock-полосы toolbar.js
+    let left = 0, right = 0, top = 0, bottom = 0;
+    const bands = [...document.querySelectorAll('.tb-band')];
+    if (!bands.length) {
+      // Запас для первого кадра до renderBands: layout ещё не успел построить DOM.
+      left = tb.left * bandPx; right = tb.right * bandPx;
+      top = tb.top * bandPx; bottom = tb.bottom * bandPx;
+    }
+    const visibleRect = el => {
+      const b = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return b.width > 0 && b.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden' ? b : null;
+    };
+    // Берём фактические rect полос, а не только число полос: left/right dock и
+    // несколько рядов тулбаров иначе отнимают неправильную зону от холста.
+    for (const el of bands) {
+      if (el.classList.contains('float')) continue;
+      const b = visibleRect(el);
+      if (!b) continue;
+      const side = el.dataset.side;
+      if (side === 'top') top = Math.max(top, b.bottom - r.top);
+      else if (side === 'bottom') bottom = Math.max(bottom, r.bottom - b.top);
+      else if (side === 'left') left = Math.max(left, b.right - r.left);
+      else if (side === 'right') right = Math.max(right, r.right - b.left);
+    }
+    const dock = dockInsets(r);
+    left = Math.max(left, dock.left); right = Math.max(right, dock.right);
+    const statusBarEl = statusHost || (cmdBar && cmdBar.el ? cmdBar.el : null);
+    const sb = statusBarEl ? visibleRect(statusBarEl) : null;
+    if (sb) bottom = Math.max(bottom, r.bottom - sb.top);
     area = {
-      x: 0, y: 0,
-      w: Math.max(200, rw - dockWidth(r)),
-      h: Math.max(200, rh - cmdBarHeight())
+      x: left, y: top,
+      w: Math.max(200, rw - left - right),
+      h: Math.max(200, rh - top - bottom)
     };
     /* Кадр живёт в камере 3D: обновляем фрустум под текущий холст и вводим
        деталь в зону чертежа (иначе она уедет под правые панели). Масштаб при
@@ -1302,31 +1444,29 @@ export function openSketchMode(node, deps) {
   }
 
   /**
-   * Ширина правых док-панелей (px) — под НИМИ чертежа нет.
-   * Считаем только ЗАНЯТУЮ часть: если все панели колонки скрыты, колонка
-   * пустая и чертеж должен идти до края окна (иначе в этой полосе не работают
-   * ни рамка выделения, ни панорамирование).
+   * Занятые док-панелями полосы слева/справа (px). Считаем фактические видимые
+   * панели, а не всю колонку: пустая колонка не должна блокировать холст.
    */
-  function dockWidth(r) {
-    let w = 0;
-    const right = r.left + r.width;
+  function dockInsets(r) {
+    let left = 0, right = 0;
+    const canvasRight = r.left + r.width;
+    const middle = r.left + r.width / 2;
     for (const col of document.querySelectorAll('.dockcol')) {
-      const b = col.getBoundingClientRect();
-      if (!b.width) continue;
+      const cb = col.getBoundingClientRect();
       const cs = getComputedStyle(col);
-      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-      if (b.left < r.left + r.width * 0.5) continue;   // только правый док
-      // колонка без видимых панелей чертеж не перекрывает (иначе справа
-      // остаётся мёртвая полоса: ни рамка, ни панорамирование не работают)
-      let has = false;
+      if (!cb.width || cs.display === 'none' || cs.visibility === 'hidden') continue;
+      let x0 = Infinity, x1 = -Infinity;
       for (const p of col.querySelectorAll(':scope > .panel')) {
         const pb = p.getBoundingClientRect();
-        if (pb.width && pb.height) { has = true; break; }
+        const ps = getComputedStyle(p);
+        if (!pb.width || !pb.height || ps.display === 'none' || ps.visibility === 'hidden') continue;
+        x0 = Math.min(x0, pb.left); x1 = Math.max(x1, pb.right);
       }
-      if (!has) continue;
-      w = Math.max(w, right - b.left);
+      if (!isFinite(x0)) continue;
+      if (x1 <= middle) left = Math.max(left, x1 - r.left);
+      else if (x0 >= middle) right = Math.max(right, canvasRight - x0);
     }
-    return Math.max(0, Math.min(r.width, w));
+    return { left: Math.max(0, Math.min(r.width, left)), right: Math.max(0, Math.min(r.width, right)) };
   }
 
   /** Высота консоли параметров (px) — её место не участвует в чертеже. */
@@ -1405,10 +1545,30 @@ export function openSketchMode(node, deps) {
     if (snapUi.orthoBtn) snapUi.orthoBtn.classList.toggle('on', !!state.snaps.ortho);
     if (snapUi.polarBtn) snapUi.polarBtn.classList.toggle('on', !!state.snaps.polar);
     for (const [id, cb] of snapUi.boxes) cb.checked = !!state.snaps[id];
+    // Dock-панель привязок живёт независимо от всплывающего меню:
+    // синхронизируем и её галочки при переключении из топбара.
+    document.querySelectorAll('.rcad-snaprow input[data-snap]').forEach(cb => {
+      cb.checked = !!state.snaps[cb.dataset.snap];
+    });
   }
 
-  /** Базовая точка для орто/полярной привязки. */
+  /** Базовая точка для орто/полярной/параллельной/перпендикулярной привязки. */
   function snapBase() {
+    /* Опорная точка под курсором — приоритет над базой команды.
+       Это позволяет строить перпендикуляр/параллель FROM temp point
+       без предварительного клика по ней (Rhino reference point). */
+    if (isManipulating() && state.tempPoints && state.tempPoints.length) {
+      const cur = state.cursor || state.cursorRaw;
+      if (cur && Number.isFinite(cur.x) && Number.isFinite(cur.y)) {
+        const near = nearestTempPoint(state.tempPoints, cur, SNAP_PX * mmPerPixel() * 2);
+        if (near) return near;
+      }
+    }
+    if (state.snap && state.snap.reference) return state.snap;
+    /* Во время transform база команды — точка отсчёта орто/полярной,
+       а не последняя вершина построения. */
+    if (state.moveState && state.moveState.base) return state.moveState.base;
+    if (state.mod && state.mod.base) return state.mod.base;
     if (state.tmp && state.tmp.length) {
       const last = state.tmp[state.tmp.length - 1];
       if (last && typeof last.x === 'number') return last;   // у построений в tmp лежит сущность
@@ -1434,15 +1594,48 @@ export function openSketchMode(node, deps) {
     return null;
   }
 
+  /** Временная опорная точка Rhino: Ctrl — поставить, повторный Ctrl — снять.
+   *  Точка существует только внутри активной редактуры/манипуляции. */
+  function toggleTempPoint(p) {
+    if (!isManipulating()) {
+      if (state.tempPoints.length) clearTempPoints();
+      return false;
+    }
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;
+    const s = project(p);
+    const idx = (state.tempPoints || []).findIndex(t => {
+      const q = project(t);
+      return q && Math.hypot(q.x - s.x, q.y - s.y) <= SNAP_PX;
+    });
+    if (idx >= 0) {
+      state.tempPoints.splice(idx, 1);
+      toast('Временная опорная точка снята', 'info');
+    } else {
+      state.tempPoints.push({ id: state.tempPointSeq++, x: p.x, y: p.y });
+      toast('Временная опорная точка поставлена — Ctrl ещё раз снимет её', 'ok');
+    }
+    draw(); refreshPanel();
+    return true;
+  }
+
+  function clearTempPoints() {
+    if (!state.tempPoints.length) return;
+    state.tempPoints.length = 0;
+    draw(); refreshPanel();
+  }
+
   /**
    * Идёт ли манипуляция: активная команда (сессия), перетаскивание или
    * выбранный инструмент построения/правки. Привязки и их визуализация
    * считаются только в этот момент; простой ховерс курсора — нет.
    */
   function isManipulating() {
-    return (state.session && !state.session.done) ||
-      !!state.drag ||
-      (!!state.tool && state.tool !== 'select');
+    return !state.pan && !!((state.session && !state.session.done) ||
+      (state.drag && !state.drag.box) ||
+      state.nodeEdit ||
+      (state.moveState && state.moveState.phase > 0) ||
+      (state.mod && state.mod.phase > 0) ||
+      (!!state.tool && state.tool !== 'select'));
   }
 
   /**
@@ -1480,13 +1673,64 @@ export function openSketchMode(node, deps) {
        В БАЗИС-режиме Ctrl и Alt заняты «горячими» привязками (концы/центр/
        ближайшая), поэтому для подавления выбрана свободная клавиша F9. */
     if (state.keys.has('F9')) return { x: p.x, y: p.y, kind: 'free' };
-    const solid = sk.entities.filter(isSolid);
+    /* Не привязываемся к геометрии, которая сама следует за курсором:
+       nearest на перетаскиваемом отрезке иначе останавливает узел на полпути
+       (обратная связь «движу — привязываюсь к двигающемуся объекту»). */
+    const drag = state.drag;
+    const dragEntityId = drag && (drag.id != null
+      ? drag.id : (drag.gripTarget && drag.gripTarget.entityId));
+    const dragPointIds = new Set(drag && drag.point != null
+      ? [drag.point]
+      : [...(drag && drag.ids ? drag.ids : []), ...(drag && drag.grabIds ? drag.grabIds : [])]);
+    const transformIds = state.moveState && state.moveState.ids
+      ? new Set(state.moveState.ids) : null;
+    const modGhost = state.mod && state.mod.phase > 0 && state.mod.ghostSk
+      ? state.mod : null;
+    const modIds = modGhost && modGhost.ids ? new Set(modGhost.ids) : null;
+    const solid = sk.entities.filter(e => {
+      if (!isSolid(e)) return false;
+      /* Исходник во время transform/modify доступен как отдельный
+         ghost-candidate ниже; живая геометрия не должна перебивать его. */
+      if (transformIds && transformIds.has(e.id)) return false;
+      if (modIds && modIds.has(e.id)) return false;
+      if (dragEntityId != null && e.id === dragEntityId) return false;
+      if (dragPointIds.size && M.entityPoints(e).some(id => dragPointIds.has(id))) return false;
+      return true;
+    });
     const base = snapBase();
     // «горячие» привязки по клавишам (БАЗИС: Alt — ближайшая, Ctrl — концы/
     // центр/пересечение, F8 — середина) ограничивают набор привязок
     const hot = snapHotkeyKinds(state.keys);
 
-    const cands = snapCandidates(sk, solid, { intersect: intersectEntities });
+    const intersectOpts = {
+      intersect: intersectSnapEntities,
+      cursor: p,
+      tolerance: SNAP_PX * mmPerPixel(),
+    };
+    const cands = [
+      ...(isManipulating() ? (state.tempPoints || []).map(t => ({
+        x: t.x, y: t.y, kind: 'reference', reference: true, id: 'temp:' + t.id,
+      })) : []),
+      // Референсные линии между парами темп-точек: середина + проекция.
+      // Кандидаты только для пар, где курсор близко (maxDist в мм).
+      ...(isManipulating() && (state.tempPoints || []).length >= 2
+        ? tempReferenceSnapCandidates(state.tempPoints, p, { maxDist: SNAP_PX * mmPerPixel() * 3 })
+        : []),
+      ...snapCandidates(sk, solid, intersectOpts),
+    ];
+    /* В времени трансформации исходник — отдельная цель привязки: он ещё
+       виден призраком и не должен исчезать из оснапа вместе с живой геометрией. */
+    const MV = state.moveState;
+    if (MV && MV.ghostSk && MV.ids && MV.ids.length) {
+      const ids = new Set(MV.ids);
+      const ghostEnts = MV.ghostSk.entities.filter(e => ids.has(e.id));
+      cands.push(...snapCandidates(MV.ghostSk, ghostEnts, intersectOpts));
+    }
+    if (modGhost && modGhost.ids && modGhost.ids.length) {
+      const ids = new Set(modGhost.ids);
+      const ghostEnts = modGhost.ghostSk.entities.filter(e => ids.has(e.id));
+      cands.push(...snapCandidates(modGhost.ghostSk, ghostEnts, intersectOpts));
+    }
     // захваченный узел исключается из привязки — иначе точка «прилипает» к себе
     const excl = state.snapExclude;
     const use = (excl && excl.size)
@@ -1507,7 +1751,7 @@ export function openSketchMode(node, deps) {
     } else {
       const ev2 = pickOsnap(use, p, project, { pickbox: SNAP_PX, on: hot || state.snaps, prev: state.osnapHeld });
       state.osnapHeld = ev2 || null;
-      if (ev2) return { x: ev2.x, y: ev2.y, id: ev2.id, kind: ev2.kind };
+      if (ev2) return { x: ev2.x, y: ev2.y, id: ev2.id, kind: ev2.kind, reference: !!ev2.reference };
     }
 
     /* ПЕРПЕНДИКУЛЯР и КАСАТЕЛЬНАЯ (Rhino Perp/Tan): объектные привязки с
@@ -1569,6 +1813,18 @@ export function openSketchMode(node, deps) {
         const d = Math.hypot(s.x - pp.x, s.y - pp.y);
         if (d < nbd) { nbd = d; nb = q; }
       }
+      for (const ghost of [state.moveState, modGhost]) {
+        if (!ghost || !ghost.ghostSk || !ghost.ids || !ghost.ids.length) continue;
+        const ids = new Set(ghost.ids);
+        for (const e of ghost.ghostSk.entities) {
+          if (!ids.has(e.id)) continue;
+          const q = nearestOnEntity(ghost.ghostSk, e, p);
+          if (!q) continue;
+          const s = project(q);
+          const d = Math.hypot(s.x - pp.x, s.y - pp.y);
+          if (d < nbd) { nbd = d; nb = q; }
+        }
+      }
       if (nb) return { x: nb.x, y: nb.y, kind: 'nearest' };
     }
     /* ВЫРАВНИВАНИЕ (solidcraft, drag_snap.rs:144-175): ближайшая по
@@ -1611,7 +1867,20 @@ export function openSketchMode(node, deps) {
   }
 
   function usePoint(s, { merge = true } = {}) {
-    if (merge && s.id != null) return s.id;
+    if (!s || !Number.isFinite(s.x) || !Number.isFinite(s.y)) return null;
+    // Темп-id (temp:N, temp-mid:..., temp-line:...) — не id вершины скетча:
+    // создаём настоящую точку, а не пробрасываем строковый ид.
+    const id = s.id;
+    const isTempId = typeof id === 'string' && id.startsWith('temp');
+    if (merge && id != null && !isTempId) return id;
+    // Координатный merge: если есть существующая точка в тех же координатах
+    // (в т.ч. созданная ранее из темп-опоры) — переиспользуем её id.
+    if (merge) {
+      const eps = 1e-6;
+      for (const p of (sk.points || [])) {
+        if (Math.abs(p.x - s.x) <= eps && Math.abs(p.y - s.y) <= eps) return p.id;
+      }
+    }
     return M.addPoint(sk, s.x, s.y);
   }
 
@@ -1620,6 +1889,7 @@ export function openSketchMode(node, deps) {
    * см. solveDrag. Обычный вызов solveNow() — расчёт только по ограничениям.
    */
   function solveNow(extra = [], opts = {}) {
+    skRev++; // invalidate live edge cache — sketch may have changed
     // silent — не сообщать о конфликте (живые предпросмотры: там конфликт —
     // норма, тост сыпался бы на каждый pointermove)
     /* keepDimTargets — размеры ведут себя как прежде: их ограничение входит
@@ -1804,7 +2074,7 @@ export function openSketchMode(node, deps) {
     return r1;
   }
 
-  function pickEntity(p) {
+  function pickEntityHit(p) {
     const pp = project(p);
     let best = null, bd = PICK_PX;
     for (const e of sk.entities) {
@@ -1837,13 +2107,45 @@ export function openSketchMode(node, deps) {
         pts = xLinePoints(sk, e, { x0: bb.x0 - pad, y0: bb.y0 - pad, x1: bb.x1 + pad, y1: bb.y1 + pad });
       }
       else if (e.type === 'spline') pts = catmull(e.pts.map(id => M.pointOf(sk, id)), e.closed);
+      /* Примитивы (Rhino): point, text, hatch — пикинг по позиции */
+      else if (e.type === 'point') {
+        const sp = project({ x: e.x, y: e.y });
+        const d = Math.hypot(pp.x - sp.x, pp.y - sp.y);
+        if (d < bd) { bd = d; best = e; }
+        continue;
+      }
+      else if (e.type === 'text') {
+        const sp = project({ x: e.x, y: e.y });
+        const d = Math.hypot(pp.x - sp.x, pp.y - sp.y);
+        if (d < bd + 10) { bd = d; best = e; }  // текст — bigger pick area
+        continue;
+      }
+      else if (e.type === 'hatch') {
+        // Пикинг по bounding box/entities штриховки
+        const ids = e.entityIds || [];
+        for (const id of ids) {
+          const ent = M.entityOf(sk, id);
+          if (!ent) continue;
+          const epts = entityPts(ent);
+          for (let i = 1; i < epts.length; i++) {
+            const a = project(epts[i - 1]), b = project(epts[i]);
+            const d = segDist(pp, a, b);
+            if (d < bd) { bd = d; best = e; }
+          }
+        }
+        continue;
+      }
       for (let i = 1; i < pts.length; i++) {
         const a = project(pts[i - 1]), b = project(pts[i]);
         const d = segDist(pp, a, b);
         if (d < bd) { bd = d; best = e; }
       }
     }
-    return best;
+    return best ? { entity: best, distance: bd } : null;
+  }
+
+  function pickEntity(p) {
+    return pickEntityHit(p)?.entity || null;
   }
 
   function segDist(p, a, b) {
@@ -1854,15 +2156,15 @@ export function openSketchMode(node, deps) {
     return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
   }
 
-  function entityPts(e) {
+  function entityPts(e, sketch = sk) {
     if (e.type === 'line') {
-      const a = M.pointOf(sk, e.p1), b = M.pointOf(sk, e.p2);
+      const a = M.pointOf(sketch, e.p1), b = M.pointOf(sketch, e.p2);
       return [{ x: a.x, y: a.y }, { x: b.x, y: b.y }];
     }
     if (e.type === 'arc' || e.type === 'circle') {
-      const c = M.pointOf(sk, e.c), r = e.r || 0;
-      const a1 = e.type === 'circle' ? 0 : M.arcAngles(sk, e).a1;
-      const a2 = e.type === 'circle' ? 2 * Math.PI : M.arcAngles(sk, e).a2;
+      const c = M.pointOf(sketch, e.c), r = e.r || 0;
+      const a1 = e.type === 'circle' ? 0 : M.arcAngles(sketch, e).a1;
+      const a2 = e.type === 'circle' ? 2 * Math.PI : M.arcAngles(sketch, e).a2;
       const out = [];
       for (let i = 0; i <= 32; i++) {
         const a = a1 + (a2 - a1) * (i / 32);
@@ -1870,8 +2172,8 @@ export function openSketchMode(node, deps) {
       }
       return out;
     }
-    if (e.type === 'ellipse') return ellipsePts(sk, e);
-    if (e.type === 'spline') return catmull(e.pts.map(id => M.pointOf(sk, id)), e.closed);
+    if (e.type === 'ellipse') return ellipsePts(sketch, e);
+    if (e.type === 'spline') return catmull(e.pts.map(id => M.pointOf(sketch, id)), e.closed);
     return [];
   }
 
@@ -1942,8 +2244,15 @@ export function openSketchMode(node, deps) {
 
   /** Облицованные кромки: грани панели с кромкой — толстой линией своего цвета. */
   function drawEdges() {
-    const geom = edgeGeometry(livePanel());
+    const lp = livePanel();
+    const geom = edgeGeometry(lp);
     if (!geom.length) return;
+    // карта elem+cutIndex → индекс butt для multi-select подсветки.
+    // ВАЖНО: берём butts из ЖИВОЙ панели (lp.butts), а не из state.butts —
+    // после правки контура (разбиение грани) livePanel() уже пересчитал кромки
+    // с наследованием, а state.butts обновляется только commitButts().
+    const butts = lp.butts || [];
+    const selSet = state.selEdges || new Set();
     ctx.save();
     ctx.setLineDash([]);
     ctx.lineWidth = 2.4;
@@ -1952,7 +2261,12 @@ export function openSketchMode(node, deps) {
     for (const g of geom) {
       const pts = elemPoints(g).map(project);
       if (pts.length < 2) continue;
-      const isSel = g.elem != null && g.elem === state.selEdge;
+      // находим индекс butt по elem (и cutIndex, если есть)
+      let bi = -1;
+      for (let i = 0; i < butts.length; i++) {
+        if (Number(butts[i].elem) === Number(g.elem)) { bi = i; break; }
+      }
+      const isSel = (bi >= 0 && selSet.has(bi)) || (g.elem != null && g.elem === state.selEdge);
       const isHover = g.elem != null && g.elem === state.hoverEdge;
       const em = edgeColorDb ? edgeMaterialByName(edgeColorDb, g.mat, g.matArt) : null;
       if (isSel || isHover) {
@@ -1973,6 +2287,156 @@ export function openSketchMode(node, deps) {
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  /**
+   * Выносные линии (спецзнаки) кромок — как в БАЗИС: от середины облицованного
+   * ребра наружу рисуется линия-выноска с подписью:
+   *   номер кромки · подрезка (если включена) · артикул · толщина · ширина.
+   * Rect'ы подписей сохраняются в state.leaderLabels для hit-testing.
+   */
+  function drawEdgeLeaders() {
+    state.leaderLabels = [];
+    const panel = livePanel();
+    // ВАЖНО: берём butts из ЖИВОЙ панели (panel.butts = livePanel().butts),
+    // а не из state.butts. state.butts обновляется только commitButts(), а
+    // после правки контура (разбиение грани) livePanel() уже пересчитал кромки
+    // с наследованием — без этого выноски наследованных кромок не рисуются.
+    const butts = panel.butts || [];
+    if (!butts.length) return;
+    const rows = edgeRows(panel);
+    const contour = (panel.contour && panel.contour.elems) || [];
+    // центр панели — для направления выноски наружу
+    const bb = contourBBox(panel.contour) || { cx: 0, cy: 0 };
+    // габарит панели в пикселях — чтобы вынести текст за пределы детали
+    const corners = [
+      project({ x: bb.x0, y: bb.y0 }), project({ x: bb.x1, y: bb.y0 }),
+      project({ x: bb.x0, y: bb.y1 }), project({ x: bb.x1, y: bb.y1 }),
+    ].filter(Boolean);
+    const pxBBox = corners.length ? {
+      x0: Math.min(...corners.map(c => c.x)), x1: Math.max(...corners.map(c => c.x)),
+      y0: Math.min(...corners.map(c => c.y)), y1: Math.max(...corners.map(c => c.y)),
+    } : null;
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.font = '11px sans-serif';
+    ctx.textBaseline = 'middle';
+    const placed = []; // уже занятые rect'ы — для простого избегания наложений
+    // Последовательная нумерация кромок: сортируем по elem (порядок по контуру)
+    // и присваиваем #1, #2, #3… только кромкам (без пропусков от рёбер без кромок).
+    const seqNum = new Map();
+    [...butts].sort((a, b) => Number(a.elem) - Number(b.elem))
+      .forEach((b, i) => seqNum.set(b, i + 1));
+    butts.forEach((b, bi) => {
+      const el = contour[Number(b.elem)];
+      if (!el) return;
+      const row = rows[bi] || {};
+      // середина ребра и перпендикулярное направление (нормаль)
+      let mid, nx, ny;
+      if (el.t === 'line') {
+        mid = { x: (el.p1.x + el.p2.x) / 2, y: (el.p1.y + el.p2.y) / 2 };
+        const ddx = el.p2.x - el.p1.x, ddy = el.p2.y - el.p1.y;
+        const dl = Math.hypot(ddx, ddy) || 1;
+        // перпендикуляр: (dy, -dx) — правая нормаль
+        nx = ddy / dl; ny = -ddx / dl;
+      } else if (el.t === 'arc' && el.c) {
+        const a = (Math.atan2(el.p1.y - el.c.y, el.p1.x - el.c.x) + Math.atan2(el.p2.y - el.c.y, el.p2.x - el.c.x)) / 2;
+        const r = el.r > 0 ? el.r : Math.hypot(el.p1.x - el.c.x, el.p1.y - el.c.y);
+        mid = { x: el.c.x + Math.cos(a) * r, y: el.c.y + Math.sin(a) * r };
+        // радиальная нормаль от центра дуги
+        nx = Math.cos(a); ny = Math.sin(a);
+      } else return;
+      // определяем знак нормали: какая сторона дальше от центра панели (наружу)
+      const eps = 0.5;
+      const dPlus = Math.hypot(mid.x + nx * eps - bb.cx, mid.y + ny * eps - bb.cy);
+      const dMinus = Math.hypot(mid.x - nx * eps - bb.cx, mid.y - ny * eps - bb.cy);
+      let dx = nx, dy = ny;
+      if (dMinus > dPlus) { dx = -nx; dy = -ny; }
+      // старт выноски — середина ребра
+      const start = project(mid);
+      if (!start) return;
+      // подпись: номер кромки · символ подреза · артикул · толщина · ширина · припуск
+      const parts = [];
+      // Номер кромки — последовательный (#1, #2, #3…) в порядке следования
+      // по контуру (сортировка по elem), без пропусков от рёбер без кромок.
+      parts.push('#' + (seqNum.get(b) || (bi + 1)));       // последовательный номер
+      if (row.clip) parts.push('≚');                       // символ подреза
+      if (row.matArt) parts.push(row.matArt);              // артикул
+      if (row.thick) parts.push('T' + row.thick);          // толщина
+      if (row.width) parts.push('Ш' + row.width);          // ширина
+      if (row.allow > 0) parts.push('ПР' + row.allow);     // припуск со значением
+      const text = parts.join(' ');
+      if (!text) return;
+      ctx.font = '11px sans-serif';
+      const tw = ctx.measureText(text).width;
+      const th = 16;
+      // длина выноски — чтобы текст был ЗА пределами детали
+      // вычисляем, насколько нужно отодвинуться от центра, чтобы выйти за bbox
+      let outDist = 30; // мм по умолчанию
+      if (pxBBox) {
+        const endPx = project({ x: mid.x + dx * outDist, y: mid.y + dy * outDist });
+        if (endPx) {
+          // если конец ещё внутри bbox — увеличиваем расстояние
+          let guard = 0;
+          while (endPx.x > pxBBox.x0 - 10 && endPx.x < pxBBox.x1 + 10 &&
+                 endPx.y > pxBBox.y0 - 10 && endPx.y < pxBBox.y1 + 10 && guard < 20) {
+            outDist += 15;
+            const p2 = project({ x: mid.x + dx * outDist, y: mid.y + dy * outDist });
+            if (!p2) break;
+            endPx.x = p2.x; endPx.y = p2.y;
+            guard++;
+          }
+        }
+      }
+      const endW = { x: mid.x + dx * outDist, y: mid.y + dy * outDist };
+      const end = project(endW);
+      if (!end) return;
+      // позиция подписи — за концом выноски, с избеганием наложений.
+      // Направление берём в ЭКРАННЫХ координатах (start→end), а не мировых —
+      // при повороте камеры знак мирового dx может не совпадать с экранным.
+      const screenDx = end.x - start.x;
+      let lx = end.x + (screenDx >= 0 ? 4 : -tw - 8);
+      let ly = end.y - th / 2;
+      const rect = { x: lx - 2, y: ly - 2, w: tw + 8, h: th + 4 };
+      // простое избегание наложений: сдвигаем вниз если пересекается
+      let tries = 0;
+      while (placed.some(r => !(rect.x + rect.w < r.x || rect.x > r.x + r.w || rect.y + rect.h < r.y || rect.y > r.y + r.h)) && tries < 10) {
+        ly += th + 4;
+        rect.y = ly - 2;
+        tries++;
+      }
+      placed.push(rect);
+      // рисуем выноску
+      const isHover = state.hoverLeader === bi;
+      const isSel = state.selEdges && state.selEdges.has(bi);
+      ctx.strokeStyle = isSel ? THEME.select : (isHover ? THEME.preview : THEME.edge);
+      ctx.lineWidth = isSel || isHover ? 1.6 : 1;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.lineTo(screenDx >= 0 ? lx - 2 : lx + tw + 6, ly + th / 2);
+      ctx.stroke();
+      // точка на ребре
+      ctx.beginPath();
+      ctx.arc(start.x, start.y, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.fill();
+      // фон подписи
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = isSel ? THEME.select : (THEME.bg2 || '#2a2a2a');
+      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+      ctx.strokeStyle = isSel ? THEME.select : (THEME.line || '#555');
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
+      // текст
+      ctx.fillStyle = isSel ? (THEME.selectInk || '#fff') : (THEME.ink || '#ddd');
+      ctx.textAlign = 'left';
+      ctx.fillText(text, lx + 2, ly + th / 2);
+      // сохраняем для hit-testing
+      state.leaderLabels.push({ ...rect, buttIndex: bi, elem: Number(b.elem), cutIndex: Number(b.cutIndex == null ? -1 : b.cutIndex) });
+    });
     ctx.restore();
   }
 
@@ -2091,41 +2555,45 @@ export function openSketchMode(node, deps) {
       Показываются, когда размер выбран (state.activeDim). */
   function drawDimGrips() {
     if (!editable) return;
-    const dimId = state.activeDim;
-    if (dimId == null) return;
-    const d = (sk.dims || []).find(x => x && x.id === dimId);
-    if (!d || d.auto) return;
-    const grips = dimGripsOf(sk, d);
-    if (!grips.length) return;
+    /* Ручки показываются для ВСЕХ размеров, не только для активного.
+       Иначе размер невозможно выбрать кликом — ручек нет, клики не попадают.
+       Активный размер подсвечивается ярче. */
+    const activeId = state.activeDim;
+    const allDims = (sk.dims || []).filter(d => d && !d.auto);
+    if (!allDims.length) return;
     ctx.save();
     ctx.setLineDash([]);
-    for (const g of grips) {
-      const s = project({ x: g.x, y: g.y });
-      if (!s) continue;
-      const col = THEME.preview;
-      if (g.kind === 'dimpoint') {
-        // измеряемая точка — квадрат, как узел элемента
-        const r = 3;
-        ctx.fillStyle = THEME.canvas;
-        ctx.globalAlpha = 0.85;
-        ctx.fillRect(s.x - r, s.y - r, r * 2, r * 2);
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 1.2;
-        ctx.strokeRect(s.x - r, s.y - r, r * 2, r * 2);
-      } else {
-        // размерная линия — круг с точкой inside (ручка положения)
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, 3.4, 0, Math.PI * 2);
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, 1.2, 0, Math.PI * 2);
-        ctx.fillStyle = col;
-        ctx.fill();
+    for (const d of allDims) {
+      const isActive = d.id === activeId;
+      const grips = dimGripsOf(sk, d);
+      if (!grips.length) continue;
+      for (const g of grips) {
+        const s = project({ x: g.x, y: g.y });
+        if (!s) continue;
+        const col = isActive ? THEME.preview : THEME.sub;
+        const alpha = isActive ? 1 : 0.5;
+        if (g.kind === 'dimpoint') {
+          // измеряемая точка — квадрат, как узел элемента
+          const r = isActive ? 3 : 2;
+          ctx.fillStyle = THEME.canvas;
+          ctx.globalAlpha = alpha * 0.85;
+          ctx.fillRect(s.x - r, s.y - r, r * 2, r * 2);
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = isActive ? 1.2 : 0.8;
+          ctx.strokeRect(s.x - r, s.y - r, r * 2, r * 2);
+        } else {
+          // размерная линия — круг с точкой inside (ручка положения)
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, isActive ? 3.4 : 2.5, 0, Math.PI * 2);
+          ctx.strokeStyle = col;
+          ctx.globalAlpha = alpha;
+          ctx.lineWidth = isActive ? 1.4 : 1;
+          ctx.stroke();
+        }
       }
     }
+    ctx.globalAlpha = 1;
     ctx.restore();
   }
 
@@ -2227,10 +2695,55 @@ export function openSketchMode(node, deps) {
     return { width, dash, color, alpha };
   }
 
+  /** Пунктирный исходник transform/modify: снимок остаётся визуальной опорой
+   *  и отдельной целью привязки, даже когда живая геометрия уже преобразована. */
+  function drawGhostEntities(sourceSk, ids) {
+    const idSet = new Set(ids);
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = THEME.sub;
+    ctx.globalAlpha = 0.38;
+    ctx.lineWidth = 1;
+    for (const e of sourceSk.entities) {
+      if (!idSet.has(e.id)) continue;
+      let pts;
+      if (e.type === 'xline') {
+        const bb = M.sketchBounds(sourceSk);
+        const pad = Math.max(bb.x1 - bb.x0, bb.y1 - bb.y0, 100) * 2 + 1000;
+        pts = xLinePoints(sourceSk, e, { x0: bb.x0 - pad, y0: bb.y0 - pad, x1: bb.x1 + pad, y1: bb.y1 + pad });
+      } else pts = entityPts(e, sourceSk);
+      pts = pts.map(project);
+      if (pts.length < 2) continue;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawMoveGhost() {
+    const MV = state.moveState;
+    if (MV && MV.ghostSk && MV.ids && MV.ids.length && MV.phase > 0) {
+      drawGhostEntities(MV.ghostSk, MV.ids);
+    }
+    const MS = state.mod;
+    if (MS && MS.phase > 0 && MS.ghostSk && MS.ids && MS.ids.length) {
+      drawGhostEntities(MS.ghostSk, MS.ids);
+    }
+  }
+
   function draw() {
     /* Фон ПРОЗРАЧНЫЙ: под 2D-слоем видна 3D-деталь (режим поворота
        проекции). Непрозрачный лист здесь был бы «ширмой» поверх детали. */
     ctx.clearRect(0, 0, rw, rh);
+    /* 2D-оверлей занимает весь 3D-канвас, но чертёж и сетка должны оставаться
+       только в рабочей зоне. При зуме длинные xline/aux-линии иначе рисуются
+       под док-панелями и тулбарами, хотя клики туда уже не попадают. */
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(area.x, area.y, Math.max(0, area.w), Math.max(0, area.h));
+    ctx.clip();
     // сетка (БАЗИС: ЛСК — линия сетки координат) — УЗОРОМ, а не тысячами отрезков
     if (state.showGrid && state.gridStep > 0) drawGrid();
     // первый контур булевой операции (индекс в loopsOf) — подсветка пунктиром
@@ -2247,13 +2760,74 @@ export function openSketchMode(node, deps) {
        10 500 сущностей × 63 мс на кадр. Кэш сбрасывается в начале кадра. */
     unitsCache().invalidate();
     const selUnits = unitsCache().get();
+    const modGhostIds = state.mod && state.mod.phase > 0 && state.mod.ghostSk && state.mod.ids
+      ? new Set(state.mod.ids) : null;
+    const rotateGhostIds = state.tool === 'rotate' && state.moveState
+      && state.moveState.phase === 1 && state.moveState.ghostSk && state.moveState.ids
+      ? new Set(state.moveState.ids) : null;
     // Кромка — под контуром: тонкая чернильная линия контура остаётся видимой,
     // а цвет кромки читается как узкий пояс снаружи.
     if (state.showEdges) drawEdges();
+    if (state.showEdges && state.showLeaders) drawEdgeLeaders();
+    drawMoveGhost();
     for (const e of order) {
+      // Во время modify исходник рисуется только пунктирным ghost'ом,
+      // а не двойным сплошным контуром под ним.
+      if ((modGhostIds && modGhostIds.has(e.id))
+        || (rotateGhostIds && rotateGhostIds.has(e.id))) continue;
       // торцевое отверстие — проекция сверла на грань: прямоугольник Ø × глубина
       if (e.meta && e.meta.role === 'hole' && e.meta.kind === 'end' && e.type === 'circle') {
         drawEndHole(e);
+        continue;
+      }
+      /* Примитивы (Rhino): point, text, hatch — свой рисунок, не через entityPts */
+      if (e.type === 'point') {
+        const sp = project({ x: e.x, y: e.y });
+        if (sp) {
+          ctx.save();
+          ctx.strokeStyle = isSelected(e, selUnits) ? THEME.select : THEME.end;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, 4, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(sp.x - 6, sp.y); ctx.lineTo(sp.x + 6, sp.y);
+          ctx.moveTo(sp.x, sp.y - 6); ctx.lineTo(sp.x, sp.y + 6);
+          ctx.stroke();
+          ctx.restore();
+        }
+        continue;
+      }
+      if (e.type === 'text') {
+        const sp = project({ x: e.x, y: e.y });
+        if (sp) {
+          ctx.save();
+          ctx.fillStyle = isSelected(e, selUnits) ? THEME.select : THEME.ink;
+          ctx.font = `${Math.max(10, e.height || 5)}px system-ui, sans-serif`;
+          ctx.fillText(e.text || '', sp.x, sp.y);
+          ctx.restore();
+        }
+        continue;
+      }
+      if (e.type === 'hatch') {
+        // Штриховка: заполняем контур выбранных сущностей
+        const ids = e.entityIds || [];
+        const ents = ids.map(id => M.entityOf(sk, id)).filter(Boolean);
+        if (ents.length) {
+          ctx.save();
+          ctx.beginPath();
+          for (const ent of ents) {
+            const pts = entityPts(ent).map(project);
+            if (pts.length) {
+              ctx.moveTo(pts[0].x, pts[0].y);
+              for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+              ctx.closePath();
+            }
+          }
+          ctx.fillStyle = THEME.sub + '40';  // полупрозрачная заливка
+          ctx.fill();
+          ctx.restore();
+        }
         continue;
       }
       const pts = entityPts(e).map(project);
@@ -2385,6 +2959,28 @@ export function openSketchMode(node, deps) {
       snapBase, polarLabel: polarAngleLabel, pointOf: M.pointOf,
       tangentCircle: FAM.circleTangentThree,
     });
+    /* Временные опорные точки видны только внутри редактуры. Вне неё их
+       состояние очищается, а если остаток есть — не рисуем и не snap-им. */
+    for (const t of (isManipulating() ? (state.tempPoints || []) : [])) {
+      const s = project(t);
+      if (!s) continue;
+      ctx.save();
+      ctx.strokeStyle = THEME.preview;
+      ctx.fillStyle = THEME.preview;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(s.x - 5, s.y); ctx.lineTo(s.x + 5, s.y);
+      ctx.moveTo(s.x, s.y - 5); ctx.lineTo(s.x, s.y + 5);
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(s.x, s.y, 3, 0, Math.PI * 2); ctx.stroke();
+      ctx.font = '10px system-ui, sans-serif';
+      ctx.fillText('R' + t.id, s.x + 6, s.y - 6);
+      ctx.restore();
+    }
+    /* Виртуальные референсные линии между парами темп-точек НЕ рисуются
+       (по требованию пользователя): они существуют только как snap-кандидаты,
+       маркеры привязки появляются при приближении курсора. */
+    ctx.restore();
     if (!lastSolve) lastSolve = solveNow();
     const r = lastSolve;
     const dof = r.dof != null ? r.dof : '—';
@@ -2508,6 +3104,7 @@ export function openSketchMode(node, deps) {
       afterEdit() { clearNonDriving(); solveNow(); hist.sync(); draw(); refreshPanel(); },
       commitLine, commitRect, commitRectC, commitRect3, commitRectRounded,
       commitCircle, commitCircle2, commitCircle3, finishChain,
+      commitPoint, commitText, commitHatch,
       parseRadius, parseWH, FAM, circumcircle3,
       applyChamferBetween, applyConnect, applyOffset, loopsOf,
       // P2-3: params after commit для rectRounded (легаси drawing tool)
@@ -2583,12 +3180,13 @@ export function openSketchMode(node, deps) {
     if (state.rubber) state.rubber = null;
     restoreDrag();
     // живой предпросмотр перемещения/поворота — назад к состоянию до жеста
-    if (state.moveState && state.moveState.phase === 1) revertMove();
+    if (state.moveState && state.moveState.phase > 0) revertMove();
     // modify-операция — сброс шага (фантом снимается)
     if (state.mod && state.mod.phase > 0) { state.mod = newModState(); state.modGhost = null; }
     state.drag = null;
     state.snapExclude = null;
     state.selBox = null;
+    clearTempPoints();
     if (cmd.tool) {
       cmd.step = 0;
       cmd.set(0);
@@ -2604,6 +3202,7 @@ export function openSketchMode(node, deps) {
     state.pick = null;
     state.rubber = null;
     if (state.tool === 'polyline' || state.tool === 'spline') finishChain();
+    clearTempPoints();
     setTool('select');
     draw();
   }
@@ -2618,13 +3217,44 @@ export function openSketchMode(node, deps) {
     state.pick = null;
     state.rubber = null;
     restoreDrag();
-    if (state.moveState && state.moveState.phase === 1) revertMove();
+    if (state.moveState && state.moveState.phase > 0) revertMove();
     state.drag = null;
     state.snapExclude = null;
     state.selBox = null;
+    clearTempPoints();
     cmd.param(null);
     setTool('select');
     draw();
+  }
+
+  /**
+   * Подтверждение активной команды (Rhino: Space / Enter / ПКМ).
+   * Возвращает true, если жест подтверждения распознан.
+   * Порядок: сессия → легаси-цепочка (polyline/spline) → join.
+   */
+  function confirmCommand() {
+    // Активная сессия (многошаговые команды)
+    if (state.session && !state.session.done) {
+      const before = state.session.done;
+      state.session.enter();
+      syncSessionPreview(state);
+      draw();
+      // enter() мог завершить сессию (достаточно точек) или нет
+      // — в любом случае жест подтверждения обработан
+      return true;
+    }
+    // Легаси-цепочка (polyline/spline без сессии)
+    if ((state.tool === 'polyline' || state.tool === 'spline') && state.tmp.length > 1) {
+      finishChain();
+      draw();
+      return true;
+    }
+    // Join: Enter завершает
+    if (state.tool === 'join' && state.join && state.join.ids && state.join.ids.length >= 2) {
+      applyJoin();
+      return true;
+    }
+    return false;
   }
 
 
@@ -2693,10 +3323,10 @@ export function openSketchMode(node, deps) {
     state, cmd, getSk: () => sk, M, project, screenPos, GRIP_PX, WORLD_FREE, hist,
     pickGrip, gripId, gripTarget, splitEntityAt,
     unitOf, unitElements, selectUnit, selectElements, toggleElement,
-    isSolid, pickEntity, startNodeDrag,
+    isSolid, pickEntity, pickEntityHit, startNodeDrag,
     clearNonDriving, solveNow, snapPoints, arcState0,
     refreshSelectionInfo, addUnitToSel, removeUnitFromSel,
-    worldKeyOf, setActiveEntity,
+    worldKeyOf, setActiveEntity, openSectionForCut: openSectionForCutEntity,
     draw, refreshPanel, toast,
     assignPick,
     dimGripsAll, dimGripTarget, moveDimLineTo,
@@ -2748,6 +3378,7 @@ export function openSketchMode(node, deps) {
     pickEntity, fail, draw, toast, refreshPanel, solveNow,
     newMoveState, captureMovePoints, setupMoveParam,
     previewMove, previewRotate, commitMove,
+    unitOf, selectUnit, selectElements, toggleElement, addUnitToSel, removeUnitFromSel,
     parseWH, commitCutout,
     addXLine, parallelLines, normalLine, bisectors,
   });
@@ -2765,10 +3396,31 @@ export function openSketchMode(node, deps) {
   });
 
   function downInner(ev) {
+    if (ev.ctrlKey || ev.metaKey) state.ctrlUsed = true;
     state.osnapHeld = null;   // новый жест — гистерезис привязки начинается заново
+    // ПКМ по выносной линии кромки — контекстное меню (до панорамирования).
+    // Если кликнутая выноска уже в выборе — меню применяется ко ВСЕМ выбранным.
+    if (ev.button === 2 && state.leaderLabels && state.leaderLabels.length) {
+      const sp = screenPos(ev);
+      for (const lbl of state.leaderLabels) {
+        if (sp.x >= lbl.x && sp.x <= lbl.x + lbl.w && sp.y >= lbl.y && sp.y <= lbl.y + lbl.h) {
+          ev.preventDefault();
+          if (!state.selEdges.has(lbl.buttIndex)) {
+            state.selEdges.clear();
+            state.selEdges.add(lbl.buttIndex);
+          }
+          state.selEdge = lbl.elem;
+          openLeaderCtxMenu(lbl, sp.x, sp.y);
+          draw();
+          return;
+        }
+      }
+    }
     // панорамирование: средняя или правая кнопка мыши (как в CAD)
     if (ev.button === 1 || ev.button === 2) {
       ev.preventDefault();
+      state.tempPoints.length = 0; // панорамирование — не редактура, опоры не сохраняем
+      state.snap = null;
       state.pan = { x: ev.clientX, y: ev.clientY, btn: ev.button };
       return;
     }
@@ -2776,6 +3428,34 @@ export function openSketchMode(node, deps) {
     ev.preventDefault();
     const raw = localOf(ev);
     if (!raw) return;
+    // Hit-testing выносных линий кромок: клик по подписи — выбор кромки.
+    // Shift+клик — добавление к выбору (multi-select).
+    if (state.leaderLabels && state.leaderLabels.length) {
+      const sp = screenPos(ev);
+      for (const lbl of state.leaderLabels) {
+        if (sp.x >= lbl.x && sp.x <= lbl.x + lbl.w && sp.y >= lbl.y && sp.y <= lbl.y + lbl.h) {
+          if (ev.shiftKey) {
+            if (state.selEdges.has(lbl.buttIndex)) state.selEdges.delete(lbl.buttIndex);
+            else state.selEdges.add(lbl.buttIndex);
+          } else {
+            state.selEdges.clear();
+            state.selEdges.add(lbl.buttIndex);
+          }
+          state.selEdge = lbl.elem;
+          state.hoverLeader = lbl.buttIndex;
+          draw();
+          refreshPanel();
+          return;
+        }
+      }
+    }
+    // Клик вне выноски — снять выделение кромок
+    if (state.selEdges.size) {
+      state.selEdges.clear();
+      state.selEdge = null;
+      draw();
+      refreshPanel();
+    }
     const s = snapPoint(raw);
     state.snap = s;
     // блок подсказки и параметров идёт за курсором (AutoCAD «динамический ввод»)
@@ -2973,6 +3653,38 @@ export function openSketchMode(node, deps) {
     const near = pt ? nearestCutEnd(pt, ends) : null;
     if (near != null) return { meta, note: null, pid: near };
     return { meta: null, note: 'Сегмент не примыкает к траектории операции — остался свободной геометрией' };
+  }
+
+  /* --- Примитивы (Rhino: Point, Text, Hatch) --- */
+
+  function commitPoint(p) {
+    state.tmp = [];
+    state.preview = null;
+    cmd.param(null);
+    const id = M.addPointEntity(sk, p, curveMeta());
+    if (id == null) { fail('Не удалось создать точку'); return; }
+    solveNow(); draw();
+    toast('Точка создана', 'ok');
+  }
+
+  function commitText(p, text, opts) {
+    state.tmp = [];
+    state.preview = null;
+    cmd.param(null);
+    const id = M.addText(sk, p, text, opts, curveMeta());
+    if (id == null) { fail('Не удалось создать текст'); return; }
+    solveNow(); draw();
+    toast('Текст добавлен: «' + text + '»', 'ok');
+  }
+
+  function commitHatch(entityIds, opts) {
+    state.tmp = [];
+    state.preview = null;
+    cmd.param(null);
+    const id = M.addHatch(sk, entityIds, opts, curveMeta());
+    if (id == null) { fail('Не удалось создать штриховку'); return; }
+    solveNow(); draw();
+    toast('Штриховка создана', 'ok');
   }
 
   function commitCircle(c, r) {
@@ -3443,9 +4155,9 @@ export function openSketchMode(node, deps) {
   function newMoveState() {
     const ids = [...state.sel];
     return {
-      phase: 0,             // 0 — базовая точка, 1 — конечная точка (живой предпросмотр)
+      phase: 0,             // move: 0 — базовая, 1 — конечная; rotate: 0 — базовая, 1 — вектор, 2 — угол
       picking: !ids.length, // ничего не выбрано — сначала шаг выбора объектов
-      base: null, ids, pts: null, snapshot: null
+      base: null, reference: null, ids, pts: null, snapshot: null, ghostSk: null
     };
   }
 
@@ -3489,7 +4201,10 @@ export function openSketchMode(node, deps) {
     solveNow(MOD.translatePoints(sk, MV.pts, dx, dy), { silent: true });
   }
 
-  /** Живой предпросмотр поворота вокруг базовой точки. */
+  /** Живой предпросмотр поворота вокруг базовой точки.
+   *  Как и move, rotate перестраивает живую геометрию; исходник хранится в
+   *  MV.ghostSk и рисуется отдельным пунктиром. previewPolys здесь не используется:
+   *  это оверлей результата операции, а не механизм transform preview. */
   function previewRotate(MV, deg) {
     if (!MV || !MV.pts || !MV.base) return;
     MV.applied = { angle: deg };   // P2: последний применённый угол — для коммита
@@ -3514,6 +4229,7 @@ export function openSketchMode(node, deps) {
         ids: [...(MV.ids || [])],
         pts: MV.pts.map(q => ({ ...q })),
         base: MV.base ? { ...MV.base } : null,
+        reference: MV.reference ? { ...MV.reference } : null,
         params: { ...MV.applied },
         beforeJson: MV.snapshot
       };
@@ -3637,7 +4353,7 @@ export function openSketchMode(node, deps) {
   function newModState() {
     const ids = [...state.sel];
     // предустановленная выборка — сразу шаг «базовая точка» (как «Перемещение»)
-    return { phase: ids.length ? 1 : 0, ids, base: null, p2: null, center: null, opts: null };
+    return { phase: ids.length ? 1 : 0, ids, base: null, p2: null, center: null, opts: null, ghostSk: null };
   }
 
   /** Объекты операции: выбранные; если ничего не выбрано — контур детали целиком. */
@@ -3822,12 +4538,14 @@ export function openSketchMode(node, deps) {
       MS.ids = [...state.sel];
       if (!MS.ids.length) { fail('Сначала выберите объекты'); draw(); return; }
       MS.phase = 1;
+      MS.ghostSk = JSON.parse(JSON.stringify(sk));   // исходник — цель ghost/snap
       cmd.set(1, modPrompt(MS));
       draw(); return;
     }
 
     /* шаг 1 — базовая точка / ось / направление / центр */
     if (MS.phase === 1) {
+      MS.ghostSk = JSON.parse(JSON.stringify(sk));
       if (tool === 'mirror') {
         /* ось зеркала — прямая скетча (solidcraft: «Mirror line» = straight curve) */
         const e = pickEntity(raw);
@@ -5022,11 +5740,12 @@ export function openSketchMode(node, deps) {
      не изменились. */
   const pointer = createPointerHandlers({
     sk: () => sk, rw: () => rw, rh: () => rh, state, hist, M,
+    sectionHistory: () => (state.target === 'section' ? sectionController : null),
     project, selectInBoxLocal, openCtxMenuAt, snapPoints, solveNow,
     conflictNames, refreshSelectionInfo, toast, draw,
     gripsInBox, gripId, boxSelectUnits, isSolid, applyBoxSelection,
     view3d, cmdBar, cmd, localOf, screenOf: p => screenOf(p), screenPos,
-    isManipulating, snapPoint, pickEdgeAt, livePanel, pickGrip, GRIP_PX,
+    isManipulating, snapPoint, clearTempPoints, pickEdgeAt, livePanel, pickGrip, GRIP_PX,
     pickEntity, arcThrough3, circumcircle3, arcCenterAt, FAM, slotPreviewPolys,
     usDist, solveDrag, setArcRadius, setCircleRadius, fail,
     updateOffsetPreview, updateFilletPreview, previewMove, previewRotate,
@@ -5040,7 +5759,7 @@ export function openSketchMode(node, deps) {
     setActiveEntity, cancel, setFace, applyJoin, circleToArc, resetSplit2,
     clearNonDriving, refreshPanel, modPrompt, setupPatternParams,
     buildDimChain, commitCutout, fitAll, removeSelectedNodes, finishChain,
-    moveDimLineTo,
+    moveDimLineTo, confirmCommand, dimsInBox,
   });
   const up = pointer.up;
   const move = pointer.move;
@@ -5069,6 +5788,20 @@ export function openSketchMode(node, deps) {
   }
 
   function dbl(ev) {
+    // Двойной клик по выносной линии кромки — выбрать кромку и открыть панель «Кромки»
+    if (state.leaderLabels && state.leaderLabels.length) {
+      const sp = screenPos(ev);
+      for (const lbl of state.leaderLabels) {
+        if (sp.x >= lbl.x && sp.x <= lbl.x + lbl.w && sp.y >= lbl.y && sp.y <= lbl.y + lbl.h) {
+          state.selEdges.clear();
+          state.selEdges.add(lbl.buttIndex);
+          state.selEdge = lbl.elem;
+          openSketchPanel('edges');
+          draw();
+          return;
+        }
+      }
+    }
     if (state.tool === 'select') {
       const raw = localOf(ev);
       /* Двойной клик по РАЗМЕРУ — инлайн-правка значения (число или
@@ -5145,8 +5878,10 @@ export function openSketchMode(node, deps) {
   }
 
   const onResize = () => { resize(); draw(); };
+  const onToolbarLayout = () => { resize(); draw(); };
   const onTheme = () => { readTheme(); gridPatKey = ''; draw(); };
   window.addEventListener('bv-theme', onTheme);
+  window.addEventListener('bv-layout', onToolbarLayout);
   addEventListener('resize', onResize);
   // панели открыли/скрыли → зона чертежа изменилась (пересчитываем)
   const offLayout = onLayout(() => { resize(); draw(); });
@@ -5160,18 +5895,41 @@ export function openSketchMode(node, deps) {
   deps.renderer.domElement.addEventListener('mousedown', e => { if (e.button === 0) e.preventDefault(); }, true);
   document.addEventListener('keydown', key, true);
   // нажатые клавиши — для горячих привязок (Alt/Ctrl/F8)
-  addEventListener('keydown', ev => {
+  const onKeyDownKeys = ev => {
+    const ctrl = ev.key === 'Control' || ev.key === 'Meta';
+    if (ctrl) {
+      if (!state.keys.has(ev.key)) state.ctrlUsed = false;
+    } else if (ev.ctrlKey || ev.metaKey) {
+      state.ctrlUsed = true;   // Ctrl+Z/A/S и другие сочетания — не tap-точка
+    }
     state.keys.add(ev.key);
     // F9 (SNAP OVERRIDE) — индикатор в строке состояния
     if (ev.key === 'F9') draw();
-  }, true);
-  addEventListener('keyup', ev => {
+  };
+  const onKeyUpKeys = ev => {
+    const ctrl = ev.key === 'Control' || ev.key === 'Meta';
     state.keys.delete(ev.key);
+    if (ctrl) {
+      const used = state.ctrlUsed;
+      state.ctrlUsed = false;
+      const active = document.activeElement;
+      const editing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
+      if (!used && !editing && isManipulating()) {
+        const p = state.snap && state.snap.kind !== 'free'
+          ? state.snap : (state.cursorRaw || state.cursor);
+        toggleTempPoint(p);
+      } else if (!isManipulating() && state.tempPoints.length) {
+        clearTempPoints();
+      }
+    }
     if (ev.key === 'F9') draw();
-  }, true);
-  addEventListener('blur', () => state.keys.clear());
+  };
+  const onWindowBlur = () => state.keys.clear();
+  addEventListener('keydown', onKeyDownKeys, true);
+  addEventListener('keyup', onKeyUpKeys, true);
+  addEventListener('blur', onWindowBlur);
 
-  /* --- палитра инструментов --- */
+  /* --- состав инструментов для командных бэндов --- */
 
   /* Арности ограничений — из реестра (commands.js: CONSTRAINTS). */
   const CONS_ARITY = Object.fromEntries(CONSTRAINTS.map(c => [c.id, c.arity]));
@@ -5188,7 +5946,7 @@ export function openSketchMode(node, deps) {
 
   /* КАРТОЧКА «SKETCH OPTIONS» (solidcraft: панель опций эскиза) —
      варианты семейства кнопками, тип линии, полоса степеней свободы. */
-  const optCard = createOptionsCard(root, {
+  const optCard = createOptionsCard(document.createElement('div'), {
     onVariant: id => {
       if (state.tool === 'assign' && state.assign) {
         state.assign.kind = id;
@@ -5212,78 +5970,41 @@ export function openSketchMode(node, deps) {
       draw();
     }
   });
+  panelBoxes.set('options', optCard.el);
 
-  const palette = createPalette(paletteEl, {
-    groups: sketchPaletteGroups({ canEdit: editable }),
-    // семейство вариантов: solidcraft (sketch_families.rs) — у команды с
-    // вариантами их список показывается шевроном, запоминается последний
-    variantsOf: id => variantsForTool(id),
-    onSelect: (item, variantId) => {
-      const id = item.id;
-      /* ЦЕЛЬ «СЕЧЕНИЕ»: инструменты рисуют в панели сечения (палитра одна) */
-      if (state.target === 'section' && SECTION_TOOL_IDS.has(id)) {
-        if (sectionController.hasEditor()) {
-          sectionController.setTool(id);
-          palette.setActive(id);
-        }
-        return;
-      }
-      if (id === 'details' || id === 'ops' || id === 'expressions' || id === 'edges'
-        || id === 'contour' || id === 'edit' || id === 'mat' || id === 'furn' || id === 'gaps'
-        || id === 'cons' || id === 'entities') {
-        openSketchPanel(id);
-        return;
-      }
-      if (id === 'dims') {
-        // «Размеры»: ставим размеры по правилам БАЗИС и открываем панель настроек
-        const n = placeAutoDims();
-        toast(n ? 'Размеров поставлено: ' + n : 'Размеры не поставлены', n ? 'ok' : 'info');
-        togglePanel('dims');
-        return;
-      }
-      if (id === 'unconstrain') {
-        removeConstraintsOnSelection();
-        return;
-      }
-      if (id === 'tangent') {
-        applyTangency();
-        return;
-      }
-      if (id in CONS_ARITY) {
-        applyConstraint(id, CONS_ARITY[id]);
-        return;
-      }
-      if (id === 'dim') {
-        // параметричный размер: выбираем точки/элементы кликами по холсту
-        setTool(id);
-        return;
-      }
-      setTool(id, variantId);
+  const toolBase = new Map(
+    sketchPaletteGroups({ canEdit: editable }).flatMap(g => g.items)
+      .map(item => [item.id, !!item.disabled])
+  );
+
+  /* Инструменты, доступные в цели «Сечение» (спека §4.3–4.4): геометрия и выбор.
+     Опции и сама панель сечения остаются доступны; остальные панели детали
+     гасятся так же, как раньше гасились кнопки старой палитры. */
+  const SECTION_TOOL_IDS = new Set(SECTION_TOOLS);
+  const SECTION_PANEL_IDS = new Set(['options', 'snaps', 'section']);
+
+  /** Активная кнопка инструмента — в видимых бэндах toolbar.js. */
+  function syncToolButtons(active) {
+    for (const b of document.querySelectorAll('.sk2d-tb button[data-kind="tool"]')) {
+      const on = b.dataset.id === active;
+      b.setAttribute('aria-pressed', String(on));
+      b.classList.toggle('on', on);
     }
-  });
-
-  /* Исходная доступность кнопок палитры (для восстановления при смене цели):
-     при !editable инструменты детали выключены, и гашение по цели не должно
-     их «оживить». */
-  const paletteBase = new Map([...palette.buttons].map(([id, b]) => [id, !!b.disabled]));
-
-  /* Инструменты, доступные в цели «Сечение» (спека §4.3–4.4): геометрия и выбор. */
-  const SECTION_TOOL_IDS = new Set(['select', 'line', 'polyline', 'rect', 'circle',
-    'arc', 'slot', 'polygon', 'ellipse', 'spline']);
+  }
 
   /**
    * Активная цель: «Деталь» или «Сечение» (спека §4.4 — следует за последним кликом).
-   * В цели «Сечение» инструменты детали гасятся, палитра общая.
+   * В цели «Сечение» инструменты детали гасятся, состав бэндов общий.
    */
   function setTarget(t) {
     const target = t === 'section' ? 'section' : 'detail';
     if (state.target === target) return;
     state.target = target;
-    applyTargetPalette();
-    /* ВЕРНУЛИСЬ К ДЕТАЛИ: активный инструмент палитры — инструмент детали
+    applyTargetTools();
+    /* ВЕРНУЛИСЬ К ДЕТАЛИ: активная кнопка — инструмент детали
        (иначе «Прямоугольник» остался бы подсвечен, хотя рисование идёт
        в панели сечения, а чертёж детали живёт в режиме «Выбор»). */
-    if (target === 'detail') palette.setActive(state.tool || 'select');
+    if (target === 'detail') syncToolButtons(state.tool || 'select');
     updateTargetHint();
     sectionController.syncEnabled();
     draw();
@@ -5291,16 +6012,22 @@ export function openSketchMode(node, deps) {
 
   /**
    * Гашение инструментов детали в цели «Сечение».
-   *
-   * paletteBase хранит ДИЗАБЛ-состояние кнопки (b.disabled), а setEnabled(id, on)
-   * ждёт ВКЛ-состояние (b.disabled = !on). Поэтому бит инвертируем: иначе в цели
-   * «Деталь» гасились бы ВСЕ кнопки (инструменты детали должны работать).
+   * toolBase хранит исходное disabled-состояние реестра; для видимых кнопок
+   * toolbands инвертируем его при включении, иначе в цели «Деталь» погасились бы все.
    */
-  function applyTargetPalette() {
+  function applyTargetTools() {
     const sec = state.target === 'section';
-    for (const [id] of palette.buttons) {
-      const baseEnabled = !paletteBase.get(id);
-      palette.setEnabled(id, sec ? (SECTION_TOOL_IDS.has(id) && baseEnabled) : baseEnabled);
+    for (const b of document.querySelectorAll('.sk2d-tb button[data-id]')) {
+      const id = b.dataset.id;
+      const baseEnabled = !toolBase.get(id);
+      const allowed = b.dataset.kind === 'panel'
+        ? SECTION_PANEL_IDS.has(id)
+        : b.dataset.kind === 'constraint' || b.dataset.kind === 'variant'
+          ? true
+          : b.dataset.kind === 'action'
+            ? ['dims', 'tangent', 'unconstrain'].includes(id)
+            : SECTION_TOOL_IDS.has(id);
+      b.disabled = sec ? !(allowed && baseEnabled) : !baseEnabled;
     }
   }
 
@@ -5317,6 +6044,27 @@ export function openSketchMode(node, deps) {
   }
 
   function setTool(t, variantId, options = {}) {
+    // Временные опоры принадлежат конкретной редактуре/команде, а не инструменту
+    // навсегда: при смене инструмента или возврате к выбору они удаляются.
+    if (t === 'select' || state.tool !== t) {
+      state.tempPoints.length = 0;
+      state.snap = null;
+    }
+    // В цели «Сечение» геометрические команды направляются в редактор сечения,
+    // а не в основной чертёж детали — единый вход для бэндов и командной строки.
+    if (state.target === 'section' && SECTION_TOOL_IDS.has(t) && sectionController.hasEditor()) {
+      const CMD = COMMANDS.find(c => c.tool === t);
+      cmd.variant = variantId || null;
+      cmd.begin(t, 0);
+      if (CMD && CMD.variants && CMD.variants.length) {
+        const list = variantsOf(CMD);
+        const current = variantId && list.some(v => v.id === variantId) ? variantId : list[0].id;
+        cmd.setVariants(list.map(v => ({ id: v.id, title: v.title })), current, id => setTool(t, id));
+      } else cmd.setVariants(null);
+      sectionController.setTool(t, variantId || (CMD && CMD.variants ? variantsOf(CMD)[0].id : null));
+      syncToolButtons(t);
+      return;
+    }
     /* chain mode — явное состояние dim-инструмента, а не побочный эффект
        порядка вызовов. startDimChain передаёт его через options; при смене
        варианта linear/aligned можно сохранить уже набранные точки цепочки. */
@@ -5332,6 +6080,15 @@ export function openSketchMode(node, deps) {
     activeEditor = null;
     state.tool = t;
     resetNodeEditState(state);
+    /* Заглушки для команд,registered но не реализованных UI-обработчиками.
+       Показываем сообщение, чтобы пользователь понял, что команда в разработке. */
+    const NOT_IMPLEMENTED = new Set([
+      'rebuild', 'fair', 'match', 'fitcrv', 'simplifycrv', 'blendcrv',
+      'flip', 'insertknot', 'removeknot'
+    ]);
+    if (NOT_IMPLEMENTED.has(t)) {
+      toast('Команда «' + (COMMANDS.find(c => c.tool === t)?.title || t) + '» в разработке — UI-обработчик ещё не подключён', 'info');
+    }
     // инструменты по рёбрам работают с посегментным выбором (итерация 44)
     if (EDGE_TOOLS.has(t)) edgesHint();
     // вариант построения: у команды бывает несколько способов (arc2pt/arc3pt/…)
@@ -5393,9 +6150,9 @@ export function openSketchMode(node, deps) {
     state.split2 = { ent: null, pts: [], phase: 0, arcs: null, preview: null };
     state.tan3 = null;          // касательная к трём сторонам — собранные стороны
     // незафиксированный предпросмотр перемещения/поворота — откатываем
-    if (state.moveState && state.moveState.phase === 1) revertMove();
+    if (state.moveState && state.moveState.phase > 0) revertMove();
     // выделение НЕ сбрасываем — переключение инструмента не должно терять его
-    palette.setActive(t);
+    syncToolButtons(t);
     /* variant-specific подсказки TOOL_INFO (P1-2): для dim вариант команды =
        тип размера (dimradius → «Укажите окружность или дугу» вместо generic
        linear-промпта); остальные инструменты пока с общими шагами. */
@@ -5599,10 +6356,14 @@ export function openSketchMode(node, deps) {
   const { sideBtn, cleanup: cleanupToolbars } = mountSketchToolbars({
     editable, getFace: () => face, SIDE_NAME, setFace, fitAll, view3d, rw, rh, draw, state,
     toast, setSnapMode, snapUi, syncSnapUi, toggleSnapMenu,
-    undo: hist.undo, redo: hist.redo, refreshSelectionInfo, apply, saveModel, syncThemeButton,
-    cancel, setTool
+    undo: () => (state.target === 'section' ? sectionController.undo() : hist.undo()),
+    redo: () => (state.target === 'section' ? sectionController.redo() : hist.redo()),
+    refreshSelectionInfo, apply, saveModel, syncThemeButton,
+    cancel, setTool, applyConstraint, applyTangency, removeConstraintsOnSelection,
+    placeAutoDims, togglePanel, openSketchPanel
   });
-  palette.setActive(state.tool);
+  applyTargetTools();
+  syncToolButtons(state.tool);
 
   /* --- меню привязок --- */
   let snapMenu = null;
@@ -5733,6 +6494,7 @@ export function openSketchMode(node, deps) {
 
   function exitNodeEdit() {
     state.nodeEdit = null;
+    clearTempPoints();
     state.hoverGrip = null;
     if (cmd) cmd.set(0, toolStep('select', 0));
     draw();
@@ -5754,6 +6516,7 @@ export function openSketchMode(node, deps) {
     const wasNode = done > 0;
     if (wasNode) {
       state.nodeEdit = null;
+      clearTempPoints();
       state.sel = new Set([...ne.ids]);
       state.selGranular = false;
     }
@@ -6107,6 +6870,9 @@ export function openSketchMode(node, deps) {
    * @returns {number} сколько ограничений добавлено
    */
   function applyConstraint(type, n) {
+    if (state.target === 'section' && sectionController.hasEditor()) {
+      return sectionController.applyConstraint(type, n);
+    }
     const ents = selectedEntities(), pts = selectedPoints();
     const added = [];
     if (type === 'fixPoint' || type === 'coincident') {
@@ -6166,6 +6932,9 @@ export function openSketchMode(node, deps) {
    * @returns {number} сколько ограничений снято
    */
   function removeConstraintsOnSelection() {
+    if (state.target === 'section' && sectionController.hasEditor()) {
+      return sectionController.removeConstraints();
+    }
     const ents = selectedEntities(), pts = selectedPoints();
     const refs = new Set([...ents.map(e => M.E(e.id)), ...pts.map(p => M.P(p.id))]);
     if (!refs.size) { toast('Выберите элемент — с него снимается ограничение', 'info'); return 0; }
@@ -6261,6 +7030,10 @@ export function openSketchMode(node, deps) {
     state.selGranular = false;
     draw();
     refreshPanel();
+    if (/^cut:\d+$/.test(worldId)) {
+      const first = sk.entities.find(e => worldKeyOf(e) === worldId);
+      if (first) openSectionForCutEntity(first);
+    }
     return ids.length;
   }
 
@@ -6300,9 +7073,12 @@ export function openSketchMode(node, deps) {
       Object.assign(cut, bk);
       delete state.cutKindBack[idx];
     } else if (kind === 'profileGroove') {
-      /* «Паз с профилем»: сечение берётся из выбранного на холсте замкнутого
-         контура. Функция сама перерисовывает панель и сообщает результат —
-         отсюда ранний return (иначе тост и meta.kind применились бы дважды). */
+      /* Вход в редактор сечения существующей операции. Геометрия профиля
+         записывается только через cut.prof после «Применить» в панели. */
+      if (!cut.traj || !cut.traj.elems || !cut.traj.elems.length) {
+        toast('Паз с профилем требует траектории — сначала назначьте паз', 'err');
+        return false;
+      }
       return assignSectionToActiveOp(idx);
     } else {
       toast('Этот вид операции в 2D-редакторе недоступен', 'err');
@@ -6319,56 +7095,20 @@ export function openSketchMode(node, deps) {
   }
 
   /**
-   * Назначить нарисованный замкнутый контур СЕЧЕНИЕМ операции — «паз с
-   * профилем» (итерация 47).
+   * Открыть профиль операции в панели «Сечение паза».
    *
-   * Сечение — это НЕ траектория: роль у него своя ('profile'), иначе
-   * ops.js → sketchToOps записал бы его поверх траектории паза (у операции
-   * траектория важнее сечения).
+   * Профиль больше не рисуется свободным контуром на канвасе детали и не
+   * преобразуется в сущности role='profile'. Он существует только в cut.prof
+   * и в отдельном sketches редактора сечения.
    */
   function assignSectionToActiveOp(idx) {
     const cut = (panel.cuts || [])[idx];
     if (!cut) { toast('Операция не найдена', 'err'); return false; }
-    const ents = sk.entities.filter(e => state.sel.has(e.id));
-    if (!ents.length) { toast('Нарисуйте замкнутый контур сечения и выберите его', 'err'); return false; }
-    const busy = ents.find(e => e.meta && e.meta.role && e.meta.role !== 'profile');
-    if (busy) { toast('Сечение рисуйте свободной геометрией — в выборке уже есть операция', 'err'); return false; }
-    if (geomKindOf(sk, ents) !== 'closed') { toast('Сечение — замкнутый контур', 'err'); return false; }
-    const chain = chainOf(sk, ents);
-    if (!chain) { toast('Контур сечения разорван', 'err'); return false; }
-    const prof = chainContour(sk, chain, true);
-    if (!prof || !prof.elems.length) { toast('Не удалось собрать сечение', 'err'); return false; }
-    if (!applySectionEdit(cut, kindOfCut(cut), prof, thick, idx, cutEdits)) {
-      toast('Сечение не применено', 'err');
+    if (!cut.traj || !cut.traj.elems || !cut.traj.elems.length) {
+      toast('У выборки нет траектории паза — сначала назначьте паз', 'err');
       return false;
     }
-    /* прежнее сечение операции перестаёт быть профилем — иначе на чертеже
-       висело бы два сечения одной операции */
-    for (const e of sk.entities) {
-      if (e.meta && e.meta.role === 'profile' && e.meta.idx === idx) {
-        e.meta = { ...e.meta };
-        delete e.meta.role;
-        delete e.meta.idx;
-        delete e.meta.kind;
-        delete e.meta.side;
-      }
-    }
-    const side = cutSide(cut, thick);
-    chain.forEach(step => {
-      const e = step.e;
-      /* entityId убираем: мир берётся ПО НЁМУ ПЕРВЫМ (worlds.js → worldOf),
-         поэтому цепочка, нарисованная, когда операция была активной сущностью,
-         осталась бы в мире ТРАЕКТОРИИ и склеилась бы с её вершинами.
-         side — нужен ops.js → solidOn, чтобы сечение было толстым на своей
-         грани и пунктиром на чужой. */
-      const { entityId, ...rest } = e.meta || {};
-      e.meta = { ...rest, role: 'profile', idx, side, kind: 'profileGroove' };
-    });
-    setActiveEntity('cut:' + idx);
-    draw();
-    refreshPanel();
-    toast('Сечение назначено профилем операции', 'ok');
-    return true;
+    return sectionController.openEditor(idx);
   }
 
   /**
@@ -6381,7 +7121,10 @@ export function openSketchMode(node, deps) {
     const elems = cut && cut.prof && cut.prof.elems;
     if (!elems || !elems.length) { toast('У операции нет сечения', 'err'); return false; }
     const store = (t) => {
-      const rec = addProfile({ name: t, prof: { ccw: cut.prof.ccw !== false, elems } });
+      /* cut.prof хранится в СК модели; библиотека — в каноне редактора.
+         Переводим перед сохранением, иначе верхняя грань зеркалится дважды. */
+      const canonical = sectionToEditor(cut.prof, cut.front ? 'top' : 'bottom', Math.abs(thick || 16));
+      const rec = addProfile({ name: t, prof: canonical || { ccw: cut.prof.ccw !== false, elems } });
       if (!rec) { toast('Профиль не сохранён', 'err'); return false; }
       refreshPanel();
       toast('Профиль сохранён: ' + rec.name, 'ok');
@@ -6495,6 +7238,107 @@ export function openSketchMode(node, deps) {
   }
 
   /**
+   * Контекстное меню выносной линии кромки (ПКМ по подписи).
+   * Операции применяются ко ВСЕМ выбранным кромкам (state.selEdges).
+   * @param {object} lbl — запись из state.leaderLabels (кликнутая)
+   * @param {number} x — экранная координата X
+   * @param {number} y — экранная координата Y
+   */
+  function openLeaderCtxMenu(lbl, x, y) {
+    const panel = livePanel();
+    // ВАЖНО: butts из ЖИВОЙ панели (panel.butts), а не state.butts —
+    // иначе индексы selIdxs не совпадут с выносками после правки контура.
+    const butts = panel.butts || [];
+    // все выбранные индексы butt (включая кликнутую)
+    const selIdxs = [...state.selEdges];
+    if (!selIdxs.length) selIdxs.push(lbl.buttIndex);
+    const selButts = selIdxs.map(i => butts[i]).filter(Boolean);
+    if (!selButts.length) return;
+    const multi = selIdxs.length > 1;
+    const countLabel = multi ? ' (' + selIdxs.length + ')' : '';
+    const items = [
+      {
+        label: 'Открыть панель «Кромки»',
+        onClick: () => { openSketchPanel('edges'); draw(); }
+      },
+      {
+        label: 'Снять кромку' + countLabel,
+        onClick: () => {
+          // ВАЖНО: selIdxs индексируют `butts` (panel.butts = livePanel().butts
+          // на момент открытия меню). livePanel() при исполнении может
+          // пересчитать кромки (если изменился контур) — поэтому маппим по
+          // ключу (elem/cutIndex), а не по индексу. Фиксируем через
+          // commitButts, иначе liveCache остаётся с удалёнными кромками.
+          const lp = livePanel();
+          const prevButts = (lp.butts || []).map(x => ({ ...x }));
+          const prevSrc = (state.buttEid || []).slice();
+          let removed = 0;
+          for (const bi of selIdxs) {
+            const src = butts[bi];           // кромка из массива выносок
+            if (!src) continue;
+            const key = Number(src.elem) + '/' + Number(src.cutIndex == null ? -1 : src.cutIndex);
+            const target = (lp.butts || []).find(x =>
+              Number(x.elem) + '/' + Number(x.cutIndex == null ? -1 : x.cutIndex) === key);
+            if (target && removeButt(lp, Number(target.elem), Number(target.cutIndex == null ? -1 : target.cutIndex))) removed++;
+          }
+          commitButts(lp, prevButts, prevSrc);
+          state.selEdges.clear();
+          state.selEdge = null;
+          hist.sync();
+          draw();
+          refreshPanel();
+          toast('Кромок снято: ' + removed, 'ok');
+        }
+      },
+      {
+        label: 'Заменить материал…' + countLabel,
+        onClick: () => {
+          const lp = livePanel();
+          const first = selButts[0];
+          // открываем тот же edgeeditor, что и «Добавить кромку»,
+          // но с параметрами первой выбранной кромки;
+          // после «Применить» заменяем материал у ВСЕХ выбранных кромок
+          const pseudoNode = {
+            panel: { ...lp, butts: selButts.map(b => ({ ...b })) },
+            artPos: 'Деталь', name: 'Деталь'
+          };
+          openEdgeEditor([pseudoNode], {
+            applyEdges: (nodes, opts) => {
+              const lp2 = livePanel();
+              const prevButts = (lp2.butts || []).map(x => ({ ...x }));
+              const prevSrc = (state.buttEid || []).slice();
+              let changed = 0;
+              for (const bi of selIdxs) {
+                const src = butts[bi];
+                if (!src) continue;
+                const key = Number(src.elem) + '/' + Number(src.cutIndex == null ? -1 : src.cutIndex);
+                const target = (lp2.butts || []).find(x =>
+                  Number(x.elem) + '/' + Number(x.cutIndex == null ? -1 : x.cutIndex) === key);
+                if (!target) continue;
+                assignButtsTo(lp2, [{ elem: Number(target.elem), cutIndex: Number(target.cutIndex == null ? -1 : target.cutIndex) }], {
+                  mat: opts.mat, matArt: opts.matArt, sign: opts.sign,
+                  thick: opts.thick || Number(target.thick) || 1,
+                  width: opts.width || Number(target.width) || 19,
+                  allow: opts.allow != null ? opts.allow : Number(target.allow) || 0,
+                  clip: opts.clip != null ? !!opts.clip : !!target.clip,
+                  over: opts.over != null ? opts.over : Number(target.over) || 0,
+                });
+                changed++;
+              }
+              commitButts(lp2, prevButts, prevSrc);
+              hist.sync();
+              draw();
+              refreshPanel();
+              toast('Материал заменён у кромок: ' + changed, 'ok');
+            }
+          });
+        }
+      },
+    ];
+    openCtxMenu({ title: 'Кромка' + countLabel, items, x, y });
+  }
+
+  /**
    * Контекстное меню 2D-редактора: заголовок — сущность и имя контура; пункты —
    * по контексту (выделение, активная операция).
    *
@@ -6506,6 +7350,13 @@ export function openSketchMode(node, deps) {
     const world = worldId || state.activeEntity;
     const op = activeOpInfo();
     const items = [];
+    // «Добавить кромку» — всегда в контекстном меню холста
+    items.push({
+      label: 'Добавить кромку…',
+      hint: 'Настроить кромку и нанести на рёбра контура',
+      onClick: () => openEdgeConfig2D()
+    });
+    items.push({ sep: true });
     /* ПРАВИЛО СТОРОНЫ (итерация A): операция чужой стороны не правится —
        вместо пунктов правки предлагаем переход на другую пласть. */
     const otherFace = (() => {
@@ -6556,14 +7407,12 @@ export function openSketchMode(node, deps) {
         hint: cur === 'pocket' ? 'Сделать пазом' : 'Сделать выборкой',
         onClick: () => setOpKind(cutIdx, other)
       });
-      /* «Паз с профилем» — сечение берётся с холста: пункт активен только
-         когда замкнутый контур уже выделен (назначать нечего — иначе он
-         молча отказал бы тостом). */
+      /* Редактирование сечения — отдельный вход в панель, а не преобразование
+         свободного контура в сущность. На канвасе детали профиля нет. */
       if (cur !== 'profileGroove') {
         items.push({
-          label: 'Изменить сущность: ' + kindLabel('profileGroove'),
-          hint: state.sel.size ? 'Сечение — выбранный на холсте контур' : 'Выделите замкнутый контур сечения',
-          disabled: !state.sel.size,
+          label: 'Редактировать сечение паза…',
+          hint: 'Открыть profile в панели «Сечение паза»',
           onClick: () => setOpKind(cutIdx, 'profileGroove')
         });
       }
@@ -6617,6 +7466,9 @@ export function openSketchMode(node, deps) {
    *    на другую касательную.
    */
   function applyTangency() {
+    if (state.target === 'section' && sectionController.hasEditor()) {
+      return sectionController.applyConstraint('tangent', 2);
+    }
     const ents = selectedEntities();
     const line = ents.find(e => e.type === 'line');
     const circs = ents.filter(e => e.type === 'circle' || e.type === 'arc');
@@ -6657,6 +7509,7 @@ export function openSketchMode(node, deps) {
     applyPlane();
     state.sel.clear(); state.selGranular = false;
     state.drag = null; state.tmp = []; state.preview = null;
+    clearTempPoints();
     refreshOpsPanel();
     resize();
     draw();
@@ -6682,12 +7535,13 @@ export function openSketchMode(node, deps) {
     // кромки следуют за контуром по правилам §33: ребро сохранилось — кромка
     // едет с ним; укоротилось — остаётся; удалилось — снимается; сторона
     // расщеплена — кромка наследуется частям (наше расширение).
-    // Берём уже пересчитанные кромки живой панели (правки накопились).
+    // Берём живые кромки из кэша livePanel() — они уже пересчитаны по текущему
+    // контуру скетча. state.butts обновляется только commitButts().
     const lp = livePanel();
-    out.butts = (state.butts || lp.butts || []).map(b => ({ ...b }));
+    out.butts = (lp.butts || []).map(b => ({ ...b }));
     const br = remapButtsBySource(out, out.contour, lp.contour, {
       inherit: true,
-      src: state.buttEid || [],
+      src: (liveCache && liveCache.buttEid) || state.buttEid || [],
       oldSrc: (liveCache && liveCache.ids) || [],
       newSrc: flatFinal.ids
     });
@@ -6799,9 +7653,11 @@ export function openSketchMode(node, deps) {
   function cancel() { dispose(); }
 
   function dispose() {
+    state.tempPoints.length = 0;          // временные опоры не переживают редактор
     closeCtxMenu();                       // открытое контекстное меню не должно пережить редактор
     removeEventListener('resize', onResize);
     window.removeEventListener('bv-theme', onTheme);
+    window.removeEventListener('bv-layout', onToolbarLayout);
     if (offLayout) offLayout();
     deps.renderer.domElement.removeEventListener('pointerdown', down);
     deps.renderer.domElement.removeEventListener('pointermove', move);
@@ -6809,10 +7665,17 @@ export function openSketchMode(node, deps) {
     deps.renderer.domElement.removeEventListener('dblclick', dbl);
     deps.renderer.domElement.removeEventListener('wheel', wheel);
     document.removeEventListener('keydown', key, true);
+    removeEventListener('keydown', onKeyDownKeys, true);
+    removeEventListener('keyup', onKeyUpKeys, true);
+    removeEventListener('blur', onWindowBlur);
     document.body.classList.remove('sk2d');
+    // Сначала убираем 2D-полосы: иначе chromeInsets() видит их верхний
+    // отступ и sanitize() сдвигает сохранённые float-панели главного окна.
     cleanupToolbars();
+    setPanelScope('main');
     unmountDockPanels();
     cmdBar.destroy();
+    status.remove();
     root.remove();
     if (deps.onDispose) deps.onDispose();
   }
@@ -6834,6 +7697,7 @@ export function openSketchMode(node, deps) {
       if (!e) return 0;
       selectUnit(sk, state, unitOf(sk, e));
       draw(); refreshPanel();
+      if (key.startsWith('cut:')) openSectionForCutEntity(e);
       return state.sel.size;
     },
     /* режим последнего жеста выделения: true — посегментно (Ctrl+Shift) */
@@ -6858,7 +7722,12 @@ export function openSketchMode(node, deps) {
        тот же путь, что и ввод значения в панели, — размер ведёт геометрию. */
     setDimValue: (id, value) => panelCtx().setParamDimValue(id, value),
     /* Выделение и свойства элемента (панель «Скетч», автотесты, MCP-мост) */
-    setSelection: ids => { state.sel = new Set(ids || []); state.selGranular = false; draw(); refreshPanel(); },
+    setSelection: ids => {
+      state.sel = new Set(ids || []); state.selGranular = false;
+      const cutEntity = sk.entities.find(e => state.sel.has(e.id) && e.meta && e.meta.role === 'cut');
+      if (cutEntity) openSectionForCutEntity(cutEntity);
+      draw(); refreshPanel();
+    },
     elementProps: id => elementProps(sk, id),
     setElementProp: (id, key, value) => setElementProp(id, key, value),
     /* стиль отрисовки сущности — по правилу стороны (проверки, MCP-мост) */
@@ -6885,9 +7754,22 @@ export function openSketchMode(node, deps) {
       open: idx => sectionController.openEditor(idx),
       openPending: () => sectionController.openEditor(null),
       apply: () => sectionController.apply(),
+      clear: () => sectionController.clear(),
       state: () => sectionController.getState(),
       contour: () => sectionController.getContour(),
-      setTool: t => sectionController.setTool(t),
+      model: () => sectionController.getModel(),
+      setTool: (t, variant) => sectionController.setTool(t, variant),
+      setSelection: ids => sectionController.setSelection(ids),
+      selectAll: () => sectionController.selectAll(),
+      applyConstraint: (type, n) => sectionController.applyConstraint(type, n),
+      removeConstraints: () => sectionController.removeConstraints(),
+      setDimValue: (id, value) => sectionController.setDimValue(id, value),
+      view: () => sectionController.view ? sectionController.view() : null,
+      finish: () => sectionController.finish(),
+      cancel: () => sectionController.cancel(),
+      key: ev => sectionController.key(ev),
+      setParam: (key, value) => sectionController.setParam(key, value),
+      deleteSelection: () => sectionController.deleteSelection(),
       project: p => sectionController.project(p),
       isOpen: () => sectionController.isOpen(),
     },
@@ -6932,6 +7814,9 @@ export function openSketchMode(node, deps) {
     previewPolys: () => state.previewPolys,
     // активная привязка курсора — для проверок и автотестов
     snap: () => (state.snap ? { ...state.snap } : null),
+    tempPoints: () => state.tempPoints.map(t => ({ ...t })),
+    clearTempPoints,
+    toggleTempPoint: p => toggleTempPoint(p),
     // состояние сетки: включена ли, базовый шаг и ФАКТИЧЕСКИЙ нарисованный
     // шаг (адаптивный: при мелком зуме берётся кратный) — для подсказки и тестов
     grid: () => ({ show: !!state.showGrid, step: state.gridStep, shown: gridStepShown }),
@@ -6939,14 +7824,13 @@ export function openSketchMode(node, deps) {
     join: () => ({ ids: state.join ? [...state.join.ids] : [], sel: [...state.sel] }),
     // кромки детали (по граням) — для панелей и автотестов
     edgeRows: () => edgeRows(livePanel()),
-    butts: () => (state.butts || []).map(b => ({ ...b })),
+    butts: () => (livePanel().butts || []).map(b => ({ ...b })),
     // зона чертежа (px в окне) — для проверок: под панелями чертежа нет
     area: () => ({ ...area })
   };
   mountDockPanels();
-  togglePanel('edit');
-  resize();          // после появления панелей — зона чертежа учитывает их ширину
-  draw();
+  resize();          // после появления панелей и тулбаров — зона чертежа учитывает их
+  fitAll();          // начальный кадр должен помещаться между рядами и dock-панелями
   return mode;
 }
 

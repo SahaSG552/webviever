@@ -43,7 +43,7 @@ await page.waitForTimeout(700);
 /* ИСХОДНОЕ состояние палитры (цель «Деталь») — с ним сравниваем гашение */
 const paletteState = () => page.evaluate(() => {
   const g = id => {
-    const b = document.querySelector('.rcad-palette button[data-id="' + id + '"]');
+    const b = document.querySelector('.sk2d-tb button[data-id="' + id + '"]');
     return b ? b.disabled : null;
   };
   return { rect: g('rect'), gaps: g('gaps'), cutout: g('cutout') };
@@ -155,7 +155,7 @@ check('загруженный профиль переведён в СК реда
     : `front=${mirrorCheck.front} thk=${mirrorCheck.thk} совпало ${mirrorCheck.matched}/${mirrorCheck.nEditor} (в модели ${mirrorCheck.nModel}), ccw ${mirrorCheck.modelCc}→${mirrorCheck.editorCc}`);
 
 /* =============== 2. рисование в сечении =============== */
-await page.click('.rcad-palette button[data-id="rect"]').catch(() => {});
+await page.click('.sk2d-tb button[data-id="rect"]').catch(() => {});
 await page.waitForTimeout(250);
 /* сечение со СМЕЩЕНИЕМ по X (5…15 мм от траектории): потеря позиции (мутация
    M2 — привязка к началу) должна быть видна в модели */
@@ -163,7 +163,7 @@ await clickSec(5, 0);
 await clickSec(15, 6);
 await page.waitForTimeout(350);
 st = await sectionOpen();
-check('в сечении рисуется прямоугольник (4 элемента)', st.state && st.state.count === 4,
+check('в сечении рисуется прямоугольник, исходный профиль сохраняется (4 + 4 элемента)', st.state && st.state.count === 8,
   st.state ? 'элементов: ' + st.state.count : 'нет состояния');
 const prof = await page.evaluate(() => window.__viewer.sketchMode.section.contour());
 check('контур сечения непустой (4 элемента)', !!(prof && prof.elems && prof.elems.length === 4),
@@ -243,20 +243,18 @@ check('исходное состояние палитры (цель «Детал
    Клик должен попасть в CANVAS (поверх холста лежат служебные DOM-блоки —
    панель назначения, кнопки навигации), как в sketch.profile.e2e.mjs. */
 const clickDetail = async () => {
-  const geo = await page.evaluate(() => {
-    const s = window.__viewer.sketchMode.sketch;
-    const xs = s.points.map(p => p.x), ys = s.points.map(p => p.y);
-    return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+  // Берём точки внутри фактической зоны чертежа, а не мировые координаты
+  // за её краем: после docking они попадают на командную строку/тулбары.
+  const cands = await page.evaluate(() => {
+    const a = window.__viewer.sketchMode.area();
+    return [
+      { x: a.x + a.w * 0.45, y: a.y + a.h * 0.45 },
+      { x: a.x + a.w * 0.55, y: a.y + a.h * 0.55 },
+      { x: a.x + a.w * 0.30, y: a.y + a.h * 0.60 },
+      { x: a.x + a.w * 0.70, y: a.y + a.h * 0.35 }
+    ];
   });
-  const cands = [
-    { x: geo.x0 - 220, y: geo.y0 - 220 },
-    { x: geo.x1 + 220, y: geo.y0 - 220 },
-    { x: geo.x0 - 220, y: geo.y1 + 220 },
-    { x: geo.x1 + 220, y: geo.y1 + 220 }
-  ];
-  for (const c of cands) {
-    const p = await page.evaluate(([x, y]) => window.__viewer.sketchMode.view.project({ x, y }), [c.x, c.y]);
-    if (!p || p.x < 5 || p.y < 5 || p.x > 1590 || p.y > 940) continue;
+  for (const p of cands) {
     const tag = await page.evaluate(([px, py]) => {
       const el = document.elementFromPoint(px, py);
       if (!el) return 'null';
@@ -272,7 +270,7 @@ const clickDetail = async () => {
     const a = await paletteState();
     if (a.gaps === palBase.gaps && a.cutout === palBase.cutout) return { ok: true, tag };
   }
-  return { ok: false, tag: 'точка не найдена' };
+  return { ok: false, tag: 'видимая точка холста не найдена' };
 };
 const detailClick = await clickDetail();
 const after = await paletteState();

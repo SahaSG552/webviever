@@ -114,6 +114,39 @@ test('P2-t4: rotate — пересборка с Fi=90 затем Fi=180 даёт
   assert.ok(near(b.x, -100) && near(b.y, 0), 'конец (100;0) → (-100;0)');
 });
 
+/* ============ Rhino Rotate: опорный вектор и дельта угла ============ */
+
+test('P2-r1: rotationDeltaDeg считает угол относительно опорного вектора', () => {
+  const base = { x: 0, y: 0 };
+  assert.equal(MOD.rotationDeltaDeg(base, { x: 100, y: 0 }, { x: 0, y: 100 }), 90);
+  assert.equal(MOD.rotationDeltaDeg(base, { x: 0, y: 100 }, { x: 100, y: 0 }), -90);
+});
+
+test('P2-r2: rotationDeltaDeg нормализует угол при переходе через ±180°', () => {
+  const base = { x: 0, y: 0 };
+  const reference = { x: Math.cos(170 * Math.PI / 180), y: Math.sin(170 * Math.PI / 180) };
+  const point = { x: Math.cos(-170 * Math.PI / 180), y: Math.sin(-170 * Math.PI / 180) };
+  assert.ok(near(MOD.rotationDeltaDeg(base, reference, point), 20, 1e-9));
+});
+
+test('P2-r3: rotationDeltaDeg отклоняет нулевые векторы', () => {
+  const base = { x: 0, y: 0 };
+  assert.equal(MOD.rotationDeltaDeg(base, base, { x: 1, y: 0 }), null);
+  assert.equal(MOD.rotationDeltaDeg(base, { x: 1, y: 0 }, base), null);
+  assert.equal(MOD.rotationDeltaDeg(base, null, { x: 1, y: 0 }), null);
+});
+
+test('P2-r4: дельта от опорного вектора используется тем же rotatePoints, что и коммит', () => {
+  const { sk, l } = scene();
+  const base = { x: 0, y: 0 };
+  const reference = { x: 100, y: 0 };
+  const point = { x: 0, y: 100 };
+  const delta = MOD.rotationDeltaDeg(base, reference, point);
+  MOD.rotatePoints(sk, capturePts(sk, [l]), base, delta);
+  const [, b] = entPts(sk, l);
+  assert.ok(near(b.x, 0) && near(b.y, 100));
+});
+
 /* ============ copy: пересборка с новым Dx,Dy ============ */
 
 test('P2-t5: copy — пересборка с Dx,Dy=50,0 затем Dx,Dy=0,80 даёт копии в разных местах', () => {

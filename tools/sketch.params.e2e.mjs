@@ -80,7 +80,7 @@ const edgeMid = page => page.evaluate(() => {
 /* ============ 1. цифры с холста → в поле параметра ============ */
 {
   const page = await openSketch();
-  await page.click('.rcad-palette button[data-id="offset"]');
+  await page.click('.sk2d-tb button[data-id="offset"]');
   await page.waitForTimeout(200);
   const e = await edgeMid(page);
   await clickM(page, e.x, e.y);                 // выбрать контур → панель Dl
@@ -97,7 +97,7 @@ const edgeMid = page => page.evaluate(() => {
 /* ============ 2. введённое значение заменяет прежнее ============ */
 {
   const page = await openSketch();
-  await page.click('.rcad-palette button[data-id="offset"]');
+  await page.click('.sk2d-tb button[data-id="offset"]');
   await page.waitForTimeout(200);
   const e = await edgeMid(page);
   await clickM(page, e.x, e.y);
@@ -114,7 +114,7 @@ const edgeMid = page => page.evaluate(() => {
 /* ============ 3. фокус в командной строке не мешает ============ */
 {
   const page = await openSketch();
-  await page.click('.rcad-palette button[data-id="offset"]');
+  await page.click('.sk2d-tb button[data-id="offset"]');
   await page.waitForTimeout(200);
   const e = await edgeMid(page);
   await clickM(page, e.x, e.y);
@@ -137,15 +137,15 @@ const edgeMid = page => page.evaluate(() => {
     return { x0: Math.min(...xs), y0: Math.min(...ys) };
   });
   const FX = geo.x0 - 800, FY = geo.y0 + 100;
-  await page.click('.rcad-palette button[data-id="line"]');
+  await page.click('.sk2d-tb button[data-id="line"]');
   await page.waitForTimeout(150);
   await clickM(page, FX, FY);
   await clickM(page, FX + 200, FY);
-  await page.click('.rcad-palette button[data-id="line"]');
+  await page.click('.sk2d-tb button[data-id="line"]');
   await page.waitForTimeout(150);
   await clickM(page, FX + 200, FY);
   await clickM(page, FX + 200, FY + 200);
-  await page.click('.rcad-palette button[data-id="fillet"]');
+  await page.click('.sk2d-tb button[data-id="fillet"]');
   await page.waitForTimeout(150);
   await clickM(page, FX + 100, FY);
   await clickM(page, FX + 200, FY + 100);

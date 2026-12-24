@@ -188,6 +188,55 @@ export function addSpline(sk, pts, closed, meta) {
   return pushEntity(sk, { type: 'spline', pts: [...pts], closed: !!closed }, meta);
 }
 
+/**
+ * Точка-объект (Rhino Point). Отдельная сущность, не вершина скетча.
+ * @param {{x,y}|number} p точка или id существующей точки
+ */
+export function addPointEntity(sk, p, meta) {
+  const q = typeof p === 'number' ? pointOf(sk, p) : p;
+  if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y)) return null;
+  return pushEntity(sk, { type: 'point', x: q.x, y: q.y }, meta);
+}
+
+/**
+ * Текстовая аннотация (Rhino Text). Размещается в точке.
+ * @param {{x,y}|number} p точка размещения
+ * @param {string} text текст
+ * @param {object} opts { height, angle, align }
+ */
+export function addText(sk, p, text, opts = {}, meta) {
+  const q = typeof p === 'number' ? pointOf(sk, p) : p;
+  if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y)) return null;
+  if (!text || !String(text).trim()) return null;
+  return pushEntity(sk, {
+    type: 'text',
+    x: q.x, y: q.y,
+    text: String(text),
+    height: opts.height || 5,
+    angle: opts.angle || 0,
+    align: opts.align || 'left'
+  }, meta);
+}
+
+/**
+ * Штриховка замкнутого контура (Rhino Hatch).
+ * @param {Array<number>} entityIds id/entities замкнутого контура
+ * @param {object} opts { pattern, scale, angle }
+ */
+export function addHatch(sk, entityIds, opts = {}, meta) {
+  if (!entityIds || !entityIds.length) return null;
+  const valid = entityIds.filter(id => entityOf(sk, id));
+  if (!valid.length) return null;
+  return pushEntity(sk, {
+    type: 'hatch',
+    entityIds: [...valid],
+    pattern: opts.pattern || 'solid',
+    scale: opts.scale || 1,
+    angle: opts.angle || 0
+  }, meta);
+}
+
+
 export function arcAngles(sk, e) {
   const c = pointOf(sk, e.c), a = pointOf(sk, e.p1), b = pointOf(sk, e.p2);
   /* Радиус дуги ВЫВОДИТСЯ из ведущего конца (solidcraft: CurveKind::Arc { c, a, b },

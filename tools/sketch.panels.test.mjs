@@ -64,6 +64,7 @@ async function loadPanels(saved) {
   for (const el of document.querySelectorAll('.panel')) el.remove();
   if (saved) store.set('bv.layout.v1', JSON.stringify(saved));
   else store.delete('bv.layout.v1');
+  store.delete('bv.layout.sketch.v1');
   seq += 1;
   const P = await import('../src/panels.js?seq=' + seq);
   P.mountPanels(PANEL_IDS.map(id => ({
@@ -174,6 +175,48 @@ test('D3: скрытие панели, добавленной позже, пер
   st.hidden = ['scripts'];
   const P = await loadWithLatePanel(st);
   assert.equal(P.isPanelVisible('scripts'), false, 'панель осталась скрытой, как её скрыл пользователь');
+});
+
+test('D3: 2D-панель с старой float-записью сохраняет позицию в отдельной раскладке', async () => {
+  const st = cleanState();
+  st.floats = [{ id: 'sk-options', x: 500, y: 8, w: 326, h: 266, col: false }];
+  const P = await loadPanels(st);
+  const el = document.createElement('div');
+  el.id = 'sk-options';
+  document.body.appendChild(el);
+  P.setPanelScope('sketch');
+  P.addPanel('sk-options', 'Опции эскиза', el, 'right', { temp: true, dockRight: true });
+  const wrap = wrapOf('sk-options');
+  assert.equal(wrap.style.left, '500px', 'сохранённая позиция X не затирается');
+  assert.equal(wrap.style.top, '8px', 'сохранённая позиция Y не затирается');
+  assert.ok(!layout().floats.some(x => x.id === 'sk-options'),
+    '2D-запись не попадает в раскладку главного окна');
+  const sketch = JSON.parse(store.get('bv.layout.sketch.v1') || '{}');
+  assert.ok(sketch.floats.some(x => x.id === 'sk-options' && x.x === 500 && x.y === 8),
+    'позиция сохраняется в собственной раскладке 2D');
+});
+
+/* ─────────────── D4: самостоятельные раскладки main/sketch ─────────────── */
+test('D4: 2D не смешивает панели и сохраняет их видимость отдельно', async () => {
+  const P = await loadPanels(cleanState());
+  const mainBefore = layout();
+  P.setPanelScope('sketch');
+  const el = document.createElement('div');
+  el.id = 'sk-options';
+  document.body.appendChild(el);
+  P.addPanel('sk-options', 'Опции эскиза', el, 'right', { scope: 'sketch' });
+  assert.equal(wrapOf('tree').style.display, 'none', 'главная панель скрыта в 2D');
+  assert.equal(wrapOf('sk-options').style.display !== 'none', true, '2D-панель видима');
+  assert.ok(!P.panelMenuEntries('main').some(p => p.id === 'sk-options'));
+  assert.ok(P.panelMenuEntries('sketch').some(p => p.id === 'sk-options'));
+  P.setPanelVisible('sk-options', false);
+  assert.equal(P.isPanelVisible('sk-options'), false);
+  assert.ok(JSON.parse(store.get('bv.layout.sketch.v1')).hidden.includes('sk-options'));
+  P.setPanelScope('main');
+  assert.equal(P.isPanelVisible('tree'), true, 'главная панель не затронута');
+  assert.deepEqual(layout(), mainBefore, 'раскладка главного окна не изменилась');
+  P.setPanelScope('sketch');
+  assert.equal(P.isPanelVisible('sk-options'), false, 'видимость 2D сохранилась');
 });
 
 /* ─────────────── сквозной сценарий жалобы ─────────────── */

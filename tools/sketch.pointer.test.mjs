@@ -294,7 +294,11 @@ function makeMoveHarness(overrides = {}) {
     isManipulating: () => overrides.manipulating ?? false,
     snapPoint: p => { calls.push(['snapPoint', p]); return { x: 5, y: 5 }; },
     screenOf: p => { calls.push(['screenOf', p]); return { x: p.x * 2, y: p.y * 2 }; },
-    cmdBar: { setCursor: (x, y) => calls.push(['cmdBar.setCursor', x, y]) },
+    cmdBar: {
+      setCursor: (x, y) => calls.push(['cmdBar.setCursor', x, y]),
+      hasParams: () => false,
+      focusParamByAlias: () => false,
+    },
     cmd: { paramValue: (v, k) => calls.push(['cmd.paramValue', v, k]) },
     pickGrip: (sk, sel, sp, project, px) => { calls.push(['pickGrip', sk, px]); return null; },
     screenPos: ev => ({ x: ev.clientX, y: ev.clientY }),
@@ -429,6 +433,8 @@ function makeKeyHarness(overrides = {}) {
     cmdBar: {
       insertParam: k => { calls.push(['cmdBar.insertParam', k]); return overrides.insertParam ?? false; },
       cycleParams: d => calls.push(['cmdBar.cycleParams', d]),
+      hasParams: () => overrides.hasParams ?? false,
+      focusParamByAlias: a => { calls.push(['cmdBar.focusParamByAlias', a]); return overrides.focusParamByAlias ?? false; },
     },
     cmd: { set: (i, v) => calls.push(['cmd.set', i, v]) },
     view3d: {
@@ -521,6 +527,32 @@ test('K6: Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y — undo/redo истории', () => {
   h.key(h.kev('y', { metaKey: true }));
   assert.deepEqual(h.calls.filter(c => typeof c === 'string'),
     ['hist.undo', 'hist.redo', 'hist.redo']);
+});
+
+test('K6b: Ctrl+Z/Y работают по физическим кодам в русской раскладке', () => {
+  const h = makeKeyHarness();
+  h.key(h.kev('я', { code: 'KeyZ', ctrlKey: true }));
+  h.key(h.kev('н', { code: 'KeyY', ctrlKey: true }));
+  assert.deepEqual(h.calls.filter(c => typeof c === 'string'),
+    ['hist.undo', 'hist.redo']);
+});
+
+test('K6c: в цели «Сечение» Ctrl+Z/Y идут в локальную историю редактора', () => {
+  const sectionCalls = [];
+  const h = makeKeyHarness({
+    deps: {
+      sectionHistory: () => ({
+        undo: () => sectionCalls.push('undo'),
+        redo: () => sectionCalls.push('redo'),
+      }),
+    },
+  });
+  h.state.target = 'section';
+  h.key(h.kev('я', { code: 'KeyZ', ctrlKey: true }));
+  h.key(h.kev('н', { code: 'KeyY', ctrlKey: true }));
+  assert.deepEqual(sectionCalls, ['undo', 'redo']);
+  assert.ok(!h.calls.includes('hist.undo'));
+  assert.ok(!h.calls.includes('hist.redo'));
 });
 
 test('K7: Ctrl+A — selectAll; Ctrl+S — saveModel (правки к детали, файл не пишется)', () => {

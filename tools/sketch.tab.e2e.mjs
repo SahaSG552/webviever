@@ -57,7 +57,7 @@ const active = () => page.evaluate(() => {
 });
 
 /* включаем «Сопряжение» — у команды есть параметры (R, сторона, режим) */
-await page.click('.rcad-palette button[data-id="fillet"]');
+await page.click('.sk2d-tb button[data-id="fillet"]');
 await page.waitForTimeout(400);
 
 const fields = await page.evaluate(() => [...document.querySelectorAll('.rcad-cmd-field')].map(f => ({

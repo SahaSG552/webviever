@@ -5,8 +5,10 @@
 import { icon } from './ui/design/icons.js';
 import { loadMaterials, searchSheets, thickList, rowGet, tcolorCss, groupTree, TYPENAMES } from './materials.js';
 import { loadMaterialMap, resolveMaterial } from './mattex.js';
+import { pushModal } from './ui/modals.js';
 
 let modal = null;
+let unpushModal = null;
 
 export function openMatEditor(nodes, api, options = {}) {
   nodes = (nodes || []).filter(n => n && n.panel);
@@ -24,6 +26,7 @@ export function openMatEditor(nodes, api, options = {}) {
     '<span class="matcur"></span><button class="matapply" disabled>Применить</button></div>' +
     '</div>';
   document.body.appendChild(modal);
+  unpushModal = pushModal(closeMatEditor);
   modal.querySelector('.matx').addEventListener('click', closeMatEditor);
   modal.addEventListener('pointerdown', e => { if (e.target === modal) closeMatEditor(); });
   const q = modal.querySelector('#matq'), th = modal.querySelector('#matth');
@@ -135,7 +138,10 @@ export function openMatEditor(nodes, api, options = {}) {
   setTimeout(() => q.focus(), 50);
 }
 function escapeHtml(s) { return String(s).split('&').join('&amp;').split('<').join('&lt;'); }
-export function closeMatEditor() { if (modal) { modal.remove(); modal = null; } }
+export function closeMatEditor() {
+  if (unpushModal) { unpushModal(); unpushModal = null; }
+  if (modal) { modal.remove(); modal = null; }
+}
 
 /**
  * Выбор одной строки материала/кромки для панели свойств скрипта.

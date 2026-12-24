@@ -528,6 +528,8 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   z-index: 9;
   box-sizing: border-box;
   pointer-events: none;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 #dockL { left: 0; }
 #dockR { right: 0; }
@@ -1121,7 +1123,7 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   justify-content: center;
 }
 #matmodal .matbox, #thickprev .matbox {
-  width: min(640px, 92vw);
+  width: min(780px, 94vw);
   max-height: 84vh;
   display: flex;
   flex-direction: column;
@@ -1146,7 +1148,7 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #matmodal .matrow:hover { background: var(--bv-bg-hover); }
 #matmodal .matrow.sel { background: var(--bv-selected-bg); box-shadow: inset 2px 0 0 var(--bv-selected-line); }
 #matmodal .matrow .csw { width: 14px; height: 14px; border: 1px solid var(--bv-line-strong); border-radius: var(--bv-r-xs); }
-#matmodal .matrow .matname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#matmodal .matrow .matname { overflow: hidden; text-overflow: ellipsis; white-space: normal; word-break: break-word; line-height: 1.3; }
 #matmodal .matrow .matart { color: var(--bv-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
 #matmodal .matrow .matth { color: var(--bv-ink); text-align: right; font-family: var(--bv-font-mono); font-size: var(--bv-fs-sm); }
 #matmodal .matempty, #thickprev .matempty { color: var(--bv-ink-4); padding: 16px; text-align: center; }
@@ -1156,6 +1158,75 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #matmodal .matcur, #thickprev .matcur { flex: 1; color: var(--bv-ink-3); font-size: var(--bv-fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #matmodal .matapply, #thickprev .matapply { background: var(--bv-accent); border: 1px solid var(--bv-accent); color: var(--bv-accent-ink); border-radius: var(--bv-r-sm); padding: 6px 18px; cursor: pointer; }
 #matmodal .matapply:disabled { opacity: .4; cursor: default; }
+
+/* ── История кромок (edgeeditor) ── */
+#matmodal.edge-modal .matbox { width: min(1100px, 96vw); }
+#matmodal .matform-row {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: var(--bv-sp-3);
+  align-items: center;
+  padding: 3px 8px;
+}
+#matmodal .matform-label {
+  color: var(--bv-ink-2);
+  font-size: var(--bv-fs-sm);
+  text-align: right;
+  white-space: nowrap;
+}
+#matmodal .matform-ctrl { min-width: 0; }
+#matmodal .matform-ctrl input,
+#matmodal .matform-ctrl select { width: 100%; box-sizing: border-box; }
+#matmodal .matform-ctrl input[type="checkbox"] { width: auto; }
+#matmodal .edge-history {
+  width: 280px; flex: none; overflow: auto;
+  border-left: 1px solid var(--bv-line); padding: var(--bv-sp-3);
+  background: var(--bv-bg-2);
+}
+#matmodal .edge-hist-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: var(--bv-sp-3); font-size: var(--bv-fs);
+}
+#matmodal .edge-hist-head button {
+  background: var(--bv-bg-3); border: 1px solid var(--bv-line);
+  border-radius: var(--bv-r-sm); padding: 2px 8px; cursor: pointer;
+  font-size: var(--bv-fs-sm);
+}
+#matmodal .edge-hist-group { margin-bottom: var(--bv-sp-4); }
+#matmodal .edge-hist-group-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 4px 6px; background: var(--bv-bg-3); border-radius: var(--bv-r-sm);
+  margin-bottom: 4px; font-size: var(--bv-fs-sm);
+}
+#matmodal .edge-hist-group-head button {
+  background: none; border: none; color: var(--bv-ink-3); cursor: pointer;
+  font-size: 14px; padding: 0 4px;
+}
+#matmodal .edge-hist-group-head button:hover { color: var(--bv-danger, #e05a5a); }
+#matmodal .edge-hist-table { width: 100%; border-collapse: collapse; font-size: var(--bv-fs-sm); }
+#matmodal .edge-hist-table th {
+  text-align: left; padding: 3px 4px; color: var(--bv-ink-3);
+  font-weight: 500; border-bottom: 1px solid var(--bv-line);
+  white-space: nowrap;
+}
+#matmodal .edge-hist-table td {
+  padding: 3px 4px; border-bottom: 1px solid var(--bv-line-xs, var(--bv-line));
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100px;
+}
+#matmodal .edge-hist-table tbody tr:hover { background: var(--bv-bg-hover); }
+#matmodal .edge-hist-table td:last-child { width: 24px; text-align: center; }
+#matmodal .edge-hist-table td button {
+  background: none; border: none; color: var(--bv-ink-4); cursor: pointer;
+  font-size: 12px; padding: 0 2px;
+}
+#matmodal .edge-hist-table td button:hover { color: var(--bv-danger, #e05a5a); }
+
+/* Диалог выбора группы */
+.edge-hist-pick {
+  position: fixed; inset: 0; z-index: 600;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bv-overlay);
+}
 
 /* ===================== каталоги: редакторы ===================== */
 
@@ -1268,14 +1339,12 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
    где чертёж открывается поверх модели без панелей дерева/свойств.
    Тулбары самого 2D-редактора живут в тех же полосах (Ф3а) и помечены
    .sk2d-tb — их не прячем (полоса с ними тоже видима). */
-body.sk2d .dockcol,
 body.sk2d .toolbar:not(.sk2d-tb),
 body.sk2d .tb-band:not(:has(.sk2d-tb)),
 body.sk2d #vbar,
 body.sk2d #vcube,
 body.sk2d #navstack,
 body.sk2d #secbar,
-body.sk2d #statusbar,
 body.sk2d #top { display: none !important; }
 
 

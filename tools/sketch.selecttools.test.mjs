@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSelectToolsHandler, NODE_EDIT_PROMPT, resetNodeEditState } from '../src/sketch/ui/selecttools.js';
+import * as M from '../src/sketch/model.js';
 
 test('P1-4c.1: resetNodeEditState снимает режим узлов, но сохраняет выделение', () => {
   const state = {
@@ -75,4 +76,40 @@ test('P1-4d: select handler принимает snapped point и не теряе�
   assert.equal(handled, true);
   assert.equal(state.drag.box, true);
   assert.deepEqual(state.selBox, { x0: 10, y0: 10, x1: 10, y1: 10 });
+});
+
+test('P1-4e: при наложении размерной линии геометрия ближе к клику, чем ручка', () => {
+  const sk = M.createSketch();
+  const p1 = M.addPoint(sk, 0, 0), p2 = M.addPoint(sk, 100, 0);
+  const entity = M.addLine(sk, p1, p2);
+  sk.dims.push({ id: 1, type: 'aligned', p1, p2, at: { x: 50, y: -1 } });
+  const state = {
+    tool: 'select', nodeEdit: null, sel: new Set(), selGranular: false,
+    drag: null, selBox: null, activeDim: null,
+  };
+  const handler = createSelectToolsHandler({
+    state, getSk: () => sk, M,
+    project: p => p, screenPos: ev => ev, GRIP_PX: 7,
+    pickGrip: () => null,
+    pickEntity: () => entity,
+    pickEntityHit: raw => ({ entity, distance: Math.abs(raw.y) }),
+    dimGripsAll: () => [{ kind: 'dimline', dimId: 1, x: 50, y: -1 }],
+    dimGripTarget: () => ({ mode: 'dimline', dimId: 1, points: [] }),
+    unitOf: () => ({ kind: 'chain', key: 'chain:1', startId: entity.id }),
+    unitElements: () => [entity],
+    selectUnit: (sk, state) => { state.sel = new Set([entity.id]); },
+    selectElements: () => {}, toggleElement: () => {},
+    isSolid: () => true, snapPoints: () => ({}),
+    worldKeyOf: () => 'free', setActiveEntity: () => {},
+    refreshSelectionInfo: () => {}, addUnitToSel: () => {}, removeUnitFromSel: () => {},
+    draw: () => {}, refreshPanel: () => {}, toast: () => {},
+  });
+
+  handler({ ctrlKey: false, shiftKey: false, x: 50, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 0 }, { kind: 'none' });
+  assert.deepEqual([...state.sel], [entity.id], 'клик по линии выбирает её, а не размерную линию');
+  assert.equal(state.drag.dimGrip, undefined);
+
+  state.sel.clear(); state.drag = null;
+  handler({ ctrlKey: false, shiftKey: false, x: 50, y: -1 }, { x: 50, y: -1 }, { x: 50, y: -1 }, { kind: 'none' });
+  assert.equal(state.drag.dimGrip.kind, 'dimline', 'точный клик по ручке всё ещё двигает размер');
 });

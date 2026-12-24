@@ -55,9 +55,9 @@ check('панель «Кромки»: кромки детали прочитан
   'кромок: ' + before.length + ', грани: ' + JSON.stringify([...new Set(before.map(b => b.face))]));
 
 /* ---------- инструмент «Кромка» ---------- */
-await page.click('.rcad-palette button[data-id="edge"]');
+await page.click('.sk2d-tb button[data-id="edge"]');
 await page.waitForTimeout(200);
-const active = await page.getAttribute('.rcad-palette button[data-id="edge"]', 'aria-pressed');
+const active = await page.getAttribute('.sk2d-tb button[data-id="edge"]', 'aria-pressed');
 check('палитра: инструмент «Кромка» активируется', active === 'true', 'aria-pressed=' + active);
 const prompt = await page.textContent('.rcad-cmd-prompt').catch(() => '');
 check('консоль: подсказка «укажите ребро»', /ребр/i.test(prompt || ''), prompt || '');
@@ -99,7 +99,7 @@ check('кромка: у каждой строки указана грань де
   JSON.stringify(r3.slice(0, 3)));
 
 /* ---------- панель «Кромки» показывает грани ---------- */
-await page.click('.rcad-palette button[data-id="edges"]');
+await page.click('.sk2d-tb button[data-id="edges"]');
 await page.waitForTimeout(300);
 const panelText = await page.textContent('.rcad-panel, .rcad-box').catch(() => '');
 check('панель «Кромки» открывается', (panelText || '').length > 0, (panelText || '').slice(0, 80));

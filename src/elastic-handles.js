@@ -737,14 +737,16 @@ export class ElasticHandles {
     offset[v] = hv2;     // угол квада — вне оси перемещения
     const s = 6 * (this.handleScale || 1);
     const hv = [];
-    for (const q of [[-s, -s], [s, -s], [s, s], [-s, s]]) {
+    const corners = [[-s, -s], [s, -s], [s, s], [-s, s], [-s, -s]]; // последняя = первая (замыкание для Line)
+    for (const q of corners) {
       const p = [0, 0, 0];
       p[u] = q[0]; p[v] = q[1];
       hv.push(p[0], p[1], p[2]);
     }
     const hg = new THREE.BufferGeometry();
     hg.setAttribute('position', new THREE.Float32BufferAttribute(hv, 3));
-    const marker = new THREE.LineLoop(hg, lineMat(0xd08cff, 1));
+    // THREE.js r180+: LineLoop удалён — Line с явно замкнутым контуром (см. corners выше).
+    const marker = new THREE.Line(hg, lineMat(0xd08cff, 1));
     marker.renderOrder = 1000;
     marker.position.set(center[0] + offset[0], center[1] + offset[1], center[2] + offset[2]);
 

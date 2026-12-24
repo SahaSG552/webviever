@@ -1,5 +1,5 @@
 import { drawConstraintGlyphs } from './glyphs.js';
-import { dimStyleOf, formatDimValue } from '../dims.js';
+import { DEFAULT_DIM_STYLE, dimStyleOf, formatDimValue } from '../dims.js';
 
 /**
  * Всё, что рисуется поверх геометрии: размеры, глифы ограничений, индикатор привязки.
@@ -145,7 +145,7 @@ export function drawDimensions(ctx, sk, project, opts = {}) {
  * Текст вертикальных размеров повёрнут на 90° — как на чертежах БАЗИС.
  */
 export function drawAutoDims(ctx, dims, project, opts = {}) {
-  const { color = OVERLAY_COLORS.dim, selected = new Set() } = opts;
+  const { color = OVERLAY_COLORS.dim, selected = new Set(), style = DEFAULT_DIM_STYLE } = opts;
   ctx.save();
   ctx.lineWidth = 1;
   ctx.setLineDash([]);
@@ -811,7 +811,7 @@ export function drawSketchOverlays(ctx, o = {}) {
 
   drawDimensions(ctx, sk, project, { active: state.activeDim });
   drawParamDims(ctx, sk, project, { active: state.activeDim, selected: state.sel });
-  drawAutoDims(ctx, (sk.dims || []).filter(d => d && d.auto), project, { selected: state.sel });
+  drawAutoDims(ctx, (sk.dims || []).filter(d => d && d.auto), project, { selected: state.sel, style: dimStyleOf(sk) });
   drawSnapIndicator(ctx, project, state.snap, { label: state.snap ? (o.snapLabel || '') : '' });
 
   /* Фантом modify-операции (solidcraft preview.rs:875-899). */

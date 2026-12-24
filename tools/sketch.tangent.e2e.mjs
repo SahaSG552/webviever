@@ -48,7 +48,7 @@ const clickM = async (x, y) => {
   await page.waitForTimeout(110);
 };
 const pickTool = async id => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(110);
 };
 const state = () => page.evaluate(() => {
@@ -97,7 +97,7 @@ check('выделены оба элемента', st.sel.includes(circle.id) && 
   'выделено: ' + JSON.stringify(st.sel));
 
 const before = st.constraints.length;
-await page.click('.rcad-palette button[data-id="tangent"]');
+await page.click('.sk2d-tb button[data-id="tangent"]');
 await page.waitForTimeout(400);
 st = await state();
 const tan = st.constraints.find(c => c.type === 'tangentLineCircle');

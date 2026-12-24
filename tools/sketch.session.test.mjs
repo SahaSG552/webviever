@@ -50,6 +50,15 @@ test('applyConstraints: цепочка + функции', () => {
   assert.deepEqual({ x: q.x, y: Math.round(q.y) }, { x: 100, y: 0 });
 });
 
+test('applyConstraints: id сохраняется только у неизменённой оснап-точки', () => {
+  assert.equal(applyConstraints({ x: 80, y: 3, id: 7 }, []).id, 7);
+  const same = applyConstraints({ x: 80, y: 3, id: 7 }, [p => ({ x: p.x, y: p.y })]);
+  assert.equal(same.id, 7);
+  const moved = applyConstraints({ x: 80, y: 3, id: 7 }, [p => constrainOrtho(p, { x: 0, y: 0 })]);
+  assert.equal(moved.id, undefined);
+  assert.deepEqual({ x: moved.x, y: moved.y }, { x: 80, y: 0 });
+});
+
 /* ---------- разбор значений с единицами ---------- */
 
 test('parseLength: мм по умолчанию, см/м, запятая', () => {

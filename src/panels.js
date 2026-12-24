@@ -1,95 +1,148 @@
 import { icon, panelIconName } from './ui/design/icons.js';
 
-// panels.js — стыкуемые/свободные панели как в БАЗИС:
-// колонки слева/справа, вертикальный стек, флоат, сворот кликом по заголовку,
-// общая ширина колонки, вертикальные сплиттеры, всё в localStorage.
+// panels.js — общий контракт стыкуемых панелей для главного окна и 2D-редактора.
+// У каждого scope (main/sketch) свой реестр видимых панелей и своя раскладка:
+// вход в 2D не должен neither показывать панели 3D, nor затирать их состояние.
 const LS = 'bv.layout.v1';
+const SKETCH_LS = 'bv.layout.sketch.v1';
+const MAIN = 'main';
+const SKETCH = 'sketch';
 const TOP = 8; // высота верхней панели
-const MIN_COL_W = 200;   // минимальная ширина колонки панелей
-const MIN_CANVAS = 380;  // минимальная ширина холста между колонками
-const MIN_FREE = 120;    // минимальная свободная полоса окна (плавающая панель не закрывает всё)
-const registry = new Map(); // id -> {el, wrap, title}
-const floatDefs = new Map(); // id -> {x?, y?, w?, h?} — панели, которые по умолчанию ПЛАВАЮЩИЕ
-const pending = new Map();  // id -> {rec, hidden} — записи раскладки ещё не подключённых панелей
-let state = load();
+const MIN_COL_W = 200;
+const MIN_CANVAS = 380;
+const MIN_FREE = 120;
 
-/**
- * ОТЛОЖЕННЫЕ записи раскладки (см. `pending`).
- *
- * Панель «Скрипты» подключается через addPanel() ПОСЛЕ mountPanels() — её запись
- * (положение, размер, флаг скрытия) лежит в localStorage с прошлой сессии.
- * Раньше mountPanels() удалял записи всех незнакомых панелей, и положение
- * «Скриптов» терялось: после перезагрузки панель вставала по умолчанию.
- *
- * Теперь такие записи не удаляются, а ОТКЛАДЫВАЮТСЯ сюда; addPanel() забирает
- * отложенную запись и возвращает панель ровно туда, где её оставил
- * пользователь. Запись, которую так и не забрали, в localStorage не попадает —
- * чистка «несуществующих панелей» сохраняется.
- */
+const registry = new Map(); // id -> {el, wrap, title, scope}
+const floatDefs = new Map(); // `${scope}:${id}` -> default float definition
+const pending = { [MAIN]: new Map(), [SKETCH]: new Map() };
+const tempHidden = { [MAIN]: new Set(), [SKETCH]: new Set() };
+const loadedLayouts = { [MAIN]: false, [SKETCH]: false };
+let activeScope = MAIN;
 let dockL = null, dockR = null;
+let layouts = { [MAIN]: null, [SKETCH]: null };
+let migrated = false;
 
-function load() {
+function storageGet(key) {
+  try { return localStorage.getItem(key); } catch (e) { return null; }
+}
+function storageSet(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) { /* приватный режим */ }
+}
+function storageRemove(key) {
+  try { localStorage.removeItem(key); } catch (e) { /* приватный режим */ }
+}
+function layoutKey(scope) { return scope === SKETCH ? SKETCH_LS : LS; }
+function loadLayout(scope) {
   try {
-    const s = JSON.parse(localStorage.getItem(LS));
+    const s = JSON.parse(storageGet(layoutKey(scope)));
     if (s && s.left && s.right) return s;
-  } catch (e) {}
+  } catch (e) { /* повреждённая раскладка — начинаем заново */ }
   return null;
 }
-function save() { try { localStorage.setItem(LS, JSON.stringify(state)); } catch (e) {} }
+function blankLayout() {
+  return {
+    left: { w: 300, items: [] },
+    right: { w: 360, items: [] },
+    floats: [], hidden: []
+  };
+}
+function normalizeLayout(st) {
+  if (!st) return st;
+  st.left = st.left || { w: 300, items: [] };
+  st.right = st.right || { w: 360, items: [] };
+  st.left.items = Array.isArray(st.left.items) ? st.left.items : [];
+  st.right.items = Array.isArray(st.right.items) ? st.right.items : [];
+  st.floats = Array.isArray(st.floats) ? st.floats : [];
+  st.hidden = Array.isArray(st.hidden) ? st.hidden : [];
+  return st;
+}
+function stateFor(scope = activeScope) {
+  if (!layouts[scope]) layouts[scope] = blankLayout();
+  return normalizeLayout(layouts[scope]);
+}
+function save(scope = activeScope) {
+  loadedLayouts[scope] = true;
+  storageSet(layoutKey(scope), JSON.stringify(stateFor(scope)));
+}
+function hasPanelLayout(scope = activeScope) {
+  return loadedLayouts[scope] || !!storageGet(layoutKey(scope));
+}
+function scopeOf(id) {
+  const r = registry.get(id);
+  if (r) return r.scope;
+  // Старые id 2D-панелей были sk-*; сохраняем совместимость с внешними вызовами.
+  return String(id).startsWith('sk-') ? SKETCH : MAIN;
+}
+function floatKey(scope, id) { return scope + ':' + id; }
+
+/** Переключить активный набор панелей. Вызывается при входе/выходе из 2D. */
+export function setPanelScope(scope) {
+  activeScope = scope === SKETCH ? SKETCH : MAIN;
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.dataset.panelScope = activeScope;
+  }
+  render();
+}
+export function getPanelScope() { return activeScope; }
+
+// Старая версия хранила sk-* записи в bv.layout.v1. Переносим их в отдельную
+// раскладку один раз, не теряя позицию и видимость пользовательских панелей.
+function migrateLegacyLayouts() {
+  if (migrated) return;
+  migrated = true;
+  const main = layouts[MAIN];
+  if (!main) return;
+  normalizeLayout(main);
+  const sketch = stateFor(SKETCH);
+  const isSketch = id => String(id).startsWith('sk-');
+  let moved = false;
+  for (const side of ['left', 'right']) {
+    const keep = [];
+    for (const item of main[side].items) {
+      if (isSketch(item.id)) {
+        if (!sketch[side].items.some(x => x.id === item.id)) sketch[side].items.push(item);
+        moved = true;
+      } else keep.push(item);
+    }
+    main[side].items = keep;
+  }
+  const floats = [];
+  for (const item of main.floats) {
+    if (isSketch(item.id)) {
+      if (!sketch.floats.some(x => x.id === item.id)) sketch.floats.push(item);
+      moved = true;
+    } else floats.push(item);
+  }
+  main.floats = floats;
+  const sketchHidden = new Set(sketch.hidden);
+  for (const id of main.hidden) {
+    if (isSketch(id)) { sketchHidden.add(id); moved = true; }
+  }
+  main.hidden = main.hidden.filter(id => !isSketch(id));
+  sketch.hidden = [...sketchHidden];
+  if (moved) { save(MAIN); save(SKETCH); }
+}
+
+// Инициализация читается до первого render/addPanel.
+layouts = { [MAIN]: loadLayout(MAIN), [SKETCH]: loadLayout(SKETCH) };
+loadedLayouts[MAIN] = !!layouts[MAIN];
+loadedLayouts[SKETCH] = !!layouts[SKETCH];
+migrateLegacyLayouts();
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-/**
- * Привести раскладку к допустимым границам. Без этого панель, растянутая на
- * всё окно или уведённая за верхний край, накрывает холст, а её заголовок
- * уходит за границу окна — панель нельзя ни свернуть, ни закрыть.
- * Правила: колонки вместе оставляют холст; плавающая панель помещается в
- * окно и её заголовок всегда на экране.
- */
-function sanitize() {
-  if (!state) return;
-  const W = innerWidth, H = innerHeight;
-  state.left = state.left || { w: MIN_COL_W, items: [] };
-  state.right = state.right || { w: MIN_COL_W, items: [] };
-  state.floats = state.floats || [];
-  state.hidden = state.hidden || [];
-  // ширины колонок: вместе они оставляют холст (иначе панели ложатся друг на друга)
-  const maxL = Math.max(MIN_COL_W, W - MIN_CANVAS - (state.right.w || 0));
-  const maxR = Math.max(MIN_COL_W, W - MIN_CANVAS - (state.left.w || 0));
-  state.left.w = clamp(Math.round(state.left.w) || MIN_COL_W, MIN_COL_W, maxL);
-  state.right.w = clamp(Math.round(state.right.w) || MIN_COL_W, MIN_COL_W, maxR);
-  for (const side of ['left', 'right']) {
-    for (const it of state[side].items || []) it.h = clamp(it.h || 300, 60, Math.max(60, H - 100));
-  }
-  const minY = Math.max(0, chromeInsets().top); // заголовок не под верхней полосой
-  for (const f of state.floats) {
-    f.w = clamp(Math.round(f.w) || 320, MIN_COL_W, Math.max(MIN_COL_W, W - MIN_FREE));
-    f.h = clamp(Math.round(f.h) || 300, 80, Math.max(80, H - MIN_FREE));
-    f.x = clamp(Math.round(f.x) || 0, 0, Math.max(0, W - 200)); // левый край (заголовок) в окне
-    f.y = clamp(Math.round(f.y) || 0, minY, Math.max(minY, H - 60)); // заголовок всегда в окне
-  }
-}
-
-/**
- * Реальные отступы хрома — по геометрии полос тулбаров, а не по их счёту:
- * полосы бывают разной высоты и могут стоять в углу. Счётчик давал неверный
- * отступ, и верхняя полоса накрывала заголовки панелей.
- */
+/** Реальные видимые отступы хрома — по геометрии полос тулбаров. */
 export function chromeInsets() {
   const out = { left: 0, right: 0, top: 0, bottom: 0 };
   const W = innerWidth, H = innerHeight;
   for (const b of document.querySelectorAll('.tb-band:not(.float)')) {
     const r = b.getBoundingClientRect();
     if (!r.width || !r.height) continue;
-    // сторона полосы помечена тулбарами (data-side): полос на стороне может
-    // быть НЕСКОЛЬКО (Виды/Редактирование/Построение 3D) — отступ считаем
-    // по самой дальней из них, а не по первой прилипшей к краю.
     const side = b.dataset.side;
     if (side === 'left') { out.left = Math.max(out.left, r.right); continue; }
     if (side === 'right') { out.right = Math.max(out.right, W - r.left); continue; }
     if (side === 'top') { out.top = Math.max(out.top, r.bottom); continue; }
     if (side === 'bottom') { out.bottom = Math.max(out.bottom, H - r.top); continue; }
-    // запасной вариант (полоса без метки): прилипание к краю окна
     if (r.width >= r.height) {
       if (r.top <= 2) out.top = Math.max(out.top, r.bottom);
       if (r.bottom >= H - 2) out.bottom = Math.max(out.bottom, H - r.top);
@@ -110,88 +163,54 @@ export function panelInsets() {
   return { left: hasL ? l.offsetWidth : 0, right: hasR ? r.offsetWidth : 0 };
 }
 
-// слушателей раскладки может быть несколько (приложение + 2D-режим)
 const layoutCbs = new Set();
 export function onLayout(cb) { layoutCbs.add(cb); return () => layoutCbs.delete(cb); }
 
-/**
- * ВРЕМЕННОЕ СКРЫТИЕ (итерация 49): 2D-режим прячет панели основного экрана на
- * время своей работы, но это НЕ решение пользователя — значит, в localStorage
- * оно попадать не должно. Иначе после перезагрузки страницы (а 2D-режим при
- * перезагрузке не восстанавливается) панели остаются скрытыми, и пользователь
- * каждый раз настраивает раскладку заново.
- */
-const tempHidden = new Set();
-
-/**
- * Панели ВРЕМЕННОГО типа (панели 2D-редактора): их видимость живёт только
- * внутри сеанса 2D-режима и в раскладку (localStorage) НЕ пишется.
- *
- * Иначе закрытие панели кнопкой «×» (она зовёт setPanelVisible) оставляло id
- * в state.hidden, а видимость считалась и по раскладке, и по временному флагу —
- * панель нельзя было открыть снова (e2e sketch.area: «зона чертежа снова
- * урезана»).
- */
-const tempPanels = new Set();
-
-/**
- * Панели для контекстного меню «показать/скрыть»: единственный источник —
- * registry. Новую панель достаточно добавить через addPanel()/mountPanels(),
- * и она появится в меню по ПКМ без правки toolbar.js (правило для агентов).
- * @returns {Array<{id:string,title:string}>}
- */
-export function panelMenuEntries() {
-  return [...registry.entries()].map(([id, r]) => ({ id, title: r.title || id }));
+/** Меню панелей не смешивает наборы главного окна и 2D-редактора. */
+export function panelMenuEntries(scope = activeScope) {
+  return [...registry.entries()]
+    .filter(([, r]) => r.scope === scope)
+    .map(([id, r]) => ({ id, title: r.title || id }));
 }
 
 export function isPanelVisible(id) {
-  if (tempHidden.has(id)) return false;
-  if (tempPanels.has(id)) return true;          // временная панель: только флаг
-  return !(state.hidden || []).includes(id);
+  const scope = scopeOf(id);
+  if (tempHidden[scope].has(id)) return false;
+  const st = layouts[scope];
+  return !(st && (st.hidden || []).includes(id));
 }
 
-/**
- * Скрыть/показать панель ВРЕМЕННО (не сохраняя в localStorage).
- * Семантика второго аргумента — как у setPanelVisible: true = панель видима.
- */
+/** Временное скрытие только для совместимости старых вызовов; не сохраняется. */
 export function setPanelTempVisible(id, vis) {
-  if (vis) {
-    tempHidden.delete(id);
-    if (tempPanels.has(id)) state.hidden = (state.hidden || []).filter(x => x !== id);
-  } else tempHidden.add(id);
+  const scope = scopeOf(id);
+  if (vis) tempHidden[scope].delete(id);
+  else tempHidden[scope].add(id);
   render();
 }
 
+/** Пользовательская видимость сохраняется в раскладке своего scope. */
 export function setPanelVisible(id, vis) {
-  /* Временная панель (2D-режим): видимость не пишется в раскладку. */
-  if (tempPanels.has(id)) { setPanelTempVisible(id, vis); return; }
-  state.hidden = state.hidden || [];
-  if (vis) { state.hidden = state.hidden.filter(x => x !== id); tempHidden.delete(id); }
-  else if (!state.hidden.includes(id)) state.hidden.push(id);
+  const scope = scopeOf(id);
+  const st = stateFor(scope);
+  tempHidden[scope].delete(id);
+  st.hidden = st.hidden || [];
+  if (vis) st.hidden = st.hidden.filter(x => x !== id);
+  else if (!st.hidden.includes(id)) st.hidden.push(id);
+  save(scope);
   render();
 }
 
-/**
- * Кнопка «×» в заголовке панели — скрыть панель (в БАЗИС у каждой панели есть
- * крестик). Без неё панель, растянутая на всё окно, нечем убрать: меню панелей
- * спрятано под правым кликом по тулбару.
- */
 function addCloseBtn(head, id) {
   const b = document.createElement('button');
   b.className = 'pclose';
   b.type = 'button';
   b.title = 'Скрыть панель';
   b.innerHTML = icon('close', { size: 12 });
-  b.addEventListener('pointerdown', e => e.stopPropagation());   // не тянуть панель за кнопку
+  b.addEventListener('pointerdown', e => e.stopPropagation());
   b.addEventListener('click', e => { e.stopPropagation(); setPanelVisible(id, false); });
   head.appendChild(b);
 }
 
-/**
- * Кнопка действия в заголовке панели (не только «×»). Действия группируются
- * перед крестиком, не участвуют в перетаскивании панели и доступны так же,
- * как панель: через registry, а не поиском по DOM снаружи.
- */
 export function addPanelAction(id, el) {
   const rec = registry.get(id);
   if (!rec || !el) return false;
@@ -212,49 +231,34 @@ export function addPanelAction(id, el) {
   return true;
 }
 
-/**
- * Сбросить раскладку панелей к значениям по умолчанию — «аварийный выход»,
- * если панель растянули на всё окно или утащили в плавающее положение.
- */
-export function resetLayout() {
-  try { localStorage.removeItem(LS); } catch (e) {}
-  const DEF_H = { tree: 400, info: 420, hist: 240, agent: 260 };
-  const left = [], right = [], floats = [];
-  for (const id of registry.keys()) {
-    // Плавающие по умолчанию панели («Скрипты») — снова плавающие.
-    if (floatDefs.has(id)) {
-      const fd = floatDefs.get(id) || {};
-      const d = defaultFloatPos(fd.w || 460, fd.h || 620);
-      floats.push({
-        id,
-        x: fd.x != null ? fd.x : d.x,
-        y: fd.y != null ? fd.y : d.y,
-        w: fd.w || d.w,
-        h: fd.h || d.h,
-        col: false,
-      });
-      continue;
-    }
-    const item = { id, h: DEF_H[id] || 300, col: false };
-    (id === 'tree' ? left : right).push(item);
+function sanitize(scope = activeScope) {
+  const state = stateFor(scope);
+  const W = innerWidth, H = innerHeight;
+  state.left = state.left || { w: MIN_COL_W, items: [] };
+  state.right = state.right || { w: MIN_COL_W, items: [] };
+  state.floats = state.floats || [];
+  state.hidden = state.hidden || [];
+  const maxL = Math.max(MIN_COL_W, W - MIN_CANVAS - (state.right.w || 0));
+  const maxR = Math.max(MIN_COL_W, W - MIN_CANVAS - (state.left.w || 0));
+  state.left.w = clamp(Math.round(state.left.w) || MIN_COL_W, MIN_COL_W, maxL);
+  state.right.w = clamp(Math.round(state.right.w) || MIN_COL_W, MIN_COL_W, maxR);
+  for (const side of ['left', 'right']) {
+    for (const it of state[side].items || []) it.h = clamp(it.h || 300, 60, Math.max(60, H - 100));
   }
-  state = { left: { w: 560, items: left }, right: { w: 340, items: right }, floats, hidden: [] };
-  pending.clear();
-  tempHidden.clear();
-  render();
-  // 2D-режим слушает это событие: сброс не должен выводить панели 3D поверх чертежа
-  try { document.dispatchEvent(new Event('bv-layout-reset')); } catch (e) {}
+  const minY = Math.max(0, chromeInsets().top);
+  for (const f of state.floats) {
+    f.w = clamp(Math.round(f.w) || 320, MIN_COL_W, Math.max(MIN_COL_W, W - MIN_FREE));
+    f.h = clamp(Math.round(f.h) || 300, 80, Math.max(80, H - MIN_FREE));
+    f.x = clamp(Math.round(f.x) || 0, 0, Math.max(0, W - 200));
+    f.y = clamp(Math.round(f.y) || 0, minY, Math.max(minY, H - 60));
+  }
 }
 
-/**
- * Позиция плавающей панели по умолчанию — в свободной полосе холста
- * (между колонками), а не поверх колонок: иначе панель накрывает «Структуру».
- * Координаты считаются от реальных отступов хрома (полосы тулбаров).
- */
-function defaultFloatPos(w, h) {
+function defaultFloatPos(w, h, scope = activeScope) {
   const ins = chromeInsets();
-  const colL = (state && state.left && state.left.w) || 0;
-  const colR = (state && state.right && state.right.w) || 0;
+  const st = stateFor(scope);
+  const colL = (st.left && st.left.w) || 0;
+  const colR = (st.right && st.right.w) || 0;
   const x0 = ins.left + colL + 12;
   const freeW = Math.max(w, innerWidth - ins.left - colR - x0 - 12);
   return {
@@ -265,96 +269,24 @@ function defaultFloatPos(w, h) {
   };
 }
 
-/**
- * Положить панель, которой ещё нет в раскладке: плавающей — в `floats`
- * (в свободную полосу холста), обычной — в левую колонку.
- */
-function placeNew(id, list) {
+function placeNew(id, list, scope) {
+  const state = stateFor(scope);
   const p = (list || []).find(x => x.id === id);
   if (p && p.float) {
     const fd = p.float === true ? {} : p.float;
-    const d = defaultFloatPos(fd.w || 460, fd.h || 620);
-    state.floats.push({
-      id,
-      x: fd.x != null ? fd.x : d.x,
-      y: fd.y != null ? fd.y : d.y,
-      w: fd.w || d.w,
-      h: fd.h || d.h,
-      col: false,
-    });
+    const d = defaultFloatPos(fd.w || 460, fd.h || 620, scope);
+    state.floats.push({ id, x: fd.x != null ? fd.x : d.x, y: fd.y != null ? fd.y : d.y,
+      w: fd.w || d.w, h: fd.h || d.h, col: false });
   } else {
     state.left.items.push({ id, h: 300, col: false });
   }
 }
 
-export function mountPanels(list) {
-  // Раскладка отклонённого dockview больше не читается — убираем старый ключ.
-  try { localStorage.removeItem('bv.layout.v2'); } catch (e) {}
-  dockL = document.createElement('div'); dockL.id = 'dockL'; dockL.className = 'dockcol';
-  dockR = document.createElement('div'); dockR.id = 'dockR'; dockR.className = 'dockcol';
-  const dl = document.createElement('div'); dl.id = 'dropL'; dl.className = 'drop-edge';
-  const dr = document.createElement('div'); dr.id = 'dropR'; dr.className = 'drop-edge';
-  document.body.append(dockL, dockR, dl, dr);
-  for (const p of list) {
-    const wrap = document.createElement('div');
-    wrap.className = 'panel'; wrap.dataset.pid = p.id;
-    const head = document.createElement('div'); head.className = 'phead';
-    const ic = document.createElement('span'); ic.className = 'picon';
-    ic.innerHTML = icon(p.icon || panelIconName(p.id));
-    const t = document.createElement('span'); t.className = 'ptitle'; t.textContent = p.title;
-    const chev = document.createElement('span'); chev.className = 'pchev'; chev.innerHTML = icon('chevronDown', { size: 10 });
-    const badge = document.createElement('span'); badge.className = 'pbadge'; badge.id = 'badge-' + p.id;
-    head.append(ic, t, chev, badge);
-    addCloseBtn(head, p.id);
-    const body = document.createElement('div'); body.className = 'pbody';
-    const el = p.el;
-    el.parentNode.insertBefore(wrap, el);
-    body.appendChild(el);
-    wrap.append(head, body);
-    registry.set(p.id, { el, wrap, title: p.title });
-    initDrag(p.id, head, wrap);
-    if (p.float) floatDefs.set(p.id, p.float === true ? {} : p.float);
-  }
-  // чистка состояния от несуществующих панелей + добавление новых
-  const known = new Set(list.map(p => p.id));
-  if (!state) {
-    state = {
-      left: { w: 560, items: [{ id: 'tree', h: 400, col: false }] },
-      right: { w: 340, items: [{ id: 'info', h: 420, col: false }, { id: 'hist', h: 240, col: false }, { id: 'agent', h: 260, col: false }] },
-      floats: []
-    };
-  }
-  state.left.items = state.left.items || [];
-  state.right.items = state.right.items || [];
-  state.floats = state.floats || [];
-  if (!Array.isArray(state.hidden)) state.hidden = [];
-  // Панели, которых ещё нет (подключаются позже через addPanel), не удаляем,
-  // а откладываем — иначе теряется положение панели (см. pending).
-  for (const id of layoutIds()) if (!known.has(id)) stash(id);
-  for (const id of known) if (!locate(id)) placeNew(id, list);
-  render();
-}
-
-/**
- * Добавить панель на лету (например, панели 2D-редактора скетча).
- * Панель становится такой же: сворот кликом по заголовку, перетаскивание
- * между колонками, ресайз, сохранение раскладки.
- *
- * `float: true` — панель сразу ПЛАВАЮЩАЯ (в свободной полосе холста):
- * так сделана панель «Скрипты» — её некуда стыковать по умолчанию, она
- * нужна рядом со сценой и не должна занимать колонку.
- *
- * `defaultHidden: true` — панель скрыта при ПЕРВОМ появлении (нет сохранённой
- * записи в раскладке); дальше видимостью управляет только пользователь
- * (меню ПКМ), и выбор переживает перезагрузку. Вызывать setPanelVisible(id,
- * false) при старте приложения нельзя — это затирает пользовательский выбор.
- */
-export function addPanel(id, title, el, side = 'right', { temp = false, float = false, defaultHidden = false } = {}) {
-  if (registry.has(id)) return;
-  if (temp) tempPanels.add(id);
+function buildWrap(id, title, scope) {
   const wrap = document.createElement('div');
   wrap.className = 'panel';
   wrap.dataset.pid = id;
+  wrap.dataset.scope = scope;
   const head = document.createElement('div');
   head.className = 'phead';
   const ic = document.createElement('span');
@@ -364,84 +296,138 @@ export function addPanel(id, title, el, side = 'right', { temp = false, float = 
   t.className = 'ptitle';
   t.textContent = title;
   const chev = document.createElement('span');
-  chev.className = 'pchev'; chev.innerHTML = icon('chevronDown', { size: 10 });
+  chev.className = 'pchev';
+  chev.innerHTML = icon('chevronDown', { size: 10 });
   const badge = document.createElement('span');
-  badge.className = 'pbadge'; badge.id = 'badge-' + id;
+  badge.className = 'pbadge';
+  badge.id = 'badge-' + id;
   head.append(ic, t, chev, badge);
   addCloseBtn(head, id);
   const body = document.createElement('div');
   body.className = 'pbody';
-  body.appendChild(el);
   wrap.append(head, body);
-  registry.set(id, { el, wrap, title });
+  registry.set(id, { el: null, wrap, title, scope });
   initDrag(id, head, wrap);
-  if (!state) {
-    state = { left: { w: 560, items: [] }, right: { w: 340, items: [] }, floats: [], hidden: [] };
+  return { wrap, head, body };
+}
+
+function ensureDockElements() {
+  if (!dockL) dockL = document.getElementById('dockL');
+  if (!dockR) dockR = document.getElementById('dockR');
+  if (!dockL) {
+    dockL = document.createElement('div'); dockL.id = 'dockL'; dockL.className = 'dockcol';
+    document.body.appendChild(dockL);
   }
-  state.left.items = state.left.items || [];
-  state.right.items = state.right.items || [];
-  state.floats = state.floats || [];
-  if (!Array.isArray(state.hidden)) state.hidden = [];
-  // Запись панели из раскладки: отложенная mountPanels() или ещё лежащая в state.
-  // Пользовательское положение ВАЖНЕЕ значения по умолчанию ⇒ панель встаёт туда,
-  // куда её оставили (в т.ч. «Скрипты» — на сохранённое место, а не по умолчанию).
-  const p = pending.get(id) || null;
-  pending.delete(id);
-  const rec = p ? p.rec : takeRecord(id);
+  if (!dockR) {
+    dockR = document.createElement('div'); dockR.id = 'dockR'; dockR.className = 'dockcol';
+    document.body.appendChild(dockR);
+  }
+  if (!document.getElementById('dropL')) {
+    const dl = document.createElement('div'); dl.id = 'dropL'; dl.className = 'drop-edge';
+    document.body.appendChild(dl);
+  }
+  if (!document.getElementById('dropR')) {
+    const dr = document.createElement('div'); dr.id = 'dropR'; dr.className = 'drop-edge';
+    document.body.appendChild(dr);
+  }
+}
+
+export function mountPanels(list, { scope = MAIN } = {}) {
+  migrateLegacyLayouts();
+  ensureDockElements();
+  const firstMain = scope === MAIN && !loadedLayouts[MAIN];
+  const state = stateFor(scope);
+  if (firstMain) {
+    state.left = { w: 560, items: [{ id: 'tree', h: 400, col: false }] };
+    state.right = { w: 340, items: [
+      { id: 'info', h: 420, col: false }, { id: 'hist', h: 240, col: false }, { id: 'agent', h: 260, col: false }
+    ] };
+    state.floats = [];
+    state.hidden = [];
+    loadedLayouts[MAIN] = true;
+  }
+  const known = new Set(list.map(p => p.id));
+  for (const id of layoutIds(scope)) if (!known.has(id)) stash(id, scope);
+  for (const p of list) {
+    const { wrap, body } = buildWrap(p.id, p.title, scope);
+    const el = p.el;
+    registry.get(p.id).el = el;
+    if (el.parentNode) el.parentNode.insertBefore(wrap, el);
+    else document.body.appendChild(wrap);
+    body.appendChild(el);
+    if (p.float) floatDefs.set(floatKey(scope, p.id), p.float === true ? {} : p.float);
+  }
+  for (const p of list) if (!locate(p.id, scope)) placeNew(p.id, list, scope);
+  save(scope);
+  render();
+}
+
+/**
+ * Добавить панель в свой scope. `temp: true` оставлен только для старых
+ * вызовов и означает sketch-scope; видимость больше не является сеансной.
+ */
+export function addPanel(id, title, el, side = 'right', {
+  temp = false, float = false, defaultHidden = false, dockRight = false, scope: requestedScope
+} = {}) {
+  migrateLegacyLayouts();
+  const scope = requestedScope || (temp ? SKETCH : MAIN);
+  if (registry.has(id)) return;
+  ensureDockElements();
+  const state = stateFor(scope);
+  const { wrap, body } = buildWrap(id, title, scope);
+  registry.get(id).el = el;
+  body.appendChild(el);
+  document.body.appendChild(wrap);
+  if (float) floatDefs.set(floatKey(scope, id), float === true ? {} : float);
+  const p = pending[scope].get(id) || null;
+  pending[scope].delete(id);
+  const rec = p ? p.rec : takeRecord(id, scope);
   const wasHidden = p ? p.hidden : (state.hidden || []).includes(id);
   state.hidden = state.hidden.filter(x => x !== id);
-  if (float) floatDefs.set(id, float === true ? {} : float);
   if (rec) {
-    restoreRecord(rec);
+    restoreRecord(rec, scope);
   } else if (float) {
     const fd = float === true ? {} : float;
-    const d = defaultFloatPos(fd.w || 460, fd.h || 620);
-    state.floats.push({
-      id,
-      x: fd.x != null ? fd.x : d.x,
-      y: fd.y != null ? fd.y : d.y,
-      w: fd.w || d.w,
-      h: fd.h || d.h,
-      col: false,
-    });
-    // Скрытость по умолчанию — только при ПЕРВОЙ постановке (нет сохранённой
-    // записи): иначе принудительное скрытие при каждом старте затирает выбор
-    // пользователя в bv.layout.v1 (жалоба «панель перестаёт показываться»).
+    const d = defaultFloatPos(fd.w || 460, fd.h || 620, scope);
+    state.floats.push({ id, x: fd.x != null ? fd.x : d.x, y: fd.y != null ? fd.y : d.y,
+      w: fd.w || d.w, h: fd.h || d.h, col: false });
     if (defaultHidden && !state.hidden.includes(id)) state.hidden.push(id);
   } else {
-    state[side].items.push({ id, h: 300, col: false });
+    const targetSide = dockRight ? 'right' : side;
+    state[targetSide].items.push({ id, h: 300, col: false });
     if (defaultHidden && !state.hidden.includes(id)) state.hidden.push(id);
   }
-  if (wasHidden) state.hidden.push(id);
+  if (wasHidden && !state.hidden.includes(id)) state.hidden.push(id);
+  save(scope);
   render();
 }
 
-/** Убрать панель (например, при выходе из 2D-режима). */
+/**
+ * Снять DOM-обёртку, но не удалять запись раскладки: при следующем входе в 2D
+ * панель вернётся с сохранёнными положением, размером и видимостью.
+ */
 export function removePanel(id) {
-  const loc = locate(id);
-  if (loc) removeAt(loc);
-  pending.delete(id);
+  const scope = scopeOf(id);
   const r = registry.get(id);
   if (r) { r.wrap.remove(); registry.delete(id); }
-  state.hidden = (state.hidden || []).filter(x => x !== id);
-  tempHidden.delete(id);
-  tempPanels.delete(id);
+  tempHidden[scope].delete(id);
   render();
 }
 
-function locate(id) {
+function locate(id, scope = scopeOf(id)) {
+  const state = stateFor(scope);
   let i = state.left.items.findIndex(x => x.id === id); if (i >= 0) return { side: 'left', i };
   i = state.right.items.findIndex(x => x.id === id); if (i >= 0) return { side: 'right', i };
   i = state.floats.findIndex(x => x.id === id); if (i >= 0) return { side: 'float', i };
   return null;
 }
-function removeAt(loc) {
+function removeAt(loc, scope) {
+  const state = stateFor(scope);
   if (loc.side === 'float') state.floats.splice(loc.i, 1);
   else state[loc.side].items.splice(loc.i, 1);
 }
-
-/** Все id, встречающиеся в раскладке (панели + скрытые). */
-function layoutIds() {
+function layoutIds(scope) {
+  const state = stateFor(scope);
   const out = new Set();
   for (const it of state.left.items || []) out.add(it.id);
   for (const it of state.right.items || []) out.add(it.id);
@@ -449,17 +435,9 @@ function layoutIds() {
   for (const id of state.hidden || []) out.add(id);
   return out;
 }
-
-/**
- * Забрать запись панели из раскладки (вместе с её местом в колонке).
- * Возвращает {side, i, item} — запись нужна, чтобы вернуть панель туда же.
- */
-function takeRecord(id) {
-  const lists = [
-    ['left', state.left.items],
-    ['right', state.right.items],
-    ['float', state.floats],
-  ];
+function takeRecord(id, scope) {
+  const state = stateFor(scope);
+  const lists = [['left', state.left.items], ['right', state.right.items], ['float', state.floats]];
   for (const [side, list] of lists) {
     if (!Array.isArray(list)) continue;
     const i = list.findIndex(x => x.id === id);
@@ -469,41 +447,41 @@ function takeRecord(id) {
   }
   return null;
 }
-
-/** Вернуть панель на сохранённое место: плавающей — с теми же x/y/w/h, в колонке — на прежний индекс. */
-function restoreRecord(rec) {
+function restoreRecord(rec, scope) {
+  const state = stateFor(scope);
   if (rec.side === 'float') { state.floats.push(rec.item); return; }
   const list = state[rec.side].items;
   list.splice(Math.max(0, Math.min(rec.i, list.length)), 0, rec.item);
 }
-
-/**
- * Отложить запись панели, которая ещё не подключена в этой сессии:
- * забрать её из раскладки и запомнить вместе с флагом скрытия.
- */
-function stash(id) {
-  const rec = takeRecord(id);
+function stash(id, scope) {
+  const state = stateFor(scope);
+  const rec = takeRecord(id, scope);
   const hidden = (state.hidden || []).includes(id);
   state.hidden = (state.hidden || []).filter(x => x !== id);
-  pending.set(id, { rec, hidden });
+  pending[scope].set(id, { rec, hidden });
 }
-function itemOf(id) {
-  const loc = locate(id);
+function itemOf(id, scope = scopeOf(id)) {
+  const loc = locate(id, scope);
   if (!loc) return null;
+  const state = stateFor(scope);
   return loc.side === 'float' ? state.floats[loc.i] : state[loc.side].items[loc.i];
 }
 
 function render() {
-  sanitize();
-  /* Показанные панели: всё остальное убираем из потока (итерация 49). */
+  if (typeof document === 'undefined' || !document.body) return;
+  migrateLegacyLayouts();
+  ensureDockElements();
+  const scope = activeScope;
+  const state = stateFor(scope);
+  sanitize(scope);
+  if (document.body) document.body.dataset.panelScope = scope;
   const shown = new Set();
   for (const side of ['left', 'right']) {
     const col = side === 'left' ? dockL : dockR;
     const st = state[side];
     col.style.width = st.w + 'px';
     col.innerHTML = '';
-    const vis = st.items.filter(it => isPanelVisible(it.id) && registry.get(it.id));
-    // край-ресайз только там, где есть живые панели (пустая колонка не перехватывает курсор)
+    const vis = st.items.filter(it => scopeOf(it.id) === scope && isPanelVisible(it.id) && registry.get(it.id));
     const edge = document.createElement('div');
     edge.className = 'dedge';
     edge.tabIndex = 0;
@@ -512,7 +490,7 @@ function render() {
     edge.setAttribute('aria-label', side === 'left' ? 'Ширина левой колонки' : 'Ширина правой колонки');
     edge.setAttribute('aria-valuenow', String(st.w));
     edge.title = 'Потяните или используйте ←/→ (Shift — крупнее)';
-    edge.addEventListener('pointerdown', e => startEdge(e, side));
+    edge.addEventListener('pointerdown', e => startEdge(e, side, scope));
     edge.addEventListener('keydown', e => {
       const dir = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
       if (!dir) return;
@@ -523,7 +501,7 @@ function render() {
       st.w = Math.round(clamp(st.w + dir * step * (side === 'left' ? 1 : -1), MIN_COL_W, maxW));
       col.style.width = st.w + 'px';
       edge.setAttribute('aria-valuenow', String(st.w));
-      save();
+      save(scope);
     });
     if (vis.length) {
       col.appendChild(edge);
@@ -543,9 +521,13 @@ function render() {
       r.wrap.classList.remove('is-float');
       const s = r.wrap.style;
       s.position = s.left = s.top = s.width = s.height = s.flex = s.minHeight = '';
-      if (it.col) { s.flex = '0 0 auto'; }
-      else if (idx === vis.length - 1) { s.flex = '1 1 auto'; s.minHeight = '100px'; }
-      else { s.flex = 'none'; s.height = (it.h || 300) + 'px'; }
+      if (it.col) s.flex = '0 0 auto';
+      else if (idx === vis.length - 1) { s.flex = '1 1 auto'; s.minHeight = '60px'; }
+      else {
+        // Preferenced height сохраняется в it.h, но flex-shrink не даёт
+        // нижним панелям уехать за окно при большом числе открытых панелей.
+        s.flex = '0 1 auto'; s.height = (it.h || 300) + 'px'; s.minHeight = '60px';
+      }
       if (idx < vis.length - 1) {
         const vs = document.createElement('div');
         vs.className = 'vsplit';
@@ -555,7 +537,7 @@ function render() {
         vs.setAttribute('aria-label', 'Высота панели');
         vs.setAttribute('aria-valuenow', String(it.h || 300));
         vs.title = 'Потяните или используйте ↑/↓ (Shift — крупнее)';
-        vs.addEventListener('pointerdown', e => startVSplit(e, side, st.items.indexOf(it)));
+        vs.addEventListener('pointerdown', e => startVSplit(e, side, st.items.indexOf(it), scope));
         vs.addEventListener('keydown', e => {
           const dir = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
           if (!dir) return;
@@ -565,7 +547,7 @@ function render() {
           const w = registry.get(it.id).wrap;
           w.style.height = it.h + 'px';
           vs.setAttribute('aria-valuenow', String(it.h));
-          save();
+          save(scope);
         });
         col.appendChild(vs);
       }
@@ -573,8 +555,8 @@ function render() {
   }
   for (const f of state.floats) {
     const r = registry.get(f.id);
-    if (!r) continue;
-    if (!isPanelVisible(f.id)) { r.wrap.remove(); continue; }
+    if (!r || r.scope !== scope) continue;
+    if (!isPanelVisible(f.id)) continue;
     shown.add(f.id);
     document.body.appendChild(r.wrap);
     r.wrap.classList.toggle('collapsed', !!f.col);
@@ -583,21 +565,20 @@ function render() {
     s.position = 'fixed'; s.left = f.x + 'px'; s.top = f.y + 'px';
     s.width = f.w + 'px'; s.flex = s.minHeight = '';
     s.height = f.col ? 'auto' : f.h + 'px';
-    ensureFloatResize(r.wrap, f);
+    ensureFloatResize(r.wrap, f, scope);
   }
-  /* НЕПОКАЗАННЫЕ ПАНЕЛИ — ИЗ ПОТОКА (итерация 49, жалоба «панели слетают и
-     растягиваются на весь экран»): обёртка скрытой панели оставалась в <body>
-     блочным элементом во всю ширину окна и перекрывала холст. Теперь такая
-     панель просто не показывается. */
+  // Скрытые и неактивные панели остаются в DOM только с display:none:
+  // они не занимают место и не перехватывают указатель.
   for (const [id, r] of registry) {
-    r.wrap.style.display = shown.has(id) ? '' : 'none';
+    const visible = shown.has(id) && r.scope === scope;
+    if (!visible && !r.wrap.parentNode) document.body.appendChild(r.wrap);
+    r.wrap.style.display = visible ? '' : 'none';
   }
-  save();
+  save(scope);
   for (const cb of layoutCbs) cb();
 }
 
-// драг-ресайз отдельностоящей панели: все края и углы (W/N сдвигают x/y)
-function ensureFloatResize(wrap, f) {
+function ensureFloatResize(wrap, f, scope) {
   if (wrap._rs) return;
   wrap._rs = true;
   const mk = cls => { const d = document.createElement('div'); d.className = 'rs ' + cls; wrap.appendChild(d); return d; };
@@ -608,74 +589,77 @@ function ensureFloatResize(wrap, f) {
     const w0 = f.w, h0 = f.col ? wrap.offsetHeight : f.h, x00 = f.x, y00 = f.y;
     const mv = e2 => {
       const dx = e2.clientX - x0, dy = e2.clientY - y0;
-      // размер и положение — в пределах окна: заголовок панели не уходит за край
       const maxW = Math.max(MIN_COL_W, innerWidth - MIN_FREE);
       const maxH = Math.max(80, innerHeight - 40);
       if (mode.includes('e')) f.w = clamp(w0 + dx, MIN_COL_W, maxW);
       if (mode.includes('s')) f.h = clamp(h0 + dy, 80, maxH);
       if (mode.includes('w')) {
-        const right = x00 + w0;          // правый край панели не двигаем
+        const right = x00 + w0;
         f.x = Math.max(0, right - clamp(w0 - dx, MIN_COL_W, maxW));
         f.w = Math.max(MIN_COL_W, right - f.x);
       }
       if (mode.includes('n')) {
-        const bottom = y00 + h0;         // нижний край панели не двигаем
+        const bottom = y00 + h0;
         f.y = Math.max(0, bottom - clamp(h0 - dy, 80, maxH));
         f.h = Math.max(80, bottom - f.y);
         if (f.col) f.col = false;
       }
       render();
     };
-    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); save(); };
+    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); save(scope); };
     addEventListener('pointermove', mv); addEventListener('pointerup', up);
   };
-  for (const [mode, el] of Object.entries(handles)) el.addEventListener('pointerdown', ev => start(ev, mode));
+  for (const [mode, el] of Object.entries(handles)) {
+    el.addEventListener('pointerdown', ev => start(ev, mode));
+  }
 }
 
-// ширина колонки — общая для всех панелей в ней
-function startEdge(e, side) {
+function startEdge(e, side, scope) {
   e.preventDefault();
+  const state = stateFor(scope);
   const st = state[side];
   const x0 = e.clientX, w0 = st.w;
   const col = side === 'left' ? dockL : dockR;
   const mv = ev => {
-    // ширину колонки ограничиваем: вторая колонка + холст должны помещаться
     const other = side === 'left' ? state.right.w : state.left.w;
     const maxW = Math.max(MIN_COL_W, innerWidth - MIN_CANVAS - other);
     st.w = Math.round(clamp(w0 + (side === 'left' ? ev.clientX - x0 : x0 - ev.clientX), MIN_COL_W, maxW));
     col.style.width = st.w + 'px';
   };
-  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); save(); };
+  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); save(scope); };
   addEventListener('pointermove', mv); addEventListener('pointerup', up);
 }
 
-// вертикальный размер панели (та, что над сплиттером; последняя — flex)
-function startVSplit(e, side, idx) {
+function startVSplit(e, side, idx, scope) {
   e.preventDefault();
+  const state = stateFor(scope);
   const it = state[side].items[idx];
+  if (!it) return;
   const y0 = e.clientY, h0 = it.h || 300;
   const wrap = registry.get(it.id).wrap;
   const mv = ev => { it.h = Math.max(60, h0 + ev.clientY - y0); wrap.style.height = it.h + 'px'; };
-  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); save(); };
+  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); save(scope); };
   addEventListener('pointermove', mv); addEventListener('pointerup', up);
 }
 
-function dropTarget(ev, self) {
+function dropTarget(ev, self, scope) {
+  const state = stateFor(scope);
   if (ev.clientX < 56) return { type: 'col', side: 'left', idx: state.left.items.length };
   if (ev.clientX > innerWidth - 56) return { type: 'col', side: 'right', idx: state.right.items.length };
   const el = document.elementFromPoint(ev.clientX, ev.clientY);
   const pw = el && el.closest('.panel');
-  if (pw && pw !== self && pw.dataset.pid) {
-    const loc = locate(pw.dataset.pid);
+  if (pw && pw !== self && pw.dataset.pid && scopeOf(pw.dataset.pid) === scope) {
+    const loc = locate(pw.dataset.pid, scope);
     if (loc && loc.side !== 'float') {
       const rc = pw.getBoundingClientRect();
       return { type: 'col', side: loc.side, idx: loc.i + (ev.clientY < rc.top + rc.height / 2 ? 0 : 1) };
     }
   }
-  return null; // свободное окно
+  return null;
 }
 
 function initDrag(id, head, wrap) {
+  const scope = scopeOf(id);
   head.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -700,7 +684,6 @@ function initDrag(id, head, wrap) {
       if (!moved && Math.abs(ev.clientX - e.clientX) + Math.abs(ev.clientY - e.clientY) < 5) return;
       if (!moved) {
         moved = true;
-        // плейсхолдер держит место в колонке, сама панель едет за курсором (fixed)
         const ph = document.createElement('div');
         ph.className = 'panel-ghost';
         ph.style.height = rect.height + 'px';
@@ -709,16 +692,18 @@ function initDrag(id, head, wrap) {
         wrap.classList.add('dragging');
         wrap.style.width = Math.max(240, Math.min(rect.width, 480)) + 'px';
         wrap.style.height = 'auto';
-        document.body.appendChild(wrap); // вырываем из flex-колонки: иначе left/top игнорируются
+        document.body.appendChild(wrap);
       }
       wrap.style.left = Math.max(0, ev.clientX - dx) + 'px';
       wrap.style.top = Math.max(TOP, ev.clientY - dy) + 'px';
-      const t = dropTarget(ev, wrap);
+      const t = dropTarget(ev, wrap, scope);
+      const state = stateFor(scope);
       const items = t ? state[t.side].items : null;
       if (!t) setHint(null);
       else if (t.idx >= items.length) setHint({ side: t.side, pw: null, before: false });
       else {
-        const pw = registry.get(items[t.idx].id) ? registry.get(items[t.idx].id).wrap : null;
+        const target = registry.get(items[t.idx].id);
+        const pw = target ? target.wrap : null;
         const rc = pw.getBoundingClientRect();
         setHint({ side: t.side, pw, before: ev.clientY < rc.top + rc.height / 2 });
       }
@@ -728,35 +713,72 @@ function initDrag(id, head, wrap) {
       setHint(null);
       wrap.classList.remove('dragging');
       if (wrap._ghost) { wrap._ghost.remove(); delete wrap._ghost; }
-      if (!moved) { // клик по заголовку = свернуть/развернуть
-        const it = itemOf(id);
+      const state = stateFor(scope);
+      if (!moved) {
+        const it = itemOf(id, scope);
         if (it) it.col = !it.col;
         render();
         return;
       }
-      const t = dropTarget(ev, wrap);
-      const loc = locate(id);
+      const t = dropTarget(ev, wrap, scope);
+      const loc = locate(id, scope);
       const it = loc ? (loc.side === 'float' ? state.floats[loc.i] : state[loc.side].items[loc.i]) : null;
       const curH = Math.round(rect.height);
-      removeAt(loc);
+      if (loc) removeAt(loc, scope);
       if (!t) {
-        // плавающая панель: помещается в окно, заголовок остаётся на экране
         const w = clamp(Math.max(240, Math.min(rect.width, 480)), MIN_COL_W, Math.max(MIN_COL_W, innerWidth - MIN_FREE));
         const minY = Math.max(0, chromeInsets().top);
         state.floats.push({
-          id,
-          x: clamp(ev.clientX - dx, 0, Math.max(0, innerWidth - 200)),
+          id, x: clamp(ev.clientX - dx, 0, Math.max(0, innerWidth - 200)),
           y: clamp(ev.clientY - dy, minY, Math.max(minY, innerHeight - 60)),
-          w,
-          h: clamp(curH, 80, Math.max(80, innerHeight - MIN_FREE)),
-          col: false
+          w, h: clamp(curH, 80, Math.max(80, innerHeight - MIN_FREE)), col: false
         });
       } else {
         const item = { id, h: Math.max(120, curH), col: false };
         state[t.side].items.splice(Math.min(t.idx, state[t.side].items.length), 0, item);
       }
+      save(scope);
       render();
     };
     addEventListener('pointermove', mv); addEventListener('pointerup', up);
   });
+}
+
+function defaultLayout(scope) {
+  const state = blankLayout();
+  if (scope === MAIN) {
+    state.left = { w: 560, items: [] };
+    state.right = { w: 340, items: [] };
+  }
+  for (const [id, r] of registry) {
+    if (r.scope !== scope) continue;
+    const fd = floatDefs.get(floatKey(scope, id));
+    if (fd) {
+      const d = defaultFloatPos(fd.w || 460, fd.h || 620, scope);
+      state.floats.push({ id, x: fd.x != null ? fd.x : d.x, y: fd.y != null ? fd.y : d.y,
+        w: fd.w || d.w, h: fd.h || d.h, col: false });
+      continue;
+    }
+    const side = scope === MAIN && id === 'tree' ? 'left' : 'right';
+    state[side].items.push({ id, h: id === 'tree' ? 400 : id === 'info' ? 420 : id === 'hist' ? 240 : id === 'agent' ? 260 : 300, col: false });
+    if (scope === SKETCH && id !== 'options' && id !== 'edit') state.hidden.push(id);
+  }
+  return state;
+}
+
+/** Сброс только активного scope; другой набор панелей не затрагивается. */
+export function resetLayout(scope = activeScope) {
+  migrateLegacyLayouts();
+  layouts[scope] = defaultLayout(scope);
+  loadedLayouts[scope] = true;
+  pending[scope].clear();
+  tempHidden[scope].clear();
+  storageRemove(layoutKey(scope));
+  save(scope);
+  render();
+  try {
+    const ev = new Event('bv-layout-reset');
+    ev.detail = { scope };
+    document.dispatchEvent(ev);
+  } catch (e) { /* нет Event в mini-DOM */ }
 }

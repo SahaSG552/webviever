@@ -69,7 +69,7 @@ const dragM = async (page, x0, y0, x1, y1) => {
   await page.waitForTimeout(180);
 };
 const pickTool = async (page, id) => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(150);
 };
 
@@ -137,8 +137,8 @@ async function caseSnapBeatsOrtho() {
   await moveM(page, vx, vy);                 // курсор над вершиной
   const sn = await page.evaluate(() => window.__viewer.sketchMode.snap());
   check('привязка к вершине перебивает орто',
-    sn && (sn.kind === 'point' || sn.kind === 'endpoint'),
-    'вид привязки: ' + (sn ? sn.kind : 'нет'));
+    sn && (sn.kind === 'point' || sn.kind === 'endpoint' || sn.kind === 'intersect'),
+    'вид привязки: ' + (sn ? sn.kind : 'нет')); // в вершине контура допустимо и пересечение
   check('привязка к вершине: координата совпала с вершиной',
     sn && Math.abs(sn.x - vx) < 1e-6 && Math.abs(sn.y - vy) < 1e-6,
     sn ? `(${sn.x};${sn.y}) вместо (${vx};${vy})` : 'нет привязки');

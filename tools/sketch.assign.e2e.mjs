@@ -46,7 +46,7 @@ const clickM = async (x, y) => {
   await page.waitForTimeout(160);
 };
 const pickTool = async id => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(220);
 };
 const clearSel = () => page.evaluate(() => window.__viewer.sketchMode.setSelection([]));
@@ -206,7 +206,7 @@ check('паз: траектория из двух отрезков',
   after3 && after3.lastCut && after3.lastCut.traj ? `отрезков: ${after3.lastCut.traj.elems.length}` : '');
 
 /* =============== 4. параметры активной операции в панели «Сущности» =============== */
-await page.click('.rcad-palette button[data-id="entities"]');
+await page.click('.sk2d-tb button[data-id="entities"]');
 await page.waitForTimeout(400);
 const opTitle = await page.textContent('.panel[data-pid="sk-entities"]');
 check('панель «Сущности»: блок параметров активной операции',

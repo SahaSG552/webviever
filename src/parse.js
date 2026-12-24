@@ -97,6 +97,12 @@ function parseNode(el) {
     // model.xml несёт дыры как <h dx/dy/dz> — конвертируем при чтении
     // (зеркально нативному читателю; в XML drill не сериализуется).
     f.drill = fastDrillOf(f.holes);
+    // Габарит тела формы, пишет modelxml.js атрибутом box
+    // («minx;miny;minz;maxx;maxy;maxz») — без него writer теряет Min/Max def.
+    if (typeof f.box === 'string' && f.box) {
+      const p = f.box.split(';').map(num);
+      if (p.length === 6) f.box = { min: { x: p[0], y: p[1], z: p[2] }, max: { x: p[3], y: p[4], z: p[5] } };
+    }
     n.fast = f;
   }
 
@@ -169,7 +175,7 @@ function fastDrillOf(holes) {
       const c = [h.dx, h.dy, h.dz][i];
       if (Math.abs(c) > 0.5) { axis = i; sign = c > 0 ? 1 : -1; break; }
     }
-    return { x: h.x, y: h.y, z: h.z, r: h.r > 0 ? h.r : h.d / 2, depth: h.depth, axis, sign, mode: h.mode };
+    return { x: h.x, y: h.y, z: h.z, r: h.r > 0 ? h.r : h.d / 2, depth: h.depth, axis, sign, mode: num(h.mode) };
   });
 }
 

@@ -76,7 +76,7 @@ const fillParam = async (value) => {
 
 /* ============ 1. палитра: новые инструменты ============ */
 {
-  const ids = await page.evaluate(() => Array.from(document.querySelectorAll('.rcad-palette [data-id]'))
+  const ids = await page.evaluate(() => Array.from(document.querySelectorAll('.sk2d-tb [data-id]'))
     .map(el => el.getAttribute('data-id')));
   for (const id of ['mirror', 'copy', 'scale', 'pattern', 'slot', 'polygon']) {
     check('палитра: инструмент «' + id + '» есть', ids.includes(id), 'в палитре: ' + ids.length + ' кнопок');
@@ -151,9 +151,24 @@ const fillParam = async (value) => {
 {
   await clickMGranular(300, 2608);
   const before = await count();
+  const originalPoint = await page.evaluate(() => {
+    const m = window.__viewer.sketchMode, s = m.sketch;
+    const e = s.entities.find(x => x.id === m.selection[0]);
+    const p = e && s.points.find(x => x.id === e.p1);
+    return p ? { x: p.x, y: p.y } : null;
+  });
   await setTool('copy');
   await page.waitForTimeout(200);
   await clickM(100, 2500);
+  if (originalPoint) {
+    const gp = await proj(originalPoint.x, originalPoint.y);
+    await page.mouse.move(gp.x, gp.y);
+    await page.waitForTimeout(180);
+    const ghostSnap = await page.evaluate(() => window.__viewer.sketchMode.snap());
+    check('копия: привязка к пунктирному исходнику',
+      !!ghostSnap && Math.hypot(ghostSnap.x - originalPoint.x, ghostSnap.y - originalPoint.y) < 4,
+      ghostSnap ? `${ghostSnap.kind} ${ghostSnap.x.toFixed(1)},${ghostSnap.y.toFixed(1)}` : 'нет привязки');
+  }
   await clickM(200, 2500);
   await page.waitForTimeout(350);
   const after = await count();

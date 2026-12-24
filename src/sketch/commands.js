@@ -80,10 +80,25 @@ export const COMMANDS = [
       { id: 'splineCtrl', title: 'По контрольным точкам', aliases: ['splc'] }
     ]
   },
+  /* --- Примитивы (Rhino: Point, Text, Hatch) --- */
+  { id: 'point', title: 'Точка', tool: 'point', aliases: ['pt'], key: null, group: 'geometry', icon: 'point' },
+  { id: 'text', title: 'Текст', tool: 'text', aliases: ['txt'], key: null, group: 'geometry', icon: 'text' },
+  { id: 'hatch', title: 'Штриховка', tool: 'hatch', aliases: ['ht'], key: null, group: 'geometry', icon: 'hatch' },
+
   /* --- Правка (эталон Rhino: Curve Tools) --- */
   { id: 'trim', title: 'Обрезать', tool: 'trim', aliases: ['t'], key: 'T', group: 'edit', icon: 'trim' },
   { id: 'extend', title: 'Продлить', tool: 'extend', aliases: ['x'], key: 'X', group: 'edit', icon: 'extend' },
   { id: 'split2', title: 'Разбить элемент 2 точками', tool: 'split2', aliases: ['sp2'], key: 'Shift+S', group: 'edit', icon: 'split' },
+  /* Редактирование кривых (Rhino: Rebuild, Fair, Match, FitCrv, SimplifyCrv, BlendCrv, Flip, InsertKnot, RemoveKnot) */
+  { id: 'rebuild', title: 'Перестроить кривую', tool: 'rebuild', aliases: ['rb'], key: null, group: 'edit', icon: 'rebuild' },
+  { id: 'fair', title: 'Сгладить', tool: 'fair', aliases: ['fr'], key: null, group: 'edit', icon: 'fair' },
+  { id: 'match', title: 'Подогнать форму', tool: 'match', aliases: ['mt'], key: null, group: 'edit', icon: 'match' },
+  { id: 'fitcrv', title: 'Подогнать через точки', tool: 'fitcrv', aliases: ['fc'], key: null, group: 'edit', icon: 'fitcrv' },
+  { id: 'simplifycrv', title: 'Упростить кривую', tool: 'simplifycrv', aliases: ['sc'], key: null, group: 'edit', icon: 'simplifycrv' },
+  { id: 'blendcrv', title: 'Плавное соединение', tool: 'blendcrv', aliases: ['bc'], key: null, group: 'edit', icon: 'blendcrv' },
+  { id: 'flip', title: 'Развернуть направление', tool: 'flip', aliases: ['fl'], key: null, group: 'edit', icon: 'flip' },
+  { id: 'insertknot', title: 'Добавить узел', tool: 'insertknot', aliases: ['ik'], key: null, group: 'edit', icon: 'insertknot' },
+  { id: 'removeknot', title: 'Удалить узел', tool: 'removeknot', aliases: ['rk'], key: null, group: 'edit', icon: 'removeknot' },
   /* Выбор контура целиком (solidcraft: entity list) — контур переносится,
      копируется и отражается ГРУППОЙ, вместе со своими размерами. */
   { id: 'loop', title: 'Контур целиком (выбрать/перенести)', tool: 'loop', aliases: ['lc', 'contour'], key: null, group: 'edit', icon: 'contour' },
@@ -107,7 +122,7 @@ export const COMMANDS = [
   { id: 'assign', title: 'Назначить сущность', tool: 'assign', aliases: ['as'], key: null, group: 'edit', icon: 'assign' },
   /* --- Трансформ (эталон Rhino: Transform) --- */
   { id: 'move', title: 'Перемещение', tool: 'move', aliases: ['mv'], key: 'Shift+V', group: 'transform', icon: 'move' },
-  { id: 'rotate', title: 'Поворот вокруг точки', tool: 'rotate', aliases: ['ro'], key: 'Shift+T', group: 'transform', icon: 'rotate' },
+  { id: 'rotate', title: 'Поворот', tool: 'rotate', aliases: ['ro'], key: 'Shift+T', group: 'transform', icon: 'rotate' },
   /* Modify-операции solidcraft (crates/ui-egui/src/sketch_modify_ui.rs, enum Mod). */
   { id: 'mirror', title: 'Зеркало', tool: 'mirror', aliases: ['mir'], key: 'Shift+Z', group: 'transform', icon: 'mirror' },
   { id: 'copy', title: 'Копия', tool: 'copy', aliases: ['cp'], key: 'Shift+D', group: 'transform', icon: 'copy' },
@@ -139,9 +154,17 @@ export const COMMANDS = [
       { id: 'dimaligned', title: 'Параллельный', aliases: ['dimal'] },
       { id: 'dimradius', title: 'Радиус', aliases: ['dimrad'] },
       { id: 'dimdiameter', title: 'Диаметр', aliases: ['dimdia'] },
-      { id: 'dimangle', title: 'Угловой', aliases: ['dimang'] }
+      { id: 'dimangle', title: 'Угловой', aliases: ['dimang'] },
+      { id: 'dimordinate', title: 'Ординатный', aliases: ['dimord'] },
+      { id: 'leader', title: 'Выноска', aliases: ['lead'] }
     ]
-  }
+  },
+  /* --- Анализ (эталон Rhino: Analyze) --- */
+  { id: 'distance', title: 'Расстояние', tool: 'distance', aliases: ['dist'], key: null, group: 'analysis', icon: 'distance' },
+  { id: 'area', title: 'Площадь', tool: 'area', aliases: ['ar'], key: null, group: 'analysis', icon: 'area' },
+  { id: 'length', title: 'Длина', tool: 'length', aliases: ['len'], key: null, group: 'analysis', icon: 'length' },
+  { id: 'boundingbox', title: 'Габарит', tool: 'boundingbox', aliases: ['bbox'], key: null, group: 'analysis', icon: 'boundingbox' },
+  { id: 'areacentroid', title: 'Центроид', tool: 'areacentroid', aliases: ['acent'], key: null, group: 'analysis', icon: 'areacentroid' }
 ];
 
 /**
@@ -183,7 +206,9 @@ export const PANELS = [
   { id: 'edges', title: 'Кромки', icon: 'edges', key: null },
   { id: 'contour', title: 'Контур и вырезы', icon: 'contour', key: null },
   { id: 'expressions', title: 'Константы', icon: 'expressions', key: 'K' },
-  { id: 'cons', title: 'Ограничения', icon: 'constraints', key: null }
+  { id: 'cons', title: 'Ограничения', icon: 'constraints', key: null },
+  { id: 'options', title: 'Опции эскиза', icon: 'sketch', key: null },
+  { id: 'section', title: 'Сечение паза', icon: 'section', key: null }
 ];
 
 /** Все записи реестра одним списком (для индекса хоткеев). */

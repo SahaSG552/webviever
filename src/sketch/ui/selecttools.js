@@ -71,10 +71,10 @@ export function createSelectToolsHandler(deps) {
     state, cmd, getSk, M, project, screenPos, GRIP_PX, WORLD_FREE, hist,
     pickGrip, gripId, gripTarget, splitEntityAt,
     unitOf, unitElements, selectUnit, selectElements, toggleElement,
-    isSolid, pickEntity, startNodeDrag,
+    isSolid, pickEntity, pickEntityHit, startNodeDrag,
     clearNonDriving, solveNow, snapPoints, arcState0,
     refreshSelectionInfo, addUnitToSel, removeUnitFromSel,
-    worldKeyOf, setActiveEntity,
+    worldKeyOf, setActiveEntity, openSectionForCut,
     draw, refreshPanel, toast,
     assignPick,
     dimGripsAll, dimGripTarget, moveDimLineTo,
@@ -132,6 +132,8 @@ export function createSelectToolsHandler(deps) {
          элемента — как в CAD (FluidCAD: «Vertices win outright»). Захват узла
          тянет связанную геометрию: точку скетча двигает решатель. */
       const granularGesture = !!(ev.ctrlKey && ev.shiftKey);
+      const entityHit = pickEntityHit ? pickEntityHit(raw) : null;
+      const entityUnder = entityHit ? entityHit.entity : pickEntity(raw);
       const grip = granularGesture ? null
         : pickGrip(sk, state.sel, screenPos(ev), project, GRIP_PX);
 
@@ -194,11 +196,21 @@ export function createSelectToolsHandler(deps) {
         const sp0 = screenPos(ev);
         let dimGrip = null, bd = GRIP_PX;
         for (const g of dimGripsAll(sk)) {
-          if (g.kind === 'dimpoint' && g.dimId !== active) continue;
+          /* Ручки всех размеров доступны для клика — иначе размер
+             невозможно выбрать (ручки dimpoint скрыты для неактивных).
+             Активный размер подсвечивается при отрисовке. */
           const sp = project({ x: g.x, y: g.y });
           if (!sp) continue;
           const dd = Math.hypot(sp.x - sp0.x, sp.y - sp0.y);
           if (dd <= bd) { bd = dd; dimGrip = g; }
+        }
+        /* При сильно уменьшенном кадре размерная линия может почти лечь на
+           геометрию. Не отдаём клик сущности ручке, если геометрия ближе:
+           точный клик по самой ручке по-прежнему двигает размерную линию. */
+        if (dimGrip && dimGrip.kind === 'dimline' && entityUnder) {
+          const entityDistance = entityHit && Number.isFinite(entityHit.distance)
+            ? entityHit.distance : 0;
+          if (entityDistance <= bd) dimGrip = null;
         }
         if (dimGrip) {
           state.activeDim = dimGrip.dimId;
@@ -236,7 +248,7 @@ export function createSelectToolsHandler(deps) {
           return true;
         }
       }
-      const e = pickEntity(raw);
+      const e = entityUnder;
       /* ponytail: ВЕРШИНА приоритетнее тела элемента (FluidCAD: «Vertices win
          outright»). Снап отдаёт кандидата «конец» раньше кандидата «вершина»
          (обе точки совпадают, побеждает первый), поэтому вершину ловим и по
@@ -269,6 +281,10 @@ export function createSelectToolsHandler(deps) {
           if (!keep) selectUnit(sk, state, unit);
         } else {
           state.sel.clear();
+        }
+        if (openSectionForCut && !ev.shiftKey && !ev.ctrlKey && !granular) {
+          const cutOwner = owners.find(en => en.meta && en.meta.role === 'cut');
+          if (cutOwner) openSectionForCut(cutOwner);
         }
         state.drag = {
           point: pt.id, start: raw, orig: [{ x: pt.x, y: pt.y }],
@@ -309,6 +325,11 @@ export function createSelectToolsHandler(deps) {
            недоступно — активной сущностью стал бы мир «free». */
         const wk = worldKeyOf(e);
         if (wk !== WORLD_FREE || !/^(cut|hole):/.test(state.activeEntity)) setActiveEntity(wk);
+        /* Одиночный клик по траектории паза открывает его профиль в панели
+           «Сечение паза». При добавлении/снятии из выделения не переключаем цель. */
+        if (openSectionForCut && !ev.shiftKey && !ev.ctrlKey && !granular) {
+          openSectionForCut(e);
+        }
         refreshSelectionInfo();
         // отверстия и пазы — операции модели: их нельзя «перетащить» в скетче,
         // они правятся в таблице операций (иначе выделение двигает отверстие

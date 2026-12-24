@@ -41,7 +41,7 @@ export function createSectionPanelController(deps) {
   const {
     thick, panel, state, cutEdits, getFace,
     toast, fail, draw, refreshPanel, setTarget, openSketchPanel, setStatus,
-    getSectionBox, isPanelVisible, saveSectionToLibrary,
+    getSectionBox, isPanelVisible, saveSectionToLibrary, commitPendingSection,
   } = deps;
 
   /* ---------- состояние (было в closure ui.js) ---------- */
@@ -222,6 +222,23 @@ export function createSectionPanelController(deps) {
     row2.appendChild(fLbl); row2.appendChild(fSel);
     box.appendChild(row2);
 
+    /* Числовые параметры команд — тот же вход, что у основного канваса:
+       R/D/N/Dl/L/Fi можно задать до или после построения. */
+    const paramsRow = document.createElement('div');
+    paramsRow.className = 'rcad-sk-row rcad-sk-params';
+    const initialParams = sectionEditor.params ? sectionEditor.params() : {};
+    for (const [key, label] of [['r', 'R'], ['d', 'D'], ['n', 'N'], ['dl', 'Dl'], ['L', 'L'], ['fi', 'Fi']]) {
+      const lab = document.createElement('span'); lab.textContent = label;
+      const input = document.createElement('input');
+      input.type = 'number'; input.step = 'any'; input.className = 'rcad-cell-in';
+      input.dataset.param = key;
+      input.value = initialParams[key] == null ? '' : String(initialParams[key]);
+      input.title = 'Параметр команды сечения';
+      input.onchange = () => sectionEditor && sectionEditor.setParam(key, input.value);
+      paramsRow.appendChild(lab); paramsRow.appendChild(input);
+    }
+    box.appendChild(paramsRow);
+
     /* профиль из библиотеки */
     const libRow = document.createElement('div');
     libRow.className = 'rcad-sk-row';
@@ -302,14 +319,19 @@ export function createSectionPanelController(deps) {
     if (cut) {
       const side = cutSide(cut, thick);
       own = sideState(side, getFace()).own;
-      if (!own) {
-        fail('Операция на другой стороне — переключите сторону, чтобы править сечение');
-        return false;
-      }
     }
     sectionCtx = {
       idx: idx == null ? null : idx,
-      front: cut ? (cut.front ? 'top' : 'bottom') : 'bottom',
+      /* Для нового сечения грань берём из назначаемой операции (или текущей
+         грани детали). Иначе «Паз с профилем» на верхней грани ошибочно
+         открывался бы в каноне нижней грани и попал бы в модель на другую
+         сторону толщины. */
+      front: cut
+        ? (cut.front ? 'top' : 'bottom')
+        : ((state.assign && state.assign.params && state.assign.params.side === 'top')
+          || (!state.assign && getFace() === 'top') ? 'top' : 'bottom'),
+      /* Чужая сторона открывается только для просмотра: профиль виден, холст
+         и «Применить» остаются заблокированными правилом sideState. */
       own,
       title: cut ? (kindLabel(kindOfCut(cut)) + ' #' + (idx + 1)) : 'Новый паз с профилем',
     };
@@ -319,6 +341,9 @@ export function createSectionPanelController(deps) {
     sectionLoadedKey = '';
     openSketchPanel('section');
     setTarget('section');
+    /* Если панель уже была открыта, openSketchPanel не пересобирает её DOM.
+       Без refreshPanel редактор продолжал бы показывать предыдущую операцию. */
+    refreshPanel();
     return true;
   }
 
@@ -333,10 +358,18 @@ export function createSectionPanelController(deps) {
    */
   function applySectionToOp(prof) {
     if (!prof) { fail('Сечение не нарисовано'); return false; }
+    if (!prof.closed) { fail('Сечение должно быть одним замкнутым контуром'); return false; }
     const t = Math.abs(thick || 16);
     if (sectionCtx && sectionCtx.idx == null) {
-      /* НОВОЕ сечение (pending): операции ещё нет — ждём создания */
+      /* НОВОЕ сечение (pending): операция ещё не создана. Если назначение
+         «Паз с профилем» уже активно, сразу завершаем его — не заставляем
+         пользователя дважды возвращаться на канвас детали и повторно
+         подтверждать одну и ту же операцию. */
       state.sectionPending = { prof: JSON.parse(JSON.stringify(prof)), front: sectionCtx.front };
+      if (commitPendingSection && commitPendingSection()) {
+        refreshSectionFields();
+        return true;
+      }
       toast('Сечение готово — подтвердите создание операции', 'ok');
       refreshSectionFields();
       return true;
@@ -382,7 +415,11 @@ export function createSectionPanelController(deps) {
 
   /** Сохранить нарисованное сечение (черновик) в библиотеку профилей. */
   function saveSectionDraftToLibrary() {
-    const prof = sectionDraft;
+    /* Библиотека всегда хранит канон редактора (грань Y=0, глубина +Y),
+       а не model-координаты верхней грани. Иначе сохранённый профиль
+       зеркалится при повторной загрузке. */
+    const live = sectionEditor ? sectionEditor.contour() : null;
+    const prof = live ? offsetContourX(live, -sectionOffset) : sectionDraft;
     if (!prof || !prof.elems || !prof.elems.length) {
       /* черновика нет — сохраняем сечение операции (как раньше) */
       if (sectionCtx && sectionCtx.idx != null) return saveSectionToLibrary(sectionCtx.idx);
@@ -408,6 +445,7 @@ export function createSectionPanelController(deps) {
     openEditor,
     /** Применить сечение из редактора к операции. */
     apply: () => (sectionEditor ? sectionEditor.apply() : false),
+    clear: () => (sectionEditor ? sectionEditor.clear() : false),
     /** Состояние редактора для публичного API (sketchMode.section.state()). */
     getState: () => {
       if (!sectionEditor) return null;
@@ -422,10 +460,27 @@ export function createSectionPanelController(deps) {
     },
     /** Контур сечения в СК редактора (null — холст пуст). */
     getContour: () => (sectionEditor ? sectionEditor.contour() : null),
+    getModel: () => (sectionEditor && sectionEditor.model ? sectionEditor.model() : null),
     /** Выбрать инструмент рисования в редакторе сечения. */
-    setTool: t => sectionEditor && sectionEditor.setTool(t),
+    setTool: (t, variant) => sectionEditor && sectionEditor.setTool(t, variant),
+    setSelection: ids => sectionEditor && sectionEditor.setSelection(ids),
+    selectAll: () => sectionEditor && sectionEditor.selectAll(),
+    applyConstraint: (type, n) => sectionEditor && sectionEditor.applyConstraint(type, n),
+    removeConstraints: () => sectionEditor && sectionEditor.removeConstraints(),
+    setDimValue: (id, value) => sectionEditor && sectionEditor.setDimValue(id, value),
+    setParam: (key, value) => sectionEditor && sectionEditor.setParam(key, value),
+    /** Локальная история сечения (Ctrl+Z/Y в цели «Сечение»). */
+    undo: () => !!(sectionEditor && sectionEditor.undo()),
+    redo: () => !!(sectionEditor && sectionEditor.redo()),
+    canUndo: () => !!(sectionEditor && sectionEditor.canUndo()),
+    canRedo: () => !!(sectionEditor && sectionEditor.canRedo()),
+    finish: () => !!(sectionEditor && sectionEditor.finish()),
+    cancel: () => !!(sectionEditor && sectionEditor.cancel()),
+    key: ev => !!(sectionEditor && sectionEditor.key && sectionEditor.key(ev)),
+    deleteSelection: () => !!(sectionEditor && sectionEditor.deleteSelection()),
     /** Проектирование точки из СК сечения на экран. */
     project: p => (sectionEditor ? sectionEditor.project(p) : null),
+    view: () => (sectionEditor ? sectionEditor.view() : null),
     /** Открыт ли редактор сечения (sectionCtx задан). */
     isOpen: () => !!sectionCtx,
     /** Создан ли singleton-редактор (панель сечения собиралась хотя бы раз). */

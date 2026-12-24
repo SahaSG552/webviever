@@ -9023,7 +9023,9 @@ function applyEdgesToNodes(nodes, opts) {
       }
       if (opts.mode === 'replace') {
         total += replaceButts(p, {
-          from: opts.from, mat: opts.mat, thick: opts.thick, width: opts.width
+          from: opts.from, mat: opts.mat, matArt: opts.matArt, sign: opts.sign,
+          thick: opts.thick, width: opts.width,
+          allow: opts.allow, clip: opts.clip, over: opts.over
         }).changed;
         return;
       }
@@ -9034,7 +9036,11 @@ function applyEdgesToNodes(nodes, opts) {
         if (opts.scope === 'holes' && g.loop === 0) continue;
         for (const e of g.idx) targets.push({ elem: e, cutIndex: g.cutIndex });
       }
-      total += assignButtsTo(p, targets, { mat: opts.mat, thick: opts.thick, width: opts.width }).added;
+      total += assignButtsTo(p, targets, {
+        mat: opts.mat, matArt: opts.matArt, sign: opts.sign,
+        thick: opts.thick, width: opts.width,
+        allow: opts.allow, clip: opts.clip, over: opts.over
+      }).added;
     });
   }
   setStats('Кромки обновлены у ' + nodes.length + ' пн. (операций: ' + total + ')');

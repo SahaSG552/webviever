@@ -50,7 +50,7 @@ for (const b of ['Материал', 'Фурнитура', 'Кромки', 'Па
 }
 
 /* ---------- 2. переключение панелей из хаба ---------- */
-const paletteIds = await page.$$eval('.rcad-palette button[data-id]', bs => bs.map(b => b.dataset.id));
+const paletteIds = await page.$$eval('.sk2d-tb button[data-id]', bs => bs.map(b => b.dataset.id));
 for (const id of ['edit', 'mat', 'furn', 'edges', 'gaps', 'ops']) {
   check('палитра: кнопка панели «' + id + '»', paletteIds.includes(id), paletteIds.join(','));
 }
@@ -67,7 +67,7 @@ check('панель «Материал»: поля наименования и �
 
 /* ---------- 3. панель «Кромки»: редактируемая ---------- */
 // хаб закрывает себя, открывая другую панель → открываем его снова из палитры
-await page.click('.rcad-palette button[data-id="edit"]');
+await page.click('.sk2d-tb button[data-id="edit"]');
 await page.waitForTimeout(300);
 check('палитра: кнопка «Редактирование детали» открывает хаб', await visible('sk-edit'));
 await page.evaluate(() => {
@@ -84,7 +84,7 @@ const rowsInfo = await page.evaluate(() => {
     n: trs.length,
     mats: trs.map(tr => (tr.querySelector('input[type=text]') || {}).value || ''),
     nums: trs.map(tr => tr.children.length),
-    hasLen: trs.every(tr => /^\d/.test((tr.children[4] || {}).textContent || ''))
+    hasLen: trs.every(tr => /^\d/.test((tr.children[7] || {}).textContent || ''))
   };
 });
 check('панель «Кромки»: строки таблицы с материалом и длиной', rowsInfo.n > 0 && rowsInfo.hasLen,

@@ -243,10 +243,13 @@ function cutSolid(cut, t, nudge, extend, contourElems) {
     if (!(len > 0)) return null;
     const D = [dx / len, dy / len, 0];
     const N = [-D[1], D[0], 0];
-    // экструд идёт вдоль локального +Z: origin=p1, локальная Z → D → тело покрывает p1..p2
+    // экструд идёт вдоль локального +Z: origin=p1, локальная Z → D → тело покрывает p1..p2.
+    // nudge нужен и здесь: CUT_TRIES обходит касание инструмента с гранью панели,
+    // а без сдвига призмовая ветка повторяла бы один и тот же неудачный boolean.
+    const n = nudge || 0;
     solid = S.extrude(face, len).moved(new S.Location([
-      [N[0], 0, D[0], p1.x],
-      [N[1], 0, D[1], p1.y],
+      [N[0], 0, D[0], p1.x + N[0] * n],
+      [N[1], 0, D[1], p1.y + N[1] * n],
       [0, 1, 0, 0],
       [0, 0, 0, 1]
     ]));

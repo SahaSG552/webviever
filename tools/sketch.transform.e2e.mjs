@@ -44,7 +44,7 @@ const proj = (x, y) => page.evaluate(([x, y]) => {
   return { x: q.x, y: q.y };
 }, [x, y]);
 const clickM = async (x, y) => { const p = await proj(x, y); await page.mouse.click(p.x, p.y); await page.waitForTimeout(140); };
-const pickTool = async id => { await page.click(`.rcad-palette button[data-id="${id}"]`); await page.waitForTimeout(150); };
+const pickTool = async id => { await page.click(`.sk2d-tb button[data-id="${id}"]`); await page.waitForTimeout(150); };
 const linesInfo = () => page.evaluate(() => {
   const s = window.__viewer.sketchMode.sketch;
   const pts = new Map(s.points.map(p => [p.id, p]));

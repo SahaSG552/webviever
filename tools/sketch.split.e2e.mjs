@@ -73,11 +73,11 @@ await page.waitForTimeout(250);
 
 /* ---------------- 1. инструмент в палитре ---------------- */
 {
-  const n = await page.locator('.rcad-palette button[data-id="split2"]').count();
+  const n = await page.locator('.sk2d-tb button[data-id="split2"]').count();
   check('разбить: инструмент есть в палитре', n === 1, 'кнопок: ' + n);
-  await page.click('.rcad-palette button[data-id="split2"]');
+  await page.click('.sk2d-tb button[data-id="split2"]');
   await page.waitForTimeout(120);
-  const pressed = await page.getAttribute('.rcad-palette button[data-id="split2"]', 'aria-pressed');
+  const pressed = await page.getAttribute('.sk2d-tb button[data-id="split2"]', 'aria-pressed');
   check('разбить: инструмент активируется', pressed === 'true', 'aria-pressed=' + pressed);
 }
 
@@ -116,7 +116,7 @@ await page.waitForTimeout(250);
 
 /* ---------------- 3. совпадающие точки — ошибка ---------------- */
 {
-  await page.click('.rcad-palette button[data-id="split2"]');
+  await page.click('.sk2d-tb button[data-id="split2"]');
   await page.waitForTimeout(120);
   const st0 = await model();
   const line = st0.ents.find(e => e.type === 'line' && e.loop === 0) || st0.ents.find(e => e.type === 'line');
@@ -161,7 +161,7 @@ await page.waitForTimeout(250);
     `окружностей было ${nCirc0}, стало ${nCirc}`);
 
   // разбиваем её двумя точками и выбираем дугу
-  await page.click('.rcad-palette button[data-id="split2"]');
+  await page.click('.sk2d-tb button[data-id="split2"]');
   await page.waitForTimeout(150);
   await clickM(on(0).x, on(0).y);      // выбрать окружность
   await clickM(on(90).x, on(90).y);    // первая точка

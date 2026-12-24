@@ -74,6 +74,7 @@ const clickM = async (x, y) => {
   await page.mouse.click(p.x, p.y);
   await page.waitForTimeout(80);
 };
+const clickS = async (x, y) => { await page.mouse.click(x, y); await page.waitForTimeout(80); };
 const moveM = async (x, y) => {
   const p = await proj(x, y);
   await page.mouse.move(p.x, p.y);
@@ -90,9 +91,9 @@ const dragM = async (x0, y0, x1, y1, mods = []) => {
   await page.waitForTimeout(80);
 };
 const pickTool = async id => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(70);
-  return page.getAttribute(`.rcad-palette button[data-id="${id}"]`, 'aria-pressed');
+  return page.getAttribute(`.sk2d-tb button[data-id="${id}"]`, 'aria-pressed');
 };
 const cmdText = async sel => (await page.textContent(sel).catch(() => '')) || '';
 /** Ввести значение в поле параметра панели параметров и подтвердить Enter. */
@@ -170,9 +171,9 @@ async function runAttempt() {
 
   /* ---------- 6. параметричный размер: тип в панели параметров ---------- */
   check('палитра: «Размер» активируется', (await pickTool('dim')) === 'true');
-  const dimOpts = await page.$$eval('.rcad-cmd-sel option', os => os.map(o => o.value));
+  const dimOpts = await page.$$eval('.rcad-cmd-variant option', os => os.map(o => o.value));
   check('размер: тип выбирается в панели параметров',
-    ['linear', 'aligned', 'radius', 'diameter', 'angle'].every(k => dimOpts.includes(k)), dimOpts.join(','));
+    ['dimlinear', 'dimaligned', 'dimradius', 'dimdiameter', 'dimangle'].every(k => dimOpts.includes(k)), dimOpts.join(','));
   const dims0 = st.dims.length;
   const drv0 = st.cons.filter(c => c.driving).length;
   await clickM(geo.x0, geo.y0);                       // первая вершина
@@ -185,9 +186,9 @@ async function runAttempt() {
     `размеров ${dims0} → ${st.dims.length}, управляющих ограничений ${drv0} → ${drv1}`);
 
   /* ---------- 7. правка значения размера двигает геометрию ---------- */
-  await page.click('.rcad-palette button[data-id="dims"]');   // ставим авторазмеры и открываем панель
+  await page.click('.sk2d-tb button[data-id="dims"]');   // ставим авторазмеры и открываем панель
   await page.waitForTimeout(200);
-  const panelTitle = await page.textContent('.dockcol .panel[data-pid="sk-dims"] .phead span').catch(() => '');
+  const panelTitle = await page.textContent('.dockcol .panel[data-pid="sk-dims"] .phead .ptitle').catch(() => '');
   check('панель: «Параметричные размеры» открыта', /Параметричные размеры/.test(panelTitle || ''), panelTitle);
 
   const before = await page.evaluate(() => {
@@ -219,33 +220,44 @@ async function runAttempt() {
     `${before.value} → ${after.value}, геометрия сдвинулась: ${moved}`);
 
   /* ---------- 8. перемещение ---------- */
-  const freeLine = (await state()).ents.filter(e => e.type === 'line' && !e.loop).pop();
-  const p1 = freeLine.p1, p2 = freeLine.p2;
+  // Отдельный отрезок в свободной экранной зоне: у общей вершины контура
+  // клик мог попадать в соседнюю сущность и тест проверял чужой объект.
+  const beforeMove = new Set((await state()).ents.map(e => e.id));
+  await pickTool('line');
+  await clickS(250, 400); await clickS(400, 400);
+  const freeLine = (await state()).ents.find(e => !beforeMove.has(e.id) && e.type === 'line');
+  check('перемещение: изолированный отрезок создан', !!freeLine, `id=${freeLine?.id}`);
+  await page.evaluate(() => window.__viewer.sketchMode.setSelection([]));
   check('палитра: «Перемещение» активируется', (await pickTool('move')) === 'true');
-  await clickM(p1.x, p1.y);                    // объект
-  await clickM(p1.x, p1.y);                    // базовая точка
-  await clickM(p1.x + 120, p1.y + 60);         // конечная точка
+  await clickS(325, 400);                    // объект
+  await clickS(325, 400);                    // базовая точка
+  await clickS(425, 500);                    // конечная точка
   st = await state();
-  const mv = st.ents.find(e => e.id === freeLine.id);
-  const movedLine = mv && mv.p1 && Math.hypot(mv.p1.x - p1.x, mv.p1.y - p1.y) > 10;
+  const mv = st.ents.find(e => e.id === freeLine?.id);
+  const movedLine = mv && mv.p1 && freeLine?.p1
+    && Math.hypot(mv.p1.x - freeLine.p1.x, mv.p1.y - freeLine.p1.y) > 10;
   check('перемещение: объект сдвинулся', !!movedLine,
-    mv && mv.p1 ? `p1 ${p1.x.toFixed(0)},${p1.y.toFixed(0)} → ${mv.p1.x.toFixed(0)},${mv.p1.y.toFixed(0)}` : 'нет');
+    mv && mv.p1 ? `p1 ${freeLine.p1.x.toFixed(0)},${freeLine.p1.y.toFixed(0)} → ${mv.p1.x.toFixed(0)},${mv.p1.y.toFixed(0)}` : 'нет');
 
   /* ---------- 9. поворот вокруг точки ---------- */
-  await pickTool('select');
-  await clickM(FX - 300, geo.y0 + 100);          // пустое место — снять выделение
-  const rotLine = (await state()).ents.filter(e => e.type === 'line' && !e.loop).pop();
-  const rp = rotLine.p1;
+  const beforeRotate = new Set((await state()).ents.map(e => e.id));
+  await pickTool('line');
+  await clickS(250, 600); await clickS(400, 600);
+  const rotLine = (await state()).ents.find(e => !beforeRotate.has(e.id) && e.type === 'line');
+  check('поворот: изолированный отрезок создан', !!rotLine, `id=${rotLine?.id}`);
+  await page.evaluate(() => window.__viewer.sketchMode.setSelection([]));
   check('палитра: «Поворот» активируется', (await pickTool('rotate')) === 'true');
-  await clickM(rp.x, rp.y);                    // объект
-  await clickM(rp.x, rp.y);                    // центр поворота
-  await setParam(30);                          // Fi = 30°
+  await clickS(325, 600);                    // объект
+  await clickS(325, 600);                    // базовая точка поворота
+  await clickS(400, 600);                    // опорный вектор (Rhino Rotate)
+  await setParam(30);                          // Fi = 30° относительно вектора
   st = await state();
-  const rl = st.ents.find(e => e.id === rotLine.id);
-  const rotated = rl && rl.p1 && rl.p2
-    && (Math.hypot(rl.p1.x - rp.x, rl.p1.y - rp.y) > 1 || Math.hypot(rl.p2.x - rotLine.p2.x, rl.p2.y - rotLine.p2.y) > 1);
+  const rl = st.ents.find(e => e.id === rotLine?.id);
+  const rotated = rl && rl.p1 && rl.p2 && rotLine.p1 && rotLine.p2
+    && (Math.hypot(rl.p1.x - rotLine.p1.x, rl.p1.y - rotLine.p1.y) > 1
+      || Math.hypot(rl.p2.x - rotLine.p2.x, rl.p2.y - rotLine.p2.y) > 1);
   check('поворот: объект повёрнут вокруг точки', !!rotated,
-    rl && rl.p1 ? `p1 ${rp.x.toFixed(0)},${rp.y.toFixed(0)} → ${rl.p1.x.toFixed(0)},${rl.p1.y.toFixed(0)}` : 'нет');
+    rl && rl.p1 ? `p1 ${rotLine.p1.x.toFixed(0)},${rotLine.p1.y.toFixed(0)} → ${rl.p1.x.toFixed(0)},${rl.p1.y.toFixed(0)}` : 'нет');
 
   /* ---------- 10. обрезка по границе (БАЗИС: граница → оставляемая часть) ---------- */
   await pickTool('circle');
@@ -275,7 +287,7 @@ async function runAttempt() {
   /* ---------- 10б. кромка следует за контуром при обрезке ---------- */
   await pickTool('edges');
   const edgeLens = async () => page.$$eval('.dockcol .panel[data-pid="sk-edges"] .rcad-edges tbody tr',
-    trs => trs.map(tr => Number((((tr.children[4] || {}).textContent) || '').replace(',', '.')) || 0));
+    trs => trs.map(tr => Number((((tr.children[7] || {}).textContent) || '').replace(',', '.')) || 0));
   const lens0 = await edgeLens();
   check('панель «Кромки»: таблица облицовки заполнена', lens0.length >= 2 && lens0.some(l => l > 100),
     `длины: ${lens0.join('/')}`);
@@ -316,7 +328,7 @@ async function runAttempt() {
     `${promptBefore} → ${promptAfter}`);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(120);
-  const toolNow = await page.getAttribute('.rcad-palette button[data-id="select"]', 'aria-pressed');
+  const toolNow = await page.getAttribute('.sk2d-tb button[data-id="select"]', 'aria-pressed');
   check('Esc: команда отменена — активен инструмент выбора', toolNow === 'true', `select pressed=${toolNow}`);
 
   /* ---------- 12б. кромка следует за контуром (обрезка — в отдельном сценарии) ---------- */
@@ -354,7 +366,7 @@ async function runEdgeScenario() {
     return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
   });
   const edgeLens = async () => page.$$eval('.dockcol .panel[data-pid="sk-edges"] .rcad-edges tbody tr',
-    trs => trs.map(tr => Number((((tr.children[4] || {}).textContent) || '').replace(',', '.')) || 0));
+    trs => trs.map(tr => Number((((tr.children[7] || {}).textContent) || '').replace(',', '.')) || 0));
   await pickTool('edges');
   const lens0 = await edgeLens();
   // приближаем верхнюю сторону — иначе отверстия «перехватывают» выбор стороны

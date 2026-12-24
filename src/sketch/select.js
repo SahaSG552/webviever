@@ -78,6 +78,7 @@ export function outlinePts(sk, e) {
     }
     return out;
   }
+  if (e.type === 'point' || e.type === 'text') return [{ x: e.x, y: e.y }];
   return [];
 }
 
@@ -137,12 +138,18 @@ export function entityBounds(sk, e) {
     if (!ps.length) return null;
     return box(ps.map(p => p.x), ps.map(p => p.y));
   }
+  if (e.type === 'point' || e.type === 'text') {
+    return { x0: e.x, y0: e.y, x1: e.x, y1: e.y };
+  }
   return null;
 }
 
 /** Пересекает ли сущность прямоугольник (хотя бы одной точкой или ребром). */
 export function entityHitsBox(sk, e, box) {
   const b = normBox(box);
+  if ((e.type === 'point' || e.type === 'text') && Number.isFinite(e.x) && Number.isFinite(e.y)) {
+    return inRect({ x: e.x, y: e.y }, b);
+  }
   const pts = outlinePts(sk, e);
   if (!pts.length) return false;
   const corners = [

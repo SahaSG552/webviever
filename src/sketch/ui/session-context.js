@@ -55,10 +55,12 @@ export function createPanelCtx(deps) {
       removeConstraintsOnSelection, removeConstraintById, constraintsList,
       setOpKind, assignSectionToActiveOp, saveSectionToLibrary,
       renameProfileInLibrary, deleteProfileInLibrary, exportProfileLibrary,
-      importProfileLibrary, openCtxMenuAt, openSketchPanel,
+      importProfileLibrary, openCtxMenuAt, openSketchPanel, openEdgeConfig2D,
+      addEdgeToAllFaces, clearAllEdges,
     } = deps;
     return {
       sk, panel, face, thick, ext, cutEdits,
+      setTool,
       /* ЕДИНИЦЫ ВЫДЕЛЕНИЯ (итерация 44): панель «Сущности» подсвечивает
          строку выделенной единицы (не только активной сущности). */
       selUnits: () => [...unitsCache().get()],
@@ -108,6 +110,7 @@ export function createPanelCtx(deps) {
       edgeFaces: edgeFaces(livePanel()),
       showEdges: () => state.showEdges,
       setShowEdges: on => { state.showEdges = !!on; draw(); },
+      openEdgeConfig2D, addEdgeToAllFaces, clearAllEdges,
       // параметры новой кромки (те же, что у инструмента «Кромка»)
       edgeParams: () => ({ mat: state.edgeMat, matArt: state.edgeMatArt, sign: state.edgeSign, thick: state.edgeThick, width: state.edgeWidth, allow: state.edgeAllow, clip: state.edgeClip, over: state.edgeOver }),
       setEdgeParams: p => {

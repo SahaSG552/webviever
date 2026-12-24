@@ -162,7 +162,9 @@ export class ContourHandles {
       this.group.add(m);
       this.handles.push({ mesh: m, idx: j });
     }
-    this.ghost = new THREE.LineLoop(new THREE.BufferGeometry(), this.ghostMat);
+    // THREE.js r180+: LineLoop удалён — используем Line с замкнутым контуром
+    // (первая точка повторяется в конце, см. _updateGhost).
+    this.ghost = new THREE.Line(new THREE.BufferGeometry(), this.ghostMat);
     this.group.add(this.ghost);
     this._updateGhost();
     this.group.visible = true;
@@ -199,6 +201,9 @@ export class ContourHandles {
 
   _updateGhost() {
     const pts = this.workElems.map((_, j) => this.vtxWorld(j));
+    // LineLoop больше не поддерживается (THREE r180+) — замыкаем контур вручную:
+    // добавляем первую точку в конец, чтобы Line соединил последний с первой.
+    if (pts.length > 1) pts.push(pts[0].clone());
     this.ghost.geometry.dispose();
     this.ghost.geometry = new THREE.BufferGeometry().setFromPoints(pts);
   }

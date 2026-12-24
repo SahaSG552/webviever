@@ -46,6 +46,7 @@ export function edgeRows(panel) {
     const hit = byGlobal.get(elem);
     return {
       i,
+      uid: Number(b.uid) || (i + 1),
       elem,
       mat: b.mat || b.sign || '',
       matArt: b.matArt || '',

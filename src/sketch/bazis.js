@@ -76,7 +76,7 @@ function contourGroups(sk) {
   // ключевая линия) в контур НЕ входит — иначе «Применить» ломает панель.
   // Если профиля в скетче нет (скетч с нуля) — контуром становится вся геометрия.
   const isProfile = e => !!(e.meta && e.meta.loop != null);
-  const isOp = e => !!(e.meta && (e.meta.role === 'hole' || e.meta.role === 'cut'));
+  const isOp = e => !!(e.meta && (e.meta.role === 'hole' || e.meta.role === 'cut' || e.meta.role === 'profile'));
   // вспомогательные построения (прямые, биссектрисы) в контур НЕ входят
   const isAux = e => !!(e.meta && e.meta.aux);
   const hasProfile = (sk.entities || []).some(e => isProfile(e) && !isOp(e));
@@ -323,7 +323,7 @@ export function refreshButts(panel, contour, oldContour) {
 }
 
 export function sketchWithoutOps(sk) {
-  const isOp = e => e.meta && (e.meta.role === 'hole' || e.meta.role === 'cut');
+  const isOp = e => e.meta && (e.meta.role === 'hole' || e.meta.role === 'cut' || e.meta.role === 'profile');
   const dropEnts = new Set(), dropPts = new Set();
   for (const e of sk.entities || []) {
     if (!isOp(e)) continue;

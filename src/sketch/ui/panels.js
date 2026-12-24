@@ -357,6 +357,12 @@ export function buildEdgesTable(box, ctx) {
   const faces = ctx.edgeFaces || [];
   const rows = ctx.edgeRows || [];
 
+  // Последовательная нумерация кромок: сортируем все строки по elem
+  // (порядок по контуру) и присваиваем #1, #2, #3… без пропусков.
+  const seqNum = new Map();
+  [...rows].sort((a, b) => Number(a.elem) - Number(b.elem))
+    .forEach((r, i) => seqNum.set(r.i, i + 1));
+
   box.appendChild(heading('Кромки (' + rows.length + ')'));
 
   const toggle = document.createElement('label');
@@ -427,7 +433,25 @@ export function buildEdgesTable(box, ctx) {
   advRow.appendChild(clipLab);
   box.appendChild(advRow);
 
-  /* --- грани детали: назначение и снятие кромок целиком по грани --- */
+  /* --- ряд кнопок: выбрать / добавить / добавить всем / снять все --- */
+  const btnRow = document.createElement('div');
+  btnRow.className = 'rcad-panel-row';
+  btnRow.style.flexWrap = 'wrap';
+  btnRow.appendChild(button('выбрать…',
+    'выбрать текущую кромку в редакторе (параметры → поля «Новая кромка»)',
+    () => { if (ctx.openEdgeConfig2D) ctx.openEdgeConfig2D({ activateTool: false }); }));
+  btnRow.appendChild(button('добавить',
+    'включить режим нанесения кромки на рёбра контура (клик — назначить, повторный — снять, ESC — завершить)',
+    () => { if (ctx.setTool) ctx.setTool('edge'); }));
+  btnRow.appendChild(button('добавить всем',
+    'назначить текущую кромку на все рёбра всех граней',
+    () => { if (ctx.addEdgeToAllFaces) ctx.addEdgeToAllFaces(); }));
+  btnRow.appendChild(button('снять все',
+    'снять все кромки со всех граней детали',
+    () => { if (ctx.clearAllEdges) ctx.clearAllEdges(); }));
+  box.appendChild(btnRow);
+
+  /* --- второй ряд: список граней детали --- */
   if (faces.length) {
     const gr = document.createElement('div');
     gr.className = 'rcad-panel-row';
@@ -440,10 +464,6 @@ export function buildEdgesTable(box, ctx) {
       sel.appendChild(o);
     }
     gr.appendChild(sel);
-    gr.appendChild(button('назначить', 'назначить кромку на все рёбра грани',
-      () => ctx.assignFace(Number(sel.value))));
-    gr.appendChild(button('снять', 'снять кромки со всех рёбер грани',
-      () => ctx.clearFace(Number(sel.value))));
     box.appendChild(gr);
   }
 
@@ -469,9 +489,9 @@ export function buildEdgesTable(box, ctx) {
       const tr = document.createElement('tr');
       const c1 = document.createElement('td');
       c1.className = 'rcad-td-num';
-      c1.textContent = String(r.i + 1);
-      c1.title = 'ребро ' + r.elem + (r.cutIndex >= 0 ? ' · грань ' + r.cutIndex : ' · наружный периметр')
-        + ' — клик подсветит ребро на чертеже';
+      c1.textContent = String(seqNum.get(r.i) || (r.i + 1));   // последовательный №
+      c1.title = '№ ' + (seqNum.get(r.i) || (r.i + 1)) + ' · ' + (r.face || 'грань')
+        + ' · ребро ' + r.elem + ' — клик подсветит ребро на чертеже';
       // строка ↔ ребро (Ф6): клик по № — подсветка ребра на чертеже
       c1.style.cursor = 'pointer';
       c1.onclick = () => { if (ctx.selectEdge) ctx.selectEdge(r.i); };

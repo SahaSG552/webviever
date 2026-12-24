@@ -65,7 +65,7 @@ const dragM = async (page, x0, y0, x1, y1) => {
   await page.waitForTimeout(150);
 };
 const pickTool = async (page, id) => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(140);
 };
 

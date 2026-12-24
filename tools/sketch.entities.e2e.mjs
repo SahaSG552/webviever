@@ -53,12 +53,12 @@ const clickM = async (x, y) => {
   await page.waitForTimeout(140);
 };
 const pickTool = async id => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(160);
 };
 
 /* =============== 1. панель «Сущности» =============== */
-const palTitle = await page.getAttribute('.rcad-palette button[data-id="entities"]', 'title').catch(() => null);
+const palTitle = await page.getAttribute('.sk2d-tb button[data-id="entities"]', 'title').catch(() => null);
 check('палитра: кнопка «Сущности» есть', !!palTitle && palTitle.includes('Сущности'), 'title=' + palTitle);
 
 await pickTool('entities');

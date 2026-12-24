@@ -86,9 +86,9 @@ const dragM = async (page, x0, y0, x1, y1) => {
   await page.waitForTimeout(120);
 };
 const pickTool = async (page, id) => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(90);
-  return page.getAttribute(`.rcad-palette button[data-id="${id}"]`, 'aria-pressed');
+  return page.getAttribute(`.sk2d-tb button[data-id="${id}"]`, 'aria-pressed');
 };
 const setParam = async (page, v) => {
   await page.fill('.rcad-cmd-in', String(v));
@@ -142,16 +142,20 @@ async function scenarioGrips() {
   const kinds = grips.map(g => g.kind).sort().join(',');
   check('узлы: семантические точки + середина', kinds === 'end,end,mid', kinds);
 
-  // узел действительно нарисован на холсте (цвет выделения #ffb020)
-  const px = await page.evaluate(([x, y]) => {
+  // Узел рисуется полым по Plotter: в центре холст, accent — на обводке.
+  // Смотрим окрестность, а не один центральный пиксель.
+  const pixels = await page.evaluate(([x, y]) => {
     const cv = document.getElementById('skcanvas');
     const dpr = devicePixelRatio;
     const s = window.__viewer.sketchMode.view.project({ x, y });
-    const d = cv.getContext('2d').getImageData(Math.round(s.x * dpr), Math.round(s.y * dpr), 1, 1).data;
-    return [d[0], d[1], d[2]];
+    const d = cv.getContext('2d').getImageData(
+      Math.round(s.x * dpr) - 5, Math.round(s.y * dpr) - 5, 11, 11).data;
+    const out = [];
+    for (let i = 0; i < d.length; i += 4) out.push([d[i], d[i + 1], d[i + 2]]);
+    return out;
   }, [FX, FY]);
-  check('узлы: узел нарисован на холсте', px[0] > 200 && px[1] > 120 && px[2] < 140,
-    `rgb(${px.join(',')})`);
+  check('узлы: узел нарисован на холсте', pixels.some(([r, g, b]) => b > 150 && b > r * 1.4 && g > 80),
+    `accent pixels: ${pixels.filter(([r, g, b]) => b > 150 && b > r * 1.4 && g > 80).length}`);
 
   // перетаскивание узла (конца отрезка)
   await dragM(page, FX, FY, FX, FY + 250);
@@ -183,6 +187,14 @@ async function scenarioMovePreview() {
   await clickM(page, FX + 100, FY);                 // выделить
   await pickTool(page, 'move');
   await clickM(page, FX, FY);                       // базовая точка
+
+  // Исходник виден пунктирным ghost'ом и остаётся целью object-snap.
+  await moveM(page, FX + 200, FY);                  // исходный конец p2
+  const ghostSnap = await page.evaluate(() => window.__viewer.sketchMode.snap());
+  check('перемещение: привязка к исходному ghost, а не к живой копии',
+    !!ghostSnap && (ghostSnap.kind === 'endpoint' || ghostSnap.kind === 'point')
+      && Math.hypot(ghostSnap.x - (FX + 200), ghostSnap.y - FY) < 4,
+    ghostSnap ? `${ghostSnap.kind} ${ghostSnap.x.toFixed(1)},${ghostSnap.y.toFixed(1)}` : 'нет привязки');
 
   // ДВИГАЕМ КУРСОР, НЕ КЛИКАЯ: объект должен поехать за курсором
   await moveM(page, FX + 300, FY + 200);
@@ -246,14 +258,24 @@ async function scenarioRotatePreview() {
   await pickTool(page, 'select');
   await clickM(page, FX + 100, FY);
   await pickTool(page, 'rotate');
-  await clickM(page, FX, FY);                       // центр поворота
-  await moveM(page, FX + 200, FY + 200);            // предпросмотр на 45°
+  await clickM(page, FX, FY);                       // базовая точка поворота
+  await moveM(page, FX + 200, FY + 200);            // до вектора объект не вращается
+  const beforeReference = byId(await state(page), lineId);
+  check('поворот: до опорного вектора геометрия остаётся на месте',
+    !!beforeReference && Math.abs(beforeReference.p1.x - FX) < 2
+      && Math.abs(beforeReference.p1.y - FY) < 2
+      && Math.abs(beforeReference.p2.x - (FX + 200)) < 2
+      && Math.abs(beforeReference.p2.y - FY) < 2,
+    beforeReference && beforeReference.p1
+      ? `p1 ${beforeReference.p1.x.toFixed(1)},${beforeReference.p1.y.toFixed(1)}` : 'нет');
+  await clickM(page, FX + 200, FY);                 // опорный вектор (Rhino Rotate)
+  await moveM(page, FX + 200, FY + 200);            // предпросмотр на 45° относительно вектора
   let st = await state(page);
   const line = byId(st, lineId);
   // центр поворота — в точке p1, поэтому угол смотрим по второму концу
   const ang = line && line.p2
     ? Math.atan2(line.p2.y - FY, line.p2.x - FX) * 180 / Math.PI : null;
-  check('поворот: объект поворачивается за курсором БЕЗ второго клика',
+  check('поворот: объект поворачивается за курсором после опорного вектора',
     ang != null && Math.abs(Math.abs(ang) - 45) < 4,
     ang != null ? `угол ${ang.toFixed(1)}°` : 'нет');
 
@@ -268,6 +290,29 @@ async function scenarioRotatePreview() {
   check('поворот: ввод Fi = 30° поворачивает на 30°',
     a2 != null && Math.abs(Math.abs(a2) - 30) < 2,
     a2 != null ? `угол ${a2.toFixed(1)}°` : 'нет');
+  await page.close();
+}
+
+/* ============ 4б. rotate без pre-select: единица контура целиком ============ */
+
+async function scenarioRotateWholeContour() {
+  const page = await openSketch();
+  const pt = await page.evaluate(() => {
+    const s = window.__viewer.sketchMode.sketch;
+    const e = s.entities.find(x => x.meta && x.meta.loop === 0 && x.type === 'line');
+    if (!e) return null;
+    const a = s.points.find(p => p.id === e.p1), b = s.points.find(p => p.id === e.p2);
+    return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : null;
+  });
+  await pickTool(page, 'rotate');
+  if (pt) await clickM(page, pt.x, pt.y);
+  const selected = await page.evaluate(() => ({
+    ids: window.__viewer.sketchMode.selection,
+    units: window.__viewer.sketchMode.selUnits(),
+  }));
+  check('поворот без pre-select: клик по контуру выбирает всю единицу',
+    selected.units.includes('contour:0') && selected.ids.length >= 4,
+    `ids=${selected.ids.length}, units=${selected.units.join(',')}`);
   await page.close();
 }
 
@@ -309,6 +354,7 @@ async function run() {
     ['живой предпросмотр перемещения', scenarioMovePreview],
     ['Esc откатывает предпросмотр', scenarioMoveEsc],
     ['живой предпросмотр поворота', scenarioRotatePreview],
+    ['поворот без pre-select — весь контур', scenarioRotateWholeContour],
     ['скругление на любых элементах', scenarioFilletFree]
   ];
   for (const [name, fn] of scenarios) {

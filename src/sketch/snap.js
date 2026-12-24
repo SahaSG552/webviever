@@ -35,8 +35,8 @@ export const SNAP_MODES = [
 
 /** Привязки включены по умолчанию (как в БАЗИС: большинство — включены). */
 export const DEFAULT_SNAPS = {
-  point: true, endpoint: true, midpoint: true, center: true, quadrant: true,
-  intersect: true, perp: true, tangent: true, nearest: true, align: true,
+  point: true, endpoint: true, midpoint: true,
+  center: true, quadrant: true, intersect: true, perp: true, tangent: true, nearest: true, align: true,
   grid: false, ortho: true, polar: false, parallel: false
 };
 
@@ -46,7 +46,8 @@ export const SNAP_LABEL = {
   tangent: 'касательная', nearest: 'ближайшая',
   align: 'выравнивание',
   grid: 'сетка', ortho: 'орто', polar: 'полярная', parallel: 'параллель',
-  track: 'отслеживание', free: 'свободно'
+  track: 'отслеживание', free: 'свободно', reference: 'опорная точка',
+  referenceLine: 'опорная линия', referenceMid: 'середина опорной'
 };
 
 /**
@@ -91,11 +92,43 @@ export function snapHotkeyKinds(keys) {
   return null;
 }
 
+/** Грубый bbox сущности для локального отбора пар пересечений. */
+function snapEntityBounds(sk, e) {
+  if (e.type === 'xline') return null;       // бесконечная прямая — всегда рядом
+  const point = id => sk.points.find(p => p.id === id);
+  if (e.type === 'line') {
+    const a = point(e.p1), b = point(e.p2);
+    if (!a || !b) return null;
+    return { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y),
+      x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) };
+  }
+  if (e.type === 'circle' || e.type === 'arc') {
+    const c = point(e.c);
+    if (!c) return null;
+    const r = e.r || 0;                     // консервативно: полная окружность
+    return { x0: c.x - r, y0: c.y - r, x1: c.x + r, y1: c.y + r };
+  }
+  if (e.type === 'ellipse') {
+    const c = point(e.c);
+    if (!c) return null;
+    const rx = e.rx || e.a || 0, ry = e.ry || e.b || 0;
+    return { x0: c.x - rx, y0: c.y - ry, x1: c.x + rx, y1: c.y + ry };
+  }
+  const ids = entityPointIds(e);
+  const ps = ids.map(point).filter(Boolean);
+  if (!ps.length) return null;
+  return {
+    x0: Math.min(...ps.map(p => p.x)), y0: Math.min(...ps.map(p => p.y)),
+    x1: Math.max(...ps.map(p => p.x)), y1: Math.max(...ps.map(p => p.y))
+  };
+}
+
 /**
  * Кандидаты привязки для точки p (мировые координаты скетча).
  * @param {object} sk
  * @param {Array} entities сущности, по которым ищем (обычно «сплошные»)
- * @param {object} opts { intersect: (a,b)=>[{x,y}] }
+ * @param {object} opts { intersect, cursor?, tolerance? } — cursor/tolerance
+ *   включают локальный отбор пар пересечений по bbox (world units).
  * @returns {Array<{x:number,y:number,kind:string,id?:number}>}
  */
 export function snapCandidates(sk, entities, opts = {}) {
@@ -136,6 +169,9 @@ export function snapCandidates(sk, entities, opts = {}) {
           push(c.x + r * Math.cos(am), c.y + r * Math.sin(am), 'midpoint');
         }
       }
+    } else if (e.type === 'xline') {
+      const p = sk.points.find(q => q.id === e.p1);
+      if (p) push(p.x, p.y, 'point', e.p1);
     }
   }
   // вершины — только те, что принадлежат видимым элементам
@@ -145,10 +181,24 @@ export function snapCandidates(sk, entities, opts = {}) {
       if (q) push(q.x, q.y, 'point', q.id);
     }
   }
-  // пересечения пар
+  // пересечения пар. Раньше был жёсткий slice(0, 60): новая aux/xline
+  // после боевого контура просто не участвовала в snap. В UI передаём
+  // cursor+tolerance — оставляем только сущности, чьи bbox касаются окрестности
+  // курсора (xline — всегда), и считаем все такие пары без искусственного лимита.
   const inter = opts.intersect;
   if (inter) {
-    const ents = entities.slice(0, 60);
+    let ents = entities;
+    if (opts.cursor) {
+      const c = opts.cursor;
+      const tol = Math.max(0, Number.isFinite(opts.tolerance) ? opts.tolerance : 0);
+      ents = entities.filter(e => {
+        if (e.type === 'xline') return true;
+        const b = snapEntityBounds(sk, e);
+        if (!b) return true;                 // неизвестная геометрия — консервативно
+        return c.x >= b.x0 - tol && c.x <= b.x1 + tol
+          && c.y >= b.y0 - tol && c.y <= b.y1 + tol;
+      });
+    }
     for (let i = 0; i < ents.length; i++) {
       for (let j = i + 1; j < ents.length; j++) {
         if (ents[i].type === 'ellipse' || ents[i].type === 'spline') continue;
@@ -167,6 +217,7 @@ function entityPointIds(e) {
   if (e.type === 'arc') return [e.c, e.p1, e.p2,
     ...(e.meta && e.meta.apex != null ? [e.meta.apex] : [])];
   if (e.type === 'circle' || e.type === 'ellipse') return [e.c];
+  if (e.type === 'xline') return [e.p1];
   if (e.type === 'spline') return [...e.pts];
   return [];
 }
@@ -402,6 +453,15 @@ export function parallelPoint(sk, base, p, entities, project, zoneDeg = PARALLEL
  * Ближайшая точка на элементе (линия/дуга) — привязка «ближайшая точка».
  */
 export function nearestOnEntity(sk, e, p) {
+  if (e.type === 'xline') {
+    const a = sk.points.find(q => q.id === e.p1);
+    if (!a) return null;
+    const dx = e.x || 0, dy = e.y || 0;
+    const l2 = dx * dx + dy * dy;
+    if (l2 < 1e-18) return null;
+    const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2;
+    return { x: a.x + dx * t, y: a.y + dy * t };
+  }
   if (e.type === 'line') {
     const a = sk.points.find(q => q.id === e.p1);
     const b = sk.points.find(q => q.id === e.p2);

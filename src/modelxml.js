@@ -62,6 +62,32 @@ function serHoles(arr, ind) {
   return s + ind + '</holes>\n';
 }
 
+/**
+ * fast.drill (формат нативного .b3d: {x,y,z,r,depth,axis,sign,mode}) → записи
+ * <h> формата model.xml (dx/dy/dz, d — диаметр), как у экспортёра Базиса.
+ * Зеркало fastDrillOf из parse.js: ось/знак кодируются dx/dy/dz, r читается
+ * из d/2. Без этого конвертации при восстановлении вкладки (снапшот XML)
+ * форма сверления крепежа терялась целиком: serializer писал fast.holes,
+ * а у фурнитуры из .b3d данные лежат в fast.drill.
+ */
+function drillToHoles(drill) {
+  return (drill || []).map((d) => {
+    const axis = d.axis === 0 || d.axis === 1 || d.axis === 2 ? d.axis : -1;
+    const sign = Number(d.sign) < 0 ? -1 : 1;
+    const dir = [0, 0, 0];
+    if (axis >= 0) dir[axis] = sign;
+    const r = Number(d.r) || 0;
+    return {
+      src: 'furn',
+      x: Number(d.x) || 0, y: Number(d.y) || 0, z: Number(d.z) || 0,
+      dx: dir[0], dy: dir[1], dz: dir[2],
+      d: r * 2, r,
+      depth: Number(d.depth) || 0,
+      mode: Number(d.mode) || 0,
+    };
+  });
+}
+
 function serPanel(p, ind) {
   let s = ind + '<panel' + passthrough(p) + '>\n';
   s += serContour(p.contour, ind + ' ', 'contour');
@@ -123,7 +149,15 @@ function serNode(n, ind) {
     }
     s += ind + ' </elastic>\n';
   }
-  if (n.fast) { s += ind + ' <fast' + passthrough(n.fast) + '>\n' + serHoles(n.fast.holes, ind + '  ') + ind + ' </fast>\n'; }
+  if (n.fast) {
+    // Форма сверления: fast.holes (model.xml) либо fast.drill (нативный .b3d).
+    // Габарит тела формы (fast.box/fastBox) — атрибут box: «minx;miny;minz;maxx;maxy;maxz»,
+    // иначе при снапшоте вкладки он теряется и writer пишет нулевые Min/Max.
+    const box = (n.fast && n.fast.box) || n.fastBox;
+    const boxAttr = box && box.min && box.max ? A('box', v3(box.min) + ';' + v3(box.max)) : '';
+    const fh = (n.fast.holes && n.fast.holes.length) ? n.fast.holes : drillToHoles(n.fast.drill);
+    s += ind + ' <fast' + passthrough(n.fast) + boxAttr + '>\n' + serHoles(fh, ind + '  ') + ind + ' </fast>\n';
+  }
   if (n.body) {
     const b = n.body;
     s += ind + ' <body' + passthrough(b) + '>\n';

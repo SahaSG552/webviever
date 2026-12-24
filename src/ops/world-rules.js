@@ -32,10 +32,9 @@ export function worldOf(e) {
   if (m.entityId) return { kind: 'owner', id: String(m.entityId) };
   if (m.role === 'cut') return { kind: 'cut', id: 'cut:' + (m.idx != null ? m.idx : 0) };
   if (m.role === 'hole') return { kind: 'hole', id: 'hole:' + (m.idx != null ? m.idx : 0) };
-  // Сечение паза — СВОЙ мир: оно лежит на грани панели ровно там же, где
-  // начинается траектория, и в общем мире «cut:idx» склеилось бы с её вершинами.
-  // Приставка «cut:» обязательна: изоляция миров и «самый строгий мир»
-  // (worldsCompatible, worldMapOfPoints) смотрят именно на префиксы cut:/hole:.
+  // ЛЕГАСИ: старые сессии могли содержать сущности role='profile' и мир
+  // cut:idx:prof. Новый редактор хранит сечение только в cut.prof и не создаёт
+  // такие сущности; ветка оставлена, чтобы удалять legacy данные при open.
   if (m.role === 'profile') return { kind: 'cut', id: 'cut:' + (m.idx != null ? m.idx : 0) + ':prof' };
   if (m.loop != null) return { kind: 'contour', id: 'contour:' + m.loop };
   return { kind: WORLD_FREE, id: WORLD_FREE };

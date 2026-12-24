@@ -2,7 +2,7 @@
 agent_id: "ui2d"
 area: "2D-редактор (src/sketch/**, src/draw/**)"
 goal: "2D-редактор соответствует дизайн-системе: токены, иконки, a11y — без литералов цветов вне tokens.css."
-barrier: "Не ломать работающий 2D: панели 3D в 2D-режиме скрываются автоматически (main3dPanelIds), новые панели 2D — префикс sk- и temp: true (§panels-layout)."
+barrier: "Не ломать работающий 2D: панели имеют независимые scope main/sketch через setPanelScope; новые панели 2D регистрируются с scope:'sketch' (§panels-layout)."
 sample: "Аудит по docs/agents/ui-design.md на основных сценах 2D-редактора; скриншоты до/после правок."
 criterion: "Правки только по токенам/иконкам из src/ui/design/; a11y-проверка (@ui-sdk/core); npm run build и node --test 'tools/*.test.mjs' зелёные (2162/2160/0)."
 task: "Аудит 2D по docs/agents/ui-design.md (токены, иконки, a11y) с правками и скриншотами."

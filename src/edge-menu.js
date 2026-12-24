@@ -13,6 +13,7 @@
 
 import { facesOfPanel } from './sketch/contours.js';
 import { assignButtsTo, replaceButts, clearButts } from './sketch/edgeops.js';
+import { pushModal } from './ui/modals.js';
 
 const el = (tag, cls, text) => {
   const d = document.createElement(tag);
@@ -56,9 +57,10 @@ export function openEdgeMenu({ x, y, edge, nodes, api }) {
   m.style.top = Math.min(y, window.innerHeight - 300) + 'px';
   document.body.appendChild(m);
 
-  const close = () => { m.remove(); document.removeEventListener('click', hide, true); document.removeEventListener('keydown', onKey, true); };
+  let unpush = null;
+  const close = () => { if (unpush) unpush(); m.remove(); document.removeEventListener('click', hide, true); };
   const hide = (ev) => { if (!m.contains(ev.target)) close(); };
-  const onKey = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); close(); } };
+  unpush = pushModal(close);
 
   const node0 = nodes[0];
   const panel0 = node0 && node0.panel;
@@ -260,6 +262,5 @@ export function openEdgeMenu({ x, y, edge, nodes, api }) {
   }
 
   document.addEventListener('click', hide, true);
-  document.addEventListener('keydown', onKey, true);
   return m;
 }

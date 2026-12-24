@@ -18,6 +18,7 @@ import { rubberLinearPreview } from '../rubber.js';
 import { entityToolGhost } from './entitypreview.js';
 import { loopsOf } from '../shapeops.js';
 import { booleanPrims, primsToPoints } from '../geom2d.js';
+import { rotationDeltaDeg } from '../modify.js';
 
 /** ALL entries of state.tmp are sketch points (finite numeric x/y).
  *  В state.tmp могут лежать НЕ точки: сущности (auxParallel/auxNormal/bisector —
@@ -166,10 +167,10 @@ function dimChainSegGhost(a, b, cursor, axis, offset, side, basePoint) {
  */
 export function createPointerHandlers(deps) {
   const {
-    state, hist, M, project, selectInBoxLocal, openCtxMenuAt,
+    state, hist, M, sectionHistory, project, selectInBoxLocal, openCtxMenuAt,
     snapPoints, solveNow, conflictNames, refreshSelectionInfo, toast, draw,
     gripsInBox, gripId, boxSelectUnits, isSolid, applyBoxSelection,
-    view3d, cmdBar, cmd, localOf, screenOf, screenPos, isManipulating, snapPoint,
+    view3d, cmdBar, cmd, localOf, screenOf, screenPos, isManipulating, snapPoint, clearTempPoints,
     pickEdgeAt, livePanel, pickGrip, GRIP_PX, pickEntity,
     arcThrough3, circumcircle3, arcCenterAt, FAM, slotPreviewPolys, usDist,
     solveDrag, setArcRadius, setCircleRadius, fail,
@@ -183,21 +184,32 @@ export function createPointerHandlers(deps) {
     setActiveEntity, cancel, setFace, applyJoin, circleToArc, resetSplit2,
     clearNonDriving, refreshPanel, modPrompt, setupPatternParams,
     buildDimChain, commitCutout, fitAll, removeSelectedNodes, finishChain,
-    moveDimLineTo,
+    moveDimLineTo, confirmCommand, dimsInBox,
   } = deps;
 
   function up(ev) {
     if (state.pan) {
-      // ПКМ-клик (без перетаскивания) — контекстное меню (итерация 45);
-      // ПКМ-перетаскивание — панорама (как в CAD).
+      // ПКМ: перетаскивание — панорама; клик без движения:
+      //   - при активной команде — подтверждение (Rhino: ПКМ = Enter)
+      //   - в select-режиме — контекстное меню
       const p = state.pan;
       state.pan = null;
       if (p.btn === 2 && Math.hypot(ev.clientX - p.x, ev.clientY - p.y) < 4) {
-        openCtxMenuAt(ev.clientX, ev.clientY);
+        const hasCommand = (state.session && !state.session.done)
+          || (state.tool === 'polyline' || state.tool === 'spline') && state.tmp.length > 1
+          || state.tool === 'join' && state.join && state.join.ids && state.join.ids.length >= 2;
+        if (hasCommand && confirmCommand) {
+          confirmCommand();
+        } else {
+          openCtxMenuAt(ev.clientX, ev.clientY);
+        }
       }
       return;
     }
     if (!state.drag) return;
+    // Перетаскивание/рамка — законченный жест. Временные опоры не должны
+    // переживать его и оставаться доступными привязкам в покое.
+    if (clearTempPoints) clearTempPoints();
     if (state.drag.box) {
       const d = state.drag;
       const b = state.selBox;
@@ -230,6 +242,19 @@ export function createPointerHandlers(deps) {
             : boxSelectUnits(deps.sk(), b, mode).filter(e => isSolid(e)).map(e => e.id);
           state.sel = applyBoxSelection(state.sel, ids,
             d.ctrl && !d.shift ? 'remove' : d.shift && !d.ctrl ? 'add' : 'replace');
+          /* РАМКА ПО РАЗМЕРАМ: находим размеры в рамке и выбираем первый.
+             (Полноценное multi-select размеров — отдельная задача.) */
+          if (dimsInBox) {
+            const dimIds = dimsInBox(deps.sk(), b, mode);
+            if (dimIds.length) {
+              state.activeDim = dimIds[0];
+              if (dimIds.length > 1) {
+                toast(`В рамке ${dimIds.length} размеров — выбран первый`, 'info');
+              }
+            } else if (!d.shift && !d.ctrl) {
+              state.activeDim = null;
+            }
+          }
         }
       }
       hist.sync();
@@ -241,8 +266,18 @@ export function createPointerHandlers(deps) {
     const dragIds = state.drag.ids && state.drag.ids.length
       ? state.drag.ids.slice()
       : (state.drag.point != null ? [state.drag.point] : []);
+    // Сохраняем info о перетаскивании размера до очистки state.drag:
+    // клик без движения по ручке размера — это ВЫДЕЛЕНИЕ размера.
+    const wasDimGrip = state.drag.dimGrip || null;
+    const wasDimId = state.drag.dimId != null ? state.drag.dimId : null;
     state.drag = null;
     state.snapExclude = null;
+    // Клик по ручке размера без перетаскивания — выбираем размер.
+    if (wasDimGrip && wasDimId != null && !moved) {
+      state.activeDim = wasDimId;
+      draw();
+      if (refreshSelectionInfo) refreshSelectionInfo();
+    }
     /* СКЛЕЙКА совпавших точек (FluidCAD §4.14): узел, опущенный на другой узел,
        становится с ним ОДНОЙ точкой — контур без «шва». Склеиваются только
        кластеры, которых касается перенесённый узел. */
@@ -283,6 +318,7 @@ export function createPointerHandlers(deps) {
     }
     const raw = localOf(ev);
     if (!raw) return;
+    state.cursorRaw = raw;
     /* Привязки — только при МАНИПУЛЯЦИИ (Rhino/БАЗИС): активная команда
        (сессия), перетаскивание или выбранный инструмент построения/правки.
        На простое движение курсора привязка не считается и не рисуется —
@@ -302,6 +338,18 @@ export function createPointerHandlers(deps) {
       syncSessionPreview(state);   // P0-1: ghost сессии → state.preview* для draw()
       draw();
       return;
+    }
+    /* Выносные линии кромок: подпись под курсором подсвечивается. */
+    if (state.leaderLabels && state.leaderLabels.length && !state.drag) {
+      const sp = screenPos(ev);
+      let hl = null;
+      for (const lbl of state.leaderLabels) {
+        if (sp.x >= lbl.x && sp.x <= lbl.x + lbl.w && sp.y >= lbl.y && sp.y <= lbl.y + lbl.h) {
+          hl = lbl.buttIndex;
+          break;
+        }
+      }
+      if (hl !== state.hoverLeader) { state.hoverLeader = hl; draw(); }
     }
     /* Кромка (Ф6): ребро под курсором подсвечивается до клика. */
     if (state.tool === 'edge') {
@@ -588,19 +636,37 @@ export function createPointerHandlers(deps) {
       draw();
       return;
     }
-    /* ЖИВОЙ ПРЕДПРОСМОТР перемещения/поворота: после базовой точки объект
-       едет за курсором (AutoCAD MOVE: base point → объект следует за курсором
-       → клик фиксирует). Числовой ввод в панели параметров — параллельно. */
-    if ((state.tool === 'move' || state.tool === 'rotate') && state.moveState && state.moveState.phase === 1) {
+    /* ЖИВОЙ ПРЕДПРОСМОТР перемещения: после базовой точки объект едет за
+       курсором (AutoCAD MOVE: base point → объект следует за курсором → клик
+       фиксирует). Числовой ввод в панели параметров — параллельно. */
+    if (state.tool === 'move' && state.moveState && state.moveState.phase === 1) {
       const MV = state.moveState;
-      if (state.tool === 'move') {
-        const dx = s.x - MV.base.x, dy = s.y - MV.base.y;
-        previewMove(MV, dx, dy);
-        cmd.paramValue(`${dx.toFixed(2)} ${dy.toFixed(2)}`);
-      } else {
-        const a = Math.atan2(s.y - MV.base.y, s.x - MV.base.x) * 180 / Math.PI;
-        previewRotate(MV, a);
-        cmd.paramValue(a.toFixed(2));
+      const dx = s.x - MV.base.x, dy = s.y - MV.base.y;
+      previewMove(MV, dx, dy);
+      cmd.paramValue(`${dx.toFixed(2)} ${dy.toFixed(2)}`);
+      draw();
+      return;
+    }
+    /* Rhino ROTATE: base point → опорный вектор → угол. Пока выбирается
+       опорный вектор, объект НЕ вращается: показываем только луч от базы к
+       курсору. После вектора Fi — дельта относительно этого вектора. */
+    if (state.tool === 'rotate' && state.moveState && state.moveState.phase > 0) {
+      const MV = state.moveState;
+      state.cursor = raw;
+      state.previewShape = null;
+      state.previewPolys = null;
+      if (MV.phase === 1) {
+        state.preview = MV.base && s ? [MV.base, s] : null;
+        draw();
+        return;
+      }
+      if (MV.reference && MV.base && s) {
+        state.preview = null;
+        const a = rotationDeltaDeg(MV.base, MV.reference, s);
+        if (a != null) {
+          previewRotate(MV, a);
+          cmd.paramValue(a.toFixed(2));
+        }
       }
       draw();
       return;
@@ -874,6 +940,65 @@ export function createPointerHandlers(deps) {
       }
     }
     if (isField) return;
+
+    /* Набор команды (Rhino): вне активной команды и вне текстового поля
+       печать символа фокусирует командную строку и вставляет символ.
+       Автодополнение появляется сразу; Enter выбирает лучший вариант,
+       стрелки — навигация по списку, Esc — отмена. */
+    const noActiveCommand = !(state.session && !state.session.done)
+      && (!state.tool || state.tool === 'select');
+    if (noActiveCommand && cmdBar && cmdBar.focusCommandWithText
+      && !ev.ctrlKey && !ev.metaKey && !ev.altKey
+      && ev.key && ev.key.length === 1 && /[\p{L}\p{N}]/u.test(ev.key)) {
+      cmdBar.focusCommandWithText(ev.key);
+      ev.stopPropagation();
+      ev.preventDefault();
+      return;
+    }
+
+    /* Алиасы параметров команды (Rhino: _Radius, _Diameter, _Distance).
+       При активной команде и фокусе вне текстового поля нажатие алиаса
+       фокусирует соответствующее поле параметров в нижней полосе. */
+    if (cmdBar && cmdBar.hasParams() && cmdBar.focusParamByAlias
+      && !ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key && ev.key.length === 1) {
+      if (cmdBar.focusParamByAlias(ev.key)) {
+        ev.stopPropagation();
+        ev.preventDefault();
+        return;
+      }
+    }
+
+    if (state.target === 'section' && sectionHistory) {
+      const section = sectionHistory();
+      if (section && section.key && section.key(ev)) {
+        ev.stopPropagation(); ev.preventDefault(); return;
+      }
+      if (section && ev.key === 'Enter' && section.finish && section.finish()) {
+        ev.stopPropagation(); ev.preventDefault(); return;
+      }
+      if (section && ev.key === 'Escape' && section.cancel && section.cancel()) {
+        ev.stopPropagation(); ev.preventDefault(); return;
+      }
+      if (section && ev.key === 'Delete' && section.deleteSelection && section.deleteSelection()) {
+        ev.stopPropagation(); ev.preventDefault(); return;
+      }
+    }
+    /* В цели «Сечение» история принадлежит отдельному редактору, а не скетчу
+       детали. Маршрутизируем физические Ctrl+Z/Y (в том числе в русской
+       раскладке), чтобы не отменять чужую геометрию. */
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && state.target === 'section' && sectionHistory) {
+      const hk = String(ev.key || '').toLowerCase();
+      const code = String(ev.code || '');
+      const isSectionHistory = (letter, physical) => hk === letter || code === physical;
+      const section = sectionHistory();
+      if (section && (isSectionHistory('z', 'KeyZ') || isSectionHistory('y', 'KeyY'))) {
+        ev.stopPropagation(); ev.preventDefault();
+        if (isSectionHistory('z', 'KeyZ')) {
+          if (ev.shiftKey) section.redo(); else section.undo();
+        } else section.redo();
+        return;
+      }
+    }
     /* TAB / SHIFT+TAB — переход по ОПЦИЯМ КОМАНДЫ (AutoCAD: опции команды
        перебираются клавишей Tab; Shift+Tab — обратно). Работает, когда фокус
        на холсте: поля параметров (R, сторона, режим, …) подхватывают фокус по
@@ -886,15 +1011,19 @@ export function createPointerHandlers(deps) {
     // история: Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z)
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
       const hk = String(ev.key || '').toLowerCase();
-      if (hk === 'z') { ev.stopPropagation(); ev.preventDefault(); if (ev.shiftKey) hist.redo(); else hist.undo(); return; }
-      if (hk === 'y') { ev.stopPropagation(); ev.preventDefault(); hist.redo(); return; }
+      const code = String(ev.code || '');
+      // Раскладка не должна ломать хоткеи: в русской раскладке физическая
+      // клавиша Z приходит как «я», Y — как «н». code — стабильный идентификатор.
+      const isHotkey = (letter, physical) => hk === letter || code === physical;
+      if (isHotkey('z', 'KeyZ')) { ev.stopPropagation(); ev.preventDefault(); if (ev.shiftKey) hist.redo(); else hist.undo(); return; }
+      if (isHotkey('y', 'KeyY')) { ev.stopPropagation(); ev.preventDefault(); hist.redo(); return; }
       // Ctrl+A — «выделить всё» (БАЗИС §5.9)
-      if (hk === 'a' && !ev.shiftKey) { ev.stopPropagation(); ev.preventDefault(); selectAll(); return; }
+      if (isHotkey('a', 'KeyA') && !ev.shiftKey) { ev.stopPropagation(); ev.preventDefault(); selectAll(); return; }
       // Ctrl+S в 2D-режиме: ПРАВКИ ПРИМЕНЯЮТСЯ к детали, редактор закрывается.
       // ФАЙЛ НЕ ПИШЕТСЯ — выгрузка model.xml это отдельное действие в 3D-режиме
       // (Ctrl+S / «Сохранить в файл»). Раньше кнопка/хоткей чертежа выбрасывали
       // файл без спроса (жалоба пользователя).
-      if (hk === 's' && !ev.shiftKey) {
+      if (isHotkey('s', 'KeyS') && !ev.shiftKey) {
         ev.stopPropagation(); ev.preventDefault();
         saveModel();
         return;
@@ -908,7 +1037,7 @@ export function createPointerHandlers(deps) {
       // потом — выделение, и только затем закрываем редактор.
       if (state.tmp.length || state.pick != null || state.rubber || state.drag
         || (state.session && state.session.idx > 0)
-        || (state.moveState && state.moveState.phase === 1)
+        || (state.moveState && state.moveState.phase > 0)
         || (state.mod && state.mod.phase > 0)) {
         cancelStep();
         toast('Шаг отменён');
@@ -933,10 +1062,18 @@ export function createPointerHandlers(deps) {
       cancel();
       return;
     }
-    // SPACE — переключить сторону (лицевая ↔ обратная): данные те же, меняется камера и набор правки
+    // SPACE — подтверждение активной команды (Rhino: Space = Enter).
+    // Если команды нет — переключение стороны (лицевая ↔ обратная).
     if (ev.key === ' ' || ev.code === 'Space') {
       ev.stopPropagation(); ev.preventDefault();
-      setFace(deps.face() === 'top' ? 'bottom' : 'top');
+      const hasCommand = (state.session && !state.session.done)
+        || ((state.tool === 'polyline' || state.tool === 'spline') && state.tmp.length > 1)
+        || (state.tool === 'join' && state.join && state.join.ids && state.join.ids.length >= 2);
+      if (hasCommand && confirmCommand) {
+        confirmCommand();
+      } else {
+        setFace(deps.face() === 'top' ? 'bottom' : 'top');
+      }
       return;
     }
     if (ev.key === 'Enter' && state.tool === 'join') {
@@ -977,6 +1114,7 @@ export function createPointerHandlers(deps) {
         MS.ids = [...state.sel];
         if (!MS.ids.length) { fail('Сначала выберите объекты'); return; }
         MS.phase = 1;
+        MS.ghostSk = JSON.parse(JSON.stringify(deps.sk()));
         cmd.set(1, modPrompt(MS));
         draw(); return;
       }
@@ -1027,6 +1165,22 @@ export function createPointerHandlers(deps) {
     if ((ev.key === 'Delete' || ev.key === 'Backspace') && state.nodeEdit && state.nodeEdit.sel.size) {
       ev.stopPropagation();
       removeSelectedNodes();
+      return;
+    }
+    /* Размер выбран (state.activeDim) — Delete удаляет его. */
+    if ((ev.key === 'Delete' || ev.key === 'Backspace') && state.activeDim != null) {
+      ev.stopPropagation();
+      const dimId = state.activeDim;
+      const d = (deps.sk().dims || []).find(x => x && x.id === dimId);
+      if (d) {
+        deps.sk().dims = deps.sk().dims.filter(x => x.id !== dimId);
+        state.activeDim = null;
+        if (solveNow) solveNow();
+        if (hist) hist.sync();
+        if (draw) draw();
+        if (refreshSelectionInfo) refreshSelectionInfo();
+        if (toast) toast('Размер удалён', 'ok');
+      }
       return;
     }
     if ((ev.key === 'Delete' || ev.key === 'Backspace') && state.sel.size) {

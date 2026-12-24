@@ -51,7 +51,7 @@ const panelVisible = (page, pid) => page.evaluate(p => {
   const page = await open();
   const has = await page.evaluate(() => {
     const el = document.querySelector('.panel[data-pid="info"] .pclose');
-    return !!el && el.textContent.trim() === '×';
+    return !!el && el.title === 'Скрыть панель' && !!el.querySelector('svg');
   });
   check('панель: в заголовке «Свойства» есть крестик «×»', has);
 

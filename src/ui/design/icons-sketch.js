@@ -224,5 +224,105 @@ export const SKETCH_ICON_DRAWINGS = {
     `<path d="M2.9 13.1 5.1 10.9M18.9 13.1 21.1 10.9"/>`,
   dimHorizontal:
     `<g data-role="sub"><path d="M4 7v10M20 7v10M4 12h16"/></g>` +
-    `<path d="M2.9 13.1 5.1 10.9M18.9 13.1 21.1 10.9"/>`
+    `<path d="M2.9 13.1 5.1 10.9M18.9 13.1 21.1 10.9"/>`,
+  dimOrdinate:
+    `<g data-role="sub"><path d="M4 3v18M4 12h16"/></g>` +
+    `<path d="M2.9 13.1 5.1 10.9"/>` +
+    `<circle cx="20" cy="12" r="1.5" data-role="solid"/>`,
+  leader:
+    `<path d="M4 20 12 12l8-8"/>` +
+    `<circle cx="4" cy="20" r="1.5" data-role="solid"/>` +
+    `<path d="M14 4h6v6" data-role="sub"/>`,
+
+  /* ───────── анализ ───────── */
+
+  distance:
+    `<path d="M4 12h16"/>` +
+    `<g data-role="sub"><path d="M4 9v6M20 9v6"/></g>` +
+    `<circle cx="4" cy="12" r="1.5" data-role="solid"/>` +
+    `<circle cx="20" cy="12" r="1.5" data-role="solid"/>`,
+
+  area:
+    `<path d="M4 4h16v16H4Z" data-fill/>` +
+    `<path d="M4 4h16v16H4Z"/>` +
+    `<path d="M8 8h8v8H8Z" data-role="sub"/>`,
+
+  length:
+    `<path d="M4 18 20 6"/>` +
+    `<g data-role="sub"><path d="M4 20h16"/></g>` +
+    `<circle cx="4" cy="18" r="1.2" data-role="solid"/>` +
+    `<circle cx="20" cy="6" r="1.2" data-role="solid"/>`,
+
+  boundingbox:
+    `<rect x="4" y="4" width="16" height="16" data-role="sub"/>` +
+    `<path d="M4 4l4 4M20 4l-4 4M4 20l4-4M20 20l-4-4"/>` +
+    `<rect x="8" y="8" width="8" height="8"/>`,
+
+  areacentroid:
+    `<path d="M4 4h16v16H4Z" data-fill/>` +
+    `<path d="M4 4h16v16H4Z"/>` +
+    `<circle cx="12" cy="12" r="2" data-role="solid"/>` +
+    `<g data-role="sub"><path d="M12 6v12M6 12h12"/></g>`,
+
+  /* ───────── примитивы создания (Rhino: Point, Text, Hatch) ───────── */
+
+  point:
+    `<circle cx="12" cy="12" r="3"/>` +
+    `<g data-role="guide"><path d="M12 3v18M3 12h18"/></g>` +
+    `<circle cx="12" cy="12" r="1" data-role="solid"/>`,
+
+  text:
+    `<path d="M5 5h14M12 5v14M9 19h6"/>` +
+    `<g data-role="sub"><path d="M5 9h14M5 15h14"/></g>`,
+
+  hatch:
+    `<rect x="3.5" y="3.5" width="17" height="17"/>` +
+    `<g data-role="sub"><path d="M3.5 8.5h17M3.5 13.5h17M3.5 18.5h17"/></g>` +
+    `<g data-role="guide"><path d="M8.5 3.5v17M13.5 3.5v17M18.5 3.5v17"/></g>`,
+
+  /* ───────── редактирование кривых (Rhino Curve Tools) ───────── */
+
+  rebuild:
+    `<path d="M4 12a8 8 0 1 1 2.3 5.7"/>` +
+    `<path d="M4 12l-2 2M4 12l2-2" data-role="sub"/>` +
+    `<circle cx="12" cy="12" r="2" data-role="solid"/>`,
+
+  fair:
+    `<path d="M3.5 16.5C7 7 11.5 6 14.5 11.5s4 5 6 1"/>` +
+    `<g data-role="sub"><path d="M3.5 18.5h17"/></g>` +
+    `<g data-role="guide"><path d="M3.5 12h17"/></g>`,
+
+  match:
+    `<path d="M3.5 16.5C7 7 11.5 6 14.5 11.5"/>` +
+    `<path d="M9.5 18.5C13 9 17.5 8 20.5 13.5" data-role="sub"/>` +
+    `<g data-role="move"><path d="M12 5h5M14.5 3l2.5 2-2.5 2"/></g>`,
+
+  fitcrv:
+    `<path d="M3.5 16.5C7 7 11.5 6 14.5 11.5s4 5 6 1"/>` +
+    `<g data-role="solid"><circle cx="3.5" cy="16.5" r="1"/><circle cx="9" cy="9" r="1"/><circle cx="14.5" cy="11.5" r="1"/><circle cx="20.5" cy="12.5" r="1"/></g>`,
+
+  simplifycrv:
+    `<path d="M3.5 16.5C5 12 7 9 9 9s4 3 6 3 4-2 5.5-2"/>` +
+    `<g data-role="sub"><path d="M3.5 18.5C5 14 7 11 9 11s4 3 6 3 4-2 5.5-2"/></g>` +
+    `<g data-role="move"><path d="M12 5l3 3-3 3"/></g>`,
+
+  blendcrv:
+    `<path d="M3.5 16.5C5 12 7 10 9 10"/>` +
+    `<path d="M15 10c2 0 4 2 5.5 6.5" data-role="sub"/>` +
+    `<path d="M9 10c2 0 4 0 6 0" data-role="solid"/>` +
+    `<circle cx="9" cy="10" r="1" data-role="solid"/><circle cx="15" cy="10" r="1" data-role="solid"/>`,
+
+  flip:
+    `<path d="M3.5 16.5C7 7 11.5 6 14.5 11.5s4 5 6 1"/>` +
+    `<g data-role="move"><path d="M12 5l-3 3 3 3M12 5l3 3-3 3"/></g>`,
+
+  insertknot:
+    `<path d="M3.5 16.5C7 7 11.5 6 14.5 11.5s4 5 6 1"/>` +
+    `<circle cx="12" cy="9" r="1.5" data-role="solid"/>` +
+    `<g data-role="move"><path d="M12 4v3M12 11v3"/></g>`,
+
+  removeknot:
+    `<path d="M3.5 16.5C7 7 11.5 6 14.5 11.5s4 5 6 1"/>` +
+    `<circle cx="12" cy="9" r="1.5" data-role="hidden"/>` +
+    `<g data-role="move"><path d="M10 7l4 4M14 7l-4 4"/></g>`,
 };

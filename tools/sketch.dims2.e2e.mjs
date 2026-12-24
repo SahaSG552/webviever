@@ -163,7 +163,7 @@ const selection = () => page.evaluate(() => [...window.__viewer.sketchMode.selec
 {
   await setTool('loop');
   await page.waitForTimeout(200);
-  const pressed = await page.getAttribute('.rcad-palette button[data-id="loop"]', 'aria-pressed');
+  const pressed = await page.getAttribute('.sk2d-tb button[data-id="loop"]', 'aria-pressed');
   check('инструмент «Выбрать контур» есть в палитре', pressed !== null);
 
   // кликаем по ребру контура детали
@@ -190,7 +190,7 @@ const selection = () => page.evaluate(() => [...window.__viewer.sketchMode.selec
 /* ================= 3. ГОРЯЧИЕ КЛАВИШИ ================= */
 {
   const toolOf = async () => page.evaluate(() => {
-    const el = document.querySelector('.rcad-palette button[aria-pressed="true"]');
+    const el = document.querySelector('.sk2d-tb button[aria-pressed="true"]');
     return el ? el.getAttribute('data-id') : null;
   });
   await page.keyboard.press('Shift+KeyY');

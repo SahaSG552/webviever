@@ -192,6 +192,92 @@ test('редактор сечения: пустой холст — contour() ===
   }
 });
 
+test('редактор сечения: локальные undo/redo возвращают нарисованную геометрию', () => {
+  const ed = createSectionEditor({ getThk: () => 16, getFront: () => 'bottom' });
+  try {
+    ed.setContext({ prof: null, front: 'bottom', thk: 16, idx: 0, own: true });
+    ed.setTool('line');
+    ed.addAt({ x: 0, y: 0 });
+    ed.addAt({ x: 10, y: 0 });
+    assert.equal(ed.state().count, 1);
+    assert.equal(ed.canUndo(), true);
+    assert.equal(ed.undo(), true);
+    assert.equal(ed.state().count, 0);
+    assert.equal(ed.redo(), true);
+    assert.equal(ed.state().count, 1);
+  } finally {
+    ed.destroy();
+  }
+});
+
+test('редактор сечения: очистку холста тоже можно отменить', () => {
+  const ed = createSectionEditor({ getThk: () => 16, getFront: () => 'bottom' });
+  try {
+    ed.setContext({ prof: null, front: 'bottom', thk: 16, idx: 0, own: true });
+    ed.setTool('rect');
+    ed.addAt({ x: 0, y: 0 });
+    ed.addAt({ x: 10, y: 6 });
+    assert.equal(ed.state().count, 4);
+    ed.clear();
+    assert.equal(ed.state().count, 0);
+    assert.equal(ed.undo(), true);
+    assert.equal(ed.state().count, 4);
+    assert.equal(ed.redo(), true);
+    assert.equal(ed.state().count, 0);
+  } finally {
+    ed.destroy();
+  }
+});
+
+test('редактор сечения: polyline накапливает точки до finish', () => {
+  const ed = createSectionEditor({ getThk: () => 16, getFront: () => 'bottom' });
+  try {
+    ed.setContext({ prof: null, front: 'bottom', thk: 16, idx: 0, own: true });
+    ed.setTool('polyline');
+    ed.addAt({ x: 0, y: 0 });
+    ed.addAt({ x: 10, y: 0 });
+    ed.addAt({ x: 10, y: 10 });
+    assert.equal(ed.state().count, 0, 'пока не завершена —entities ещё нет');
+    assert.equal(ed.finish(), true);
+    assert.equal(ed.state().count, 2);
+  } finally {
+    ed.destroy();
+  }
+});
+
+test('редактор сечения: circle/ellipse/spline превращаются в контур prof', () => {
+  const ed = createSectionEditor({ getThk: () => 16, getFront: () => 'bottom' });
+  try {
+    ed.setContext({ prof: null, front: 'bottom', thk: 16, idx: 0, own: true });
+    ed.setTool('circle');
+    ed.addAt({ x: 0, y: 0 });
+    ed.addAt({ x: 10, y: 0 });
+    const circle = ed.contour();
+    assert.equal(circle.elems.length, 4);
+    assert.ok(circle.elems.every(e => e.t === 'arc'));
+    assert.equal(circle.closed, true);
+
+    ed.setContext({ prof: null, front: 'bottom', thk: 16, idx: 0, own: true });
+    ed.setTool('ellipse');
+    ed.addAt({ x: 0, y: 0 });
+    ed.addAt({ x: 10, y: 6 });
+    const ellipse = ed.contour();
+    assert.ok(ellipse.elems.length >= 32);
+    assert.ok(ellipse.elems.every(e => e.t === 'line'));
+    assert.equal(ellipse.closed, true);
+
+    ed.setContext({ prof: null, front: 'bottom', thk: 16, idx: 0, own: true });
+    ed.setTool('spline');
+    ed.addAt({ x: 0, y: 0 });
+    ed.addAt({ x: 10, y: 0 });
+    ed.addAt({ x: 10, y: 10 });
+    assert.equal(ed.finish(), true);
+    assert.ok(ed.contour().elems.length > 2);
+  } finally {
+    ed.destroy();
+  }
+});
+
 test('редактор сечения: контекст с готовым сечением — контур читается обратно', () => {
   const ed = createSectionEditor({ getThk: () => 16, getFront: () => 'bottom' });
   try {
@@ -204,23 +290,70 @@ test('редактор сечения: контекст с готовым сеч
   }
 });
 
-test('редактор сечения: новое построение ЗАМЕНЯЕТ прежний контур (сечение — один контур)', () => {
+test('редактор сечения: новое построение не стирает геометрию, новое выделяется', () => {
   const ed = createSectionEditor({ getThk: () => 16, getFront: () => 'bottom' });
   try {
-    /* в редактор загружен профиль операции (10×12) */
     ed.setContext({ prof: rect(0, 0, 10, 12), front: 'bottom', thk: 16, idx: 0, own: true });
     assert.equal(ed.state().count, 4);
-    /* пользователь рисует прямоугольник 10×6 — он заменяет загруженный профиль,
-       иначе в модели ушли бы две фигуры (габарит считался бы по обеим) */
     ed.setTool('rect');
     ed.addAt({ x: 0, y: 0 });
     ed.addAt({ x: 10, y: 6 });
-    assert.equal(ed.state().count, 4);
+    assert.equal(ed.state().count, 8, 'исходный профиль не должен стираться');
+    assert.equal(ed.state().selection.length, 4, 'новый прямоугольник выбран');
     const prof = ed.contour();
     assert.equal(prof.elems.length, 4);
     const bb = sectionBoundsOf(prof);
     assert.ok(Math.abs(bb.w - 10) < 1e-6, 'w=' + bb.w);
     assert.ok(Math.abs(bb.h - 6) < 1e-6, 'h=' + bb.h);
+  } finally {
+    ed.destroy();
+  }
+});
+
+test('редактор сечения: move преобразует профиль и undo/redo работают', () => {
+  const ed = createSectionEditor({ getThk: () => 16, getFront: () => 'bottom' });
+  try {
+    ed.setContext({ prof: rect(0, 0, 10, 6), front: 'bottom', thk: 16, idx: 0, own: true });
+    ed.selectAll();
+    ed.setTool('move');
+    ed.addAt({ x: 20, y: 20 });
+    ed.addAt({ x: 30, y: 20 });
+    const moved = ed.contour();
+    assert.ok(Math.abs(moved.elems[0].p1.x - 10) < 1e-6, JSON.stringify(moved.elems[0]));
+    assert.ok(Math.abs(moved.elems[0].p1.y) < 1e-6, JSON.stringify(moved.elems[0]));
+    assert.equal(ed.undo(), true);
+    assert.ok(Math.abs(ed.contour().elems[0].p1.x) < 1e-6);
+    assert.equal(ed.redo(), true);
+    assert.ok(Math.abs(ed.contour().elems[0].p1.x - 10) < 1e-6);
+  } finally {
+    ed.destroy();
+  }
+});
+
+test('редактор сечения: линейный размер создаётся и удаляется', () => {
+  const ed = createSectionEditor({ getThk: () => 16, getFront: () => 'bottom' });
+  try {
+    ed.setContext({ prof: rect(0, 0, 10, 6), front: 'bottom', thk: 16, idx: 0, own: true });
+    ed.setTool('dim', 'dimlinear');
+    ed.addAt({ x: 0, y: 0 });
+    ed.addAt({ x: 10, y: 0 });
+    ed.addAt({ x: 5, y: -5 });
+    assert.equal(ed.state().dims, 1);
+    assert.equal(ed.state().activeDim, 1);
+    assert.equal(ed.deleteSelection(), true);
+    assert.equal(ed.state().dims, 0);
+  } finally {
+    ed.destroy();
+  }
+});
+
+test('редактор сечения: ограничение применяется к выбранному отрезку', () => {
+  const ed = createSectionEditor({ getThk: () => 16, getFront: () => 'bottom' });
+  try {
+    ed.setContext({ prof: rect(0, 0, 10, 6), front: 'bottom', thk: 16, idx: 0, own: true });
+    ed.setSelection([1]);
+    assert.equal(ed.applyConstraint('horizontal', 1), 1);
+    assert.equal(ed.state().constraints, 1);
   } finally {
     ed.destroy();
   }

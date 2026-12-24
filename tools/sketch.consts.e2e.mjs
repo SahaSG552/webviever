@@ -62,7 +62,7 @@ const dragM = async (x0, y0, x1, y1) => {
   await page.waitForTimeout(220);
 };
 const pickTool = async id => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(150);
 };
 const entIds = () => page.evaluate(() => window.__viewer.sketchMode.sketch.entities.map(e => e.id));
@@ -162,7 +162,7 @@ check('в панели есть кнопка снятия', !!panel && panel.but
 const before = (await cons()).length;
 await page.evaluate(() => {
   const p = document.querySelector('[data-pid="sk-cons"]');
-  const b = [...(p.querySelector('.pbody') || p).querySelectorAll('button')].find(x => x.textContent.trim() === '×');
+  const b = [...(p.querySelector('.pbody') || p).querySelectorAll('button')].find(x => x.title.startsWith('Снять ограничение'));
   if (b) b.click();
 });
 await page.waitForTimeout(400);

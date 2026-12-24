@@ -31,7 +31,13 @@ function bandsInit(defs) {
     }
   } else {
     const inBands = new Set();
-    for (const b of bands.bands) { b.members = (b.members || []).filter(k => known.includes(k)); b.members.forEach(k => inBands.add(k)); }
+    // НЕ фильтруем members по known: динамически добавленные тулбары
+    // (2D-скетч: bv.sk2d.*) должны сохранять свою полосу между сеансами.
+    // Они не отрисуются, пока тулбар не в registry, но ключ останется.
+    for (const b of bands.bands) {
+      b.members = (b.members || []).filter(k => typeof k === 'string' && k.length > 0);
+      b.members.forEach(k => inBands.add(k));
+    }
     bands.bands = bands.bands.filter(b => b.members.length);
     for (const d of defs) if (!inBands.has(d.ls)) {
       let side = d.side;
@@ -211,6 +217,9 @@ export function isToolbarHidden(key) {
  * Размонтировать тулбар внешнего модуля (2D-редактор при выходе из скетча):
  * убрать из реестра и полосы, удалить элемент. Стейт в localStorage
  * сохраняется — при следующем монтировании раскладка восстановится.
+ * НЕ detach'им от полосы: ключ остаётся в band.members, чтобы при повторном
+ * монтировании тулбар вернулся в ту же полосу (2D-режим: выход/вход не
+ * сбрасывает положение полос).
  */
 export function unmountToolbar(key) {
   const i = registry.findIndex(x => x.key === key);
@@ -218,7 +227,7 @@ export function unmountToolbar(key) {
   const t = registry[i];
   if (t.api && t.api.el) t.api.el.remove();
   registry.splice(i, 1);
-  detachFromBand(key);
+  // Не detachFromBand(key) — оставляем ключ в band.members для восстановления
   renderBands();
 }
 
@@ -261,6 +270,27 @@ export function mergeBand(keys) {
   renderBands();
 }
 
+/**
+ * Собрать группу в отдельную полосу, не смешивая её с другими командами.
+ * Нужна при миграции старой компоновки: mergeBand не умеет разделить
+ * уже скомбинированную полосу, а все инструменты в одном ряду не помещаются.
+ * Чужие полосы и их члены сохраняются.
+ */
+export function groupBand(keys) {
+  if (!bands || !keys || keys.length < 2) return;
+  const current = bandOf(keys[0]);
+  if (!current) return;
+  const sameBand = keys.every(k => bandOf(k) === current);
+  if (sameBand && current.members.length === keys.length) return;
+  const target = {
+    id: 'b' + (bands.seq++), side: current.side || 'top',
+    vert: current.vert || false, members: [...keys], sizes: {}
+  };
+  for (const k of keys) detachFromBand(k);
+  bands.bands.push(target);
+  renderBands();
+}
+
 // ---------- общий каркас одной панели инструментов ----------
 export function makeToolbar(cfg) {
   const st = loadLS(cfg.ls, { collapsed: false });
@@ -291,6 +321,14 @@ export function makeToolbar(cfg) {
     if (b.sep) { const s = document.createElement('span'); s.className = 'sep'; body.appendChild(s); return; }
     const btn = document.createElement('button');
     btn.title = b.title;
+    // Стабильный адрес реестра для 2D-инструментов/панелей и e2e.
+    // entryId не пересекается с DOM id кнопки (b.id используется иначе).
+    if (b.entryId != null) {
+      btn.dataset.id = String(b.entryId);
+      btn.dataset.kind = b.entryKind || '';
+      if (b.entryKind === 'tool') btn.setAttribute('aria-pressed', 'false');
+    }
+    if (b.disabled) btn.disabled = true;
     // data-bid: «<полоса>:<подпись>» (напр. bv.filetb:Создать) — для
     // автоматизации/моста: клик по кнопке без поиска по DOM.
     btn.setAttribute('data-bid', (cfg.ls || '') + ':' + b.title);
@@ -341,7 +379,20 @@ export function makeToolbar(cfg) {
         setupMenuA11y(m, btn);
         setTimeout(() => document.addEventListener('click', hideMenu), 0);
       };
-      btn.addEventListener('click', menu);
+      /* Split-кнопка: основной клик выполняет команду, стрелка открывает
+         список вариантов. Раньше button всегда открывал menu, поэтому
+         onClick у инструментальных кнопок с variants никогда не вызывался. */
+      main.addEventListener('click', ev => {
+        ev.stopPropagation();
+        if (b.onClick) { b.onClick(ev); paint(); }
+        else menu(ev);
+      });
+      arr.addEventListener('click', ev => { ev.stopPropagation(); menu(ev); });
+      btn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        if (b.onClick) { b.onClick(ev); paint(); }
+        else menu(ev);
+      });
     } else {
       // обычная кнопка; b.cur() — иконка состояния (переключатель), b.id — для тестов/автоматизации;
       // b.label — текстовая кнопка (строка или функция) — «Сторона: А» и т.п.
@@ -383,7 +434,8 @@ export function makeToolbar(cfg) {
     };
     addEventListener('pointermove', mv); addEventListener('pointerup', up);
   });
-  head.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); showPanelsMenu(e.clientX, e.clientY); });
+  const panelScope = cfg.ls && cfg.ls.startsWith('bv.sk2d.') ? 'sketch' : 'main';
+  head.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); showPanelsMenu(e.clientX, e.clientY, panelScope); });
 
   addEventListener('resize', () => setTimeout(checkOverflow, 60));
   apply();
@@ -454,6 +506,17 @@ function addOverflowNav(el, body, scrollwrap) {
 // перетаскивание кнопок между тулбарами (полный кастом раскладки, персист bv.btnlayout)
 function btnLayoutLoad() { try { return JSON.parse(localStorage.getItem('bv.btnlayout') || '{}'); } catch (e) { return {}; } }
 function btnLayoutSave(m) { try { localStorage.setItem('bv.btnlayout', JSON.stringify(m)); } catch (e) {} }
+/** Индекс вставки кнопки в tbody по координате курсора (для reorder). */
+function btnInsertIndexAt(tbody, ev) {
+  const buttons = [...tbody.querySelectorAll(':scope > button')];
+  const horizontal = tbody.closest('.tb-band')?.classList.contains('h') !== false;
+  for (let i = 0; i < buttons.length; i++) {
+    const r = buttons[i].getBoundingClientRect();
+    if (horizontal ? ev.clientX < r.left + r.width / 2 : ev.clientY < r.top + r.height / 2) return i;
+  }
+  return buttons.length;
+}
+
 function enableBtnDrag(el, body, cfg) {
   body.querySelectorAll(':scope > button').forEach(btn => {
     if (!btn.dataset.bid) btn.dataset.bid = cfg.ls + ':' + (btn.title || btn.textContent.trim()).slice(0, 24);
@@ -483,12 +546,19 @@ function enableBtnDrag(el, body, cfg) {
         if (!moved) return; // обычный клик — штатное действие кнопки
         const under = document.elementFromPoint(ev.clientX, ev.clientY);
         const tgt = under && under.closest ? under.closest('.toolbar .tbody') : null;
-        if (tgt && btn.parentNode !== tgt) {
-          tgt.appendChild(btn);
-          const tgtBar = tgt.closest('.toolbar');
-          const tgtKey = (registry.find(x => x.api.el === tgtBar) || {}).key;
-          if (tgtKey) { const m = btnLayoutLoad(); m[btn.dataset.bid] = tgtKey; btnLayoutSave(m); }
-          notifyLayout();
+        if (tgt) {
+          // Индекс вставки по координате курсора (между кнопками, не только в конец)
+          const idx = btnInsertIndexAt(tgt, ev);
+          const buttons = [...tgt.querySelectorAll(':scope > button')].filter(b => b !== btn);
+          const ref = buttons[idx] || null;
+          if (ref) tgt.insertBefore(btn, ref);
+          else tgt.appendChild(btn);
+          if (btn.parentNode !== tgt || idx !== [...tgt.children].indexOf(btn)) {
+            const tgtBar = tgt.closest('.toolbar');
+            const tgtKey = (registry.find(x => x.api.el === tgtBar) || {}).key;
+            if (tgtKey) { const m = btnLayoutLoad(); m[btn.dataset.bid] = tgtKey; btnLayoutSave(m); }
+            notifyLayout();
+          }
         }
       };
       addEventListener('pointermove', mv); addEventListener('pointerup', up);
@@ -591,7 +661,9 @@ function dropToolbar(lskey, el, ev) {
   }
   if (targetBand && (!from || targetBand.id !== from.id)) {
     detachFromBand(lskey);
-    if (!targetBand.members.includes(lskey)) targetBand.members.push(lskey);
+    // Вставка в позицию курсора внутри целевой полосы (не только в конец)
+    const idx = bandIndexAt(targetBand, ev);
+    targetBand.members.splice(idx, 0, lskey);
     renderBands();
     return;
   }
@@ -692,16 +764,25 @@ const TOOLBAR_NAMES = [
   ['bv.toolbar', 'Виды', 'toolbar'], ['bv.filetb', 'Файл', 'toolbar'],
   ['bv.edittb', 'Редактирование', 'toolbar'], ['bv.draft3dtb', 'Построение 3D', 'toolbar'],
 ];
-function panelMenuNames() {
-  return [...panelMenuEntries().map((p) => [p.id, p.title, 'panel']), ...TOOLBAR_NAMES];
+const SKETCH_TOOLBAR_NAMES = [
+  ['bv.sk2d.viewtb', '2D: Вид', 'toolbar'], ['bv.sk2d.doctb', '2D: Документ', 'toolbar'],
+  ['bv.sk2d.snaptb', '2D: Привязки', 'toolbar'], ['bv.sk2d.edittb', '2D: Правка', 'toolbar'],
+  ['bv.sk2d.paneltb', '2D: Панели', 'toolbar'], ['bv.sk2d.drawtb', '2D: Рисование', 'toolbar'],
+  ['bv.sk2d.curvetb', '2D: Правка кривых', 'toolbar'], ['bv.sk2d.constructtb', '2D: Построения', 'toolbar'],
+  ['bv.sk2d.transtb', '2D: Трансформ', 'toolbar'], ['bv.sk2d.dimtb', '2D: Размеры', 'toolbar'],
+  ['bv.sk2d.constrainttb', '2D: Ограничения', 'toolbar'],
+];
+function panelMenuNames(scope = 'main') {
+  const toolbars = scope === 'sketch' ? SKETCH_TOOLBAR_NAMES : TOOLBAR_NAMES;
+  return [...panelMenuEntries(scope).map((p) => [p.id, p.title, 'panel']), ...toolbars];
 }
-function showPanelsMenu(x, y) {
+function showPanelsMenu(x, y, scope = 'main') {
   hideMenu();
   const m = document.createElement('div');
   m.id = 'tmenu';
   m.style.left = Math.min(x, innerWidth - 220) + 'px';
   m.style.top = Math.min(y, innerHeight - 220) + 'px';
-  for (const [id, title, kind] of panelMenuNames()) {
+  for (const [id, title, kind] of panelMenuNames(scope)) {
     const d = document.createElement('div');
     d.className = 'tmenu-item';
     const vis = kind === 'panel' ? isPanelVisible(id) : !isToolbarHidden(id);
@@ -740,7 +821,7 @@ function showPanelsMenu(x, y) {
   rs.innerHTML = icon('refresh') + '<span>Сбросить раскладку панелей</span>';
   rs.addEventListener('click', ev => {
     ev.stopPropagation();
-    resetLayout();
+    resetLayout(scope);
     hidePanels();
   });
   m.appendChild(rs);

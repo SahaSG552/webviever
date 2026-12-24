@@ -30,6 +30,7 @@
 // toast — только ошибки и подтверждения о построении.
 
 import { lineOf } from '../construct.js';
+import { rotationDeltaDeg } from '../modify.js';
 
 /**
  * Создать обработчик geometry-tool веток downInner
@@ -66,6 +67,7 @@ export function createGeomToolsHandler(deps) {
     pickEntity, fail, draw, toast, refreshPanel, solveNow,
     newMoveState, captureMovePoints, setupMoveParam,
     previewMove, previewRotate, commitMove,
+    unitOf, selectUnit, selectElements, toggleElement, addUnitToSel, removeUnitFromSel,
     parseWH, commitCutout,
     addXLine, parallelLines, normalLine, bisectors,
   } = deps;
@@ -86,12 +88,31 @@ export function createGeomToolsHandler(deps) {
       const MV = state.moveState || (state.moveState = newMoveState());
       if (MV.phase === 0) {
         if (MV.picking) {
-          // шаг выбора объектов: берём элемент (остальные — предустановленная выборка)
+          // шаг выбора объектов: та же единица выделения, что у select.
+          // Обычный клик по контуру берёт весь контур, Ctrl+Shift — элемент.
           const e = pickEntity(raw);
           if (!e) { fail('Укажите объект для перемещения'); draw(); return true; }
-          if (!ev.shiftKey) state.sel.clear();
-          state.sel.add(e.id);
-          state.selGranular = false;
+          const granular = !!(ev.ctrlKey && ev.shiftKey);
+          const wasGranular = state.selGranular;
+          const already = state.sel.has(e.id);
+          const unit = unitOf(sk, e);
+          state.selGranular = granular;
+          if (granular) {
+            if (wasGranular) toggleElement(sk, state, e.id);
+            else selectElements(sk, state, [e.id]);
+          } else if (wasGranular && already) {
+            // уже выбранный элемент не сбрасывает посегментную выборку
+          } else if (ev.ctrlKey) {
+            removeUnitFromSel(sk, unit);
+          } else if (ev.shiftKey) {
+            addUnitToSel(sk, unit);
+          } else {
+            selectUnit(sk, state, unit);
+          }
+          if (!state.sel.size) {
+            fail('Сначала выберите объекты');
+            draw(); return true;
+          }
           MV.ids = [...state.sel];
           MV.picking = false;
           cmd.set(1, 'Укажите базовую точку');
@@ -102,9 +123,27 @@ export function createGeomToolsHandler(deps) {
         MV.phase = 1;
         MV.pts = captureMovePoints(MV.ids);
         MV.snapshot = JSON.stringify(sk);
-        cmd.set(2, state.tool === 'move'
-          ? 'Укажите конечную точку (или введите Dx, Dy и Enter)'
-          : 'Укажите конечную точку (или введите угол Fi и Enter)');
+        MV.ghostSk = JSON.parse(MV.snapshot);
+        if (state.tool === 'rotate') {
+          // Rhino Rotate: объекты → базовая точка → опорный вектор → угол.
+          cmd.set(1, 'Укажите опорный вектор поворота (вторую точку)');
+          cmd.param(null);
+          draw(); return true;
+        }
+        cmd.set(2, 'Укажите конечную точку (или введите Dx, Dy и Enter)');
+        setupMoveParam(MV);
+        draw(); return true;
+      }
+      // Rhino Rotate: после базовой точки — опорный вектор, затем угол.
+      if (state.tool === 'rotate' && MV.phase === 1) {
+        if (Math.hypot(p.x - MV.base.x, p.y - MV.base.y) < 1e-6) {
+          fail('Опорный вектор поворота не может быть нулевым');
+          draw(); return true;
+        }
+        MV.reference = p;
+        MV.phase = 2;
+        state.preview = null;   // луч опорного вектора больше не нужен
+        cmd.set(2, 'Укажите точку поворота относительно опорного вектора (или введите Fi)');
         setupMoveParam(MV);
         draw(); return true;
       }
@@ -116,7 +155,8 @@ export function createGeomToolsHandler(deps) {
         commitMove(MV, `Перемещено: Dx ${dx.toFixed(1)}, Dy ${dy.toFixed(1)}`);
       } else {
         if (Math.hypot(p.x - MV.base.x, p.y - MV.base.y) < 1e-6) { fail('Нужен угол поворота'); draw(); return true; }
-        const a = Math.atan2(p.y - MV.base.y, p.x - MV.base.x) * 180 / Math.PI;
+        const a = rotationDeltaDeg(MV.base, MV.reference, p);
+        if (a == null || Math.abs(a) < 1e-6) { fail('Нужен угол поворота относительно опорного вектора'); draw(); return true; }
         previewRotate(MV, a);
         commitMove(MV, `Поворот: ${a.toFixed(1)}°`);
       }

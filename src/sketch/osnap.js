@@ -33,7 +33,9 @@ export const OSNAP = {
   END: 0x20000,
   PERPENDICULAR: 0x80000,
   TANGENT: 0x200000,
-  POINT: 0x8000000
+  POINT: 0x8000000,
+  REFERENCE_LINE: 0x1000000,
+  REFERENCE_MID: 0x2000000
 };
 
 /** Радиус pick-box по умолчанию, px (Rhino OsnapPickboxRadius). */
@@ -53,7 +55,9 @@ export const KIND_BIT = {
   midpoint: OSNAP.MIDPOINT,
   intersect: OSNAP.INTERSECTION,
   endpoint: OSNAP.END,
-  point: OSNAP.POINT
+  point: OSNAP.POINT,
+  referenceLine: OSNAP.REFERENCE_LINE,
+  referenceMid: OSNAP.REFERENCE_MID
 };
 
 /** Подпись режима — «пилюля» у курсора. */
@@ -69,7 +73,9 @@ export const OSNAP_LABEL = {
   [OSNAP.END]: 'конец',
   [OSNAP.PERPENDICULAR]: 'перпендикуляр',
   [OSNAP.TANGENT]: 'касательная',
-  [OSNAP.POINT]: 'точка'
+  [OSNAP.POINT]: 'точка',
+  [OSNAP.REFERENCE_LINE]: 'опорная линия',
+  [OSNAP.REFERENCE_MID]: 'середина опорной'
 };
 
 /**
@@ -83,6 +89,7 @@ export function snapEvent(cand, distPx) {
     x: cand.x,
     y: cand.y,
     id: cand.id,
+    reference: !!cand.reference,
     distPx
   };
 }
@@ -142,7 +149,7 @@ export function pickOsnap(cands, p, project, opts = {}) {
   for (const q of cands || []) {
     // on — WHITELIST: hot-клавиши (БАЗИС: «клавиша ограничивает набор»)
     // задают только разрешённые виды; постоянный набор state.snaps полон
-    if (opts.on && opts.on[q.kind] !== true) continue;
+    if (opts.on && opts.on[q.kind] !== true && !q.reference) continue;
     const s = project(q);
     const d = Math.hypot(s.x - pp.x, s.y - pp.y);
     if (d > pickbox) continue;

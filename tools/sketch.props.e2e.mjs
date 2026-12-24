@@ -53,7 +53,7 @@ const clickM = async (x, y) => {
   await page.waitForTimeout(140);
 };
 const pickTool = async id => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(160);
 };
 const setParam = async v => {
@@ -71,7 +71,7 @@ const geo = await page.evaluate(() => {
 const FX = geo.x0 - 600, FY = geo.y0 + 200;
 
 /* =============== 1. панель называется «Скетч» =============== */
-const palTitle = await page.getAttribute('.rcad-palette button[data-id="details"]', 'title');
+const palTitle = await page.getAttribute('.sk2d-tb button[data-id="details"]', 'title');
 check('палитра: панель «Детали» переименована в «Скетч»', (palTitle || '').includes('Скетч'), 'title=' + palTitle);
 
 await pickTool('details');

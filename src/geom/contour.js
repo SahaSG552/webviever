@@ -58,7 +58,7 @@ export function revElem(e) {
  * Стыковка концов — по CHAIN_JOIN_TOL (практически совпадающие концы), а не
  * по CHAIN_TOL: иначе углы, разнесённые на 0.01 мм, сливаются и цепь идёт
  * с «прыжком» между разными углами. */
-export function chainElems(elems) {
+export function chainElems(elems, joinTol = CHAIN_JOIN_TOL) {
   const items = [];
   for (const e of elems) {
     if (e.t === 'line') items.push({ e, used: false });
@@ -78,8 +78,8 @@ export function chainElems(elems) {
       for (let j = 0; j < items.length; j++) {
         if (items[j].used || items[j].circle) continue;
         const s = startPt(items[j].e), t = endPt(items[j].e);
-        if (near(cur, s, CHAIN_JOIN_TOL)) { chain.push(items[j].e); items[j].used = true; cur = t; grew = true; }
-        else if (near(cur, t, CHAIN_JOIN_TOL)) { chain.push(revElem(items[j].e)); items[j].used = true; cur = s; grew = true; }
+        if (near(cur, s, joinTol)) { chain.push(items[j].e); items[j].used = true; cur = t; grew = true; }
+        else if (near(cur, t, joinTol)) { chain.push(revElem(items[j].e)); items[j].used = true; cur = s; grew = true; }
       }
     }
     chains.push({ elems: chain, circle: false });

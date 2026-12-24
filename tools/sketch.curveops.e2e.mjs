@@ -51,7 +51,7 @@ const clickM = async (x, y) => {
   await page.waitForTimeout(140);
 };
 const pickTool = async id => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(150);
 };
 const entCount = () => page.evaluate(() => window.__viewer.sketchMode.sketch.entities.length);

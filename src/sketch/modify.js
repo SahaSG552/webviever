@@ -45,6 +45,24 @@ export function rotation(center, deg) {
   };
 }
 
+/**
+ * Rhino Rotate: дельта угла между опорным вектором base→reference и
+ * вектором base→point. Возвращается в градусах в диапазоне (-180, 180].
+ * Нулевой вектор даёт null: такое состояние нельзя интерпретировать как поворот.
+ */
+export function rotationDeltaDeg(base, reference, point) {
+  if (!base || !reference || !point) return null;
+  const r0x = reference.x - base.x, r0y = reference.y - base.y;
+  const r1x = point.x - base.x, r1y = point.y - base.y;
+  if (Math.hypot(r0x, r0y) < 1e-9 || Math.hypot(r1x, r1y) < 1e-9) return null;
+  const a0 = Math.atan2(r0y, r0x);
+  const a1 = Math.atan2(r1y, r1x);
+  let deg = (a1 - a0) * 180 / Math.PI;
+  while (deg > 180) deg -= 360;
+  while (deg <= -180) deg += 360;
+  return deg;
+}
+
 /** Масштаб относительно точки с коэффициентом k. */
 export const scaling = (center, k) => p => ({
   x: center.x + (p.x - center.x) * k,

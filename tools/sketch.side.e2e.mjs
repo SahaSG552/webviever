@@ -153,11 +153,11 @@ if (ownHole) {
 /* --- T4: дерево «Сущности» — чужая строка помечена, параметры read-only --- */
 await setFace('bottom');
 /* панель «Сущности» — кнопка палитры (группа «Панели») */
-await page.click('.rcad-palette button[data-id="entities"]');
+await page.click('.sk2d-tb button[data-id="entities"]');
 await page.waitForTimeout(450);
 let treeOpen = await page.evaluate(() => !!document.querySelector('.rcad-tree-item'));
 if (!treeOpen) {
-  await page.click('.rcad-palette button[data-id="entities"]');
+  await page.click('.sk2d-tb button[data-id="entities"]');
   await page.waitForTimeout(450);
   treeOpen = await page.evaluate(() => !!document.querySelector('.rcad-tree-item'));
 }
@@ -201,11 +201,11 @@ if (ownHole) {
 }
 
 /* --- T5: таблица операций — чужая строка без полей ввода --- */
-await page.click('.rcad-palette button[data-id="ops"]');
+await page.click('.sk2d-tb button[data-id="ops"]');
 await page.waitForTimeout(500);
 let opsOpen = await page.evaluate(() => !!document.querySelector('.rcad-holes tbody tr'));
 if (!opsOpen) {
-  await page.click('.rcad-palette button[data-id="ops"]');
+  await page.click('.sk2d-tb button[data-id="ops"]');
   await page.waitForTimeout(500);
   opsOpen = await page.evaluate(() => !!document.querySelector('.rcad-holes tbody tr'));
 }

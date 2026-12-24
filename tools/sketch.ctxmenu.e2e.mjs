@@ -60,7 +60,7 @@ const rightM = async (x, y) => {
   await page.waitForTimeout(350);
 };
 const pickTool = async id => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(150);
 };
 const entIds = () => page.evaluate(() => window.__viewer.sketchMode.sketch.entities.map(e => e.id));
@@ -159,6 +159,7 @@ const rowInfo = await page.evaluate(() => {
   if (cat) cat.click();                      // раскрыть категорию операций
   const cut = [...body.querySelectorAll('.rcad-tree-item.lvl2')][0];
   if (!cut) return { ok: false, rows: rows.map(r => r.textContent.trim()) };
+  cut.scrollIntoView({ block: 'center' }); // длинная dock-панель прокручивается внутри .pbody
   const r = cut.getBoundingClientRect();
   return { ok: true, x: r.left + 12, y: r.top + r.height / 2, text: cut.textContent.trim() };
 });

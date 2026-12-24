@@ -67,11 +67,19 @@ export function constrainOrtho(p, base) {
  * @returns {{x:number,y:number}}
  */
 export function applyConstraints(p, list, session) {
-  let q = { x: p.x, y: p.y };
+  // id — это ссылка на узел, полученный от osnap. Без неё commitLine и
+  // другие commit* создают новую точку вместо общей вершины даже при пустом
+  // списке ограничений. Сохраняем её только если координаты не изменились:
+  // иначе constrained point ошибочно переиспользовал бы старый узел.
+  let q = { ...p };
   for (const c of list || []) {
-    if (typeof c === 'function') q = c(q, session) || q;
-    else if (c && typeof c.apply === 'function') q = c.apply(q, session) || q;
+    const next = typeof c === 'function'
+      ? c(q, session)
+      : (c && typeof c.apply === 'function' ? c.apply(q, session) : null);
+    if (next) q = { ...next };
   }
+  if (p.id != null && q.x === p.x && q.y === p.y) q.id = p.id;
+  else delete q.id;
   return q;
 }
 
@@ -321,9 +329,19 @@ export function createSession(def, hooks = {}) {
     return false;
   };
 
-  /** Шаг назад (Rhino «Undo» в сессии): результаты шага снимаются. */
+  /** Шаг назад (Rhino «Undo» в сессии): результаты шага снимаются.
+   *  Для GET.POINTS на первом шаге (idx=0) удаляет последнюю накопленную
+   *  точку, не завершая сессию — Rhino Undo в Polyline. */
   s.back = function () {
-    if (s.done || s.idx === 0) return false;
+    if (s.done) return false;
+    const cur = step();
+    if (s.idx === 0) {
+      if (cur && cur.get === GET.POINTS) {
+        const a = s.results[cur.key];
+        if (a && a.length) { a.pop(); fireStep(); return true; }
+      }
+      return false;
+    }
     s.idx -= 1;
     const st = step();
     if (st) {
@@ -357,6 +375,7 @@ export function createSession(def, hooks = {}) {
   s.cursor = function (p) {
     s.cursorPt = p;
     if (def.onDynamic && !s.done) def.onDynamic(s, p);
+    if (hooks.onCursor) hooks.onCursor(s, p);
     return s.preview != null || s.previewShape != null || s.previewPolys != null;
   };
 

@@ -25,7 +25,7 @@
 // Никогда не переносим кромку «по сходству геометрии» на постороннее ребро:
 // это противоречит и БАЗИС §22.5.5, и «ремонту вручную» в SolidWorks.
 
-import { pointOnElem, bazisCutIndex } from './contours.js';
+import { pointOnElem, bazisCutIndex, faceLoops } from './contours.js';
 
 const TOL = 0.6;
 
@@ -152,7 +152,11 @@ export function remapButtsBySource(panel, newContour, oldContour, opts = {}) {
 
   const take = (b, i, eid) => {
     const e = newElems[i];
+    if (!e) return;
     const L = edgeLen(e);
+    const ci = Number(b.cutIndex == null ? -1 : b.cutIndex);
+    // защита от дублей: если кромка с таким (elem, cutIndex) уже есть — пропускаем
+    if (out.some(x => Number(x.elem) === i && Number(x.cutIndex == null ? -1 : x.cutIndex) === ci)) return;
     if (Math.abs((b.len || 0) - L) > 0.5) changed++;
     if (Number(b.elem) !== i) moved++;
     out.push({ ...b, elem: i, len: +L.toFixed(2) });
@@ -162,31 +166,68 @@ export function remapButtsBySource(panel, newContour, oldContour, opts = {}) {
   butts.forEach((b, k) => {
     const eid = src[k] != null ? src[k]
       : (oldSrc[Number(b.elem)] != null ? oldSrc[Number(b.elem)] : null);
-    // 1) по источнику
-    if (eid != null) {
-      let ni = -1;
-      for (let i = 0; i < newSrc.length; i++) if (newSrc[i] === eid) { ni = i; break; }
-      if (ni >= 0) { take(b, ni, eid); return; }
-    }
-    // 2) геометрия
     const oldE = oldElems[Number(b.elem)];
+    // 1) по источнику — находим сегмент с тем же ID
+    let srcIdx = -1;
+    if (eid != null) {
+      for (let i = 0; i < newSrc.length; i++) if (newSrc[i] === eid) { srcIdx = i; break; }
+    }
+    // 2) геометрия — сегменты, относящиеся к исходному ребру
+    let geoHits = [];
+    if (oldE) {
+      const rel = newElems.map(e => relateEdge(oldE, e));
+      rel.forEach((r, i) => { if (r === 'same' || r === 'part') geoHits.push(i); });
+    }
+    // Точка входа: source-матч найден.
+    if (srcIdx >= 0) {
+      take(b, srcIdx, eid);
+      // Если inherit и исходное ребро было РАЗБИТО (оригинал укоротился, а
+      // новое ребро создано) — наследуем на НОВЫЕ сегменты. Новый = его id
+      // отсутствует в oldSrc (был создан при разбиении, а не существовал ранее).
+      // Это отсекает посторонние рёбра (пазы и т.п.), которые просто лежат
+      // на исходной линии, но существовали до правки.
+      if (inherit && oldE && oldSrc && oldSrc.length) {
+        for (const i of geoHits) {
+          if (i === srcIdx) continue;
+          const nid = newSrc[i];
+          const isNew = nid != null && !oldSrc.includes(nid);
+          if (isNew) { take(b, i, nid); added++; }
+        }
+      }
+      return;
+    }
+    // 3) источник не найден — геометрический fallback (как в оригинале)
     if (!oldE) { dropped++; return; }
-    const rel = newElems.map(e => relateEdge(oldE, e));
-    const same = [], part = [];
-    rel.forEach((r, i) => { if (r === 'same') same.push(i); else if (r === 'part') part.push(i); });
+    const same = geoHits.filter(i => {
+      const e = newElems[i];
+      return e && oldE && sameEnds(oldE, e);
+    });
+    const part = geoHits.filter(i => !same.includes(i));
     if (same.length === 1) { take(b, same[0], newSrc[same[0]] != null ? newSrc[same[0]] : null); return; }
     if (same.length > 1) { take(b, same[0], null); return; }
     if (part.length === 1) { take(b, part[0], newSrc[part[0]] != null ? newSrc[part[0]] : null); return; }
     if (part.length > 1) {
       const list = inherit ? part : part.slice(0, 1);
       list.forEach((i, n) => {
-        take(b, i, null);                       // части расщепления — источник не отслеживаем
+        take(b, i, null);
         if (n) added++;
       });
       return;
     }
     dropped++;
   });
+  // Пересчитываем cutIndex по НОВЫМ граням контура: при изменении контура
+  // нумерация граней может сдвинуться, и cutIndex кромки должен соответствовать
+  // грани, к которой относится её ребро в новом контуре.
+  if (newContour && newContour.elems && newContour.elems.length) {
+    const newFaces = faceLoops(newContour);
+    for (const b of out) {
+      const elem = Number(b.elem);
+      for (const f of newFaces) {
+        if ((f.idx || []).includes(elem)) { b.cutIndex = f.cutIndex; break; }
+      }
+    }
+  }
   if (panel) panel.butts = out;
   return { butts: out, src: outSrc, changed, dropped, moved, added };
 }
@@ -203,7 +244,11 @@ export function remapButtsBySource(panel, newContour, oldContour, opts = {}) {
 export function assignButt(panel, elems, elem, butt, cutIndex = -1) {
   const e = (elems || [])[elem];
   if (!e) return null;
+  // uid — постоянный идентификатор кромки для стабильной нумерации в UI
+  // (не зависит от индекса в массиве butts, который сдвигается при удалении)
+  const maxUid = (panel.butts || []).reduce((m, b) => Math.max(m, Number(b.uid) || 0), 0);
   const nb = {
+    uid: maxUid + 1,
     mat: butt.mat || '', matArt: butt.matArt || '', sign: butt.sign || '',
     thick: butt.thick != null ? butt.thick : 1,
     width: butt.width != null ? butt.width : 19,

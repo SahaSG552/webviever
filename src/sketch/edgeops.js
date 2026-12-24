@@ -102,10 +102,13 @@ export function assignButtsTo(panel, targets, params = {}) {
   const keys = new Set((targets || []).map(t => buttKey(t)));
   const out = (panel.butts || []).filter(b => !keys.has(buttKey(b)));
   let added = 0;
+  // uid — постоянный идентификатор кромки для стабильной нумерации в UI
+  let nextUid = (panel.butts || []).reduce((m, b) => Math.max(m, Number(b.uid) || 0), 0) + 1;
   for (const t of targets || []) {
     const e = elems[Number(t.elem)];
     if (!e) continue;
     out.push({
+      uid: nextUid++,
       mat, matArt, sign,
       thick, width,
       allow: params.allow != null ? Number(params.allow) : 1,
@@ -142,6 +145,9 @@ export function replaceButts(panel, opts = {}) {
     }
     if (thick != null) nb.thick = thick;
     if (width != null) nb.width = width;
+    if (opts.allow != null) nb.allow = Number(opts.allow);
+    if (opts.clip != null) nb.clip = !!opts.clip;
+    if (opts.over != null) nb.over = Number(opts.over);
     changed++;
     return nb;
   });

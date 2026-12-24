@@ -38,10 +38,18 @@ const geom = () => page.evaluate(() => {
   const m = window.__viewer.sketchMode;
   const cv = document.getElementById('skcanvas').getBoundingClientRect();
   const a = m.area();
-  const x = Math.round(cv.right - 100), y = Math.round(cv.top + 150);
+  const visible = e => {
+    const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
+  };
+  const panel = [...document.querySelectorAll('.panel[data-pid^="sk-"]')].find(visible);
+  const pr = panel && panel.getBoundingClientRect();
+  // Не фиксируем y=150: после четырёхрядного тулбара это уже его полоса.
+  const x = Math.round(pr ? pr.left + pr.width / 2 : cv.right - 100);
+  const y = Math.round(pr ? pr.top + 50 : a.y + Math.min(100, a.h / 2));
   const el = document.elementFromPoint(x, y);
   return {
-    areaW: Math.round(a.w),
+    areaW: Math.round(a.w), areaY: Math.round(a.y), areaH: Math.round(a.h),
     canvasW: Math.round(cv.width),
     canvasLeft: Math.round(cv.left),
     canvasTop: Math.round(cv.top),
@@ -69,7 +77,7 @@ check('панели скрыты: под правой зоной — холст'
 
 /* ---------- 3. рамка выделения в зоне, где были панели ---------- */
 const zoneX = g2.canvasLeft + g2.canvasW - 160;
-const zoneY = g2.canvasTop + 120;
+const zoneY = g2.areaY + Math.min(120, g2.areaH / 2);
 await page.mouse.move(zoneX, zoneY);
 await page.mouse.down();
 await page.mouse.move(g2.canvasLeft + 300, g2.canvasTop + 700, { steps: 12 });
@@ -92,7 +100,7 @@ check('панорамирование в зоне скрытых панелей 
   `cx ${before.cx.toFixed(1)}→${after.cx.toFixed(1)}, cy ${before.cy.toFixed(1)}→${after.cy.toFixed(1)}`);
 
 /* ---------- 5. открытие панели снова сужает зону ---------- */
-await page.click('.rcad-palette button[data-id="edit"]');
+await page.click('.sk2d-tb button[data-id="edit"]');
 await page.waitForTimeout(500);
 const g3 = await geom();
 check('панель открыта снова: зона чертежа снова урезана', g3.areaW < g3.canvasW - 100,

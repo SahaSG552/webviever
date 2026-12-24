@@ -1,7 +1,7 @@
 // ui.js -- панель «CAM» (sk-cam, фаза N4 docs/agents/nesting-cam-plan.md).
 //
-// Конвенция panels-layout: только addPanel(), temp + префикс sk-, знак из
-// PANEL_ICONS ('sk-cam' -> 'cam'), цвета/метрики -- только токены.
+// Конвенция panels-layout: только addPanel(), scope 'main' + префикс sk-,
+// знак из PANEL_ICONS ('sk-cam' -> 'cam'), цвета/метрики -- только токены.
 // Открывается из меню «Экспорт» (window.__fileops.cam), как sk-nesting.
 //
 // Деталь: выделенная в 3D панель (getSelectedNodes), иначе выбор из списка
@@ -120,7 +120,7 @@ export function openCamPanel(opts = {}) {
     const host = document.createElement('div');
     host.className = 'bv-cam';
     panel = createPanel(host, opts);
-    addPanel(PANEL_ID, 'CAM', host, 'right', { temp: true, float: { w: 460, h: 640 } });
+    addPanel(PANEL_ID, 'CAM', host, 'right', { scope: 'main', float: { w: 460, h: 640 } });
   } else {
     panel.setOpts(opts);
   }

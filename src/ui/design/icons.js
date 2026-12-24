@@ -482,6 +482,7 @@ export const PANEL_ICONS = {
   'sk-cons': 'constraints',
   'sk-entities': 'entities',
   'sk-section': 'section',
+  'sk-options': 'sketch',
   'sk-edit': 'edit',
   'sk-nesting': 'grid',
   'sk-cam': 'cam',

@@ -56,7 +56,11 @@ function circleOf(sk, e) {
   return null;
 }
 
-function lineOf(sk, e) {
+function lineOf(sk, e, includeInfinite = false) {
+  if (e.type === 'xline' && includeInfinite) {
+    const a = pointOf(sk, e.p1);
+    return a ? { a, d: { x: e.x || 0, y: e.y || 0 }, b: null, infinite: true } : null;
+  }
   if (e.type !== 'line') return null;
   const a = pointOf(sk, e.p1), b = pointOf(sk, e.p2);
   return { a, d: sub(b, a), b };
@@ -71,16 +75,18 @@ function inArc(sk, e, p) {
   return s <= Math.abs(a2 - a1) + 1e-7 || Math.abs(r - Math.hypot(p.x - c.x, p.y - c.y)) > 1e-6;
 }
 
-function rawIntersections(sk, A, B) {
-  const la = lineOf(sk, A), lb = lineOf(sk, B);
+function rawIntersections(sk, A, B, includeInfinite = false) {
+  const la = lineOf(sk, A, includeInfinite), lb = lineOf(sk, B, includeInfinite);
   const ca = circleOf(sk, A), cb = circleOf(sk, B);
   const out = [];
   if (la && lb) {
-    for (const h of lineLine(la.a, la.d, lb.a, lb.d)) out.push({ p: h.p, ta: h.t, tb: h.u });
+    for (const h of lineLine(la.a, la.d, lb.a, lb.d)) out.push({
+      p: h.p, ta: la.infinite ? null : h.t, tb: lb.infinite ? null : h.u,
+    });
   } else if (la && cb) {
-    for (const h of lineCircle(la.a, la.d, cb.cen, cb.r)) out.push({ p: h.p, ta: h.t });
+    for (const h of lineCircle(la.a, la.d, cb.cen, cb.r)) out.push({ p: h.p, ta: la.infinite ? null : h.t });
   } else if (ca && lb) {
-    for (const h of lineCircle(lb.a, lb.d, ca.cen, ca.r)) out.push({ p: h.p, tb: h.t });
+    for (const h of lineCircle(lb.a, lb.d, ca.cen, ca.r)) out.push({ p: h.p, tb: lb.infinite ? null : h.t });
   } else if (ca && cb) {
     for (const p of circleCircle(ca.cen, ca.r, cb.cen, cb.r)) out.push({ p });
   }
@@ -90,7 +96,7 @@ function rawIntersections(sk, A, B) {
 /** Параметр пересечения лежит на ОТРЕЗКЕ прямой (0..1)? */
 const onSegParam = v => v == null || (v >= -1e-6 && v <= 1 + 1e-6);
 
-export function intersectEntities(sk, ida, idb) {
+export function intersectEntities(sk, ida, idb, includeInfinite = false) {
   const A = entityOf(sk, ida), B = entityOf(sk, idb);
   if (!A || !B) return [];
   /* Пересечение — ОБЩАЯ ТОЧКА элементов: прямая ограничена своим отрезком.
@@ -98,10 +104,16 @@ export function intersectEntities(sk, ida, idb) {
      брала лишнюю точку за пределами элемента и «раздувала» отрезок
      (251 мм → 1497 мм). Продление (extendEntity) считает пересечения
      отдельно (rawIntersections) и на бесконечных прямых — как в AutoCAD. */
-  return rawIntersections(sk, A, B)
+  return rawIntersections(sk, A, B, includeInfinite)
     .filter(h => onSegParam(h.ta) && onSegParam(h.tb))
     .filter(h => inArc(sk, A, h.p) && inArc(sk, B, h.p))
     .map(h => h.p);
+}
+
+/** Пересечения для привязок: бесконечные aux/xline участвуют как бесконечные
+ *  прямые, но trim/extend по-прежнему вызывают intersectEntities без этого флага. */
+export function intersectSnapEntities(sk, ida, idb) {
+  return intersectEntities(sk, ida, idb, true);
 }
 
 function paramOf(sk, e, p) {

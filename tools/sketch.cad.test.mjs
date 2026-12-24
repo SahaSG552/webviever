@@ -7,7 +7,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as M from '../src/sketch/model.js';
 import { gripsForSelection, gripsInBox, splitEntityAt, removeGrip } from '../src/sketch/grips.js';
-import { snapHotkeyKinds, orthoPoint, ORTHO_ZONE_DEG } from '../src/sketch/snap.js';
+import { snapHotkeyKinds, orthoPoint, ORTHO_ZONE_DEG, snapCandidates, nearestOnEntity } from '../src/sketch/snap.js';
+import { intersectSnapEntities } from '../src/sketch/interactions.js';
+import { addXLine } from '../src/sketch/construct.js';
 import { translatePrims, pointInPrims } from '../src/sketch/geom2d.js';
 import { primsOf } from '../src/sketch/shapeops.js';
 
@@ -142,4 +144,39 @@ test('смещение: сторона выбирается курсором (т
   assert.equal(pointInPrims(prims, { x: 50, y: 30 }), true, 'внутри');
   assert.equal(pointInPrims(prims, { x: 150, y: 30 }), false, 'снаружи');
   assert.equal(pointInPrims(prims, { x: -10, y: 30 }), false, 'снаружи слева');
+});
+
+test('пересечение новой aux/xline после 60 сущностей не теряется', () => {
+  const sk = M.createSketch();
+  // Боевой контур может быть длиннее 60 entities: старые ограничение slice(0,60)
+  // исключало только что созданную геометрию из object-snap.
+  for (let i = 0; i < 65; i++) {
+    const a = M.addPoint(sk, 1000 + i * 10, 1000);
+    const b = M.addPoint(sk, 1005 + i * 10, 1000);
+    M.addLine(sk, a, b);
+  }
+  const a = M.addPoint(sk, 0, 0), b = M.addPoint(sk, 100, 0);
+  const line = M.addLine(sk, a, b);
+  const x = addXLine(sk, { x: 50, y: -50 }, 0, 1);
+  const cands = snapCandidates(sk, sk.entities, {
+    intersect: intersectSnapEntities, cursor: { x: 50, y: 0 }, tolerance: 1,
+  });
+  assert.ok(cands.some(c => c.kind === 'intersect'
+    && Math.abs(c.x - 50) < 1e-9 && Math.abs(c.y) < 1e-9),
+  'intersection line↔xline должна быть найдена даже после 65 фоновых entities');
+  assert.ok(intersectSnapEntities(sk, line, x).length === 1);
+});
+
+test('aux/xline участвуют в пересечениях и ближайшей привязке', () => {
+  const sk = M.createSketch();
+  const a = M.addPoint(sk, 0, 0), b = M.addPoint(sk, 100, 0);
+  const line = M.addLine(sk, a, b);
+  const x = addXLine(sk, { x: 50, y: -50 }, 0, 1);
+  const hits = intersectSnapEntities(sk, line, x);
+  assert.equal(hits.length, 1);
+  assert.ok(Math.abs(hits[0].x - 50) < 1e-9 && Math.abs(hits[0].y) < 1e-9);
+  const cands = snapCandidates(sk, sk.entities, { intersect: intersectSnapEntities });
+  assert.ok(cands.some(c => c.kind === 'intersect' && Math.abs(c.x - 50) < 1e-9 && Math.abs(c.y) < 1e-9));
+  const near = nearestOnEntity(sk, M.entityOf(sk, x), { x: 50, y: 20 });
+  assert.ok(near && Math.abs(near.x - 50) < 1e-9 && Math.abs(near.y - 20) < 1e-9);
 });

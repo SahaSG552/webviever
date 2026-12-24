@@ -102,7 +102,9 @@ export function createOpToolsHandler(deps) {
       } else {
         const mat = state.edgeMat || 'Кромка 1×19';
         const nb = assignButt(lp, elems, idx, {
-          mat, sign: mat, matArt: mat,
+          mat,
+          sign: state.edgeSign || mat,
+          matArt: state.edgeMatArt || mat,
           thick: state.edgeThick || 1, width: state.edgeWidth || 19,
           allow: state.edgeAllow != null ? state.edgeAllow : 1,
           clip: state.edgeClip !== false,

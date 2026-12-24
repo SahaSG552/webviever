@@ -306,7 +306,7 @@ export function buildNativeDocument(model, opts = {}) {
   // --- def FurnList: bbox + Holes в СК datum Присадки (контракт Базиса:
   // отверстия ЛОКАЛЬНЫЕ относительно Trans присадки — подтверждено разбором
   // базисовских файлов: 99,7% holes |xyz|<300; Min/Max = габарит тела) ---
-  const defFor = (fname, fastid, holes, fastWorld) => {
+  const defFor = (fname, fastid, holes, fastWorld, node) => {
     const lo = [Infinity, Infinity, Infinity];
     const hi = [-Infinity, -Infinity, -Infinity];
     const conv = holes.map((hole) => {
@@ -325,14 +325,27 @@ export function buildNativeDocument(model, opts = {}) {
       }
       return { p: loc.p, d: loc.d, h: hole.h };
     });
-    if (!conv.length) { lo.fill(0); hi.fill(0); }
+    // Min/Max — ГАБАРИТ ТЕЛА ФОРМЫ, а не bbox отверстий (контракт Базиса:
+    // выгрузка пишет gmin/gmax тела формы, напр. «0;-4;-4»..«50;4;4»).
+    // Исходный габарит живёт в node.fast.box / node.fastBox (читается с def
+    // при открытии .b3d, §0672cff) — пишем его как есть. bbox по отверстиям
+    // — только фолбэк для скриптового крепежа без паспорта формы; без
+    // отверстий и без габарита — нули (фурнитура без формы в Базисе нулевая).
+    const box = node && ((node.fast && node.fast.box) || node.fastBox);
+    let mn = lo, mx = hi;
+    if (box && box.min && box.max) {
+      mn = [num(box.min.x), num(box.min.y), num(box.min.z)];
+      mx = [num(box.max.x), num(box.max.y), num(box.max.z)];
+    } else if (!conv.length) { mn = [0, 0, 0]; mx = [0, 0, 0]; }
+    // DatumMode формы — из справочника (1/2/3, у петель 2); по умолчанию 1.
+    const datumMode = node && node.fastDatum !== undefined ? num(node.fastDatum, 1) : 1;
     return g('F' + fastid,
       s('Name', fname),
       i('FastID', fastid),
-      i('DatumMode', 1),
+      i('DatumMode', datumMode),
       n5('ParamOffset', 0),
-      n5('MinX', lo[0]), n5('MinY', lo[1]), n5('MinZ', lo[2]),
-      n5('MaxX', hi[0]), n5('MaxY', hi[1]), n5('MaxZ', hi[2]),
+      n5('MinX', mn[0]), n5('MinY', mn[1]), n5('MinZ', mn[2]),
+      n5('MaxX', mx[0]), n5('MaxY', mx[1]), n5('MaxZ', mx[2]),
       g('Holes', ...conv.map((hole) => g('Hole',
         n5('X', hole.p[0]), n5('Y', hole.p[1]), n5('Z', hole.p[2]),
         n5('DirX', hole.d[0]), n5('DirY', hole.d[1]), n5('DirZ', hole.d[2]),
@@ -352,7 +365,8 @@ export function buildNativeDocument(model, opts = {}) {
     s('Sign', bt.sign || bt.mat || ''),
     n5('Overhung', num(bt.over)),
     n5('Allowance', num(bt.allow)),
-    b3('Clip', bt.clip === undefined || bt.clip === null ? true : !!bt.clip));
+    b3('Clip', bt.clip === undefined || bt.clip === null ? true : !!bt.clip),
+    i('CutIndex', num(bt.cutIndex, -1)));
 
   /** Паз: blobs как прочитаны (prof → Contour, traj → Trajectory). */
   const cutNode = (c, pname) => {
@@ -663,7 +677,7 @@ export function buildNativeDocument(model, opts = {}) {
     if (node.uid !== undefined && !holes.length) {
       warnings.push(`крепёж «${fname}» без отверстий на панелях — записан без сверлений`);
     }
-    definitions.push(defFor(fname, fastid, holes, world));
+    definitions.push(defFor(fname, fastid, holes, world, node));
     const pose = poseIn(hostWorld, world);
     return g('Obj',
       i('Type', 3001),
@@ -1402,7 +1416,7 @@ function nativeModelFromParts(header, document, tail, opts) {
           over: num(kidv(bt, 'Overhung')),
           allow: num(kidv(bt, 'Allowance')),
           clip: !!num(kidv(bt, 'Clip')),
-          cutIndex: -1,
+          cutIndex: num(kidv(bt, 'CutIndex'), -1),
         });
         stats.butts++;
       }

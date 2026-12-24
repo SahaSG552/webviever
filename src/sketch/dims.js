@@ -1027,6 +1027,38 @@ export function pickDim(sk, screen, project, tolPx = 7) {
 }
 
 /**
+ * ID размеров, попадающих в прямоугольник (для рамочного выделения).
+ * Проверяем габарит размерной линии и узлов.
+ * @param {object} sk скетч
+ * @param {{x0,y0,x1,y1}} box прямоугольник в мировых координатах
+ * @param {'window'|'crossing'} mode
+ * @returns {number[]} ID размеров
+ */
+export function dimsInBox(sk, box, mode = 'crossing') {
+  const out = [];
+  const b = {
+    x0: Math.min(box.x0, box.x1), x1: Math.max(box.x0, box.x1),
+    y0: Math.min(box.y0, box.y1), y1: Math.max(box.y0, box.y1)
+  };
+  for (const d of (sk.dims || [])) {
+    if (!d || d.auto) continue;
+    const grips = dimGripsOf(sk, d);
+    if (!grips.length) continue;
+    // габарит всех узлов размера
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const g of grips) {
+      x0 = Math.min(x0, g.x); x1 = Math.max(x1, g.x);
+      y0 = Math.min(y0, g.y); y1 = Math.max(y1, g.y);
+    }
+    if (!isFinite(x0)) continue;
+    const inside = x0 >= b.x0 && x1 <= b.x1 && y0 >= b.y0 && y1 <= b.y1;
+    const intersects = !(x1 < b.x0 || x0 > b.x1 || y1 < b.y0 || y0 > b.y1);
+    if (mode === 'window' ? inside : (inside || intersects)) out.push(d.id);
+  }
+  return out;
+}
+
+/**
  * Переместить размерную линию в новую позицию (значение не меняется).
  * Отступ пересчитывается от измеряемой геометрии.
  * @param {object} sk скетч

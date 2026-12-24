@@ -74,10 +74,22 @@ const dragM = async (x0, y0, x1, y1, mods = []) => {
   for (const m of mods) await page.keyboard.up(m);
   await page.waitForTimeout(70);
 };
+// Экранные координаты для проверок, которые не должны зависеть от того,
+// попала ли мировая точка под панель или статусную строку.
+const clickS = async (x, y) => { await page.mouse.click(x, y); await page.waitForTimeout(70); };
+const dragS = async (x0, y0, x1, y1, mods = []) => {
+  for (const m of mods) await page.keyboard.down(m);
+  await page.mouse.move(x0, y0);
+  await page.mouse.down();
+  await page.mouse.move(x1, y1, { steps: 12 });
+  await page.mouse.up();
+  for (const m of mods) await page.keyboard.up(m);
+  await page.waitForTimeout(70);
+};
 const pickTool = async id => {
-  await page.click(`.rcad-palette button[data-id="${id}"]`);
+  await page.click(`.sk2d-tb button[data-id="${id}"]`);
   await page.waitForTimeout(60);
-  return page.getAttribute(`.rcad-palette button[data-id="${id}"]`, 'aria-pressed');
+  return page.getAttribute(`.sk2d-tb button[data-id="${id}"]`, 'aria-pressed');
 };
 const topClass = async title => page.evaluate(t => {
   // подсказка на время наведения снимает title (чтобы не было нативного
@@ -88,6 +100,18 @@ const topClass = async title => page.evaluate(t => {
 }, title);
 const pt = (st, id) => st.pts.find(p => p.id === id);
 const auxOf = st => st.ents.filter(e => e.type === 'xline');
+const screenBox = id => page.evaluate(id => {
+  const m = window.__viewer.sketchMode, s = m.sketch;
+  const e = s.entities.find(x => x.id === id);
+  if (!e) return null;
+  const ids = [e.p1, e.p2, e.c].filter(v => v != null);
+  const ps = ids.map(pid => s.points.find(p => p.id === pid)).filter(Boolean).map(p => m.view.project(p));
+  if (!ps.length) return null;
+  return {
+    x0: Math.min(...ps.map(p => p.x)), x1: Math.max(...ps.map(p => p.x)),
+    y0: Math.min(...ps.map(p => p.y)), y1: Math.max(...ps.map(p => p.y))
+  };
+}, id);
 
 try {
   await page.goto(URL_, { waitUntil: 'domcontentloaded', timeout: 60000 });
@@ -105,6 +129,20 @@ try {
   check('скетч открыт: наружный контур из 4 отрезков',
     (await state()).ents.filter(e => e.loop === 0).length === 4,
     `контур ${geo.x0}..${geo.x1} × ${geo.y0}..${geo.y1}`);
+
+  const layout = await page.evaluate(() => {
+    const rect = e => { const r = e.getBoundingClientRect(); return { x:r.x, y:r.y, w:r.width, h:r.height }; };
+    const visible = e => { const s = getComputedStyle(e), r = e.getBoundingClientRect(); return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0; };
+    const options = document.querySelector('.rcad-skoptions');
+    const or = options && visible(options) ? rect(options) : null;
+    const bands = [...document.querySelectorAll('.tb-band')].filter(visible).map(rect);
+    const overlaps = or && bands.some(b => !(or.x + or.w <= b.x || b.x + b.w <= or.x || or.y + or.h <= b.y || b.y + b.h <= or.y));
+    const floatingPanels = [...document.querySelectorAll('.rcad-panel')].filter(e => visible(e) && !e.closest('.panel .pbody')).length;
+    return { palette: document.querySelectorAll('.rcad-palette').length, options: or, overlaps, floatingPanels };
+  });
+  check('2D UI: плавающей палитры инструментов нет', layout.palette === 0, `rcad-palette=${layout.palette}`);
+  check('2D UI: опции эскиза не перекрывают тулбары', !!layout.options && !layout.overlaps, JSON.stringify(layout.options));
+  check('2D UI: панели содержатся в dock-контейнерах', layout.floatingPanels === 0, `floating=${layout.floatingPanels}`);
 
   // свободная зона слева от детали — под вспомогательные построения
   const FX0 = geo.x0 - 900, FX1 = geo.x0 - 100;
@@ -126,7 +164,7 @@ try {
   await page.waitForTimeout(60);
 
   /* ---------- 2. бесконечная прямая ---------- */
-  check('палитра: инструмент «Прямая» активируется', (await pickTool('xline')) === 'true');
+  check('тулбар: инструмент «Прямая» активируется', (await pickTool('xline')) === 'true');
   let st = await state();
   const n0 = st.ents.length;
   await clickM(FX0, FY);
@@ -140,7 +178,7 @@ try {
   const srcDir = { x: src.x, y: src.y };
 
   /* ---------- 3. параллельная от вспомогательной прямой ---------- */
-  check('палитра: «Параллельная» активируется', (await pickTool('auxParallel')) === 'true');
+  check('тулбар: «Параллельная» активируется', (await pickTool('auxParallel')) === 'true');
   const before = (await state()).ents.length;
   await clickM((FX0 + FX1) / 2, FY);            // указать элемент (прямую)
   await clickM((FX0 + FX1) / 2, FY + 300);      // точка для параллельной
@@ -151,7 +189,7 @@ try {
     `новых прямых ${par.length}, направление (${par[0] && par[0].x.toFixed(3)}, ${par[0] && par[0].y.toFixed(3)})`);
 
   /* ---------- 4. нормаль ---------- */
-  check('палитра: «Нормаль» активируется', (await pickTool('auxNormal')) === 'true');
+  check('тулбар: «Нормаль» активируется', (await pickTool('auxNormal')) === 'true');
   const beforeN = (await state()).ents.length;
   await clickM((FX0 + FX1) / 2, FY);
   await clickM((FX0 + FX1) / 2, FY + 300);
@@ -162,17 +200,19 @@ try {
     `новых прямых ${nor.length}, направление (${nor[0] && nor[0].x.toFixed(3)}, ${nor[0] && nor[0].y.toFixed(3)})`);
 
   /* ---------- 5. биссектриса: сперва обычный отрезок через прямые ---------- */
-  check('палитра: «Отрезок» активируется', (await pickTool('line')) === 'true');
-  await clickM((FX0 + FX1) / 2, FY - 200);
-  await clickM((FX0 + FX1) / 2, FY + 200);       // вертикальный отрезок
+  check('тулбар: «Отрезок» активируется', (await pickTool('line')) === 'true');
+  // Диагональ вне нормали: иначе второй клик попадает сразу в две коллинеарные
+  // бесконечные прямые и bisector получает параллельные элементы.
+  await clickM(FX0 + 100, FY - 200);
+  await clickM(FX1 - 100, FY + 200);
   st = await state();
   const solidLine = st.ents.filter(e => e.type === 'line' && e.loop == null).pop();
   check('построение: отрезок создан', !!solidLine, `отрезков без контура: ${st.ents.filter(e => e.type === 'line' && e.loop == null).length}`);
 
-  check('палитра: «Биссектриса» активируется', (await pickTool('bisector')) === 'true');
+  check('тулбар: «Биссектриса» активируется', (await pickTool('bisector')) === 'true');
   const beforeB = (await state()).ents.length;
-  await clickM((FX0 + FX1) / 2, FY);             // первый элемент — прямая
-  await clickM((FX0 + FX1) / 2, FY - 100);      // второй элемент — отрезок
+  await clickM(FX0 + 200, FY);                  // первая прямая вне пересечения с нормалью
+  await clickM(FX0 + 250, FY - 100);            // точка диагонали вне остальных прямых
   st = await state();
   const bis = auxOf(st).filter(e => e.id !== src.id && e.id !== (par[0] || {}).id && e.id !== (nor[0] || {}).id);
   const bisOk = bis.length === 2 && Math.abs(bis[0].x * bis[1].x + bis[0].y * bis[1].y) < 1e-9;
@@ -186,7 +226,14 @@ try {
 
   /* ---------- 6. рамка выделения «в окне» ---------- */
   await pickTool('select');
-  await dragM((FX0 + FX1) / 2 - 120, FY - 320, (FX0 + FX1) / 2 + 120, FY + 320);   // слева→справа = «в окне»
+  const lineBox = await screenBox(solidLine.id);
+  const drawArea = await page.evaluate(() => window.__viewer.sketchMode.area());
+  const margin = 15;
+  const boxX0 = Math.max(drawArea.x + 4, lineBox.x0 - margin);
+  const boxY0 = Math.max(drawArea.y + 4, lineBox.y0 - margin);
+  const boxX1 = Math.min(drawArea.x + drawArea.w - 4, lineBox.x1 + margin);
+  const boxY1 = Math.min(drawArea.y + drawArea.h - 4, lineBox.y1 + margin);
+  await dragS(boxX0, boxY0, boxX1, boxY1);   // слева→справа = «в окне»
   st = await state();
   const winIds = st.sel;
   const winOk = winIds.length === 1 && winIds[0] === solidLine.id;
@@ -194,7 +241,15 @@ try {
     `выбрано ${winIds.length}: ${winIds.join(',')} (ожидался отрезок ${solidLine.id})`);
 
   /* ---------- 7. рамка «через» (справа→лево) ---------- */
-  await dragM(FX1 + 400, FY + 900, geo.x0 - 200, FY - 400);
+  const crossDrag = async (mods = []) => {
+    const a = await page.evaluate(() => window.__viewer.sketchMode.area());
+    const lineY = (await proj(FX0, FY)).y;
+    const y = Math.max(a.y + 30, Math.min(a.y + a.h - 30, lineY));
+    const y0 = Math.min(a.y + a.h - 10, y + 120);
+    const y1 = Math.max(a.y + 10, y - 120);
+    await dragS(a.x + a.w - 15, y0, a.x + 15, y1, mods);
+  };
+  await crossDrag();
   st = await state();
   const crossHasAux = st.sel.some(id => { const e = st.ents.find(x => x.id === id); return e && e.type === 'xline'; });
   check('выделение: рамка «через» (справа→лево) берёт пересекающие, включая вспомогательные прямые',
@@ -202,27 +257,31 @@ try {
     `выбрано ${st.sel.length}, есть вспомогательная: ${crossHasAux}`);
 
   /* ---------- 8. Shift добавляет, Ctrl снимает ---------- */
-  // короткий отрезок в свободной зоне — чтобы рамка «в окне» имела что добавить
+  // Короткий отрезок в видимой свободной зоне экрана. Мировые координаты
+  // рядом с нижним краем кадра попадали на статусную строку после docking.
+  const beforeLine2 = new Set((await state()).ents.map(e => e.id));
   await pickTool('line');
-  await clickM(FX0 + 100, FY - 520);
-  await clickM(FX0 + 320, FY - 520);
+  await clickS(300, 650);
+  await clickS(450, 650);
   st = await state();
-  const line2 = st.ents.filter(e => e.type === 'line' && e.loop == null).pop();
+  const line2 = st.ents.find(e => !beforeLine2.has(e.id) && e.type === 'line');
+  check('выделение: тестовый отрезок создан на холсте', !!line2, `новая сущность ${line2?.id}`);
 
   await pickTool('select');
-  await dragM(FX1 + 400, FY + 900, geo.x0 - 200, FY - 400);   // базовое выделение «через»
+  await crossDrag();   // базовое выделение «через»
   const selA = (await state()).sel.length;
-  await dragM(FX0 + 40, FY - 580, FX0 + 380, FY - 460, ['Shift']);   // окно вокруг отрезка
+  await dragS(250, 600, 500, 700, ['Shift']);   // окно вокруг тестового отрезка
   const selB = (await state()).sel.length;
-  check('выделение: Shift добавляет к текущему', selB > selA, `${selA} → ${selB}`);
+  const selBIds = (await state()).sel;
+  check('выделение: Shift добавляет к текущему', selB > selA && !!line2 && selBIds.includes(line2.id), `${selA} → ${selB}`);
 
   const selC0 = (await state()).sel.length;
-  await dragM(FX1 + 400, FY + 900, geo.x0 - 200, FY - 400, ['Control']);   // «через» по той же области
+  await crossDrag(['Control']);   // «через» по той же области
   const selC = (await state()).sel.length;
   check('выделение: Ctrl снимает из текущего', selC < selC0, `${selC0} → ${selC}`);
 
   /* ---------- 9. Esc снимает выделение ---------- */
-  await dragM(FX1 + 400, FY + 900, geo.x0 - 200, FY - 400);
+  await crossDrag();
   const selBeforeEsc = (await state()).sel.length;
   await page.keyboard.press('Escape');
   await page.waitForTimeout(90);

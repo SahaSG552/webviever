@@ -57,33 +57,30 @@ export function openMatEditor(nodes, api, options = {}) {
       d.addEventListener('click', () => { fn(); buildTree(); render(); });
       tree.appendChild(d);
     };
-    // «Все материалы» — только если нет фильтра типа (иначе это сброс фильтра)
+    // «Все материалы» — только если нет фильтра типа
     if (!typeFilter) {
       item('Все материалы', !selType && !selGroup, () => { selType = ''; selGroup = ''; }, 0);
     }
-    // Иерархическое дерево групп. Если typeFilter задан (например '3' для
-    // кромок), показываем ТОЛЬКО группы этого типа и их предков — чтобы
-    // структура базы была видна, но посторонние ветки не засоряли список.
+    // Дерево групп: ВСЕ группы показываются развернуто (как в базе),
+    // клик по группе — выбор для фильтрации списка материалов.
     const roots = groupTree(db);
     const matchesFilter = (n) => {
       if (!typeFilter) return true;
       if (n.type === typeFilter) return true;
-      // Показываем предков групп нужного типа
       return (n.children || []).some(matchesFilter);
     };
-    const filterTree = (nodes) => nodes.filter(matchesFilter);
     const renderNodes = (nodes, indent) => {
       for (const n of nodes) {
-        const hasChildren = n.children && n.children.length > 0;
+        if (!matchesFilter(n)) continue;
         const label = n.name + (n.count > 0 ? ' (' + n.count + ')' : '');
-        // Клик по группе — только выбор группы, НЕ сброс typeFilter
+        // Клик по группе — выбор для фильтрации, НЕ сворачивание дерева
         item(label, selGroup === n.id, () => { selGroup = n.id; }, indent);
-        if (hasChildren && selGroup === n.id) {
-          renderNodes(filterTree(n.children), indent + 1);
+        if (n.children && n.children.length) {
+          renderNodes(n.children, indent + 1);
         }
       }
     };
-    renderNodes(filterTree(roots), 0);
+    renderNodes(roots, 0);
   };
   const render = () => {
     if (!db) return;

@@ -45,28 +45,27 @@ import { pathKey, normalizePath, parentDir } from './paths.js';
 const CSS = `
 .bv-scr-body{display:flex;flex-direction:column;height:100%;min-height:0;box-sizing:border-box;
   font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8)}
-.bv-scr-tools{display:flex;gap:6px;align-items:center;padding:6px 8px;flex-wrap:wrap;flex:none}
+.bv-scr-tools{display:flex;gap:4px;align-items:center;padding:4px 6px;flex-wrap:wrap;flex:none}
 .bv-scr-tools button,.bv-scr-mount button,.bv-scr-miss button{background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);
-  border-radius:var(--bv-r-sm, 6px);padding:4px 9px;font:inherit;cursor:pointer;white-space:nowrap}
+  border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit;cursor:pointer;white-space:nowrap;font-size:11px}
 .bv-scr-tools button:hover,.bv-scr-mount button:hover,.bv-scr-miss button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong, #4a5568)}
 .bv-scr-tools button:disabled{opacity:.45;cursor:default}
-.bv-scr-tools input[type=text]{flex:1 1 160px;min-width:120px;background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);
-  border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit}
+.bv-scr-tools input[type=text]{flex:1 1 140px;min-width:100px;background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);
+  border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:2px 6px;font:inherit;font-size:11px}
 .bv-scr-tools input[type=file]{display:none}
-.bv-scr-tools .bv-icon{width:15px;height:15px}
-.bv-scr-favbtn{display:inline-flex;align-items:center;gap:5px}
-.bv-scr-setup{display:flex;gap:6px;align-items:center;padding:0 8px 6px;flex-wrap:wrap;flex:none}
+.bv-scr-tools .bv-icon{width:14px;height:14px}
+.bv-scr-setup{display:flex;gap:4px;align-items:center;padding:0 6px 4px;flex-wrap:wrap;flex:none}
 .bv-scr-setup input,.bv-scr-setup select{background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);
-  border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit}
-.bv-scr-setup input[type=text]{flex:1 1 200px;min-width:140px}
+  border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:2px 6px;font:inherit;font-size:11px}
+.bv-scr-setup input[type=text]{flex:1 1 160px;min-width:120px}
 .bv-scr-setup button{background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);
-  border-radius:var(--bv-r-sm, 6px);padding:4px 9px;font:inherit;cursor:pointer;white-space:nowrap}
+  border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit;cursor:pointer;white-space:nowrap;font-size:11px}
 .bv-scr-setup button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong, #4a5568)}
-.bv-scr-mount{display:flex;flex-direction:column;gap:2px;padding:0 8px 4px;flex:none;max-height:16%;overflow:auto}
-.bv-scr-mount-row{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--bv-ink-2, #8b93a1)}
+.bv-scr-mount{display:flex;flex-direction:column;gap:1px;padding:0 6px 2px;flex:none;max-height:12%;overflow:auto}
+.bv-scr-mount-row{display:flex;align-items:center;gap:4px;font-size:10px;color:var(--bv-ink-2, #8b93a1);padding:1px 0}
 .bv-scr-mount-row b{color:var(--bv-ink, #dfe3e8);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bv-scr-mount-row button{background:none;border:1px solid var(--bv-line-strong, #3a4150);color:var(--bv-ink-2, #8b93a1);
-  border-radius:var(--bv-r-xs, 5px);padding:0 5px;cursor:pointer;font:inherit;line-height:1.4}
+  border-radius:var(--bv-r-xs, 4px);padding:0 4px;cursor:pointer;font:inherit;line-height:1.3;font-size:10px}
 .bv-scr-mount-row button:hover{color:var(--bv-ink, #dfe3e8);border-color:var(--bv-line-strong, #4a5568)}
 .bv-scr-treewrap{flex:1 1 auto;min-height:0;overflow:auto;border-top:1px solid var(--bv-line, #2a2e36);border-bottom:1px solid var(--bv-line, #2a2e36)}
 .bv-scr-empty{padding:10px;color:var(--bv-ink-2, #8b93a1);line-height:1.6}
@@ -100,6 +99,36 @@ const CSS = `
 .bv-scr-log .k-warn{color:var(--bv-warn, #e6c26a)}
 .bv-scr-log .k-error{color:var(--bv-danger, #ff7b72)}
 .bv-scr-log .k-log{color:var(--bv-ink-2, #8b93a1)}
+
+/* ── нижняя панель (кэш + лог) ── */
+.bv-scr-bottom{flex:none;border-top:1px solid var(--bv-line, #2a2e36);background:var(--bv-bg-sunken, #14161a)}
+.bv-scr-bottom-head{display:flex;align-items:center;gap:6px;padding:4px 8px;flex:none;
+  font-size:11px;color:var(--bv-ink-2, #8b93a1);cursor:default}
+.bv-scr-cache-icon{display:inline-flex;align-items:center;color:var(--bv-ink-3, #6b7381);flex:none}
+.bv-scr-cache-icon .bv-icon{width:14px;height:14px}
+.bv-scr-cache-status{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-family:var(--bv-font-mono, Consolas, monospace);font-size:10px}
+.bv-scr-log-indicators{display:inline-flex;gap:3px;flex:none}
+.bv-scr-badge{display:inline-flex;align-items:center;justify-content:center;min-width:14px;height:14px;
+  padding:0 3px;border-radius:7px;font-size:9px;font-weight:600;line-height:1}
+.bv-scr-badge-error{background:var(--bv-danger, #ff7b72);color:#fff}
+.bv-scr-badge-warn{background:var(--bv-warn, #e6c26a);color:#1a1a1a}
+.bv-scr-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;
+  background:none;border:none;color:var(--bv-ink-3, #6b7381);cursor:pointer;border-radius:var(--bv-r-xs, 4px);padding:0}
+.bv-scr-icon-btn:hover{color:var(--bv-ink, #dfe3e8);background:var(--bv-bg-hover, #1b222c)}
+.bv-scr-icon-btn .bv-icon{width:14px;height:14px}
+.bv-scr-bottom-toggle{flex:none}
+.bv-scr-bottom input[type=checkbox]{width:13px;height:13px;margin:0;cursor:pointer;flex:none}
+.bv-scr-bottom-drag{height:4px;cursor:row-resize;background:transparent;flex:none;position:relative}
+.bv-scr-bottom-drag:hover{background:var(--bv-line, #2a2e36)}
+.bv-scr-bottom-drag::after{content:'';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:30px;height:2px;background:var(--bv-ink-4, #3a4150);border-radius:1px;opacity:0;transition:opacity .15s}
+.bv-scr-bottom-drag:hover::after{opacity:1}
+.bv-scr-bottom-content{display:none;overflow:auto;max-height:400px}
+.bv-scr-bottom.expanded .bv-scr-bottom-content{display:block}
+.bv-scr-bottom.expanded .bv-scr-bottom-drag{display:block}
+.bv-scr-bottom:not(.expanded) .bv-scr-bottom-drag{display:none}
+.bv-scr-bottom .bv-scr-log{max-height:none;min-height:0;border:none;padding:6px 8px}
 `;
 
 let styleAdded = false;
@@ -163,20 +192,18 @@ export function mountScriptPanel(opts = {}) {
   readWriteOption.textContent = 'Чтение и запись';
   mountMode.append(readOnlyOption, readWriteOption);
   readOnlyOption.selected = true;
-  const mountBtn = el('button', null, 'Подключить папку…');
+  const mountBtn = el('button', null, 'Подключить…');
   const mountScriptsBtn = el('button', null, 'Подключить папку скриптов…');
-  const refreshBtn = el('button', null, '');
-  refreshBtn.innerHTML = icon('refresh');
+  const refreshBtn = el('button', 'bv-scr-icon-btn');
+  refreshBtn.innerHTML = icon('refresh', { size: 14 });
   refreshBtn.title = 'Перечитать папку скриптов';
   refreshBtn.setAttribute('aria-label', 'Перечитать папку скриптов');
-  const favBtn = el('button', 'bv-scr-favbtn', '');
-  favBtn.innerHTML = icon('bookmark') + '<span>Быстрый запуск</span>';
-  favBtn.title = 'Панель быстрого запуска';
   // «Стоп» — отмена идущего прогона (rt.cancel()). Честно: во время синхронного
   // rt.run главный поток занят и кликнуть нельзя; кнопка работает на await-точках
   // запуска (доступ/папки, паузы GetEdge/requestFolder — там свои отмены) и ставит
   // флаг, который движок проверяет на границах API (emit, обходы, доступ Model[i]).
-  const stopBtn = el('button', null, 'Стоп');
+  const stopBtn = el('button', 'bv-scr-icon-btn', '');
+  stopBtn.innerHTML = icon('stop', { size: 14 });
   stopBtn.setAttribute('data-action', 'stop');
   stopBtn.disabled = true;
   stopBtn.title = 'Остановить выполняющийся скрипт и откатить его изменения. '
@@ -186,7 +213,7 @@ export function mountScriptPanel(opts = {}) {
   // (первичная настройка); после подключения панель — просто дерево + ⟳.
   const setupRow = el('div', 'bv-scr-setup');
   setupRow.append(mountPath, mountMode, mountBtn);
-  tools.append(mountScriptsBtn, refreshBtn, favBtn, stopBtn);
+  tools.append(mountScriptsBtn, refreshBtn, stopBtn);
 
   const mountList = el('div', 'bv-scr-mount');
 
@@ -235,25 +262,104 @@ export function mountScriptPanel(opts = {}) {
   const missBox = el('div', 'bv-scr-miss');
   missBox.style.display = 'none';
 
-  const logBox = el('div', 'bv-scr-log');
+  // ── нижняя панель: кэш + лог (сворачиваемая, с drag-ресайзом) ──────────
+  // Компактный indicator кэша, индикаторы ошибок/предупреждений,
+  // кнопка очистки с иконкой, drag-ресайз высоты.
+  const bottomPanel = el('div', 'bv-scr-bottom');
+  const bottomHeader = el('div', 'bv-scr-bottom-head');
+  const bottomContent = el('div', 'bv-scr-bottom-content');
+  const bottomDrag = el('div', 'bv-scr-bottom-drag');
 
-  // ── локальный кэш: статус + выключатель + очистка ─────────────────────
-  // Единый store снапшота папки, «Недавних» и текстур (src/store/opfs.js);
-  // directory-store, modeldb (снапшоты моделей) и настройки НЕ трогаются.
-  const cacheBox = el('div', 'bv-scr-cache');
-  cacheBox.style.cssText = 'display:flex;gap:8px;align-items:center;margin:4px 0;font-size:12px;color:var(--bv-ink-3);';
+  // Иконка кэша + компактный статус
+  const cacheIcon = el('span', 'bv-scr-cache-icon');
+  cacheIcon.innerHTML = icon('folder', { size: 14 });
+  cacheIcon.title = 'Локальный кэш (OPFS)';
+  const cacheStatus = el('span', 'bv-scr-cache-status', '');
+
+  // Индикаторы ошибок/предупреждений из лога
+  const logIndicators = el('span', 'bv-scr-log-indicators');
+  const errBadge = el('span', 'bv-scr-badge bv-scr-badge-error');
+  errBadge.innerHTML = icon('close', { size: 10 });
+  errBadge.style.display = 'none';
+  errBadge.title = 'Ошибки в логе';
+  const warnBadge = el('span', 'bv-scr-badge bv-scr-badge-warn');
+  warnBadge.innerHTML = icon('help', { size: 10 });
+  warnBadge.style.display = 'none';
+  warnBadge.title = 'Предупреждения в логе';
+  logIndicators.append(errBadge, warnBadge);
+
+  // Кнопка очистки кэша (с иконкой и тултипом)
+  const cacheClearBtn = el('button', 'bv-scr-icon-btn');
+  cacheClearBtn.innerHTML = icon('trash', { size: 14 });
+  cacheClearBtn.title = 'Очистить локальный кэш';
+  cacheClearBtn.setAttribute('aria-label', 'Очистить кэш');
+
+  // Чекбокс кэша (компактный)
   const cacheChk = doc.createElement('input');
   cacheChk.type = 'checkbox';
   cacheChk.checked = settings.get().cacheFolder !== false;
   cacheChk.setAttribute('aria-label', 'Кэш папки скриптов');
-  cacheChk.style.margin = '0';
-  const cacheLbl = el('span', null, 'кэш папки (OPFS)');
-  const cacheStatus = el('span', null, '');
-  cacheStatus.style.flex = '1';
-  const cacheClearBtn = el('button', null, 'Очистить кэш');
-  cacheBox.append(cacheChk, cacheLbl, cacheStatus, cacheClearBtn);
+  cacheChk.title = 'Включить/выключить кэш папки';
 
-  root.append(tools, setupRow, mountList, permBox, treeWrap, pickBox, folderBox, zipBox, outBox, missBox, cacheBox, logBox);
+  // Toggle expand/collapse
+  const bottomToggle = el('button', 'bv-scr-icon-btn bv-scr-bottom-toggle');
+  bottomToggle.innerHTML = icon('chevronDown', { size: 12 });
+  bottomToggle.title = 'Свернуть/развернуть панель';
+  bottomToggle.setAttribute('aria-label', 'Свернуть панель');
+  let bottomExpanded = false;
+
+  bottomHeader.append(cacheIcon, cacheStatus, logIndicators, cacheChk, cacheClearBtn, bottomToggle);
+  const logBox = el('div', 'bv-scr-log');
+  bottomContent.appendChild(logBox);
+  bottomPanel.append(bottomHeader, bottomDrag, bottomContent);
+
+  // Состояние сворачивания (по умолчанию свёрнуто)
+  function setBottomExpanded(expanded) {
+    bottomExpanded = expanded;
+    bottomPanel.classList.toggle('expanded', expanded);
+    bottomToggle.innerHTML = icon(expanded ? 'chevronDown' : 'chevronRight', { size: 12 });
+    bottomToggle.title = expanded ? 'Свернуть панель' : 'Развернуть панель';
+    bottomToggle.setAttribute('aria-label', expanded ? 'Свернуть панель' : 'Развернуть панель');
+    try { localStorage.setItem('bv.scr.bottomExpanded', expanded ? '1' : '0'); } catch { /* ignore */ }
+  }
+  // Восстановление стейта
+  try {
+    const saved = localStorage.getItem('bv.scr.bottomExpanded');
+    setBottomExpanded(saved === '1');
+  } catch { setBottomExpanded(false); }
+  bottomToggle.addEventListener('click', () => setBottomExpanded(!bottomExpanded));
+
+  // Drag-ресайз высоты содержимого
+  let dragStartY = 0, dragStartHeight = 0, dragging = false;
+  bottomDrag.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    dragStartY = e.clientY;
+    dragStartHeight = bottomContent.offsetHeight;
+    bottomDrag.setPointerCapture(e.pointerId);
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+    e.preventDefault();
+  });
+  bottomDrag.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const newHeight = Math.max(60, Math.min(400, dragStartHeight + dragStartY - e.clientY));
+    bottomContent.style.height = newHeight + 'px';
+  });
+  bottomDrag.addEventListener('pointerup', (e) => {
+    if (!dragging) return;
+    dragging = false;
+    bottomDrag.releasePointerCapture(e.pointerId);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+    try { localStorage.setItem('bv.scr.bottomHeight', String(bottomContent.offsetHeight)); } catch { /* ignore */ }
+  });
+  // Восстановление высоты
+  try {
+    const savedH = localStorage.getItem('bv.scr.bottomHeight');
+    if (savedH) bottomContent.style.height = savedH + 'px';
+  } catch { /* ignore */ }
+
+  root.append(tools, setupRow, mountList, permBox, treeWrap, pickBox, folderBox, zipBox, outBox, missBox, bottomPanel);
 
   let selected = null;
   /** Последний запущенный скрипт — к нему привязываем запомненный доступ. */
@@ -267,7 +373,17 @@ export function mountScriptPanel(opts = {}) {
 
   // ── журнал ─────────────────────────────────────────────────────────────
   const baseName = (p) => String(p || '').replace(/\\/g, '/').split('/').pop();
+  let logErrorCount = 0, logWarnCount = 0;
+  function updateLogBadges() {
+    errBadge.style.display = logErrorCount > 0 ? 'inline-flex' : 'none';
+    warnBadge.style.display = logWarnCount > 0 ? 'inline-flex' : 'none';
+    if (logErrorCount > 0) errBadge.textContent = String(logErrorCount);
+    if (logWarnCount > 0) warnBadge.textContent = String(logWarnCount);
+  }
   function logLine(kind, text) {
+    if (kind === 'error') logErrorCount++;
+    else if (kind === 'warn') logWarnCount++;
+    updateLogBadges();
     const div = doc.createElement('div');
     div.className = 'k-' + kind;
     div.textContent = String(text);
@@ -327,6 +443,14 @@ export function mountScriptPanel(opts = {}) {
   /** Перерисовать дерево по подключённой папке скриптов. */
   function refreshTree() {
     const prefix = scriptPrefix();
+    // Тултип кнопки выбора папки — показывает текущую подключённую папку
+    if (prefix) {
+      mountScriptsBtn.title = 'Текущая папка: ' + prefix + '\nКлик — сменить папку';
+      mountScriptsBtn.setAttribute('aria-label', 'Сменить папку скриптов, текущая: ' + prefix);
+    } else {
+      mountScriptsBtn.title = 'Подключить папку скриптов';
+      mountScriptsBtn.setAttribute('aria-label', 'Подключить папку скриптов');
+    }
     setupRow.style.display = (prefix && !setupEditMode) ? 'none' : '';
     if (!prefix) {
       browser.setFiles([]);
@@ -550,10 +674,12 @@ export function mountScriptPanel(opts = {}) {
     let entries;
     try { entries = await directoryStore.list(); }
     catch (e) { logLine('error', `не удалось прочитать сохранённые папки: ${e && e.message}`); return 0; }
+    console.log('[scripts] doRestoreDirectories: entries found:', entries ? entries.length : 0, entries);
     if (!entries || !entries.length) return 0;
     let restored = 0;
     const declared = declaredAccessPrefixes();
     for (const entry of entries || []) {
+      console.log('[scripts] processing entry:', entry.prefix, 'kind:', entry.kind, 'writable:', entry.writable);
       // Data-папка (доступ скрипта) восстанавливается только если она всё ещё
       // заявлена в параметрах: отозванный доступ не должен воскресать при
       // перезагрузке страницы. Устаревшие записи подчищаем.
@@ -587,6 +713,7 @@ export function mountScriptPanel(opts = {}) {
         // только при активном жесте; иначе папка ждёт кнопки
         // «Восстановить доступ» (панель показывает её, пока есть такие).
         let granted = permission === 'granted';
+        console.log('[scripts] permission check:', entry.prefix, 'permission:', permission, 'mayRequest:', mayRequest, 'granted:', granted);
         if (!granted && !mayRequest) {
           pendingPermCount++;
           logLine('warn', `доступ требует подтверждения: ${entry.prefix} — нажмите «Восстановить доступ»`);
@@ -612,6 +739,7 @@ export function mountScriptPanel(opts = {}) {
     if (pendingPermCount) logLine('log', 'подтвердите доступ — нажмите «Восстановить доступ» в панели');
     renderPermBox();
     logLine('log', `восстановлен доступ к папкам: ${restored}`);
+    console.log('[scripts] doRestoreDirectories completed: restored=', restored, 'pendingPermCount=', pendingPermCount);
     refreshTree();
     renderMounts();
     notifyState();
@@ -1315,10 +1443,6 @@ export function mountScriptPanel(opts = {}) {
       logLine('log', 'кэш папки скриптов ' + (cacheChk.checked ? 'включён' : 'выключен'));
     } catch (e) { /* storage отключён */ }
   };
-  favBtn.onclick = () => {
-    if (opts.onFavorites) opts.onFavorites();
-    else logLine('log', 'панель быстрого запуска недоступна');
-  };
   // путь в поле — ввод пользователя, а НЕ факт подключения: правка на лету
   // не должна «протухать» сохранённый handle (рестор чистит несовпадающее).
   // scriptDir персистится только при реальном подключении (loadScriptFolder).
@@ -1332,11 +1456,15 @@ export function mountScriptPanel(opts = {}) {
       const st = await store.stats();
       const persisted = await store.ensurePersisted();
       const mb = (v) => (v ? Math.round(v / 1048576) : 0);
-      cacheStatus.textContent = (note ? note + ' · ' : '')
-        + `${store.kind}: ${mb(st && st.usage)} МБ / квота ${mb(st && st.quota)} МБ`
-        + ` · persist: ${persisted ? 'да' : 'нет'}`;
+      const usage = mb(st && st.usage);
+      const quota = mb(st && st.quota);
+      const pct = quota > 0 ? Math.round((usage / quota) * 100) : 0;
+      cacheStatus.textContent = `${usage}/${quota} МБ (${pct}%)`;
+      cacheStatus.title = `${store.kind} · квота ${quota} МБ · persist: ${persisted ? 'да' : 'нет'}${note ? ' · ' + note : ''}`;
+      cacheIcon.title = `Локальный кэш (OPFS): ${usage}/${quota} МБ`;
     } catch (e) {
-      cacheStatus.textContent = 'кэш недоступен: ' + (e && e.message);
+      cacheStatus.textContent = 'недоступен';
+      cacheStatus.title = 'кэш недоступен: ' + (e && e.message);
     }
   }
   cacheClearBtn.onclick = async () => {

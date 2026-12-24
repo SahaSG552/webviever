@@ -223,12 +223,15 @@ export function openMaterialCatalogEditor(opts = {}) {
       if (!db) return [];
       const q = query.trim().toLowerCase();
       const rows = allRows().filter(r => {
-        if (selType && String(get(r, 'GROUP_TYPE')) !== selType) return false;
-        // Фильтр по всем ID групп (выбранная + потомки)
+        // Если выбрана конкретная папка — показываем ВСЕ материалы из неё и подгрупп
+        // (без фильтра по типу). Тип применяется только когда папка не выбрана.
         if (selGroupIds.size > 0) {
           const gid = String(get(r, 'ID_GRM') || '');
           if (!selGroupIds.has(gid)) return false;
-        } else if (selGroup && String(get(r, 'ID_GRM')) !== selGroup) return false;
+        } else {
+          if (selType && String(get(r, 'GROUP_TYPE')) !== selType) return false;
+          if (selGroup && String(get(r, 'ID_GRM')) !== selGroup) return false;
+        }
         if (!q) return true;
         return String(get(r, 'NAME') || '').toLowerCase().includes(q)
           || String(get(r, 'ARTICLE') || '').toLowerCase().includes(q)

@@ -108,9 +108,11 @@ export function openMatEditor(nodes, api, options = {}) {
           } else {
             selGroup = node.id;
             selType = node.type || typeFilter;
-            // Собираем ID выбранной группы и всех её потомков
+            // Собираем ID из ИСХОДНОГО дерева (не отфильтрованного),
+            // чтобы включить все подгруппы даже если они скрыты фильтром
             selGroupIds = new Set();
-            collectNodeIds(node, selGroupIds);
+            const originalNode = findNodeById(roots, node.id);
+            if (originalNode) collectNodeIds(originalNode, selGroupIds);
           }
           render();
         },
@@ -119,9 +121,9 @@ export function openMatEditor(nodes, api, options = {}) {
     // Обновляем выбранный узел
     const selId = selGroup || (selType === '' && selGroup === '' ? '__all__' : null);
     if (selId && treeInstance) treeInstance.setSelected(selId);
-    // Если группа уже выбрана — собираем ID потомков
+    // Если группа уже выбрана — собираем ID потомков из исходного дерева
     if (selGroup && selGroupIds.size === 0) {
-      const node = findNodeById(filteredRoots, selGroup);
+      const node = findNodeById(roots, selGroup);
       if (node) collectNodeIds(node, selGroupIds);
     }
   };
@@ -131,13 +133,14 @@ export function openMatEditor(nodes, api, options = {}) {
     // Фильтруем по всем ID групп (выбранная + потомки)
     let rows;
     if (selGroupIds.size > 0) {
+      // Выбрана конкретная папка — показываем ВСЕ материалы из неё и подгрупп
+      // (без фильтра по типу, тип применяется только когда папка не выбрана)
       const s = (q.value || '').trim().toLowerCase();
       rows = db.rows.filter(r => {
         if (r.length <= Math.max(...Object.values(db.F))) return false;
         const gid = String(r[db.F.ID_GRM] || '');
         if (!selGroupIds.has(gid)) return false;
-        if (selType && r[db.F.GROUP_TYPE] !== selType) return false;
-        if (th.value && selType === '2' && r[db.F.THICKNESS] !== th.value) return false;
+        if (th.value && r[db.F.THICKNESS] !== th.value) return false;
         if (!s) return true;
         return (r[db.F.NAME] || '').toLowerCase().includes(s) || (r[db.F.ARTICLE] || '').toLowerCase().includes(s);
       }).slice(0, 200);

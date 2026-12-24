@@ -26,6 +26,10 @@ test('TREE_TYPE_ICONS содержит все необходимые типы', 
   for (const key of required) {
     assert.ok(TREE_TYPE_ICONS[key], `Отсутствует иконка типа: ${key}`);
   }
+  // Проверяем, что новые иконки exist в ICON_DRAWINGS
+  assert.equal(TREE_TYPE_ICONS.fastener, 'screw');
+  assert.equal(TREE_TYPE_ICONS.hole, 'holeCross');
+  assert.equal(TREE_TYPE_ICONS.block, 'blockSolid');
 });
 
 test('nodeTypeIcon определяет тип по классу Базиса', () => {
@@ -34,6 +38,12 @@ test('nodeTypeIcon определяет тип по классу Базиса', 
   assert.equal(nodeTypeIcon({ class: 'FASTENER' }), TREE_TYPE_ICONS.fastener);
   assert.equal(nodeTypeIcon({ class: 'DRILL' }), TREE_TYPE_ICONS.hole);
   assert.equal(nodeTypeIcon({ class: 'CUT' }), TREE_TYPE_ICONS.cut);
+});
+
+test('nodeTypeIcon определяет тип по type свойства узла', () => {
+  assert.equal(nodeTypeIcon({ type: 'panel' }), TREE_TYPE_ICONS.panel);
+  assert.equal(nodeTypeIcon({ type: 'block' }), TREE_TYPE_ICONS.block);
+  assert.equal(nodeTypeIcon({ type: 'fastener' }), TREE_TYPE_ICONS.fastener);
 });
 
 test('nodeTypeIcon определяет тип по роли', () => {

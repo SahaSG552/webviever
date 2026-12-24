@@ -32,10 +32,10 @@ export const TREE_STORE_PREFIX = 'bv.tree.v1.';
 export const TREE_TYPE_ICONS = {
   folder: 'folder',
   panel: 'panel',
-  block: 'blockNew',
+  block: 'blockSolid',
   assembly: 'structure',
-  fastener: 'furniture',
-  hole: 'drilling',
+  fastener: 'screw',
+  hole: 'holeCross',
   cut: 'cut',
   groove: 'grooves',
   edge: 'edges',
@@ -54,7 +54,7 @@ export function nodeTypeIcon(node) {
   const role = String(node.role || node.meta?.role || '').toLowerCase();
   if (cls.includes('PANEL') || cls.includes('TURN')) return TREE_TYPE_ICONS.panel;
   if (cls.includes('BLOCK') || cls.includes('ASSEMBLY') || cls.includes('ASM')) return TREE_TYPE_ICONS.block;
-  if (cls.includes('FASTENER') || cls.includes('FURN')) return TREE_TYPE_ICONS.fastener;
+  if (cls.includes('FASTENER') || cls.includes('FURN') || cls === 'FASTENER') return TREE_TYPE_ICONS.fastener;
   if (role === 'hole' || cls.includes('DRILL') || cls.includes('HOLE')) return TREE_TYPE_ICONS.hole;
   if (role === 'cut' || role === 'groove' || cls.includes('CUT') || cls.includes('GROOVE')) return TREE_TYPE_ICONS.cut;
   if (role === 'script' || cls.includes('SCRIPT')) return TREE_TYPE_ICONS.script;

@@ -91,6 +91,25 @@ export const ICON_DRAWINGS = {
     `<g data-role="guide"><path d="M12.5 12h.4M20.6 12h-.5M16.5 5v2.4M16.5 19v-2.4"/></g>` +
     `<circle cx="16.5" cy="12" r="1" data-role="solid"/>`,
 
+  // саморез: шляпка, корпус с резьбой, острие
+  screw:
+    `<path d="M8.5 3.5h7l1.5 3h-10Z"/>` +
+    `<rect x="9" y="6.5" width="6" height="10" rx="0.5"/>` +
+    `<g data-role="sub"><path d="M9 9h6M9 11.5h6M9 14h6"/></g>` +
+    `<path d="M10.5 16.5 12 20.5 13.5 16.5Z" data-role="solid"/>`,
+
+  // отверстие: круг с перекрестием осей и центральной точкой
+  holeCross:
+    `<circle cx="12" cy="12" r="6.5"/>` +
+    `<g data-role="guide"><path d="M12 2.5v19M2.5 12h19"/></g>` +
+    `<circle cx="12" cy="12" r="1.3" data-role="solid"/>`,
+
+  // блок: плита с узлами сборки
+  blockSolid:
+    `<rect x="3" y="3.5" width="18" height="17" rx="1"/>` +
+    `<g data-role="sub"><path d="M3 9h18M3 15h18M9 3.5v17M15 3.5v17"/></g>` +
+    `<circle cx="12" cy="12" r="1.5" data-role="solid"/>`,
+
   // кромка: полоса по одной грани (тон региона + её линия)
   edges:
     plate() +

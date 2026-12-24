@@ -33,7 +33,11 @@ export function openMatEditor(nodes, api, options = {}) {
   const list = modal.querySelector('.matlist'), warn = modal.querySelector('.matwarn');
   const apply = modal.querySelector('.matapply'), cur = modal.querySelector('.matcur');
   let db = null, map = null, picked = null;
-  let selType = options.type || '2', selGroup = ''; // дерево: по умолчанию листовые (панели)
+  // typeFilter — фильтр по типу из options (для «Выбор кромки» = '3').
+  // Не перезаписывается при клике по группе: иначе clicking на группу типа
+  // «1» сбрасывает фильтр кромок и показывает все материалы.
+  const typeFilter = options.type || '';
+  let selType = typeFilter || '2', selGroup = '';
   loadMaterials().then(d => {
     db = d;
     th.innerHTML = '<option value="">толщина…</option>' + thickList(db).map(t => '<option>' + t + '</option>').join('');
@@ -53,20 +57,33 @@ export function openMatEditor(nodes, api, options = {}) {
       d.addEventListener('click', () => { fn(); buildTree(); render(); });
       tree.appendChild(d);
     };
-    item('Все материалы', !selType && !selGroup, () => { selType = ''; selGroup = ''; }, 0);
-    // Иерархическое дерево групп
+    // «Все материалы» — только если нет фильтра типа (иначе это сброс фильтра)
+    if (!typeFilter) {
+      item('Все материалы', !selType && !selGroup, () => { selType = ''; selGroup = ''; }, 0);
+    }
+    // Иерархическое дерево групп. Если typeFilter задан (например '3' для
+    // кромок), показываем ТОЛЬКО группы этого типа и их предков — чтобы
+    // структура базы была видна, но посторонние ветки не засоряли список.
     const roots = groupTree(db);
+    const matchesFilter = (n) => {
+      if (!typeFilter) return true;
+      if (n.type === typeFilter) return true;
+      // Показываем предков групп нужного типа
+      return (n.children || []).some(matchesFilter);
+    };
+    const filterTree = (nodes) => nodes.filter(matchesFilter);
     const renderNodes = (nodes, indent) => {
       for (const n of nodes) {
         const hasChildren = n.children && n.children.length > 0;
         const label = n.name + (n.count > 0 ? ' (' + n.count + ')' : '');
-        item(label, selGroup === n.id, () => { selGroup = n.id; selType = n.type; }, indent);
+        // Клик по группе — только выбор группы, НЕ сброс typeFilter
+        item(label, selGroup === n.id, () => { selGroup = n.id; }, indent);
         if (hasChildren && selGroup === n.id) {
-          renderNodes(n.children, indent + 1);
+          renderNodes(filterTree(n.children), indent + 1);
         }
       }
     };
-    renderNodes(roots, 0);
+    renderNodes(filterTree(roots), 0);
   };
   const render = () => {
     if (!db) return;

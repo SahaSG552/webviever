@@ -4716,25 +4716,6 @@ if (!renderer.isWebGPURenderer) {
   });
 }
 
-/**
- * Во время жеста (орбита/зум/панорама) прячем МЕЛОЧЬ: рёбра, тела фурнитуры,
- * чертёжные линии.
- *
- * Замер (20.12, MEBCOM1169: 281 панель, 800 крепежей): в сцене 4388 объектов,
- * и каждая мелочь — отдельный объект (LineSegments на модель). На кадре это
- * сотни вызовов отрисовки ⇒ орбита тормозит даже после полной загрузки.
- * Прячем мелочь на время жеста — картинка чуть беднее, зато жест плавный.
- */
-function setGestureDetail(hidden) {
-  if (!st.modelGroup) return;
-  st.modelGroup.traverse((o) => {
-    const u = o.userData || {};
-    if (u.edges || u.edgesDash || u.furnitureMesh || u.draft || u.holeBody) o.visible = !hidden;
-  });
-  markRenderDirty();
-}
-controls.addEventListener('start', () => setGestureDetail(true));
-controls.addEventListener('end', () => setGestureDetail(false));
 renderer.domElement.addEventListener('pointerdown', () => markRenderDirty());
 renderer.domElement.addEventListener('pointermove', () => markRenderDirty());
 renderer.domElement.addEventListener('wheel', () => markRenderDirty(), { passive: true });

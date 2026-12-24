@@ -45,28 +45,27 @@ import { pathKey, normalizePath, parentDir } from './paths.js';
 const CSS = `
 .bv-scr-body{display:flex;flex-direction:column;height:100%;min-height:0;box-sizing:border-box;
   font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8)}
-.bv-scr-tools{display:flex;gap:6px;align-items:center;padding:6px 8px;flex-wrap:wrap;flex:none}
+.bv-scr-tools{display:flex;gap:4px;align-items:center;padding:4px 6px;flex-wrap:wrap;flex:none}
 .bv-scr-tools button,.bv-scr-mount button,.bv-scr-miss button{background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);
-  border-radius:var(--bv-r-sm, 6px);padding:4px 9px;font:inherit;cursor:pointer;white-space:nowrap}
+  border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit;cursor:pointer;white-space:nowrap;font-size:11px}
 .bv-scr-tools button:hover,.bv-scr-mount button:hover,.bv-scr-miss button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong, #4a5568)}
 .bv-scr-tools button:disabled{opacity:.45;cursor:default}
-.bv-scr-tools input[type=text]{flex:1 1 160px;min-width:120px;background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);
-  border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit}
+.bv-scr-tools input[type=text]{flex:1 1 140px;min-width:100px;background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);
+  border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:2px 6px;font:inherit;font-size:11px}
 .bv-scr-tools input[type=file]{display:none}
-.bv-scr-tools .bv-icon{width:15px;height:15px}
-.bv-scr-favbtn{display:inline-flex;align-items:center;gap:5px}
-.bv-scr-setup{display:flex;gap:6px;align-items:center;padding:0 8px 6px;flex-wrap:wrap;flex:none}
+.bv-scr-tools .bv-icon{width:14px;height:14px}
+.bv-scr-setup{display:flex;gap:4px;align-items:center;padding:0 6px 4px;flex-wrap:wrap;flex:none}
 .bv-scr-setup input,.bv-scr-setup select{background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);
-  border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit}
-.bv-scr-setup input[type=text]{flex:1 1 200px;min-width:140px}
+  border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:2px 6px;font:inherit;font-size:11px}
+.bv-scr-setup input[type=text]{flex:1 1 160px;min-width:120px}
 .bv-scr-setup button{background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);
-  border-radius:var(--bv-r-sm, 6px);padding:4px 9px;font:inherit;cursor:pointer;white-space:nowrap}
+  border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit;cursor:pointer;white-space:nowrap;font-size:11px}
 .bv-scr-setup button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong, #4a5568)}
-.bv-scr-mount{display:flex;flex-direction:column;gap:2px;padding:0 8px 4px;flex:none;max-height:16%;overflow:auto}
-.bv-scr-mount-row{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--bv-ink-2, #8b93a1)}
+.bv-scr-mount{display:flex;flex-direction:column;gap:1px;padding:0 6px 2px;flex:none;max-height:12%;overflow:auto}
+.bv-scr-mount-row{display:flex;align-items:center;gap:4px;font-size:10px;color:var(--bv-ink-2, #8b93a1);padding:1px 0}
 .bv-scr-mount-row b{color:var(--bv-ink, #dfe3e8);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bv-scr-mount-row button{background:none;border:1px solid var(--bv-line-strong, #3a4150);color:var(--bv-ink-2, #8b93a1);
-  border-radius:var(--bv-r-xs, 5px);padding:0 5px;cursor:pointer;font:inherit;line-height:1.4}
+  border-radius:var(--bv-r-xs, 4px);padding:0 4px;cursor:pointer;font:inherit;line-height:1.3;font-size:10px}
 .bv-scr-mount-row button:hover{color:var(--bv-ink, #dfe3e8);border-color:var(--bv-line-strong, #4a5568)}
 .bv-scr-treewrap{flex:1 1 auto;min-height:0;overflow:auto;border-top:1px solid var(--bv-line, #2a2e36);border-bottom:1px solid var(--bv-line, #2a2e36)}
 .bv-scr-empty{padding:10px;color:var(--bv-ink-2, #8b93a1);line-height:1.6}
@@ -193,20 +192,18 @@ export function mountScriptPanel(opts = {}) {
   readWriteOption.textContent = 'Чтение и запись';
   mountMode.append(readOnlyOption, readWriteOption);
   readOnlyOption.selected = true;
-  const mountBtn = el('button', null, 'Подключить папку…');
+  const mountBtn = el('button', null, 'Подключить…');
   const mountScriptsBtn = el('button', null, 'Подключить папку скриптов…');
-  const refreshBtn = el('button', null, '');
-  refreshBtn.innerHTML = icon('refresh');
+  const refreshBtn = el('button', 'bv-scr-icon-btn');
+  refreshBtn.innerHTML = icon('refresh', { size: 14 });
   refreshBtn.title = 'Перечитать папку скриптов';
   refreshBtn.setAttribute('aria-label', 'Перечитать папку скриптов');
-  const favBtn = el('button', 'bv-scr-favbtn', '');
-  favBtn.innerHTML = icon('bookmark') + '<span>Быстрый запуск</span>';
-  favBtn.title = 'Панель быстрого запуска';
   // «Стоп» — отмена идущего прогона (rt.cancel()). Честно: во время синхронного
   // rt.run главный поток занят и кликнуть нельзя; кнопка работает на await-точках
   // запуска (доступ/папки, паузы GetEdge/requestFolder — там свои отмены) и ставит
   // флаг, который движок проверяет на границах API (emit, обходы, доступ Model[i]).
-  const stopBtn = el('button', null, 'Стоп');
+  const stopBtn = el('button', 'bv-scr-icon-btn', '');
+  stopBtn.innerHTML = icon('stop', { size: 14 });
   stopBtn.setAttribute('data-action', 'stop');
   stopBtn.disabled = true;
   stopBtn.title = 'Остановить выполняющийся скрипт и откатить его изменения. '
@@ -216,7 +213,7 @@ export function mountScriptPanel(opts = {}) {
   // (первичная настройка); после подключения панель — просто дерево + ⟳.
   const setupRow = el('div', 'bv-scr-setup');
   setupRow.append(mountPath, mountMode, mountBtn);
-  tools.append(mountScriptsBtn, refreshBtn, favBtn, stopBtn);
+  tools.append(mountScriptsBtn, refreshBtn, stopBtn);
 
   const mountList = el('div', 'bv-scr-mount');
 
@@ -1433,10 +1430,6 @@ export function mountScriptPanel(opts = {}) {
       settings.update((s) => { s.cacheFolder = cacheChk.checked; });
       logLine('log', 'кэш папки скриптов ' + (cacheChk.checked ? 'включён' : 'выключен'));
     } catch (e) { /* storage отключён */ }
-  };
-  favBtn.onclick = () => {
-    if (opts.onFavorites) opts.onFavorites();
-    else logLine('log', 'панель быстрого запуска недоступна');
   };
   // путь в поле — ввод пользователя, а НЕ факт подключения: правка на лету
   // не должна «протухать» сохранённый handle (рестор чистит несовпадающее).

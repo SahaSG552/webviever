@@ -3,6 +3,7 @@
 // покрывать новую толщину; глубинные обработки от противоположной пласти пересчитываются;
 // сквозные сохраняются. BREP панели пересобирается, всё — одной записью истории.
 import { icon } from './ui/design/icons.js';
+import { createTree } from './ui/tree.js';
 import { loadMaterials, searchSheets, thickList, rowGet, tcolorCss, groupTree, TYPENAMES } from './materials.js';
 import { loadMaterialMap, resolveMaterial } from './mattex.js';
 import { pushModal } from './ui/modals.js';
@@ -32,12 +33,15 @@ export function openMatEditor(nodes, api, options = {}) {
   const q = modal.querySelector('#matq'), th = modal.querySelector('#matth');
   const list = modal.querySelector('.matlist'), warn = modal.querySelector('.matwarn');
   const apply = modal.querySelector('.matapply'), cur = modal.querySelector('.matcur');
+  const tree = modal.querySelector('.mattree');
   let db = null, map = null, picked = null;
   // typeFilter — фильтр по типу из options. По умолчанию '2' (листовые
   // материалы), как и было в selType до рефакторинга. Для «Выбор кромки»
   // передаётся type='3'.
   const typeFilter = options.type || '2';
   let selType = typeFilter, selGroup = '';
+  let treeInstance = null;
+
   loadMaterials().then(d => {
     db = d;
     th.innerHTML = '<option value="">толщина…</option>' + thickList(db).map(t => '<option>' + t + '</option>').join('');
@@ -46,42 +50,61 @@ export function openMatEditor(nodes, api, options = {}) {
     render();
   }).catch(() => { list.innerHTML = '<div class="matempty">БД не загрузилась: public/db/materials.json</div>'; });
   loadMaterialMap().then(m => { map = m; render(); }).catch(() => {});
-  const tree = modal.querySelector('.mattree');
+
   const buildTree = () => {
-    tree.innerHTML = '';
-    const item = (label, active, fn, indent) => {
-      const d = document.createElement('div');
-      d.className = 'matnode' + (active ? ' sel' : '');
-      d.style.paddingLeft = (6 + indent * 12) + 'px';
-      d.textContent = label;
-      d.addEventListener('click', () => { fn(); buildTree(); render(); });
-      tree.appendChild(d);
-    };
-    // «Все материалы» — только если нет фильтра типа
-    if (!typeFilter) {
-      item('Все материалы', !selType && !selGroup, () => { selType = ''; selGroup = ''; }, 0);
-    }
-    // Дерево групп: ВСЕ группы показываются развернуто (как в базе),
-    // клик по группе — выбор для фильтрации списка материалов.
+    if (!db) return;
     const roots = groupTree(db);
+    // Фильтруем узлы по типу — показываем только группы нужного типа
+    // и их потомков, которые могут содержать материалы нужного типа.
     const matchesFilter = (n) => {
       if (!typeFilter) return true;
       if (n.type === typeFilter) return true;
       return (n.children || []).some(matchesFilter);
     };
-    const renderNodes = (nodes, indent) => {
-      for (const n of nodes) {
+    const filterNodes = (list) => {
+      const result = [];
+      for (const n of list) {
         if (!matchesFilter(n)) continue;
-        const label = n.name + (n.count > 0 ? ' (' + n.count + ')' : '');
-        // Клик по группе — выбор для фильтрации, НЕ сворачивание дерева
-        item(label, selGroup === n.id, () => { selGroup = n.id; }, indent);
-        if (n.children && n.children.length) {
-          renderNodes(n.children, indent + 1);
-        }
+        const filtered = { ...n, children: filterNodes(n.children || []) };
+        result.push(filtered);
       }
+      return result;
     };
-    renderNodes(roots, 0);
+    const filteredRoots = filterNodes(roots);
+
+    // Строим узлы для единого компонента дерева
+    const allNode = {
+      id: '__all__',
+      name: 'Все материалы',
+      icon: 'material',
+      children: [],
+    };
+    const nodes = typeFilter ? filteredRoots : [allNode, ...filteredRoots];
+
+    if (treeInstance) {
+      treeInstance.refresh();
+    } else {
+      treeInstance = createTree({
+        container: tree,
+        scope: 'mateditor-' + typeFilter,
+        nodes,
+        selectedId: selGroup || (selType === '' && selGroup === '' ? '__all__' : null),
+        onSelect: (node) => {
+          if (node.id === '__all__') {
+            selType = ''; selGroup = '';
+          } else {
+            selGroup = node.id;
+            selType = node.type || typeFilter;
+          }
+          render();
+        },
+      });
+    }
+    // Обновляем выбранный узел
+    const selId = selGroup || (selType === '' && selGroup === '' ? '__all__' : null);
+    if (selId && treeInstance) treeInstance.setSelected(selId);
   };
+
   const render = () => {
     if (!db) return;
     const rows = searchSheets(db, q.value, th.value, selType, selGroup);

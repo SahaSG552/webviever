@@ -39,6 +39,7 @@ import { progressBegin } from '../ui/design/progress.js';
 import { createAccessEditor } from './access-editor.js';
 import { fsNeedsDetailed, filterUncovered, filterUncoveredDetailed, missingFromLogLines } from './fs-scan.js';
 import { pathKey, normalizePath, parentDir } from './paths.js';
+import { mountSettingsControls } from '../ui/settings-io.js';
 
 // Палитра — как у хрома самого вьювера (панели/кнопки в index.html):
 // токены --rcad-* живут в СВЕТЛОЙ теме по умолчанию, а панели вьювера тёмные.
@@ -46,6 +47,8 @@ const CSS = `
 .bv-scr-body{display:flex;flex-direction:column;height:100%;min-height:0;box-sizing:border-box;
   font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8)}
 .bv-scr-tools{display:flex;gap:4px;align-items:center;padding:4px 6px;flex-wrap:wrap;flex:none}
+.bv-scr-settings{display:flex;gap:4px;align-items:center;padding:2px 6px;flex-wrap:wrap;flex:none;
+  border-bottom:1px solid var(--bv-line,#2a2e36)}
 .bv-scr-tools button,.bv-scr-mount button,.bv-scr-miss button{background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);
   border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit;cursor:pointer;white-space:nowrap;font-size:11px}
 .bv-scr-tools button:hover,.bv-scr-mount button:hover,.bv-scr-miss button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong, #4a5568)}
@@ -215,6 +218,10 @@ export function mountScriptPanel(opts = {}) {
   setupRow.append(mountPath, mountMode, mountBtn);
   tools.append(mountScriptsBtn, refreshBtn, stopBtn);
 
+  // Кнопки сохранения/загрузки настроек (защита от потери при очистке кэша)
+  const settingsRow = el('div', 'bv-scr-settings');
+  mountSettingsControls(settingsRow);
+
   const mountList = el('div', 'bv-scr-mount');
 
   // Доступ к папкам, требующий подтверждения (нужен жест пользователя):
@@ -359,7 +366,7 @@ export function mountScriptPanel(opts = {}) {
     if (savedH) bottomContent.style.height = savedH + 'px';
   } catch { /* ignore */ }
 
-  root.append(tools, setupRow, mountList, permBox, treeWrap, pickBox, folderBox, zipBox, outBox, missBox, bottomPanel);
+  root.append(tools, settingsRow, setupRow, mountList, permBox, treeWrap, pickBox, folderBox, zipBox, outBox, missBox, bottomPanel);
 
   let selected = null;
   /** Последний запущенный скрипт — к нему привязываем запомненный доступ. */

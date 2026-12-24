@@ -7,6 +7,7 @@
 
 import { icon } from '../ui/design/icons.js';
 import { createTree } from '../ui/tree.js';
+import { makeSplitter, collectNodeIds, findNodeById } from '../ui/splitter.js';
 import {
   loadMaterials, invalidateMaterials, thickList, tcolorCss, TYPENAMES, groupTree,
 } from '../materials.js';
@@ -99,7 +100,9 @@ export function openMaterialCatalogEditor(opts = {}) {
     let db = null, map = null, selected = null;
     let draft = null, dirty = false;
     let selType = '', selGroup = '', query = '';
+    let selGroupIds = new Set();
     let done = false;
+    let cleanupSplitters = [];
 
     const wrap = el('div', 'bv-cat');
     const box = el('div', 'bv-cat-box');
@@ -116,9 +119,11 @@ export function openMaterialCatalogEditor(opts = {}) {
 
     const body = el('div', 'bv-cat-body');
     const tree = el('div', 'bv-cat-tree');
+    const splitter1 = el('div', 'bv-splitter');
     const mid = el('div', 'bv-cat-mid');
+    const splitter2 = el('div', 'bv-splitter');
     const right = el('div', 'bv-cat-right');
-    body.append(tree, mid, right);
+    body.append(tree, splitter1, mid, splitter2, right);
     box.appendChild(body);
 
     const foot = el('div', 'bv-cat-foot');
@@ -134,6 +139,7 @@ export function openMaterialCatalogEditor(opts = {}) {
       if (done) return;
       done = true;
       document.removeEventListener('keydown', onKey, true);
+      for (const c of cleanupSplitters) c();
       wrap.remove();
       resolve();
     };
@@ -142,6 +148,14 @@ export function openMaterialCatalogEditor(opts = {}) {
     xBtn.addEventListener('click', finish);
     closeBtn.addEventListener('click', finish);
     wrap.addEventListener('pointerdown', e => { if (e.target === wrap) finish(); });
+
+    // Drag-ресайз колонок
+    cleanupSplitters.push(makeSplitter(splitter1, tree, {
+      min: 150, max: 500, storageKey: 'bv.catalog.treeWidth',
+    }));
+    cleanupSplitters.push(makeSplitter(splitter2, mid, {
+      min: 200, max: 600, storageKey: 'bv.catalog.midWidth',
+    }));
 
     const allRows = () => db ? db.rows : [];
     const rowId = (r) => String(r[db.F.ID_M] || '');
@@ -179,13 +193,14 @@ export function openMaterialCatalogEditor(opts = {}) {
           nodes,
           selectedId: selGroup || (selType === '' && selGroup === '' ? '__all__' : null),
           onSelect: (node) => {
-            if (node.id === '__all__') {
-              selType = ''; selGroup = '';
-            } else if (node.id === '__root__') {
-              selType = ''; selGroup = '';
+            if (node.id === '__all__' || node.id === '__root__') {
+              selType = ''; selGroup = ''; selGroupIds = new Set();
             } else {
               selGroup = node.id;
               selType = node.type || '';
+              // Собираем ID выбранной группы и всех её потомков
+              selGroupIds = new Set();
+              collectNodeIds(node, selGroupIds);
             }
             renderList();
           },
@@ -194,6 +209,11 @@ export function openMaterialCatalogEditor(opts = {}) {
       // Обновляем выбранный узел
       const selId = selGroup || (selType === '' && selGroup === '' ? '__all__' : null);
       if (selId) treeInstance.setSelected(selId);
+      // Если группа уже выбрана — собираем ID потомков
+      if (selGroup && selGroupIds.size === 0) {
+        const node = findNodeById(roots, selGroup) || findNodeById([rootNode], selGroup);
+        if (node) collectNodeIds(node, selGroupIds);
+      }
       // Примечание о локальных правках
       const local = el('div', 'bv-cat-note', 'Локальные правки: ' + (readMaterialCatalog().items ? Object.keys(readMaterialCatalog().items).length : 0));
       tree.appendChild(local);
@@ -204,7 +224,11 @@ export function openMaterialCatalogEditor(opts = {}) {
       const q = query.trim().toLowerCase();
       const rows = allRows().filter(r => {
         if (selType && String(get(r, 'GROUP_TYPE')) !== selType) return false;
-        if (selGroup && String(get(r, 'ID_GRM')) !== selGroup) return false;
+        // Фильтр по всем ID групп (выбранная + потомки)
+        if (selGroupIds.size > 0) {
+          const gid = String(get(r, 'ID_GRM') || '');
+          if (!selGroupIds.has(gid)) return false;
+        } else if (selGroup && String(get(r, 'ID_GRM')) !== selGroup) return false;
         if (!q) return true;
         return String(get(r, 'NAME') || '').toLowerCase().includes(q)
           || String(get(r, 'ARTICLE') || '').toLowerCase().includes(q)
@@ -302,165 +326,90 @@ export function openMaterialCatalogEditor(opts = {}) {
       renderRight();
     });
     delBtn.addEventListener('click', () => {
-      if (!draft) return;
-      const userAdded = String(draft.ID_M || '').startsWith('m_');
-      if (!confirm('Удалить материал «' + (draft.NAME || '') + '» из локального каталога?')) return;
-      deleteMaterial(draft.ID_M, userAdded);
+      if (!draft || !selected) return;
+      if (!confirm('Удалить материал «' + (draft.NAME || '') + '» из локального слоя?')) return;
+      deleteMaterial(selected);
+      selected = null;
+      draft = null;
+      dirty = false;
       invalidateMaterials();
-      reload().then(() => { selected = null; draft = null; renderList(); renderRight(); });
+      reload().then(() => { renderTree(); renderList(); renderRight(); });
+      setStatus('Материал удалён из локального слоя', 'ok');
+      opts.onChanged?.();
     });
 
-    function field(label, key, opts = {}) {
-      const f = el('label', 'bv-cat-field' + (opts.wide ? ' wide' : ''));
-      f.appendChild(el('span', null, label));
-      let inp;
-      if (opts.options) {
-        inp = el('select');
-        for (const [v, t] of opts.options) {
-          const o = el('option', null, t); o.value = v; inp.appendChild(o);
-        }
-        inp.value = draft[key] == null ? '' : String(draft[key]);
-      } else if (opts.textarea) {
-        inp = el('textarea');
-        inp.rows = 2;
-        inp.value = draft[key] == null ? '' : String(draft[key]);
-      } else {
-        inp = el('input');
-        inp.value = draft[key] == null ? '' : String(draft[key]);
-        if (opts.type) inp.type = opts.type;
-        if (opts.placeholder) inp.placeholder = opts.placeholder;
-      }
-      inp.addEventListener('input', () => { draft[key] = inp.value; dirty = true; renderPreview(); });
-      inp.addEventListener('change', () => { draft[key] = inp.value; dirty = true; renderPreview(); });
-      f.appendChild(inp);
-      return f;
-    }
-
-    function renderPreview() {
-      const prev = right.querySelector('.bv-cat-preview');
-      if (!prev || !draft) return;
-      prev.innerHTML = '';
-      const sw = el('div', 'bv-cat-swatch');
-      sw.style.background = tcolorCss(draft.COLOR);
-      prev.appendChild(sw);
-      const box = el('div', 'bv-cat-pv');
-      box.appendChild(el('b', null, draft.NAME || '(без имени)'));
-      box.appendChild(el('div', null, [draft.ARTICLE, typeLabel(draft.GROUP_TYPE, draft.TYPE_NAME)].filter(Boolean).join(' · ')));
-      const bits = [];
-      if (draft.THICKNESS) bits.push('толщина ' + draft.THICKNESS + ' мм');
-      if (draft.WIDTH) bits.push('ширина ' + draft.WIDTH + ' мм');
-      if (draft.LENGTH && draft.GROUP_TYPE === '2') bits.push('лист ' + draft.LENGTH + ' мм');
-      if (bits.length) box.appendChild(el('div', 'bv-cat-note', bits.join(' · ')));
-      if (map && draft.NAME) {
-        const m = resolveMaterial(map, draft.NAME);
-        if (m && m.url) {
-          const img = el('img', 'bv-cat-tex'); img.src = m.url; img.alt = '';
-          box.appendChild(img);
-        } else if (draft.TEXTURE) {
-          const img = el('img', 'bv-cat-tex'); img.src = texUrl(draft.TEXTURE, map.root); img.alt = '';
-          box.appendChild(img);
-        }
-      }
-      prev.appendChild(box);
-    }
-
+    // ── Правая панель: паспорт материала ─────────────────────────────
     function renderRight() {
       right.innerHTML = '';
       if (!draft) {
-        right.appendChild(el('div', 'bv-cat-empty', 'Выберите материал слева или добавьте новый'));
+        right.appendChild(el('div', 'bv-cat-empty', 'Выберите материал из списка'));
         return;
       }
-      const prev = el('div', 'bv-cat-preview');
-      right.appendChild(prev);
-      const sec1 = el('div', 'bv-cat-sec');
-      sec1.appendChild(el('h4', null, 'Материал'));
-      const grid = el('div', 'bv-cat-fields');
-      grid.appendChild(field('Наименование', 'NAME', { wide: true }));
-      grid.appendChild(field('Артикул', 'ARTICLE'));
-      grid.appendChild(field('Группа', 'GROUP_NAME'));
-      const typeField = field('Тип', 'GROUP_TYPE', { options: TYPES });
-      grid.appendChild(typeField);
-      typeField.querySelector('select')?.addEventListener('change', () => {
-        draft.TYPE_NAME = typeLabel(draft.GROUP_TYPE);
-        dirty = true;
-        renderList(); renderRight();
+      // Превью
+      const pv = el('div', 'bv-cat-preview');
+      const sw = el('div', 'bv-cat-swatch');
+      const materialName = draft.NAME || '';
+      const tex = map && materialName ? resolveMaterial(map, materialName) : null;
+      if (tex && tex.url) {
+        sw.style.backgroundImage = 'url("' + tex.url + '")';
+        sw.style.backgroundSize = 'cover';
+      } else {
+        sw.style.background = tcolorCss(draft.COLOR);
+      }
+      pv.appendChild(sw);
+      const pvInfo = el('div', 'bv-cat-pv');
+      pvInfo.appendChild(el('div', 'bv-cat-rname', materialName || '(без имени)'));
+      pvInfo.appendChild(el('div', 'bv-cat-rsub', [draft.ARTICLE, draft.GROUP_NAME].filter(Boolean).join(' · ')));
+      if (tex && tex.url) {
+        const img = el('img', 'bv-cat-tex');
+        img.src = texUrl(tex.url);
+        img.alt = '';
+        pv.appendChild(img);
+      }
+      pv.appendChild(pvInfo);
+      right.appendChild(pv);
+
+      // Поля
+      const sec = el('div', 'bv-cat-sec');
+      sec.appendChild(el('h4', null, 'Поля'));
+      for (const [field, label] of FIELDS) {
+        const row = el('div', 'bv-cat-field');
+        row.appendChild(el('label', null, label));
+        const input = el('input');
+        input.value = draft[field] != null ? String(draft[field]) : '';
+        input.addEventListener('input', () => {
+          draft[field] = input.value;
+          dirty = true;
+          setStatus('Есть несохранённые правки', 'warn');
+        });
+        row.appendChild(input);
+        sec.appendChild(row);
+      }
+      right.appendChild(sec);
+
+      // Кнопки сохранения
+      const actions = el('div', 'bv-cat-actions');
+      const saveBtn = el('button', 'primary', dirty ? 'Сохранить' : 'Сохранено');
+      saveBtn.disabled = !dirty;
+      saveBtn.addEventListener('click', () => {
+        if (!draft) return;
+        saveMaterial(draft);
+        dirty = false;
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Сохранено';
+        invalidateMaterials();
+        reload().then(() => { renderTree(); renderList(); renderRight(); });
+        setStatus('Материал сохранён в локальный слой', 'ok');
+        opts.onChanged?.();
       });
-      grid.appendChild(field('Ед. изм.', 'MEASURE'));
-      grid.appendChild(field('Толщина, мм', 'THICKNESS'));
-      grid.appendChild(field('Ширина, мм', 'WIDTH'));
-      grid.appendChild(field('Длина, мм', 'LENGTH'));
-      sec1.appendChild(grid);
-      right.appendChild(sec1);
-
-      const sec2 = el('div', 'bv-cat-sec');
-      sec2.appendChild(el('h4', null, 'Кромка и внешний вид'));
-      const g2 = el('div', 'bv-cat-fields');
-      g2.appendChild(field('Метка кромки', 'EDGE_LABEL'));
-      g2.appendChild(field('Свес, мм', 'OVERHANG'));
-      const colorField = field('Цвет (TColor)', 'COLOR', { placeholder: 'десятичное число' });
-      g2.appendChild(colorField);
-      const colorPick = el('input', 'bv-cat-colorpick');
-      colorPick.type = 'color';
-      colorPick.value = tcolorCss(draft.COLOR);
-      colorPick.title = 'Выбрать цвет';
-      colorPick.addEventListener('input', () => {
-        draft.COLOR = hexToTcolor(colorPick.value);
-        const inp = colorField.querySelector('input');
-        if (inp) inp.value = draft.COLOR;
-        dirty = true;
-        renderPreview();
-      });
-      colorField.appendChild(colorPick);
-      g2.appendChild(field('Текстура', 'TEXTURE', { placeholder: 'путь к файлу' }));
-      const tape = el('label', 'bv-cat-check');
-      const cb = el('input'); cb.type = 'checkbox'; cb.checked = draft.ISTAPE === '1';
-      cb.disabled = draft.GROUP_TYPE !== '3';
-      cb.title = cb.disabled ? 'ISTAPE есть только у кромочного материала' : 'ISTAPE';
-      cb.addEventListener('change', () => { draft.ISTAPE = cb.checked ? '1' : '0'; dirty = true; renderPreview(); });
-      tape.append(cb, el('span', null, 'Кромка-лента (ISTAPE, только кромка)'));
-      g2.appendChild(tape);
-      sec2.appendChild(g2);
-      right.appendChild(sec2);
-
-      const sec3 = el('div', 'bv-cat-sec');
-      sec3.appendChild(el('h4', null, 'Учёт'));
-      const g3 = el('div', 'bv-cat-fields');
-      g3.appendChild(field('Цена', 'PRICE'));
-      g3.appendChild(field('Вес', 'WEIGHT'));
-      g3.appendChild(field('Комментарий', 'COMMENT', { wide: true, textarea: true }));
-      sec3.appendChild(g3);
-      right.appendChild(sec3);
-
-      const saveBtn = el('button', 'primary bv-cat-save', 'Сохранить материал');
-      saveBtn.addEventListener('click', saveDraft);
-      right.appendChild(saveBtn);
-      renderPreview();
-      setStatus(dirty ? 'Есть несохранённые изменения' : 'Выбран: ' + (draft.NAME || ''), dirty ? 'warn' : '');
+      actions.appendChild(saveBtn);
+      right.appendChild(actions);
     }
 
-    async function saveDraft() {
-      if (!draft || !String(draft.NAME || '').trim()) { setStatus('Укажите наименование материала', 'err'); return; }
-      const gs = db.groups || [];
-      const g = gs.find(x => x.name === draft.GROUP_NAME && x.type === draft.GROUP_TYPE);
-      if (g) draft.ID_GRM = g.id;
-      else if (!draft.ID_GRM || !gs.some(x => x.id === draft.ID_GRM)) draft.ID_GRM = 'u_' + Date.now().toString(36);
-      draft.TYPE_NAME = typeLabel(draft.GROUP_TYPE);
-      saveMaterial(draft, db && db.stamp);
-      invalidateMaterials();
-      await reload();
-      selected = draft.ID_M;
-      const row = db.rows.find(r => rowId(r) === selected);
-      if (row) draft = materialFromRow(db, row);
-      dirty = false;
-      renderTree(); renderList(); renderRight();
-      setStatus('Сохранено в локальный каталог', 'ok');
-      if (typeof opts.onChanged === 'function') opts.onChanged();
-    }
-
+    // ── Загрузка данных ───────────────────────────────────────────────
     async function reload() {
       db = await loadMaterials();
-      if (!map) map = await loadMaterialMap();
-      renderTree();
+      map = await loadMaterialMap().catch(() => null);
     }
 
     resetBtn.addEventListener('click', () => {

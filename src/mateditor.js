@@ -4,12 +4,14 @@
 // сквозные сохраняются. BREP панели пересобирается, всё — одной записью истории.
 import { icon } from './ui/design/icons.js';
 import { createTree } from './ui/tree.js';
+import { makeSplitter, collectNodeIds, findNodeById } from './ui/splitter.js';
 import { loadMaterials, searchSheets, thickList, rowGet, tcolorCss, groupTree, TYPENAMES } from './materials.js';
 import { loadMaterialMap, resolveMaterial } from './mattex.js';
 import { pushModal } from './ui/modals.js';
 
 let modal = null;
 let unpushModal = null;
+let cleanupSplitter = null;
 
 export function openMatEditor(nodes, api, options = {}) {
   nodes = (nodes || []).filter(n => n && n.panel);
@@ -21,7 +23,7 @@ export function openMatEditor(nodes, api, options = {}) {
     '<div class="matbox">' +
     '<div class="mathead"><span>' + (options.title || ('Замена материала (' + nodes.length + ' пн.)')) + '</span><button class="matx" title="Закрыть" aria-label="Закрыть">' + icon('close', { size: 14 }) + '</button></div>' +
     '<div class="mattools"><input id="matq" placeholder="Поиск: имя или артикул…"/><select id="matth"><option value="">толщина…</option></select></div>' +
-    '<div class="matmain"><div class="mattree"></div><div class="matsplitter"></div><div class="matlist"></div></div>' +
+    '<div class="matmain"><div class="mattree"></div><div class="bv-splitter matsplitter"></div><div class="matlist"></div></div>' +
     '<div class="matwarn"></div>' +
     '<div class="matfoot"><label class="matall"><input type="checkbox" id="matall"/> во всём изделии <span id="matalln"></span></label>' +
     '<span class="matcur"></span><button class="matapply" disabled>Применить</button></div>' +
@@ -44,24 +46,12 @@ export function openMatEditor(nodes, api, options = {}) {
   let selGroupIds = new Set(); // все ID групп включая потомков выбранной
   let treeInstance = null;
 
-  // Drag-ресайз колонки дерева
+  // Drag-ресайз колонки дерева (сохранение ширины в localStorage)
   if (splitter) {
-    let startX = 0, startWidth = 0, dragging = false;
-    splitter.addEventListener('pointerdown', (e) => {
-      dragging = true;
-      startX = e.clientX;
-      startWidth = tree.offsetWidth;
-      splitter.setPointerCapture(e.pointerId);
-      e.preventDefault();
-    });
-    splitter.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      const newWidth = Math.max(120, Math.min(400, startWidth + e.clientX - startX));
-      tree.style.width = newWidth + 'px';
-    });
-    splitter.addEventListener('pointerup', (e) => {
-      dragging = false;
-      splitter.releasePointerCapture(e.pointerId);
+    cleanupSplitter = makeSplitter(splitter, tree, {
+      min: 120,
+      max: 400,
+      storageKey: 'bv.mateditor.treeWidth.' + typeFilter,
     });
   }
 
@@ -95,12 +85,6 @@ export function openMatEditor(nodes, api, options = {}) {
     };
     const filteredRoots = filterNodes(roots);
 
-    // Собираем все ID групп включая потомков (для показа материалов из подгрупп)
-    const collectGroupIds = (node, ids) => {
-      ids.add(String(node.id));
-      for (const child of (node.children || [])) collectGroupIds(child, ids);
-    };
-
     // Строим узлы для единого компонента дерева
     const allNode = {
       id: '__all__',
@@ -126,7 +110,7 @@ export function openMatEditor(nodes, api, options = {}) {
             selType = node.type || typeFilter;
             // Собираем ID выбранной группы и всех её потомков
             selGroupIds = new Set();
-            collectGroupIds(node, selGroupIds);
+            collectNodeIds(node, selGroupIds);
           }
           render();
         },
@@ -137,16 +121,8 @@ export function openMatEditor(nodes, api, options = {}) {
     if (selId && treeInstance) treeInstance.setSelected(selId);
     // Если группа уже выбрана — собираем ID потомков
     if (selGroup && selGroupIds.size === 0) {
-      const findNode = (list, id) => {
-        for (const n of list) {
-          if (String(n.id) === String(id)) return n;
-          const found = findNode(n.children || [], id);
-          if (found) return found;
-        }
-        return null;
-      };
-      const node = findNode(filteredRoots, selGroup);
-      if (node) collectGroupIds(node, selGroupIds);
+      const node = findNodeById(filteredRoots, selGroup);
+      if (node) collectNodeIds(node, selGroupIds);
     }
   };
 
@@ -241,6 +217,7 @@ export function openMatEditor(nodes, api, options = {}) {
 }
 function escapeHtml(s) { return String(s).split('&').join('&amp;').split('<').join('&lt;'); }
 export function closeMatEditor() {
+  if (cleanupSplitter) { cleanupSplitter(); cleanupSplitter = null; }
   if (unpushModal) { unpushModal(); unpushModal = null; }
   if (modal) { modal.remove(); modal = null; }
 }

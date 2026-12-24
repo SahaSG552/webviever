@@ -453,7 +453,13 @@ function appendFeatureGroups(node, ul, api, keepOpen, depth) {
     const head = document.createElement('div');
     head.className = 'trow tfeat-head';
     head.innerHTML =
-      '<span class="tc c-label"><span class="ttoggle"></span><span class="tlabel"></span></span>';
+      '<span class="tc c-label"><span class="ttoggle"></span><span class="ticon"></span><span class="tlabel"></span></span>';
+    // Иконка категории операций
+    const catIconEl = head.querySelector('.ticon');
+    if (catIconEl) {
+      const catNode = { kind: cat.source === 'hole' ? 'drill' : (cat.key || 'cut'), role: cat.source };
+      catIconEl.innerHTML = icon(nodeTypeIcon(catNode), { size: 14 });
+    }
     head.querySelector('.c-label').style.setProperty('--d', depth);
     head.querySelector('.tlabel').textContent = cat.title + ' (' + cat.items.length + ')';
 
@@ -482,8 +488,14 @@ function appendFeatureGroups(node, ul, api, keepOpen, depth) {
           : `${f.params.w}×${f.params.d}${f.params.ang ? ' ∠' + f.params.ang : ''}`
             + (f.params.profile ? ' · ' + (f.params.profileLib || 'профиль') : '') + pn;
         row.innerHTML =
-          '<span class="tc c-label"><span class="ttoggle"></span><button class="teye" title="Подавить/восстановить">' + icon(f.suppressed ? 'eyeOff' : 'eye') + '</button>' +
+          '<span class="tc c-label"><span class="ttoggle"></span><span class="ticon"></span><button class="teye" title="Подавить/восстановить">' + icon(f.suppressed ? 'eyeOff' : 'eye') + '</button>' +
           '<span class="tlabel"></span></span>';
+        // Иконка типа операции
+        const featIconEl = row.querySelector('.ticon');
+        if (featIconEl) {
+          const featNode = { kind: f.kind, role: f.source === 'hole' ? 'hole' : f.kind, type: f.type };
+          featIconEl.innerHTML = icon(nodeTypeIcon(featNode), { size: 14 });
+        }
         // Feature item — на том же уровне, что и группа (не depth + 1)
         row.querySelector('.c-label').style.setProperty('--d', depth);
         row.querySelector('.tlabel').textContent = f.name + (params ? ' (' + params + ')' : '');

@@ -114,30 +114,48 @@ function buildGroups(materials) {
     }
   }
 
-  // Назначаем типы групп по материалам
-  const groupTypes = new Map(); // id → Set of types
+  // Назначаем типы групп по материалам, затем вычисляем EFFECTIVE type
+  // через иерархию: если тип группы = 1 (дефолт), поднимаемся к предкам,
+  // пока не найдём 2/3/4. Это то же правило, что в materials-fdb-export.mjs
+  // (effectiveGroupType).
+  const groupTypes = new Map(); // id → Set of types от материалов
   for (const mat of materials) {
     const fullPath = mat.Group_Name || '';
     if (!fullPath) continue;
     const type = mat.Type_Group_Material || '1';
-    // Находим группу по полному пути
     const g = [...pathSet.values()].find(x => x.path === fullPath);
     if (g) {
       if (!groupTypes.has(g.id)) groupTypes.set(g.id, new Set());
       groupTypes.get(g.id).add(type);
     }
   }
-  // Тип группы = наиболее частый тип материалов в ней (или предок)
+  // Сначала назначаем прямой тип группы (из материалов)
   for (const [id, g] of pathSet) {
     const types = groupTypes.get(g.id);
     if (types && types.size) {
-      // Берём первый тип (обычно все материалы в группе одного типа)
-      g.type = [...types][0];
+      // Берём тип 2/3/4 если есть, иначе первый
+      const meaningful = [...types].find(t => t === '2' || t === '3' || t === '4');
+      g.type = meaningful || [...types][0];
     } else {
-      // Наследуем от предка
-      const parent = [...pathSet.values()].find(x => x.id === g.entry);
-      g.type = parent ? parent.type : '1';
+      g.type = '1';
     }
+  }
+  // Затем вычисляем effective type: поднимаемся к предкам
+  const byId = new Map([...pathSet.values()].map(g => [g.id, g]));
+  const effectiveType = (gid) => {
+    const seen = new Set();
+    let cur = gid;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const g = byId.get(cur);
+      if (!g) break;
+      if (g.type === '2' || g.type === '3' || g.type === '4') return g.type;
+      cur = g.entry;
+    }
+    return '1';
+  };
+  for (const g of pathSet.values()) {
+    g.type = effectiveType(g.id);
   }
 
   // Плоский список групп (как в старом формате)

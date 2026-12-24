@@ -100,7 +100,36 @@ const CSS = `
 .bv-scr-log .k-warn{color:var(--bv-warn, #e6c26a)}
 .bv-scr-log .k-error{color:var(--bv-danger, #ff7b72)}
 .bv-scr-log .k-log{color:var(--bv-ink-2, #8b93a1)}
-`;
+
+/* ── нижняя панель (кэш + лог) ── */
+.bv-scr-bottom{flex:none;border-top:1px solid var(--bv-line, #2a2e36);background:var(--bv-bg-sunken, #14161a)}
+.bv-scr-bottom-head{display:flex;align-items:center;gap:6px;padding:4px 8px;flex:none;
+  font-size:11px;color:var(--bv-ink-2, #8b93a1);cursor:default}
+.bv-scr-cache-icon{display:inline-flex;align-items:center;color:var(--bv-ink-3, #6b7381);flex:none}
+.bv-scr-cache-icon .bv-icon{width:14px;height:14px}
+.bv-scr-cache-status{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-family:var(--bv-font-mono, Consolas, monospace);font-size:10px}
+.bv-scr-log-indicators{display:inline-flex;gap:3px;flex:none}
+.bv-scr-badge{display:inline-flex;align-items:center;justify-content:center;min-width:14px;height:14px;
+  padding:0 3px;border-radius:7px;font-size:9px;font-weight:600;line-height:1}
+.bv-scr-badge-error{background:var(--bv-danger, #ff7b72);color:#fff}
+.bv-scr-badge-warn{background:var(--bv-warn, #e6c26a);color:#1a1a1a}
+.bv-scr-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;
+  background:none;border:none;color:var(--bv-ink-3, #6b7381);cursor:pointer;border-radius:var(--bv-r-xs, 4px);padding:0}
+.bv-scr-icon-btn:hover{color:var(--bv-ink, #dfe3e8);background:var(--bv-bg-hover, #1b222c)}
+.bv-scr-icon-btn .bv-icon{width:14px;height:14px}
+.bv-scr-bottom-toggle{flex:none}
+.bv-scr-bottom input[type=checkbox]{width:13px;height:13px;margin:0;cursor:pointer;flex:none}
+.bv-scr-bottom-drag{height:4px;cursor:row-resize;background:transparent;flex:none;position:relative}
+.bv-scr-bottom-drag:hover{background:var(--bv-line, #2a2e36)}
+.bv-scr-bottom-drag::after{content:'';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:30px;height:2px;background:var(--bv-ink-4, #3a4150);border-radius:1px;opacity:0;transition:opacity .15s}
+.bv-scr-bottom-drag:hover::after{opacity:1}
+.bv-scr-bottom-content{display:none;overflow:auto;max-height:400px}
+.bv-scr-bottom.expanded .bv-scr-bottom-content{display:block}
+.bv-scr-bottom.expanded .bv-scr-bottom-drag{display:block}
+.bv-scr-bottom:not(.expanded) .bv-scr-bottom-drag{display:none}
+.bv-scr-bottom .bv-scr-log{max-height:none;min-height:0;border:none;padding:6px 8px}
 
 let styleAdded = false;
 function ensureStyle(doc) {
@@ -235,25 +264,105 @@ export function mountScriptPanel(opts = {}) {
   const missBox = el('div', 'bv-scr-miss');
   missBox.style.display = 'none';
 
-  const logBox = el('div', 'bv-scr-log');
+  // ── нижняя панель: кэш + лог (сворачиваемая, с drag-ресайзом) ──────────
+  // Компактный indicator кэша, индикаторы ошибок/предупреждений,
+  // кнопка очистки с иконкой, drag-ресайз высоты.
+  const bottomPanel = el('div', 'bv-scr-bottom');
+  const bottomHeader = el('div', 'bv-scr-bottom-head');
+  const bottomContent = el('div', 'bv-scr-bottom-content');
+  const bottomDrag = el('div', 'bv-scr-bottom-drag');
 
-  // ── локальный кэш: статус + выключатель + очистка ─────────────────────
-  // Единый store снапшота папки, «Недавних» и текстур (src/store/opfs.js);
-  // directory-store, modeldb (снапшоты моделей) и настройки НЕ трогаются.
-  const cacheBox = el('div', 'bv-scr-cache');
-  cacheBox.style.cssText = 'display:flex;gap:8px;align-items:center;margin:4px 0;font-size:12px;color:var(--bv-ink-3);';
+  // Иконка кэша + компактный статус
+  const cacheIcon = el('span', 'bv-scr-cache-icon');
+  cacheIcon.innerHTML = icon('folder', { size: 14 });
+  cacheIcon.title = 'Локальный кэш (OPFS)';
+  const cacheStatus = el('span', 'bv-scr-cache-status', '');
+
+  // Индикаторы ошибок/предупреждений из лога
+  const logIndicators = el('span', 'bv-scr-log-indicators');
+  const errBadge = el('span', 'bv-scr-badge bv-scr-badge-error');
+  errBadge.innerHTML = icon('close', { size: 10 });
+  errBadge.style.display = 'none';
+  errBadge.title = 'Ошибки в логе';
+  const warnBadge = el('span', 'bv-scr-badge bv-scr-badge-warn');
+  warnBadge.innerHTML = icon('help', { size: 10 });
+  warnBadge.style.display = 'none';
+  warnBadge.title = 'Предупреждения в логе';
+  logIndicators.append(errBadge, warnBadge);
+
+  // Кнопка очистки кэша (с иконкой и тултипом)
+  const cacheClearBtn = el('button', 'bv-scr-icon-btn');
+  cacheClearBtn.innerHTML = icon('trash', { size: 14 });
+  cacheClearBtn.title = 'Очистить локальный кэш';
+  cacheClearBtn.setAttribute('aria-label', 'Очистить кэш');
+
+  // Чекбокс кэша (компактный)
   const cacheChk = doc.createElement('input');
   cacheChk.type = 'checkbox';
   cacheChk.checked = settings.get().cacheFolder !== false;
   cacheChk.setAttribute('aria-label', 'Кэш папки скриптов');
-  cacheChk.style.margin = '0';
-  const cacheLbl = el('span', null, 'кэш папки (OPFS)');
-  const cacheStatus = el('span', null, '');
-  cacheStatus.style.flex = '1';
-  const cacheClearBtn = el('button', null, 'Очистить кэш');
-  cacheBox.append(cacheChk, cacheLbl, cacheStatus, cacheClearBtn);
+  cacheChk.title = 'Включить/выключить кэш папки';
 
-  root.append(tools, setupRow, mountList, permBox, treeWrap, pickBox, folderBox, zipBox, outBox, missBox, cacheBox, logBox);
+  // Toggle expand/collapse
+  const bottomToggle = el('button', 'bv-scr-icon-btn bv-scr-bottom-toggle');
+  bottomToggle.innerHTML = icon('chevronDown', { size: 12 });
+  bottomToggle.title = 'Свернуть/развернуть панель';
+  bottomToggle.setAttribute('aria-label', 'Свернуть панель');
+  let bottomExpanded = false;
+
+  bottomHeader.append(cacheIcon, cacheStatus, logIndicators, cacheChk, cacheClearBtn, bottomToggle);
+  bottomContent.appendChild(logBox);
+  bottomPanel.append(bottomHeader, bottomDrag, bottomContent);
+
+  // Состояние сворачивания (по умолчанию свёрнуто)
+  function setBottomExpanded(expanded) {
+    bottomExpanded = expanded;
+    bottomPanel.classList.toggle('expanded', expanded);
+    bottomToggle.innerHTML = icon(expanded ? 'chevronDown' : 'chevronRight', { size: 12 });
+    bottomToggle.title = expanded ? 'Свернуть панель' : 'Развернуть панель';
+    bottomToggle.setAttribute('aria-label', expanded ? 'Свернуть панель' : 'Развернуть панель');
+    try { localStorage.setItem('bv.scr.bottomExpanded', expanded ? '1' : '0'); } catch { /* ignore */ }
+  }
+  // Восстановление стейта
+  try {
+    const saved = localStorage.getItem('bv.scr.bottomExpanded');
+    setBottomExpanded(saved === '1');
+  } catch { setBottomExpanded(false); }
+  bottomToggle.addEventListener('click', () => setBottomExpanded(!bottomExpanded));
+
+  // Drag-ресайз высоты содержимого
+  let dragStartY = 0, dragStartHeight = 0, dragging = false;
+  bottomDrag.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    dragStartY = e.clientY;
+    dragStartHeight = bottomContent.offsetHeight;
+    bottomDrag.setPointerCapture(e.pointerId);
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+    e.preventDefault();
+  });
+  bottomDrag.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const newHeight = Math.max(60, Math.min(400, dragStartHeight + dragStartY - e.clientY));
+    bottomContent.style.height = newHeight + 'px';
+  });
+  bottomDrag.addEventListener('pointerup', (e) => {
+    if (!dragging) return;
+    dragging = false;
+    bottomDrag.releasePointerCapture(e.pointerId);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+    try { localStorage.setItem('bv.scr.bottomHeight', String(bottomContent.offsetHeight)); } catch { /* ignore */ }
+  });
+  // Восстановление высоты
+  try {
+    const savedH = localStorage.getItem('bv.scr.bottomHeight');
+    if (savedH) bottomContent.style.height = savedH + 'px';
+  } catch { /* ignore */ }
+
+  logBox.className = 'bv-scr-log';
+
+  root.append(tools, setupRow, mountList, permBox, treeWrap, pickBox, folderBox, zipBox, outBox, missBox, bottomPanel);
 
   let selected = null;
   /** Последний запущенный скрипт — к нему привязываем запомненный доступ. */
@@ -267,7 +376,17 @@ export function mountScriptPanel(opts = {}) {
 
   // ── журнал ─────────────────────────────────────────────────────────────
   const baseName = (p) => String(p || '').replace(/\\/g, '/').split('/').pop();
+  let logErrorCount = 0, logWarnCount = 0;
+  function updateLogBadges() {
+    errBadge.style.display = logErrorCount > 0 ? 'inline-flex' : 'none';
+    warnBadge.style.display = logWarnCount > 0 ? 'inline-flex' : 'none';
+    if (logErrorCount > 0) errBadge.textContent = String(logErrorCount);
+    if (logWarnCount > 0) warnBadge.textContent = String(logWarnCount);
+  }
   function logLine(kind, text) {
+    if (kind === 'error') logErrorCount++;
+    else if (kind === 'warn') logWarnCount++;
+    updateLogBadges();
     const div = doc.createElement('div');
     div.className = 'k-' + kind;
     div.textContent = String(text);
@@ -1332,11 +1451,15 @@ export function mountScriptPanel(opts = {}) {
       const st = await store.stats();
       const persisted = await store.ensurePersisted();
       const mb = (v) => (v ? Math.round(v / 1048576) : 0);
-      cacheStatus.textContent = (note ? note + ' · ' : '')
-        + `${store.kind}: ${mb(st && st.usage)} МБ / квота ${mb(st && st.quota)} МБ`
-        + ` · persist: ${persisted ? 'да' : 'нет'}`;
+      const usage = mb(st && st.usage);
+      const quota = mb(st && st.quota);
+      const pct = quota > 0 ? Math.round((usage / quota) * 100) : 0;
+      cacheStatus.textContent = `${usage}/${quota} МБ (${pct}%)`;
+      cacheStatus.title = `${store.kind} · квота ${quota} МБ · persist: ${persisted ? 'да' : 'нет'}${note ? ' · ' + note : ''}`;
+      cacheIcon.title = `Локальный кэш (OPFS): ${usage}/${quota} МБ`;
     } catch (e) {
-      cacheStatus.textContent = 'кэш недоступен: ' + (e && e.message);
+      cacheStatus.textContent = 'недоступен';
+      cacheStatus.title = 'кэш недоступен: ' + (e && e.message);
     }
   }
   cacheClearBtn.onclick = async () => {

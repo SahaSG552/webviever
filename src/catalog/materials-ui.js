@@ -15,6 +15,7 @@ import {
   readMaterialCatalog, resetMaterialCatalog, exportCatalog, importCatalog,
   writeMaterialCatalog,
 } from './local.js';
+import { lmxmlToCatalog } from './lmxml-import.js';
 
 const TYPES = [
   ['1', 'Прочие материалы'],
@@ -63,11 +64,15 @@ function pickFile(cb, accept = '.json,application/json') {
   const inp = document.createElement('input');
   inp.type = 'file';
   inp.accept = accept;
+  inp.style.cssText = 'position:fixed;left:-9999px;top:-9999px;';
+  document.body.appendChild(inp);
   inp.addEventListener('change', () => {
     const f = inp.files && inp.files[0];
+    inp.remove();
     if (!f) return;
     const r = new FileReader();
     r.onload = () => cb(String(r.result || ''), f.name);
+    r.onerror = () => cb('', f.name);
     r.readAsText(f);
   });
   inp.click();
@@ -477,23 +482,25 @@ export function openMaterialCatalogEditor(opts = {}) {
       });
     });
     exportBtn.addEventListener('click', () => download('materials.local.json', exportCatalog('materials')));
-    importBtn.addEventListener('click', () => pickFile(async (text, fileName) => {
+    importBtn.addEventListener('click', () => pickFile((text, fileName) => {
       try {
         const lower = String(fileName || '').toLowerCase();
         if (lower.endsWith('.xml')) {
-          // Импорт LM.xml (экспорт Basis) — парсим и конвертируем в локальный каталог
-          const { lmxmlToCatalog } = await import('./lmxml-import.js');
-          const cat = lmxmlToCatalog(text);
+          // Импорт LM.xml (экспорт Basis) — парсим и конвертируем в локальный каталог.
+          // db нужен для резолва ID_GRM по полному пути группы.
+          const cat = lmxmlToCatalog(text, db);
           writeMaterialCatalog(cat);
+          const n = Object.keys(cat.items).length;
+          setStatus('Импортировано ' + n + ' материалов из LM.xml', 'ok');
         } else {
           // JSON — локальный каталог (как экспорт)
           importCatalog('materials', text);
+          setStatus('Импортировано из JSON', 'ok');
         }
         invalidateMaterials();
         reload().then(() => {
           selected = null; draft = null;
           renderTree(); renderList(); renderRight();
-          setStatus('Импортировано', 'ok');
           opts.onChanged?.();
         });
       } catch (e) { setStatus('Импорт не удался: ' + e.message, 'err'); }

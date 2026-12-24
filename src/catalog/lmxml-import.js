@@ -101,17 +101,35 @@ export function lmxmlMaterialToItem(mat) {
 /**
  * Импорт LM.xml → объект локального каталога.
  * @param {string} xmlText содержимое LM.xml
+ * @param {object} [db] текущая база материалов (для резолва ID_GRM по GROUP_NAME)
  * @returns {{version:number, baseStamp:string, items:object, deleted:Array}}
  */
-export function lmxmlToCatalog(xmlText) {
+export function lmxmlToCatalog(xmlText, db = null) {
   const materials = parseLmXml(xmlText);
   const items = {};
   // LM.xml не содержит ID_M — используем Article как ID.
   // Дубликаты Article получают суффикс #N, пустые — синтетический ID.
   const seen = new Map();
   let noArticleCounter = 0;
+  // Карта GROUP_NAME (полный путь) → ID_GRM из текущей базы
+  const groupIdByPath = new Map();
+  if (db && db.groups) {
+    for (const g of db.groups) {
+      if (g.path) groupIdByPath.set(g.path, g.id);
+      else groupIdByPath.set(g.name, g.id);
+    }
+  }
   for (const mat of materials) {
     const item = lmxmlMaterialToItem(mat);
+    // Резолв ID_GRM по полному пути группы
+    const fullPath = mat.Group_Name || '';
+    if (fullPath && groupIdByPath.has(fullPath)) {
+      item.ID_GRM = groupIdByPath.get(fullPath);
+    } else if (fullPath) {
+      // Группа не найдена — берём последнюю компоненту пути
+      const lastPart = fullPath.split('/').pop();
+      item.GROUP_NAME = lastPart;
+    }
     let baseId = item.ID_M || '';
     if (!baseId) {
       noArticleCounter++;

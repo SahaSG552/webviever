@@ -71,7 +71,18 @@ const CSS = `
  */
 export function createScriptBrowser(opts = {}) {
   const doc = opts.document || document;
-  const collapsed = new Set();
+  // персистентность свёрнутых узлов
+  const COLLAPSED_KEY = 'bv.tree.v1.scripts';
+  function loadCollapsed() {
+    try {
+      const raw = localStorage.getItem(COLLAPSED_KEY);
+      return raw ? new Set(JSON.parse(raw)) : new Set();
+    } catch { return new Set(); }
+  }
+  function saveCollapsed() {
+    try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed])); } catch { /* quota */ }
+  }
+  const collapsed = loadCollapsed();
   let files = [];
   let tree = [];
 
@@ -129,9 +140,10 @@ export function createScriptBrowser(opts = {}) {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(render, 120);
   };
-  expandBtn.onclick = () => { collapsed.clear(); render(); };
+  expandBtn.onclick = () => { collapsed.clear(); saveCollapsed(); render(); };
   collapseBtn.onclick = () => {
     for (const n of flattenTree(tree, collapsed)) if (n.kind === 'dir') collapsed.add(n.path);
+    saveCollapsed();
     render();
   };
 
@@ -191,6 +203,7 @@ export function createScriptBrowser(opts = {}) {
   function toggleDir(path) {
     if (collapsed.has(path)) collapsed.delete(path);
     else collapsed.add(path);
+    saveCollapsed();
     render();
     if (typeof opts.onToggle === 'function') opts.onToggle(path);
   }
@@ -338,6 +351,7 @@ export function createScriptBrowser(opts = {}) {
           e.stopPropagation();
           if (collapsed.has(row.path)) collapsed.delete(row.path);
           else collapsed.add(row.path);
+          saveCollapsed();
           render();
           if (typeof opts.onToggle === 'function') opts.onToggle(row.path);
         };
@@ -404,7 +418,7 @@ export function createScriptBrowser(opts = {}) {
     /** Перерисовать (после смены избранного). */
     refresh: render,
     /** Развернуть всё (после смены папки). */
-    expandAll() { collapsed.clear(); render(); },
+    expandAll() { collapsed.clear(); saveCollapsed(); render(); },
     /** Текущие строки дерева (для тестов/диагностики). */
     rows: () => flattenTree(tree, collapsed),
   };

@@ -1256,12 +1256,12 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 .bv-cat-x .bv-icon { width: 14px; height: 14px; }
 .bv-cat-body { flex: 1; display: flex; min-height: 0; }
 .bv-cat-tree {
-  width: 226px; flex: none; overflow: auto; padding: var(--bv-sp-2);
+  width: 300px; flex: none; overflow: auto; padding: var(--bv-sp-2);
   border-right: 1px solid var(--bv-line);
 }
 .bv-cat-node {
   padding: 4px 7px; border-radius: var(--bv-r-sm); cursor: pointer;
-  color: var(--bv-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: var(--bv-ink-2); white-space: normal; word-break: break-word;
 }
 .bv-cat-node:hover { background: var(--bv-bg-hover); color: var(--bv-ink); }
 .bv-cat-node.sel { background: var(--bv-selected-bg); color: var(--bv-ink); box-shadow: inset 2px 0 0 var(--bv-selected-line); }

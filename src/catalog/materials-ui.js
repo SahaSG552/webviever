@@ -153,7 +153,7 @@ export function openMaterialCatalogEditor(opts = {}) {
         // Стрелка разворота для групп с детьми
         if (hasChildren) {
           const arrow = el('span', 'bv-cat-arrow', isExpanded ? '▼' : '▶');
-          arrow.style.cssText = 'display:inline-block;width:14px;cursor:pointer;user-select:none;';
+          arrow.style.cssText = 'display:inline-block;width:14px;cursor:pointer;user-select:none;flex:none;';
           arrow.addEventListener('click', (e) => {
             e.stopPropagation();
             if (isExpanded) expandedGroups.delete(currentNodeId);
@@ -163,18 +163,22 @@ export function openMaterialCatalogEditor(opts = {}) {
           d.appendChild(arrow);
         } else {
           const spacer = el('span');
-          spacer.style.cssText = 'display:inline-block;width:14px;';
+          spacer.style.cssText = 'display:inline-block;width:14px;flex:none;';
           d.appendChild(spacer);
         }
         const labelSpan = el('span', null, label);
+        labelSpan.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
         d.appendChild(labelSpan);
+        d.style.display = 'flex';
+        d.style.alignItems = 'center';
         d.addEventListener('click', () => { fn(); renderTree(); renderList(); });
         tree.appendChild(d);
       };
       let currentNodeId = '';
-      add('Все материалы', !selType && !selGroup, () => { selType = ''; selGroup = ''; }, 0, false, false);
-      // Иерархическое дерево групп из db.groups.
-      // По умолчанию СВЁРНУТО: дети видны только при развороте родителя.
+      // Корневой узел «База материалов» — как в БАЗИС (LM.xml пути начинаются
+      // со 2-го уровня, корень добавляем вручную).
+      add('База материалов', !selType && !selGroup, () => { selType = ''; selGroup = ''; }, 0, true, expandedGroups.has('__root__'));
+      // Дочерние узлы корня — верхний уровень групп из db.groups
       const roots = groupTree(db);
       const renderNodes = (nodes, indent) => {
         for (const n of nodes) {
@@ -188,7 +192,11 @@ export function openMaterialCatalogEditor(opts = {}) {
           }
         }
       };
-      renderNodes(roots, 0);
+      // Корень развёрнут — показываем верхний уровень групп
+      if (expandedGroups.has('__root__')) {
+        currentNodeId = '__root__';
+        renderNodes(roots, 1);
+      }
       const local = el('div', 'bv-cat-note', 'Локальные правки: ' + (readMaterialCatalog().items ? Object.keys(readMaterialCatalog().items).length : 0));
       tree.appendChild(local);
     }

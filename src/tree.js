@@ -102,7 +102,7 @@ export function expandedUids(container) {
 }
 
 function colTemplate() {
-  const parts = ['16px', 'minmax(140px,1fr)'];
+  const parts = ['minmax(140px,1fr)'];
   for (const c of COLS.slice(1)) {
     if (hiddenCols.has(c.id)) continue;
     const w = colWidths[c.id] || c.w;
@@ -218,7 +218,7 @@ export function renderTree(root, container, api, keepOpen) {
   applyCols(body);
   const hrow = document.createElement('div');
   hrow.className = 'thead trow';
-  hrow.innerHTML = '<span class="ttoggle"></span>' + COLS.map(c =>
+  hrow.innerHTML = COLS.map(c =>
     `<span class="th c-${c.id}" data-col="${c.id}">${c.title}<span class="colgrip"></span></span>`).join('');
   body.appendChild(hrow);
   hrow.querySelectorAll('.colgrip').forEach(g => {
@@ -453,8 +453,7 @@ function appendFeatureGroups(node, ul, api, keepOpen, depth) {
     const head = document.createElement('div');
     head.className = 'trow tfeat-head';
     head.innerHTML =
-      '<span class="ttoggle"></span>' +
-      '<span class="tc c-label"><span class="tlabel"></span></span>';
+      '<span class="tc c-label"><span class="ttoggle"></span><span class="tlabel"></span></span>';
     head.querySelector('.c-label').style.setProperty('--d', depth);
     head.querySelector('.tlabel').textContent = cat.title + ' (' + cat.items.length + ')';
 
@@ -609,8 +608,7 @@ function appendKids(node, ul, api, keepOpen, depth) {
     const row = document.createElement('div');
     row.className = 'trow';
     row.innerHTML =
-      '<span class="ttoggle"></span>' +
-      '<span class="tc c-label"><span class="ticon"></span><button class="teye" title="Видимость">' + icon('eye') + '</button><span class="tlabel"></span></span>' +
+      '<span class="tc c-label"><span class="ttoggle"></span><span class="ticon"></span><button class="teye" title="Видимость">' + icon('eye') + '</button><span class="tlabel"></span></span>' +
       '<span class="tc c-artPos"></span>' +
       '<span class="tc c-desig"></span>' +
       '<span class="tc c-color"></span>' +

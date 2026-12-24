@@ -33,11 +33,11 @@ export function openMatEditor(nodes, api, options = {}) {
   const list = modal.querySelector('.matlist'), warn = modal.querySelector('.matwarn');
   const apply = modal.querySelector('.matapply'), cur = modal.querySelector('.matcur');
   let db = null, map = null, picked = null;
-  // typeFilter — фильтр по типу из options (для «Выбор кромки» = '3').
-  // Не перезаписывается при клике по группе: иначе clicking на группу типа
-  // «1» сбрасывает фильтр кромок и показывает все материалы.
-  const typeFilter = options.type || '';
-  let selType = typeFilter || '2', selGroup = '';
+  // typeFilter — фильтр по типу из options. По умолчанию '2' (листовые
+  // материалы), как и было в selType до рефакторинга. Для «Выбор кромки»
+  // передаётся type='3'.
+  const typeFilter = options.type || '2';
+  let selType = typeFilter, selGroup = '';
   loadMaterials().then(d => {
     db = d;
     th.innerHTML = '<option value="">толщина…</option>' + thickList(db).map(t => '<option>' + t + '</option>').join('');

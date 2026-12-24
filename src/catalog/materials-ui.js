@@ -93,6 +93,7 @@ export function openMaterialCatalogEditor(opts = {}) {
     let draft = null, dirty = false;
     let selType = '', selGroup = '', query = '';
     let done = false;
+    const expandedGroups = new Set(); // свёрнутые по умолчанию — пустое множество
 
     const wrap = el('div', 'bv-cat');
     const box = el('div', 'bv-cat-box');
@@ -146,22 +147,45 @@ export function openMaterialCatalogEditor(opts = {}) {
 
     function renderTree() {
       tree.innerHTML = '';
-      const add = (label, active, fn, indent) => {
-        const d = el('div', 'bv-cat-node' + (active ? ' sel' : ''), label);
+      const add = (label, active, fn, indent, hasChildren, isExpanded) => {
+        const d = el('div', 'bv-cat-node' + (active ? ' sel' : ''));
         d.style.paddingLeft = (7 + indent * 12) + 'px';
+        // Стрелка разворота для групп с детьми
+        if (hasChildren) {
+          const arrow = el('span', 'bv-cat-arrow', isExpanded ? '▼' : '▶');
+          arrow.style.cssText = 'display:inline-block;width:14px;cursor:pointer;user-select:none;';
+          arrow.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (isExpanded) expandedGroups.delete(currentNodeId);
+            else expandedGroups.add(currentNodeId);
+            renderTree();
+          });
+          d.appendChild(arrow);
+        } else {
+          const spacer = el('span');
+          spacer.style.cssText = 'display:inline-block;width:14px;';
+          d.appendChild(spacer);
+        }
+        const labelSpan = el('span', null, label);
+        d.appendChild(labelSpan);
         d.addEventListener('click', () => { fn(); renderTree(); renderList(); });
         tree.appendChild(d);
       };
-      add('Все материалы', !selType && !selGroup, () => { selType = ''; selGroup = ''; }, 0);
+      let currentNodeId = '';
+      add('Все материалы', !selType && !selGroup, () => { selType = ''; selGroup = ''; }, 0, false, false);
       // Иерархическое дерево групп из db.groups.
-      // Показываем ВСЕ уровни (развёрнуто по умолчанию), как в БАЗИС:
-      // клик по группе фильтрует список материалов, но не скрывает ветки.
+      // По умолчанию СВЁРНУТО: дети видны только при развороте родителя.
       const roots = groupTree(db);
       const renderNodes = (nodes, indent) => {
         for (const n of nodes) {
+          const hasChildren = n.children && n.children.length > 0;
+          const isExpanded = expandedGroups.has(n.id);
+          currentNodeId = n.id;
           const label = n.name + (n.count > 0 ? ' (' + n.count + ')' : '');
-          add(label, selGroup === n.id, () => { selGroup = n.id; selType = n.type; }, indent);
-          if (n.children && n.children.length) renderNodes(n.children, indent + 1);
+          add(label, selGroup === n.id, () => { selGroup = n.id; selType = n.type; }, indent, hasChildren, isExpanded);
+          if (hasChildren && isExpanded) {
+            renderNodes(n.children, indent + 1);
+          }
         }
       };
       renderNodes(roots, 0);

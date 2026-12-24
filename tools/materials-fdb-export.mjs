@@ -194,20 +194,15 @@ export function readMaterialsFdb(dbFile = DB, opts = {}) {
   try { fs.rmSync(outFile, { force: true }); } catch { /* нет файла */ }
   const env = { ...process.env, FIREBIRD: fb, ISC_PATH: path.join(fb, 'intl') };
   try {
-    execFileSync(isql, ['-user', 'SYSDBA', '-password', 'masterkey', '-i', sqlFile, '-o', outFile,
-      `localhost/${port}:${dbFile}`], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    // isql.exe на Windows использует codepage консоли для чтения SQL-файла
+    // и вывода. Устанавливаем UTF-8 (chcp 65001), иначе кириллица в данных
+    // искажается при чтении SQL-файла (который мы пишем в UTF-8).
+    const cmd = `chcp 65001 >nul && "${isql}" -user SYSDBA -password masterkey -i "${sqlFile}" -o "${outFile}" "localhost/${port}:${dbFile}"`;
+    execFileSync('cmd', ['/c', cmd], { env, stdio: ['ignore', 'ignore', 'pipe'] });
   } finally {
     try { fs.rmSync(sqlFile, { force: true }); } catch { /* нет файла */ }
   }
-  // isql.exe на Windows пишет вывод в кодировке консоли (cp1251), а не UTF-8.
-  // Читаем как windows-1251, иначе кириллица искажается (����).
-  const buf = fs.readFileSync(outFile);
-  let raw;
-  try {
-    raw = new TextDecoder('windows-1251').decode(buf);
-  } catch {
-    raw = buf.toString('utf8');
-  }
+  const raw = fs.readFileSync(outFile, 'utf8');
   try { fs.rmSync(outFile, { force: true }); } catch { /* нет файла */ }
   const rows = [];
   const groups = new Map();

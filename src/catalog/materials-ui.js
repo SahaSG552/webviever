@@ -13,6 +13,7 @@ import { resolveMaterial, loadMaterialMap } from '../mattex.js';
 import {
   materialFromRow, materialToRow, newMaterial, saveMaterial, deleteMaterial,
   readMaterialCatalog, resetMaterialCatalog, exportCatalog, importCatalog,
+  writeMaterialCatalog,
 } from './local.js';
 
 const TYPES = [
@@ -58,15 +59,15 @@ function download(name, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-function pickFile(cb) {
+function pickFile(cb, accept = '.json,application/json') {
   const inp = document.createElement('input');
   inp.type = 'file';
-  inp.accept = '.json,application/json';
+  inp.accept = accept;
   inp.addEventListener('change', () => {
     const f = inp.files && inp.files[0];
     if (!f) return;
     const r = new FileReader();
-    r.onload = () => cb(String(r.result || ''));
+    r.onload = () => cb(String(r.result || ''), f.name);
     r.readAsText(f);
   });
   inp.click();
@@ -476,9 +477,18 @@ export function openMaterialCatalogEditor(opts = {}) {
       });
     });
     exportBtn.addEventListener('click', () => download('materials.local.json', exportCatalog('materials')));
-    importBtn.addEventListener('click', () => pickFile(text => {
+    importBtn.addEventListener('click', () => pickFile(async (text, fileName) => {
       try {
-        importCatalog('materials', text);
+        const lower = String(fileName || '').toLowerCase();
+        if (lower.endsWith('.xml')) {
+          // Импорт LM.xml (экспорт Basis) — парсим и конвертируем в локальный каталог
+          const { lmxmlToCatalog } = await import('./lmxml-import.js');
+          const cat = lmxmlToCatalog(text);
+          writeMaterialCatalog(cat);
+        } else {
+          // JSON — локальный каталог (как экспорт)
+          importCatalog('materials', text);
+        }
         invalidateMaterials();
         reload().then(() => {
           selected = null; draft = null;
@@ -487,7 +497,7 @@ export function openMaterialCatalogEditor(opts = {}) {
           opts.onChanged?.();
         });
       } catch (e) { setStatus('Импорт не удался: ' + e.message, 'err'); }
-    }));
+    }, '.json,.xml,application/json,text/xml'));
 
     host.appendChild(wrap);
     reload().then(async () => {

@@ -78,6 +78,18 @@ function saveCols() {
   try { localStorage.setItem('bv.treecols', JSON.stringify({ hidden: [...hiddenCols], widths: colWidths })); } catch (e) {}
 }
 
+// персистентность раскрытости дерева: UIDs раскрытых узлов переживают перезапуск
+const TREE_EXPAND_KEY = 'bv.tree.v1.model';
+function loadExpandedState() {
+  try {
+    const raw = localStorage.getItem(TREE_EXPAND_KEY);
+    return raw ? new Set(JSON.parse(raw)) : new Set();
+  } catch { return new Set(); }
+}
+function saveExpandedState(uids) {
+  try { localStorage.setItem(TREE_EXPAND_KEY, JSON.stringify([...uids])); } catch (e) {}
+}
+
 export function expandedUids(container) {
   const s = new Set();
   container.querySelectorAll('li.tnode:not(.closed)[data-uid]').forEach(li => { if (li.querySelector('ul')) s.add(li.dataset.uid); });
@@ -104,6 +116,9 @@ function applyCols(body) {
 }
 
 export function renderTree(root, container, api, keepOpen) {
+  // Объединяем переданный keepOpen с сохранённым состоянием из localStorage
+  const savedExpanded = loadExpandedState();
+  const mergedKeepOpen = new Set([...(keepOpen || []), ...savedExpanded]);
   container.innerHTML = '';
   pickTarget = false;               // перерисовка дерева отменяет режим выбора приёмника
   const tools = document.createElement('div');
@@ -224,7 +239,7 @@ export function renderTree(root, container, api, keepOpen) {
   ul.setAttribute('aria-label', 'Структура модели');
   ul.setAttribute('aria-multiselectable', 'true');
   body.appendChild(ul);
-  appendKids(root, ul, api, keepOpen || new Set(), 0);
+  appendKids(root, ul, api, mergedKeepOpen, 0);
   if (!ul.querySelector('li.tnode')) {
     body.appendChild(emptyState(document, {
       icon: 'structure',
@@ -233,8 +248,8 @@ export function renderTree(root, container, api, keepOpen) {
     }));
   }
   syncTreeAria(body);
-  tools.querySelector('#texpand').addEventListener('click', () => { body.querySelectorAll('li.closed').forEach(li => { li.classList.remove('closed'); if (li._ensureBuilt) li._ensureBuilt(); }); syncTreeAria(body); });
-  tools.querySelector('#tcollapse').addEventListener('click', () => { body.querySelectorAll('li:has(ul)').forEach(li => li.classList.add('closed')); syncTreeAria(body); });
+  tools.querySelector('#texpand').addEventListener('click', () => { body.querySelectorAll('li.closed').forEach(li => { li.classList.remove('closed'); if (li._ensureBuilt) li._ensureBuilt(); }); syncTreeAria(body); saveExpandedState(expandedUids(body)); });
+  tools.querySelector('#tcollapse').addEventListener('click', () => { body.querySelectorAll('li:has(ul)').forEach(li => li.classList.add('closed')); syncTreeAria(body); saveExpandedState(expandedUids(body)); });
   tools.querySelector('#tsearch').addEventListener('input', e => {
     const q = e.target.value.trim().toLowerCase();
     body.querySelectorAll('li.tnode').forEach(li => {
@@ -275,10 +290,10 @@ export function renderTree(root, container, api, keepOpen) {
       const isOpen = !li.classList.contains('closed');
       const sub = li.querySelector(':scope > ul');
       if (e.key === 'ArrowRight' && sub) {
-        if (!isOpen) { li.classList.remove('closed'); syncTreeAria(body); }
+        if (!isOpen) { li.classList.remove('closed'); syncTreeAria(body); saveExpandedState(expandedUids(body)); }
         else { const first = sub.querySelector(':scope > li.tnode'); if (first) first.focus(); }
       } else if (e.key === 'ArrowLeft') {
-        if (isOpen && sub) { li.classList.add('closed'); syncTreeAria(body); }
+        if (isOpen && sub) { li.classList.add('closed'); syncTreeAria(body); saveExpandedState(expandedUids(body)); }
         else { const p = li.parentElement && li.parentElement.closest('li.tnode'); if (p) p.focus(); }
       }
       return;
@@ -515,6 +530,8 @@ function appendFeatureGroups(node, ul, api, keepOpen, depth) {
       ev.stopPropagation();
       grp.classList.toggle('closed');
       if (!grp.classList.contains('closed')) ensureBuilt();
+      const treeContainer = grp.closest('.tbody') || grp.ownerDocument.body;
+      saveExpandedState(expandedUids(treeContainer));
     });
     grp.appendChild(head);
     if (isOpen) ensureBuilt();
@@ -607,7 +624,9 @@ function appendKids(node, ul, api, keepOpen, depth) {
     row.querySelector('.ttoggle').addEventListener('click', ev => {
       ev.stopPropagation();
       li.classList.toggle('closed');
-      syncTreeAria(container);
+      const treeContainer = li.closest('.tbody') || li.ownerDocument.body;
+      syncTreeAria(treeContainer);
+      saveExpandedState(expandedUids(treeContainer));
     });
     row.addEventListener('click', ev => {
       if (ev.target.closest('input')) return;
@@ -1002,8 +1021,8 @@ function showMenu(x, y, c, api) {
     // СЛОЙ/ГРУППА: разгруппировать — поднять содержимое к родителю слоя.
     isGroup ? ['Разгруппировать', () => api.onTreeOp('explode-group', { node: c })] : null,
     ['Удалить', () => api.onDelete(c)],
-    ['Развернуть ветку', () => { const li = document.querySelector(`li[data-uid="${c.uid}"]`); if (li) li.classList.remove('closed'); }],
-    ['Свернуть ветку', () => { const li = document.querySelector(`li[data-uid="${c.uid}"]`); if (li) li.classList.add('closed'); }]
+    ['Развернуть ветку', () => { const li = document.querySelector(`li[data-uid="${c.uid}"]`); if (li) { li.classList.remove('closed'); const tc = li.closest('.tbody'); if (tc) saveExpandedState(expandedUids(tc)); } }],
+    ['Свернуть ветку', () => { const li = document.querySelector(`li[data-uid="${c.uid}"]`); if (li) { li.classList.add('closed'); const tc = li.closest('.tbody'); if (tc) saveExpandedState(expandedUids(tc)); } }]
   ];
   items.forEach(it => {
     if (!it) return;

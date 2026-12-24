@@ -68,28 +68,5 @@ export function makeSplitter(splitterEl, targetEl, opts = {}) {
   };
 }
 
-/**
- * Собрать все ID узлов дерева включая потомков.
- * @param {object} node — узел с полем children
- * @param {Set<string>} ids — набор для заполнения
- */
-export function collectNodeIds(node, ids) {
-  if (!node) return;
-  ids.add(String(node.id));
-  for (const child of (node.children || [])) collectNodeIds(child, ids);
-}
-
-/**
- * Найти узел по ID в дереве.
- * @param {Array} list — список узлов
- * @param {string|number} id — искомый ID
- * @returns {object|null}
- */
-export function findNodeById(list, id) {
-  for (const n of list) {
-    if (String(n.id) === String(id)) return n;
-    const found = findNodeById(n.children || [], id);
-    if (found) return found;
-  }
-  return null;
-}
+// Реэкспорт утилит дерева из единого источника (src/ui/tree.js)
+export { collectNodeIds, findNodeById } from './tree.js';

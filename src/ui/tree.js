@@ -1,20 +1,34 @@
-// src/ui/tree.js — единый древовидный компонент для всего проекта.
+// src/ui/tree.js — единая библиотека древовидных компонентов для всего проекта.
 //
-// Консистентность: все деревья (структура модели, материалы, скрипты,
-// выбор материала/кромки) используют этот компонент — одинаковые иконки,
-// сворачивание/разворачивание, сохранение стейта в localStorage.
+// Архитектура:
+//   createTree() — базовый компонент: состояние, раскрытие, выбор, иконки
+//   Рендереры:    list (div) и table (с колонками и действиями)
 //
-// Возможности:
-// - свёрнуто по умолчанию; стейт развёрнутых узлов сохраняется в localStorage
-// - иконки типов элементов (папка, панель, блок, кромка, лист, фурнитура,
-//   отверстие, скрипт и т.д.)
-// - клик по узлу — выбор; клик по стрелке — разворот/сворачивание
+// Консистентность во всём проекте:
+// - свёрнуто по умолчанию; стейт в localStorage (префикс bv.tree.v1.)
+// - иконки типов элементов из единого реестра TREE_TYPE_ICONS
+// - одинаковые стрелки раскытия (chevronRight/chevronDown)
+// - ARIA tree semantics (role=treeitem, aria-expanded, aria-level)
+//
+// Использование:
+//   // Простое дерево (список)
+//   createTree({ container, scope, nodes, onSelect })
+//
+//   // Дерево-таблица (с колонками и действиями)
+//   createTree({
+//     container, scope, nodes, onSelect,
+//     renderer: 'table',
+//     columns: [
+//       { id: 'name', title: 'Название', render: (node) => node.name },
+//       { id: 'actions', title: '', render: (node) => buttonEl },
+//     ],
+//   })
 
 import { icon } from './design/icons.js';
 
 export const TREE_STORE_PREFIX = 'bv.tree.v1.';
 
-/** Иконки типов элементов (из src/ui/design/icons.js). */
+/** Иконки типов элементов (единый реестр для всего проекта). */
 export const TREE_TYPE_ICONS = {
   folder: 'folder',
   panel: 'panel',
@@ -36,14 +50,14 @@ export const TREE_TYPE_ICONS = {
 /** Определить тип узла по данным (класс Базиса, роль и т.п.). */
 export function nodeTypeIcon(node) {
   if (!node) return TREE_TYPE_ICONS.unknown;
-  const cls = String(node.class || node.basisClass || '').toUpperCase();
+  const cls = String(node.class || node.basisClass || node.type || '').toUpperCase();
   const role = String(node.role || node.meta?.role || '').toLowerCase();
   if (cls.includes('PANEL') || cls.includes('TURN')) return TREE_TYPE_ICONS.panel;
-  if (cls.includes('BLOCK') || cls.includes('ASSEMBLY')) return TREE_TYPE_ICONS.block;
+  if (cls.includes('BLOCK') || cls.includes('ASSEMBLY') || cls.includes('ASM')) return TREE_TYPE_ICONS.block;
   if (cls.includes('FASTENER') || cls.includes('FURN')) return TREE_TYPE_ICONS.fastener;
-  if (role === 'hole' || cls.includes('DRILL')) return TREE_TYPE_ICONS.hole;
-  if (role === 'cut' || role === 'groove') return TREE_TYPE_ICONS.cut;
-  if (role === 'script') return TREE_TYPE_ICONS.script;
+  if (role === 'hole' || cls.includes('DRILL') || cls.includes('HOLE')) return TREE_TYPE_ICONS.hole;
+  if (role === 'cut' || role === 'groove' || cls.includes('CUT') || cls.includes('GROOVE')) return TREE_TYPE_ICONS.cut;
+  if (role === 'script' || cls.includes('SCRIPT')) return TREE_TYPE_ICONS.script;
   if (node.children && node.children.length) return TREE_TYPE_ICONS.folder;
   if (node.type === '3' || role === 'edge') return TREE_TYPE_ICONS.edge;
   if (node.type === '2' || role === 'sheet') return TREE_TYPE_ICONS.sheet;
@@ -65,23 +79,46 @@ export function writeTreeState(scope, expanded) {
   } catch { /* переполнение — не ломаем UI */ }
 }
 
+/** Собрать все ID узлов дерева включая потомков. */
+export function collectNodeIds(node, ids) {
+  if (!node) return;
+  ids.add(String(node.id));
+  for (const child of (node.children || [])) collectNodeIds(child, ids);
+}
+
+/** Найти узел по ID в дереве. */
+export function findNodeById(list, id) {
+  for (const n of list) {
+    if (String(n.id) === String(id)) return n;
+    const found = findNodeById(n.children || [], id);
+    if (found) return found;
+  }
+  return null;
+}
+
 /**
  * Создать древовидный компонент.
  *
  * @param {object} opts
  * @param {HTMLElement} opts.container — контейнер для дерева
  * @param {string} opts.scope — уникальный идентификатор для localStorage
- * @param {Array} opts.nodes — корневые узлы {id, name, icon?, children?, count?}
+ * @param {Array} opts.nodes — корневые узлы {id, name, icon?, children?, count?, ...}
  * @param {Function} opts.onSelect — callback при выборе узла (node) => void
  * @param {string} [opts.selectedId] — id выбранного узла
  * @param {boolean} [opts.defaultExpanded=false] — разворачивать все по умолчанию
- * @returns {{refresh: Function, getSelected: Function, setSelected: Function}}
+ * @param {string} [opts.renderer='list'] — 'list' (div) или 'table'
+ * @param {Array} [opts.columns] — колонки для table-рендера
+ *   { id, title, render: (node) => HTMLElement|string, width? }
+ * @returns {{refresh: Function, getSelected: Function, setSelected: Function, getExpanded: Function}}
  */
 export function createTree(opts) {
-  const { container, scope, nodes, onSelect, selectedId, defaultExpanded = false } = opts;
+  const {
+    container, scope, nodes, onSelect, selectedId,
+    defaultExpanded = false, renderer = 'list', columns = [],
+  } = opts;
+
   const expanded = readTreeState(scope);
   if (defaultExpanded && expanded.size === 0) {
-    // Первая инициализация — разворачиваем все корневые узлы
     const walk = (list) => {
       for (const n of list) {
         if (n.children && n.children.length) {
@@ -95,7 +132,8 @@ export function createTree(opts) {
   }
   let selected = selectedId != null ? String(selectedId) : null;
 
-  function renderNodes(list, indent, parentEl) {
+  // ── Список-рендерер (div) ─────────────────────────────────────────
+  function renderListNodes(list, indent, parentEl) {
     for (const n of list) {
       const id = String(n.id);
       const hasChildren = n.children && n.children.length > 0;
@@ -112,12 +150,16 @@ export function createTree(opts) {
       row.style.whiteSpace = 'nowrap';
       row.style.overflow = 'hidden';
       row.style.textOverflow = 'ellipsis';
+      row.setAttribute('role', 'treeitem');
+      row.setAttribute('aria-level', String(indent + 1));
+      if (hasChildren) row.setAttribute('aria-expanded', String(isExpanded));
 
       // Стрелка разворота
       if (hasChildren) {
         const arrow = document.createElement('span');
-        arrow.textContent = isExpanded ? '▼' : '▶';
-        arrow.style.cssText = 'flex:none;width:12px;font-size:9px;user-select:none;opacity:.7;';
+        arrow.className = 'bv-tree-arrow';
+        arrow.innerHTML = icon(isExpanded ? 'chevronDown' : 'chevronRight', { size: 12 });
+        arrow.style.cssText = 'flex:none;width:14px;height:14px;display:inline-flex;cursor:pointer;opacity:.7;';
         arrow.addEventListener('click', (e) => {
           e.stopPropagation();
           if (isExpanded) expanded.delete(id);
@@ -128,19 +170,21 @@ export function createTree(opts) {
         row.appendChild(arrow);
       } else {
         const spacer = document.createElement('span');
-        spacer.style.cssText = 'flex:none;width:12px;';
+        spacer.style.cssText = 'flex:none;width:14px;';
         row.appendChild(spacer);
       }
 
       // Иконка типа
       const iconName = n.icon || nodeTypeIcon(n);
       const iconSpan = document.createElement('span');
+      iconSpan.className = 'bv-tree-icon';
       iconSpan.style.cssText = 'flex:none;width:16px;height:16px;display:inline-flex;';
       iconSpan.innerHTML = icon(iconName, { size: 14 });
       row.appendChild(iconSpan);
 
       // Подпись
       const label = document.createElement('span');
+      label.className = 'bv-tree-label';
       label.textContent = n.name + (n.count > 0 ? ' (' + n.count + ')' : '');
       label.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;';
       row.appendChild(label);
@@ -153,14 +197,93 @@ export function createTree(opts) {
       parentEl.appendChild(row);
 
       if (hasChildren && isExpanded) {
-        renderNodes(n.children, indent + 1, parentEl);
+        renderListNodes(n.children, indent + 1, parentEl);
+      }
+    }
+  }
+
+  // ── Таблица-рендерер (с колонками) ────────────────────────────────
+  function renderTableNodes(list, indent, parentEl) {
+    for (const n of list) {
+      const id = String(n.id);
+      const hasChildren = n.children && n.children.length > 0;
+      const isExpanded = expanded.has(id);
+      const isSelected = selected === id;
+
+      const row = document.createElement('div');
+      row.className = 'bv-tree-row' + (isSelected ? ' sel' : '');
+      row.style.display = 'grid';
+      row.style.gridTemplateColumns = '14px 16px minmax(140px,1fr) ' + columns.map(c => (c.width || 'auto') + 'px').join(' ');
+      row.style.alignItems = 'center';
+      row.style.gap = '4px';
+      row.style.padding = '2px 6px';
+      row.style.cursor = 'pointer';
+      row.style.whiteSpace = 'nowrap';
+      row.setAttribute('role', 'treeitem');
+      row.setAttribute('aria-level', String(indent + 1));
+      if (hasChildren) row.setAttribute('aria-expanded', String(isExpanded));
+
+      // Стрелка разворота
+      if (hasChildren) {
+        const arrow = document.createElement('span');
+        arrow.className = 'bv-tree-arrow';
+        arrow.innerHTML = icon(isExpanded ? 'chevronDown' : 'chevronRight', { size: 12 });
+        arrow.style.cssText = 'width:14px;height:14px;display:inline-flex;cursor:pointer;opacity:.7;';
+        arrow.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (isExpanded) expanded.delete(id);
+          else expanded.add(id);
+          writeTreeState(scope, expanded);
+          refresh();
+        });
+        row.appendChild(arrow);
+      } else {
+        const spacer = document.createElement('span');
+        spacer.style.cssText = 'width:14px;';
+        row.appendChild(spacer);
+      }
+
+      // Иконка типа + отступ вложенности
+      const iconWrap = document.createElement('span');
+      iconWrap.style.cssText = 'display:inline-flex;align-items:center;gap:2px;';
+      iconWrap.style.paddingLeft = (indent * 14) + 'px';
+      const iconName = n.icon || nodeTypeIcon(n);
+      const iconSpan = document.createElement('span');
+      iconSpan.style.cssText = 'width:16px;height:16px;display:inline-flex;';
+      iconSpan.innerHTML = icon(iconName, { size: 14 });
+      iconWrap.appendChild(iconSpan);
+      row.appendChild(iconWrap);
+
+      // Колонки
+      for (const col of columns) {
+        const cell = document.createElement('span');
+        cell.className = 'bv-tree-cell bv-tree-cell-' + col.id;
+        cell.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
+        const content = col.render ? col.render(n) : (n[col.id] || '');
+        if (content instanceof HTMLElement) cell.appendChild(content);
+        else cell.textContent = String(content ?? '');
+        row.appendChild(cell);
+      }
+
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('button, input, select, a')) return;
+        selected = id;
+        if (onSelect) onSelect(n);
+        refresh();
+      });
+      parentEl.appendChild(row);
+
+      if (hasChildren && isExpanded) {
+        renderTableNodes(n.children, indent + 1, parentEl);
       }
     }
   }
 
   function refresh() {
     container.innerHTML = '';
-    renderNodes(nodes || [], 0, container);
+    container.setAttribute('role', 'tree');
+    if (renderer === 'table') renderTableNodes(nodes || [], 0, container);
+    else renderListNodes(nodes || [], 0, container);
   }
 
   refresh();
@@ -169,5 +292,6 @@ export function createTree(opts) {
     refresh,
     getSelected: () => selected,
     setSelected: (id) => { selected = id != null ? String(id) : null; refresh(); },
+    getExpanded: () => new Set(expanded),
   };
 }

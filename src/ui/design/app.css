@@ -1614,6 +1614,23 @@ body.sk2d #top { display: none !important; }
 }
 .bv-tree-node .bv-icon { flex: none; }
 
+/* — table-рендерер дерева (createTree renderer:'table') — */
+.bv-tree-row {
+  border-radius: var(--bv-r-sm);
+  color: var(--bv-ink-2);
+  font-size: var(--bv-fs-sm);
+  line-height: 1.4;
+}
+.bv-tree-row:hover { background: var(--bv-bg-hover); color: var(--bv-ink); }
+.bv-tree-row.sel {
+  background: var(--bv-selected-bg);
+  color: var(--bv-ink);
+  box-shadow: inset 2px 0 0 var(--bv-selected-line);
+}
+.bv-tree-cell { min-width: 0; }
+.bv-tree-arrow { flex: none; }
+.bv-tree-icon { flex: none; }
+
 /* — drag-ресайз разделители (src/ui/splitter.js) — */
 .bv-splitter {
   width: 4px;

@@ -1301,34 +1301,22 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
   margin: 0 0 var(--bv-sp-3); font-size: var(--bv-fs-xs); font-weight: 600;
   text-transform: uppercase; letter-spacing: .04em; color: var(--bv-ink-3);
 }
-.bv-cat-field {
-  display: grid; grid-template-columns: 140px 1fr; gap: var(--bv-sp-3);
-  align-items: center; margin-bottom: var(--bv-sp-2);
-}
-.bv-cat-field label {
-  font-size: var(--bv-fs-sm); color: var(--bv-ink-2); text-align: right;
-}
-.bv-cat-field input {
-  padding: 4px 8px; font-size: var(--bv-fs-sm);
+.bv-cat-fields { display: grid; grid-template-columns: 1fr 1fr; gap: var(--bv-sp-3) var(--bv-sp-5); }
+.bv-cat-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bv-cat-field.wide { grid-column: 1 / -1; }
+.bv-cat-field span { font-size: var(--bv-fs-xs); color: var(--bv-ink-3); }
+.bv-cat-field input, .bv-cat-field select, .bv-cat-field textarea {
+  width: 100%; padding: 4px 8px; font-size: var(--bv-fs-sm);
   border: 1px solid var(--bv-line); border-radius: var(--bv-r-sm);
   background: var(--bv-bg-sunken); color: var(--bv-ink);
 }
-.bv-cat-field input:focus {
+.bv-cat-field input:focus, .bv-cat-field select:focus, .bv-cat-field textarea:focus {
   outline: none; border-color: var(--bv-accent);
 }
-.bv-cat-actions {
-  display: flex; gap: var(--bv-sp-3); margin-top: var(--bv-sp-4);
-  padding-top: var(--bv-sp-4); border-top: 1px solid var(--bv-line);
-}
-.bv-cat-actions button {
-  padding: 6px 16px; font-size: var(--bv-fs-sm);
-  border: 1px solid var(--bv-line-strong); border-radius: var(--bv-r-sm);
-  background: var(--bv-bg-panel); color: var(--bv-ink); cursor: pointer;
-}
-.bv-cat-actions button.primary {
-  background: var(--bv-accent); border-color: var(--bv-accent); color: var(--bv-accent-ink);
-}
-.bv-cat-actions button:disabled { opacity: 0.5; cursor: default; }
+.bv-cat-field textarea { resize: vertical; min-height: 44px; }
+.bv-cat-check { display: flex; align-items: center; gap: var(--bv-sp-2); font-size: var(--bv-fs-sm); color: var(--bv-ink-2); cursor: pointer; }
+.bv-cat-colorpick { width: 32px; height: 28px; padding: 2px; border: 1px solid var(--bv-line); border-radius: var(--bv-r-xs); cursor: pointer; }
+.bv-cat-save { margin-top: var(--bv-sp-4); padding: 6px 18px; }
 .bv-cat-fields { display: grid; grid-template-columns: 1fr 1fr; gap: var(--bv-sp-3) var(--bv-sp-5); }
 .bv-cat-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bv-cat-field.wide { grid-column: 1 / -1; }

@@ -94,30 +94,28 @@ export function openMatEditor(nodes, api, options = {}) {
     };
     const nodes = typeFilter ? filteredRoots : [allNode, ...filteredRoots];
 
-    if (treeInstance) {
-      treeInstance.refresh();
-    } else {
-      treeInstance = createTree({
-        container: tree,
-        scope: 'mateditor-' + typeFilter,
-        nodes,
-        selectedId: selGroup || (selType === '' && selGroup === '' ? '__all__' : null),
-        onSelect: (node) => {
-          if (node.id === '__all__') {
-            selType = ''; selGroup = ''; selGroupIds = new Set();
-          } else {
-            selGroup = node.id;
-            selType = node.type || typeFilter;
-            // Собираем ID из ИСХОДНОГО дерева (не отфильтрованного),
-            // чтобы включить все подгруппы даже если они скрыты фильтром
-            selGroupIds = new Set();
-            const originalNode = findNodeById(roots, node.id);
-            if (originalNode) collectNodeIds(originalNode, selGroupIds);
-          }
-          render();
-        },
-      });
-    }
+    // Всегда пересоздаём дерево — refresh() использует старый nodes
+    treeInstance = null;
+    treeInstance = createTree({
+      container: tree,
+      scope: 'mateditor-' + typeFilter,
+      nodes,
+      selectedId: selGroup || (selType === '' && selGroup === '' ? '__all__' : null),
+      onSelect: (node) => {
+        if (node.id === '__all__') {
+          selType = ''; selGroup = ''; selGroupIds = new Set();
+        } else {
+          selGroup = node.id;
+          selType = node.type || typeFilter;
+          // Собираем ID из ИСХОДНОГО дерева (не отфильтрованного),
+          // чтобы включить все подгруппы даже если они скрыты фильтром
+          selGroupIds = new Set();
+          const originalNode = findNodeById(roots, node.id);
+          if (originalNode) collectNodeIds(originalNode, selGroupIds);
+        }
+        render();
+      },
+    });
     // Обновляем выбранный узел
     const selId = selGroup || (selType === '' && selGroup === '' ? '__all__' : null);
     if (selId && treeInstance) treeInstance.setSelected(selId);

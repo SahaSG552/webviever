@@ -1581,3 +1581,19 @@ body.sk2d #top { display: none !important; }
 #thickprev .tp-skip:hover { color: var(--bv-ink); border-color: var(--bv-ink-4); }
 #matmodal .matall, #thickprev .matall { display: flex; align-items: center; gap: 6px; font-size: var(--bv-fs-sm); color: var(--bv-ink-2); cursor: pointer; white-space: nowrap; }
 #matmodal .matall:hover, #thickprev .matall:hover { color: var(--bv-ink); }
+
+/* — единый древовидный компонент (src/ui/tree.js) — */
+.bv-tree-node {
+  padding: 3px 6px;
+  border-radius: var(--bv-r-sm);
+  color: var(--bv-ink-2);
+  font-size: var(--bv-fs-sm);
+  line-height: 1.4;
+}
+.bv-tree-node:hover { background: var(--bv-bg-hover); color: var(--bv-ink); }
+.bv-tree-node.sel {
+  background: var(--bv-selected-bg);
+  color: var(--bv-ink);
+  box-shadow: inset 2px 0 0 var(--bv-selected-line);
+}
+.bv-tree-node .bv-icon { flex: none; }

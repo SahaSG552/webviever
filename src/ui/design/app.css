@@ -1124,7 +1124,7 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 }
 #matmodal .matbox, #thickprev .matbox {
   width: min(780px, 94vw);
-  max-height: 84vh;
+  height: 84vh;
   display: flex;
   flex-direction: column;
   background: var(--bv-bg-panel);
@@ -1139,7 +1139,10 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #matmodal .mattools input { flex: 1; padding: 5px 9px; font-size: var(--bv-fs); }
 #matmodal .mattools select { padding: 5px 6px; font-size: var(--bv-fs); }
 #matmodal .matmain { flex: 1; display: flex; min-height: 120px; overflow: hidden; }
-#matmodal .mattree { width: 190px; flex: none; overflow: auto; border-right: 1px solid var(--bv-line); padding: var(--bv-sp-2); }
+#matmodal .mattree { width: 190px; flex: none; overflow: auto; border-right: 1px solid var(--bv-line); padding: var(--bv-sp-2); min-width: 120px; max-width: 400px; }
+#matmodal .matsplitter { width: 4px; flex: none; cursor: col-resize; background: var(--bv-line); position: relative; }
+#matmodal .matsplitter:hover { background: var(--bv-accent); }
+#matmodal .matsplitter::after { content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 2px; height: 30px; background: var(--bv-ink-4); border-radius: 1px; }
 #matmodal .matnode { padding: 3px 6px; border-radius: var(--bv-r-sm); cursor: pointer; font-size: var(--bv-fs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--bv-ink-2); }
 #matmodal .matnode:hover { background: var(--bv-bg-hover); color: var(--bv-ink); }
 #matmodal .matnode.sel { background: var(--bv-selected-bg); color: var(--bv-ink); }

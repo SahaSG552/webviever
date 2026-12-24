@@ -21,7 +21,7 @@ export function openMatEditor(nodes, api, options = {}) {
     '<div class="matbox">' +
     '<div class="mathead"><span>' + (options.title || ('Замена материала (' + nodes.length + ' пн.)')) + '</span><button class="matx" title="Закрыть" aria-label="Закрыть">' + icon('close', { size: 14 }) + '</button></div>' +
     '<div class="mattools"><input id="matq" placeholder="Поиск: имя или артикул…"/><select id="matth"><option value="">толщина…</option></select></div>' +
-    '<div class="matmain"><div class="mattree"></div><div class="matlist"></div></div>' +
+    '<div class="matmain"><div class="mattree"></div><div class="matsplitter"></div><div class="matlist"></div></div>' +
     '<div class="matwarn"></div>' +
     '<div class="matfoot"><label class="matall"><input type="checkbox" id="matall"/> во всём изделии <span id="matalln"></span></label>' +
     '<span class="matcur"></span><button class="matapply" disabled>Применить</button></div>' +
@@ -34,13 +34,36 @@ export function openMatEditor(nodes, api, options = {}) {
   const list = modal.querySelector('.matlist'), warn = modal.querySelector('.matwarn');
   const apply = modal.querySelector('.matapply'), cur = modal.querySelector('.matcur');
   const tree = modal.querySelector('.mattree');
+  const splitter = modal.querySelector('.matsplitter');
   let db = null, map = null, picked = null;
   // typeFilter — фильтр по типу из options. По умолчанию '2' (листовые
   // материалы), как и было в selType до рефакторинга. Для «Выбор кромки»
   // передаётся type='3'.
   const typeFilter = options.type || '2';
   let selType = typeFilter, selGroup = '';
+  let selGroupIds = new Set(); // все ID групп включая потомков выбранной
   let treeInstance = null;
+
+  // Drag-ресайз колонки дерева
+  if (splitter) {
+    let startX = 0, startWidth = 0, dragging = false;
+    splitter.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      startX = e.clientX;
+      startWidth = tree.offsetWidth;
+      splitter.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    splitter.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const newWidth = Math.max(120, Math.min(400, startWidth + e.clientX - startX));
+      tree.style.width = newWidth + 'px';
+    });
+    splitter.addEventListener('pointerup', (e) => {
+      dragging = false;
+      splitter.releasePointerCapture(e.pointerId);
+    });
+  }
 
   loadMaterials().then(d => {
     db = d;
@@ -72,6 +95,12 @@ export function openMatEditor(nodes, api, options = {}) {
     };
     const filteredRoots = filterNodes(roots);
 
+    // Собираем все ID групп включая потомков (для показа материалов из подгрупп)
+    const collectGroupIds = (node, ids) => {
+      ids.add(String(node.id));
+      for (const child of (node.children || [])) collectGroupIds(child, ids);
+    };
+
     // Строим узлы для единого компонента дерева
     const allNode = {
       id: '__all__',
@@ -91,10 +120,13 @@ export function openMatEditor(nodes, api, options = {}) {
         selectedId: selGroup || (selType === '' && selGroup === '' ? '__all__' : null),
         onSelect: (node) => {
           if (node.id === '__all__') {
-            selType = ''; selGroup = '';
+            selType = ''; selGroup = ''; selGroupIds = new Set();
           } else {
             selGroup = node.id;
             selType = node.type || typeFilter;
+            // Собираем ID выбранной группы и всех её потомков
+            selGroupIds = new Set();
+            collectGroupIds(node, selGroupIds);
           }
           render();
         },
@@ -103,11 +135,39 @@ export function openMatEditor(nodes, api, options = {}) {
     // Обновляем выбранный узел
     const selId = selGroup || (selType === '' && selGroup === '' ? '__all__' : null);
     if (selId && treeInstance) treeInstance.setSelected(selId);
+    // Если группа уже выбрана — собираем ID потомков
+    if (selGroup && selGroupIds.size === 0) {
+      const findNode = (list, id) => {
+        for (const n of list) {
+          if (String(n.id) === String(id)) return n;
+          const found = findNode(n.children || [], id);
+          if (found) return found;
+        }
+        return null;
+      };
+      const node = findNode(filteredRoots, selGroup);
+      if (node) collectGroupIds(node, selGroupIds);
+    }
   };
 
   const render = () => {
     if (!db) return;
-    const rows = searchSheets(db, q.value, th.value, selType, selGroup);
+    // Фильтруем по всем ID групп (выбранная + потомки)
+    let rows;
+    if (selGroupIds.size > 0) {
+      const s = (q.value || '').trim().toLowerCase();
+      rows = db.rows.filter(r => {
+        if (r.length <= Math.max(...Object.values(db.F))) return false;
+        const gid = String(r[db.F.ID_GRM] || '');
+        if (!selGroupIds.has(gid)) return false;
+        if (selType && r[db.F.GROUP_TYPE] !== selType) return false;
+        if (th.value && selType === '2' && r[db.F.THICKNESS] !== th.value) return false;
+        if (!s) return true;
+        return (r[db.F.NAME] || '').toLowerCase().includes(s) || (r[db.F.ARTICLE] || '').toLowerCase().includes(s);
+      }).slice(0, 200);
+    } else {
+      rows = searchSheets(db, q.value, th.value, selType, selGroup);
+    }
     list.innerHTML = '';
     if (!rows.length) { list.innerHTML = '<div class="matempty">Ничего не найдено</div>'; return; }
     for (const r of rows) {

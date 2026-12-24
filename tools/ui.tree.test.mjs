@@ -44,6 +44,37 @@ test('nodeTypeIcon определяет тип по type свойства узл
   assert.equal(nodeTypeIcon({ type: 'panel' }), TREE_TYPE_ICONS.panel);
   assert.equal(nodeTypeIcon({ type: 'block' }), TREE_TYPE_ICONS.block);
   assert.equal(nodeTypeIcon({ type: 'fastener' }), TREE_TYPE_ICONS.fastener);
+  assert.equal(nodeTypeIcon({ type: 'layer' }), TREE_TYPE_ICONS.layer);
+  assert.equal(nodeTypeIcon({ type: 'limits' }), TREE_TYPE_ICONS.limits);
+  assert.equal(nodeTypeIcon({ type: 'csg' }), TREE_TYPE_ICONS.csg);
+  assert.equal(nodeTypeIcon({ type: 'extrusion' }), TREE_TYPE_ICONS.extrusion);
+  assert.equal(nodeTypeIcon({ type: 'trajbody' }), TREE_TYPE_ICONS.trajbody);
+  assert.equal(nodeTypeIcon({ type: 'rotbody' }), TREE_TYPE_ICONS.rotbody);
+  assert.equal(nodeTypeIcon({ type: 'size3d' }), TREE_TYPE_ICONS.size3d);
+  assert.equal(nodeTypeIcon({ type: 'importmesh' }), TREE_TYPE_ICONS.importmesh);
+  assert.equal(nodeTypeIcon({ type: 'line3d' }), TREE_TYPE_ICONS.line3d);
+  assert.equal(nodeTypeIcon({ type: 'auxline' }), TREE_TYPE_ICONS.auxline);
+  assert.equal(nodeTypeIcon({ type: 'contour3d' }), TREE_TYPE_ICONS.contour3d);
+  assert.equal(nodeTypeIcon({ type: 'draft' }), TREE_TYPE_ICONS.draft);
+  assert.equal(nodeTypeIcon({ type: 'paramasm' }), TREE_TYPE_ICONS.paramasm);
+});
+
+test('nodeTypeIcon определяет операции по kind', () => {
+  assert.equal(nodeTypeIcon({ kind: 'groove' }), TREE_TYPE_ICONS.groove);
+  assert.equal(nodeTypeIcon({ kind: 'slot' }), TREE_TYPE_ICONS.slot);
+  assert.equal(nodeTypeIcon({ kind: 'corner' }), TREE_TYPE_ICONS.corner);
+  assert.equal(nodeTypeIcon({ kind: 'chamfer' }), TREE_TYPE_ICONS.chamfer);
+  assert.equal(nodeTypeIcon({ kind: 'fillet' }), TREE_TYPE_ICONS.fillet);
+  assert.equal(nodeTypeIcon({ kind: 'pocket' }), TREE_TYPE_ICONS.pocket);
+  assert.equal(nodeTypeIcon({ kind: 'mill' }), TREE_TYPE_ICONS.mill);
+  assert.equal(nodeTypeIcon({ kind: 'drill' }), TREE_TYPE_ICONS.hole);
+});
+
+test('nodeTypeIcon определяет виды сверления', () => {
+  assert.equal(nodeTypeIcon({ role: 'through' }), TREE_TYPE_ICONS.drillThrough);
+  assert.equal(nodeTypeIcon({ role: 'front' }), TREE_TYPE_ICONS.drillFront);
+  assert.equal(nodeTypeIcon({ role: 'back' }), TREE_TYPE_ICONS.drillBack);
+  assert.equal(nodeTypeIcon({ role: 'end' }), TREE_TYPE_ICONS.drillEnd);
 });
 
 test('nodeTypeIcon определяет тип по роли', () => {

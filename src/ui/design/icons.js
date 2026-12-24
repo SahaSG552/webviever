@@ -110,7 +110,141 @@ export const ICON_DRAWINGS = {
     `<g data-role="sub"><path d="M3 9h18M3 15h18M9 3.5v17M15 3.5v17"/></g>` +
     `<circle cx="12" cy="12" r="1.5" data-role="solid"/>`,
 
-  // кромка: полоса по одной грани (тон региона + её линия)
+  // ───────── типы узлов модели (CLASS_TYPES) ─────────
+
+  // слой: стопка плит
+  layer:
+    `<g data-role="sub"><rect x="5.5" y="3.5" width="13" height="4" rx="0.5"/><rect x="4" y="8.5" width="16" height="4" rx="0.5"/><rect x="2.5" y="13.5" width="19" height="4" rx="0.5"/></g>` +
+    `<rect x="2.5" y="13.5" width="19" height="4" rx="0.5"/>`,
+
+  // пределы: плита с граничными метками
+  limits:
+    plate() +
+    `<g data-role="sub"><path d="M6 6v12M18 6v12M6 6h12M6 18h12"/></g>` +
+    `<circle cx="6" cy="6" r="1" data-role="solid"/><circle cx="18" cy="6" r="1" data-role="solid"/><circle cx="6" cy="18" r="1" data-role="solid"/><circle cx="18" cy="18" r="1" data-role="solid"/>`,
+
+  // CSG: плита с вычитанием (круг внутри)
+  csg:
+    plate() +
+    `<circle cx="12" cy="12" r="4" data-role="sub"/>` +
+    `<g data-role="guide"><path d="M12 6.5v11M6.5 12h11"/></g>`,
+
+  // экструзия: плита с выступающим профилем
+  extrusion:
+    `<rect x="3" y="8" width="12" height="8" rx="1"/>` +
+    `<g data-role="move"><path d="M15 12h5"/></g>` +
+    `<path d="M18 9l3 3-3 3Z" data-role="solid"/>`,
+
+  // тело по траектории: путь с профилем
+  trajbody:
+    `<path d="M4 18C8 10 12 6 20 6"/>` +
+    `<circle cx="4" cy="18" r="1.5" data-role="solid"/>` +
+    `<circle cx="20" cy="6" r="1.5" data-role="solid"/>` +
+    `<g data-role="sub"><rect x="10" y="9" width="4" height="6" rx="0.5" transform="rotate(-30 12 12)"/></g>`,
+
+  // тело вращения: профиль вокруг оси
+  rotbody:
+    `<g data-role="guide"><path d="M12 2.5v19"/></g>` +
+    `<path d="M6 18C6 10 9 6 12 6s6 4 6 12"/>` +
+    `<g data-role="sub"><path d="M8 14h8M9 10h6"/></g>`,
+
+  // импорт сетки: плита с ячейками
+  importmesh:
+    `<rect x="3" y="3.5" width="18" height="17" rx="1"/>` +
+    `<g data-role="sub"><path d="M3 8h18M3 12.5h18M3 17h18M8 3.5v17M14 3.5v17"/></g>`,
+
+  // 3D линия: линия в пространстве
+  line3d:
+    `<path d="M4 18 12 6 20 14"/>` +
+    `<circle cx="4" cy="18" r="1.2" data-role="solid"/><circle cx="12" cy="6" r="1.2" data-role="solid"/><circle cx="20" cy="14" r="1.2" data-role="solid"/>`,
+
+  // вспомогательная линия: пунктир
+  auxline:
+    `<path d="M3 12h18" stroke-dasharray="3 2"/>` +
+    `<g data-role="guide"><path d="M3 8v8M21 8v8"/></g>`,
+
+  // 3D контур: замкнутый контур в пространстве
+  contour3d:
+    `<path d="M4 16 8 8 16 6 20 14 12 18Z"/>` +
+    `<g data-role="sub"><path d="M4 16 12 18M8 8 12 18M16 6 12 18"/></g>`,
+
+  // параметрическая сборка: узлы с параметрами
+  paramasm:
+    `<rect x="8.5" y="3.5" width="7" height="5" rx="1"/>` +
+    `<rect x="3" y="15.5" width="6" height="5" rx="1"/>` +
+    `<rect x="15" y="15.5" width="6" height="5" rx="1"/>` +
+    `<g data-role="sub"><path d="M12 8.5v3.5M5.5 15.5v-2h13v2"/></g>` +
+    `<g data-role="guide"><path d="M10 5.5h4M5 18h2M17 18h2"/></g>`,
+
+  // ───────── виды операций (ENTITY_KINDS) ─────────
+
+  // прямой паз: плита с прямоугольным пазом
+  slot:
+    plate() +
+    `<rect x="7" y="9" width="10" height="6" rx="0.5"/>` +
+    `<g data-role="guide"><path d="M4.5 12h1.5M18 12h1.5"/></g>`,
+
+  // угловой паз: плита с пазом в углу
+  corner:
+    plate() +
+    `<path d="M7 7h5v5H7Z"/>` +
+    `<g data-role="sub"><path d="M7 7 5 5M12 12l2 2"/></g>`,
+
+  // паз с профилем: плита с пазом и сечением профиля
+  profileGroove:
+    plate() +
+    `<path d="M7 9h10v6H7Z"/>` +
+    `<g data-role="sub"><path d="M9 11h6M9 13h4"/></g>`,
+
+  // скос: плита со скошенным углом
+  chamfer:
+    `<path d="M3 5h14l4 4v10H3Z"/>` +
+    `<g data-role="sub"><path d="M17 5 21 9"/></g>` +
+    `<g data-role="guide"><path d="M17 5v4h4"/></g>`,
+
+  // скругление: плита со скруглённым углом
+  fillet:
+    `<path d="M3 5h12a6 6 0 0 1 6 6v8H3Z"/>` +
+    `<g data-role="guide"><path d="M15 5a6 6 0 0 1 6 6"/></g>`,
+
+  // выборка: плита с вырезом
+  pocket:
+    plate() +
+    `<path d="M8 8h8v8H8Z" data-role="sub"/>` +
+    `<g data-role="guide"><path d="M8 8 6 6M16 16l2 2"/></g>`,
+
+  // фрезеровка: фреза (круг с зубьями)
+  mill:
+    `<circle cx="12" cy="12" r="6"/>` +
+    `<g data-role="sub"><path d="M12 6v2M12 16v2M6 12h2M16 12h2M8 8l1.5 1.5M16 16l-1.5-1.5M16 8l-1.5 1.5M8 16l1.5-1.5"/></g>` +
+    `<circle cx="12" cy="12" r="1.5" data-role="solid"/>`,
+
+  // ───────── виды сверления (DRILL_TYPES) ─────────
+
+  // сквозное: круг со стрелками насквозь
+  drillThrough:
+    `<circle cx="12" cy="12" r="5"/>` +
+    `<g data-role="move"><path d="M12 2v4M12 18v4"/></g>` +
+    `<path d="M9.5 4 12 2l2.5 2M9.5 20 12 22l2.5-2Z" data-role="solid"/>`,
+
+  // лицевое: круг на передней грани
+  drillFront:
+    `<circle cx="12" cy="12" r="5"/>` +
+    `<g data-role="sub"><path d="M4 4h16v16H4Z"/></g>` +
+    `<circle cx="12" cy="12" r="1.2" data-role="solid"/>`,
+
+  // обратное: круг на задней грани (пунктир)
+  drillBack:
+    `<circle cx="12" cy="12" r="5" stroke-dasharray="2.5 1.5"/>` +
+    `<g data-role="hidden"><rect x="4" y="4" width="16" height="16" rx="1"/></g>` +
+    `<circle cx="12" cy="12" r="1.2" data-role="solid"/>`,
+
+  // торцевое: круг на торце
+  drillEnd:
+    `<rect x="3" y="7" width="18" height="10" rx="1"/>` +
+    `<circle cx="12" cy="12" r="3"/>` +
+    `<g data-role="guide"><path d="M12 7v10"/></g>` +
+    `<circle cx="12" cy="12" r="0.9" data-role="solid"/>`,
   edges:
     plate() +
     region('M3.5 4.5h17v3h-17Z') +

@@ -31,36 +31,117 @@ export const TREE_STORE_PREFIX = 'bv.tree.v1.';
 /** Иконки типов элементов (единый реестр для всего проекта). */
 export const TREE_TYPE_ICONS = {
   folder: 'folder',
+  // ── Узлы модели (CLASS_TYPES) ──
   panel: 'panel',
   block: 'blockSolid',
+  layer: 'layer',
+  limits: 'limits',
+  csg: 'csg',
   assembly: 'structure',
+  asm: 'structure',
+  asmkit: 'paramasm',
+  paramasm: 'paramasm',
   fastener: 'screw',
-  hole: 'holeCross',
+  extrusion: 'extrusion',
+  trajbody: 'trajbody',
+  rotbody: 'rotbody',
+  size3d: 'dimension',
+  importmesh: 'importmesh',
+  line3d: 'line3d',
+  auxline: 'auxline',
+  contour3d: 'contour3d',
+  draft: 'draft',
+  // ── Операции (ENTITY_KINDS) ──
   cut: 'cut',
   groove: 'grooves',
+  slot: 'slot',
+  corner: 'corner',
+  profileGroove: 'profileGroove',
+  chamfer: 'chamfer',
+  fillet: 'fillet',
+  pocket: 'pocket',
+  mill: 'mill',
+  drill: 'drilling',
+  hole: 'holeCross',
+  // ── Виды сверления (DRILL_TYPES) ──
+  drillThrough: 'drillThrough',
+  drillFront: 'drillFront',
+  drillBack: 'drillBack',
+  drillEnd: 'drillEnd',
+  // ── Материалы ──
   edge: 'edges',
   sheet: 'material',
   material: 'material',
+  // ── Прочее ──
   script: 'scriptFile',
   body: 'file',
   drawing: 'draft',
   unknown: 'help',
 };
 
-/** Определить тип узла по данным (класс Базиса, роль и т.п.). */
+/** Определить тип узла по данным (класс Базиса, роль, type и т.п.). */
 export function nodeTypeIcon(node) {
   if (!node) return TREE_TYPE_ICONS.unknown;
   const cls = String(node.class || node.basisClass || node.type || '').toUpperCase();
-  const role = String(node.role || node.meta?.role || '').toLowerCase();
+  const role = String(node.role || node.meta?.role || node.kind || '').toLowerCase();
+  const type = String(node.type || '').toLowerCase();
+
+  // ── Узлы модели по type ──
+  if (type === 'panel') return TREE_TYPE_ICONS.panel;
+  if (type === 'block' || type === 'asm' || type === 'asmkit') return TREE_TYPE_ICONS.block;
+  if (type === 'layer') return TREE_TYPE_ICONS.layer;
+  if (type === 'limits') return TREE_TYPE_ICONS.limits;
+  if (type === 'csg') return TREE_TYPE_ICONS.csg;
+  if (type === 'fastener') return TREE_TYPE_ICONS.fastener;
+  if (type === 'extrusion') return TREE_TYPE_ICONS.extrusion;
+  if (type === 'trajbody') return TREE_TYPE_ICONS.trajbody;
+  if (type === 'rotbody') return TREE_TYPE_ICONS.rotbody;
+  if (type === 'size3d') return TREE_TYPE_ICONS.size3d;
+  if (type === 'importmesh') return TREE_TYPE_ICONS.importmesh;
+  if (type === 'line3d') return TREE_TYPE_ICONS.line3d;
+  if (type === 'auxline') return TREE_TYPE_ICONS.auxline;
+  if (type === 'contour3d') return TREE_TYPE_ICONS.contour3d;
+  if (type === 'draft') return TREE_TYPE_ICONS.draft;
+  if (type === 'paramasm') return TREE_TYPE_ICONS.paramasm;
+
+  // ── Операции по kind/role ──
+  if (role === 'cut' || role === 'groove' || role === 'slot' || role === 'corner' ||
+      role === 'profilegroove' || role === 'chamfer' || role === 'fillet' ||
+      role === 'pocket' || role === 'mill') {
+    return TREE_TYPE_ICONS[role] || TREE_TYPE_ICONS.cut;
+  }
+  if (role === 'drill' || role === 'hole') return TREE_TYPE_ICONS.hole;
+  if (role === 'through') return TREE_TYPE_ICONS.drillThrough;
+  if (role === 'front') return TREE_TYPE_ICONS.drillFront;
+  if (role === 'back') return TREE_TYPE_ICONS.drillBack;
+  if (role === 'end') return TREE_TYPE_ICONS.drillEnd;
+  if (role === 'script') return TREE_TYPE_ICONS.script;
+  if (role === 'edge') return TREE_TYPE_ICONS.edge;
+  if (role === 'sheet') return TREE_TYPE_ICONS.sheet;
+
+  // ── По классу Базиса ──
   if (cls.includes('PANEL') || cls.includes('TURN')) return TREE_TYPE_ICONS.panel;
   if (cls.includes('BLOCK') || cls.includes('ASSEMBLY') || cls.includes('ASM')) return TREE_TYPE_ICONS.block;
-  if (cls.includes('FASTENER') || cls.includes('FURN') || cls === 'FASTENER') return TREE_TYPE_ICONS.fastener;
-  if (role === 'hole' || cls.includes('DRILL') || cls.includes('HOLE')) return TREE_TYPE_ICONS.hole;
-  if (role === 'cut' || role === 'groove' || cls.includes('CUT') || cls.includes('GROOVE')) return TREE_TYPE_ICONS.cut;
-  if (role === 'script' || cls.includes('SCRIPT')) return TREE_TYPE_ICONS.script;
+  if (cls.includes('FASTENER') || cls.includes('FURN')) return TREE_TYPE_ICONS.fastener;
+  if (cls.includes('DRILL') || cls.includes('HOLE')) return TREE_TYPE_ICONS.hole;
+  if (cls.includes('CUT') || cls.includes('GROOVE')) return TREE_TYPE_ICONS.cut;
+  if (cls.includes('EXTRUSION')) return TREE_TYPE_ICONS.extrusion;
+  if (cls.includes('TRAJ')) return TREE_TYPE_ICONS.trajbody;
+  if (cls.includes('ROT')) return TREE_TYPE_ICONS.rotbody;
+  if (cls.includes('SIZE3D') || cls.includes('DIMENSION')) return TREE_TYPE_ICONS.size3d;
+  if (cls.includes('LINE3D')) return TREE_TYPE_ICONS.line3d;
+  if (cls.includes('AUXLINE')) return TREE_TYPE_ICONS.auxline;
+  if (cls.includes('CONTOUR3D')) return TREE_TYPE_ICONS.contour3d;
+  if (cls.includes('DRAFT')) return TREE_TYPE_ICONS.draft;
+  if (cls.includes('SCRIPT')) return TREE_TYPE_ICONS.script;
+
+  // ── По детям (папка) ──
   if (node.children && node.children.length) return TREE_TYPE_ICONS.folder;
+
+  // ── По type материала ──
   if (node.type === '3' || role === 'edge') return TREE_TYPE_ICONS.edge;
   if (node.type === '2' || role === 'sheet') return TREE_TYPE_ICONS.sheet;
+
   return TREE_TYPE_ICONS.unknown;
 }
 

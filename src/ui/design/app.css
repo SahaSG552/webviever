@@ -471,7 +471,7 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 #tree li.tfeat-group.closed > .trow.tfeat-head .c-label > .ttoggle::before { transform: rotate(-45deg); }
 #tree ul.tfeat { padding-left: 14px; margin: 1px 0 3px 0; border-left: 1px solid var(--bv-line); }
 #tree li.tfeat-item { margin: 0; outline: none; }
-#tree li.tfeat-item .trow { grid-template-columns: 12px minmax(120px, 1fr); gap: var(--bv-sp-2); padding: 1px 4px; border-radius: var(--bv-r-xs); font-size: 11.5px; color: var(--bv-ink-2); }
+#tree li.tfeat-item .trow { grid-template-columns: minmax(120px, 1fr); gap: var(--bv-sp-2); padding: 1px 4px; border-radius: var(--bv-r-xs); font-size: 11.5px; color: var(--bv-ink-2); }
 #tree li.tfeat-item .trow:hover { background: var(--bv-bg-hover); }
 #tree li.tfeat-item .tlabel { overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 #tree li.tfeat-item.suppressed .trow { color: var(--bv-ink-4); }

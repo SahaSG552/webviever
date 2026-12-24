@@ -482,10 +482,10 @@ function appendFeatureGroups(node, ul, api, keepOpen, depth) {
           : `${f.params.w}×${f.params.d}${f.params.ang ? ' ∠' + f.params.ang : ''}`
             + (f.params.profile ? ' · ' + (f.params.profileLib || 'профиль') : '') + pn;
         row.innerHTML =
-          '<span class="ttoggle"></span>' +
-          '<span class="tc c-label"><button class="teye" title="Подавить/восстановить">' + icon(f.suppressed ? 'eyeOff' : 'eye') + '</button>' +
+          '<span class="tc c-label"><span class="ttoggle"></span><button class="teye" title="Подавить/восстановить">' + icon(f.suppressed ? 'eyeOff' : 'eye') + '</button>' +
           '<span class="tlabel"></span></span>';
-        row.querySelector('.c-label').style.setProperty('--d', depth + 1);
+        // Feature item — на том же уровне, что и группа (не depth + 1)
+        row.querySelector('.c-label').style.setProperty('--d', depth);
         row.querySelector('.tlabel').textContent = f.name + (params ? ' (' + params + ')' : '');
         row.querySelector('.teye').addEventListener('click', ev => {
           ev.stopPropagation();

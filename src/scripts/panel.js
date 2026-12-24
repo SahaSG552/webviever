@@ -312,6 +312,7 @@ export function mountScriptPanel(opts = {}) {
   let bottomExpanded = false;
 
   bottomHeader.append(cacheIcon, cacheStatus, logIndicators, cacheChk, cacheClearBtn, bottomToggle);
+  const logBox = el('div', 'bv-scr-log');
   bottomContent.appendChild(logBox);
   bottomPanel.append(bottomHeader, bottomDrag, bottomContent);
 
@@ -360,8 +361,6 @@ export function mountScriptPanel(opts = {}) {
     const savedH = localStorage.getItem('bv.scr.bottomHeight');
     if (savedH) bottomContent.style.height = savedH + 'px';
   } catch { /* ignore */ }
-
-  logBox.className = 'bv-scr-log';
 
   root.append(tools, setupRow, mountList, permBox, treeWrap, pickBox, folderBox, zipBox, outBox, missBox, bottomPanel);
 

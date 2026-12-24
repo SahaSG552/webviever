@@ -106,9 +106,26 @@ export function lmxmlMaterialToItem(mat) {
 export function lmxmlToCatalog(xmlText) {
   const materials = parseLmXml(xmlText);
   const items = {};
+  // LM.xml не содержит ID_M — используем Article как ID.
+  // Дубликаты Article получают суффикс #N, пустые — синтетический ID.
+  const seen = new Map();
+  let noArticleCounter = 0;
   for (const mat of materials) {
     const item = lmxmlMaterialToItem(mat);
-    if (item.ID_M) items[item.ID_M] = item;
+    let baseId = item.ID_M || '';
+    if (!baseId) {
+      noArticleCounter++;
+      baseId = '_noarticle_' + noArticleCounter;
+      item.ID_M = baseId;
+    } else {
+      const count = seen.get(baseId) || 0;
+      seen.set(baseId, count + 1);
+      if (count > 0) {
+        baseId = baseId + '#' + count;
+        item.ID_M = baseId;
+      }
+    }
+    items[baseId] = item;
   }
   return {
     version: 1,

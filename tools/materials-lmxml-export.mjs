@@ -226,15 +226,33 @@ function main() {
   const pathMap = new Map();
   for (const g of groups) pathMap.set(g.path, g);
 
-  // Строим ряды
+  // Строим ряды. LM.xml не содержит ID_M — используем Article,
+  // но добавляем суффикс #N для дубликатов Article.
+  // Материалы без Article получают синтетический ID по имени/индексу.
   const rows = [];
+  const seenArticle = new Map();
+  let noArticleCounter = 0;
   for (const mat of materials) {
     const fullPath = mat.Group_Name || '';
     const g = pathMap.get(fullPath);
     const groupId = g ? g.id : '';
     const groupName = g ? g.name : '';
     const groupType = g ? Number(g.type) || 1 : 1;
-    rows.push(materialToRow(mat, groupId, groupName, groupType));
+    const row = materialToRow(mat, groupId, groupName, groupType);
+    // ID_M — поле 0. Дубликаты Article получают суффикс #N.
+    // Пустой Article — синтетический ID «_noarticle_N».
+    let baseId = row[0] || '';
+    if (!baseId) {
+      noArticleCounter++;
+      baseId = '_noarticle_' + noArticleCounter;
+      row[0] = baseId;
+      row[1] = row[1] || ''; // ARTICLE остаётся пустым
+    } else {
+      const count = seenArticle.get(baseId) || 0;
+      seenArticle.set(baseId, count + 1);
+      if (count > 0) row[0] = baseId + '#' + count;
+    }
+    rows.push(row);
   }
 
   const total = rows.length;

@@ -242,6 +242,8 @@ export function renderTree(root, container, api, keepOpen) {
   body.appendChild(ul);
   const liByUid = new Map();
   container._liByUid = liByUid;
+  container._treeRoot = root;
+  container._treeApi = api;
   appendKids(root, ul, api, mergedKeepOpen, 0, liByUid);
   if (!ul.querySelector('li.tnode')) {
     body.appendChild(emptyState(document, {
@@ -251,10 +253,42 @@ export function renderTree(root, container, api, keepOpen) {
     }));
   }
   syncTreeAria(body);
-  tools.querySelector('#texpand').addEventListener('click', () => { body.querySelectorAll('li.closed').forEach(li => { li.classList.remove('closed'); if (li._ensureBuilt) li._ensureBuilt(); }); syncTreeAria(body); saveExpandedState(expandedUids(body)); });
+  tools.querySelector('#texpand').addEventListener('click', () => {
+    let more = true;
+    while (more) {
+      more = false;
+      body.querySelectorAll('li.closed').forEach(li => {
+        if (li._ensureKids) { li._ensureKids(); more = true; }
+        li.classList.remove('closed');
+        if (li._ensureBuilt) li._ensureBuilt();
+      });
+    }
+    syncTreeAria(body);
+    saveExpandedState(expandedUids(body));
+  });
   tools.querySelector('#tcollapse').addEventListener('click', () => { body.querySelectorAll('li:has(ul)').forEach(li => li.classList.add('closed')); syncTreeAria(body); saveExpandedState(expandedUids(body)); });
   tools.querySelector('#tsearch').addEventListener('input', e => {
     const q = e.target.value.trim().toLowerCase();
+    if (q && container._treeRoot) {
+      // Материализуем только те ленивые ветки, в которых есть совпадения
+      const walkMatch = (n, path) => {
+        for (const c of walkableChildren(n)) {
+          const lbl = ((c.artPos || '') + ' ' + (c.name || '') + ' ' + (c.type || '') + ' ' + (c.desig || '')).toLowerCase();
+          if (lbl.includes(q)) {
+            for (const anc of path) {
+              const ali = anc.uid != null ? liByUid.get(String(anc.uid)) : null;
+              if (ali && ali._ensureKids) ali._ensureKids();
+            }
+          }
+          if (c.children && c.children.length) {
+            path.push(c);
+            walkMatch(c, path);
+            path.pop();
+          }
+        }
+      };
+      walkMatch(container._treeRoot, []);
+    }
     body.querySelectorAll('li.tnode').forEach(li => {
       if (!q) { li.classList.remove('hidden', 'match'); return; }
       const hit = (li.dataset.label || '').toLowerCase().includes(q);
@@ -637,6 +671,7 @@ function appendKids(node, ul, api, keepOpen, depth, liByUid) {
     paintRow(row, c);
     row.querySelector('.ttoggle').addEventListener('click', ev => {
       ev.stopPropagation();
+      if (li.classList.contains('closed') && li._ensureKids) li._ensureKids();
       li.classList.toggle('closed');
       const treeContainer = li.closest('.tbody') || li.ownerDocument.body;
       syncTreeAria(treeContainer);
@@ -676,12 +711,19 @@ function appendKids(node, ul, api, keepOpen, depth, liByUid) {
     row.querySelector('.c-color').addEventListener('click', ev => { ev.stopPropagation(); pickColor(api, c); });
     li.appendChild(row);
     if (hasKids || hasFeat) {
-      const sub = document.createElement('ul');
-      sub.setAttribute('role', 'group');
-      if (hasKids) appendKids(c, sub, api, keepOpen, depth + 1, liByUid);
-      // категории обработок — ВНУТРИ детали, рядом с её детьми
-      appendFeatureGroups(c, sub, api, keepOpen, depth + 1);
-      li.appendChild(sub);
+      const buildSub = () => {
+        if (li._kidsBuilt) return;
+        li._kidsBuilt = true;
+        const sub = document.createElement('ul');
+        sub.setAttribute('role', 'group');
+        if (hasKids) appendKids(c, sub, api, keepOpen, depth + 1, liByUid);
+        // категории обработок — ВНУТРИ детали, рядом с её детьми
+        appendFeatureGroups(c, sub, api, keepOpen, depth + 1);
+        li.appendChild(sub);
+      };
+      li._ensureKids = buildSub;
+      // Ленивое дерево: строим детей сразу только для уже раскрытых веток
+      if (!li.classList.contains('closed')) buildSub();
     }
     setupNodeDrag(li, c, api);
     ul.appendChild(li);
@@ -787,7 +829,7 @@ function paintSelection(body) {
 function syncTreeAria(body) {
   if (!body || !body.querySelectorAll) return;
   body.querySelectorAll('li.tnode').forEach(li => {
-    const has = li.querySelector(':scope > ul');
+    const has = li._ensureKids || li.querySelector(':scope > ul');
     if (has) li.setAttribute('aria-expanded', li.classList.contains('closed') ? 'false' : 'true');
   });
 }
@@ -826,7 +868,27 @@ export function getSelected() { return [...selected]; }
 export function revealUid(container, uid, opts) {
   if (uid == null) return;
   const k = String(uid);
-  const li = container._liByUid ? container._liByUid.get(k) : container.querySelector(`li[data-uid="${k}"]`);
+  let li = container._liByUid ? container._liByUid.get(k) : container.querySelector(`li[data-uid="${k}"]`);
+  if (!li && container._treeRoot && container._liByUid) {
+    // Ленивое дерево: находим путь от корня модели до uid и материализуем только эту ветку
+    const path = [];
+    const findPath = (node) => {
+      if (node && String(node.uid) === k) return true;
+      for (const c of walkableChildren(node)) {
+        path.push(c);
+        if (findPath(c)) return true;
+        path.pop();
+      }
+      return false;
+    };
+    if (findPath(container._treeRoot)) {
+      for (const anc of path) {
+        const ali = anc.uid != null ? container._liByUid.get(String(anc.uid)) : null;
+        if (ali && ali._ensureKids) ali._ensureKids();
+      }
+      li = container._liByUid.get(k);
+    }
+  }
   if (!li) return;
   let p = li.parentElement;
   while (p && p !== container) {

@@ -39,6 +39,16 @@ export class GpuPicker {
     this._idMats = new Map();   // uid(string) → MeshBasicMaterial
     this._buf = null;
     this.lastOk = false;        // проход завершился (даже по фону) — отличать от ошибки
+    this._cacheRoot = null;
+    this._cachePick = null;     // кэш [[obj, uid]] для быстрого _collectPass без traverse
+    this._cacheHide = null;     // кэш объектов для скрытия на id-проходе
+  }
+
+  /** Сбросить кэш пикаемых объектов при пересборке/смене видимости сцены. */
+  invalidateCache() {
+    this._cacheRoot = null;
+    this._cachePick = null;
+    this._cacheHide = null;
   }
 
   /** Стабильный id узла на сессию (0 — исчерпан пул: фолбэк на рейкаст). */
@@ -103,21 +113,34 @@ export class GpuPicker {
    */
   /** Подготовка id-прохода: пикаемые меши получают id-материал, прочее прячется. */
   _collectPass(root) {
+    if (this._cacheRoot !== root || !this._cachePick) {
+      const pick = [];
+      const hide = [];
+      root.traverse(o => {
+        if (o.isMesh && this.opts.filter && this.opts.filter(o) && o.material) {
+          const node = o.userData.node;
+          const uid = node && node.uid !== undefined && node.uid !== null ? String(node.uid) : null;
+          if (!uid) hide.push(o);
+          else pick.push([o, uid]);
+        } else if (o !== root && (o.isMesh || o.isLine || o.isPoints || o.isSprite)) {
+          hide.push(o);
+        }
+      });
+      this._cacheRoot = root;
+      this._cachePick = pick;
+      this._cacheHide = hide;
+    }
     const swapped = this._swapped = [];
     const hidden = this._hidden = [];
-    root.updateMatrixWorld(true);
-    root.traverse(o => {
-      if (o.isMesh && this.opts.filter && this.opts.filter(o) && o.material) {
-        const node = o.userData.node;
-        const uid = node && node.uid !== undefined && node.uid !== null ? String(node.uid) : null;
-        if (!uid) { hidden.push([o, o.visible]); o.visible = false; return; }
-        swapped.push([o, o.material]);
-        o.material = this._materialFor(uid);
-      } else if (o !== root && (o.isMesh || o.isLine || o.isPoints || o.isSprite)) {
-        hidden.push([o, o.visible]);
-        o.visible = false;
-      }
-    });
+    if (root.matrixWorldNeedsUpdate) root.updateMatrixWorld();
+    for (const [o, uid] of this._cachePick) {
+      swapped.push([o, o.material]);
+      o.material = this._materialFor(uid);
+    }
+    for (const o of this._cacheHide) {
+      hidden.push([o, o.visible]);
+      o.visible = false;
+    }
     return { swapped, hidden };
   }
 

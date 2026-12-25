@@ -1475,9 +1475,9 @@ function selectByUids(uids, opts) {
     const nodes = selected.map(findNode).filter(Boolean);
     showInfo(nodes.length === 1 ? nodes[0] : (nodes.length ? nodes : null));
   }
-  treeHighlight(treeEl, selected);
   for (const u of selected) revealUid(treeEl, u, { scroll: false }); // выбор на канвасе раскрывает структуру
-  if (selected.length) revealUid(treeEl, selected[selected.length - 1], { scroll: true });
+  treeHighlight(treeEl, selected);
+  if (selected.length && selected.length <= 20) revealUid(treeEl, selected[selected.length - 1], { scroll: true });
   refreshHiddenBox();
   refreshPanelOpsHighlight();
   // выделение сменилось — манипулятор обязан переехать (иначе gumball
@@ -1528,6 +1528,7 @@ function setVisOp(nodes, vis) {
     paintVisBulk(treeEl, withAncestors(nodes)); // один проход: узлы + глаза ◐ у предков
     markFurnitureLinesStateDirty();
     markDraftLinesStateDirty();
+    if (gpuPicker) gpuPicker.invalidateCache();
     if (pickedNodes().some(n => nodes.includes(n))) showInfo(pickedNodes().length === 1 ? pickedNodes()[0] : pickedNodes());
     refreshHiddenBox();
     xrayFacets.invalidate();   // состав сцены изменился ⇒ пересчёт видимости граней
@@ -1541,6 +1542,7 @@ function setVisOp(nodes, vis) {
     paintVisBulk(treeEl, withAncestors(nodes));
     markFurnitureLinesStateDirty();
     markDraftLinesStateDirty();
+    if (gpuPicker) gpuPicker.invalidateCache();
     if (pickedNodes().some(n => nodes.includes(n))) showInfo(pickedNodes().length === 1 ? pickedNodes()[0] : pickedNodes());
     refreshHiddenBox();
     xrayFacets.invalidate();   // откат видимости тоже меняет состав сцены
@@ -2371,7 +2373,11 @@ async function saveActiveTab() {
 function scheduleTabSave() {
   if (!projTabs.length) return;
   clearTimeout(tabSaveTimer);
-  tabSaveTimer = setTimeout(() => { saveActiveTab().then(() => renderProjTabs()).catch(() => {}); }, 800);
+  tabSaveTimer = setTimeout(() => {
+    // Не блокировать главный поток синхронной XML-сериализацией во время орбиты/жеста
+    if (userInteracting) { scheduleTabSave(); return; }
+    saveActiveTab().then(() => renderProjTabs()).catch(() => {});
+  }, 800);
 }
 
 /** Регистрация вкладки при открытии файла (loadModel); при восстановлении — нет. */
@@ -4622,6 +4628,7 @@ function rebuildScene() {
   const sels = getSelected();
   if (sels.length) selectByUids(sels, { silent: true });
   refreshElasticHandles();   // манипулятор должен соответствовать новой сцене
+  if (gpuPicker) gpuPicker.invalidateCache();
 }
 
 /**
@@ -4853,7 +4860,16 @@ function pickSolidAt(clientX, clientY) {
   const r = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, st.activeCam);
-  return raycaster.intersectObject(st.modelGroup, true).find(h => {
+  // Быстрый путь: используем кэш пикаемых мешей из gpuPicker (без обхода 3185 линий)
+  let hits;
+  if (gpuPicker && gpuPicker._cacheRoot === st.modelGroup && gpuPicker._cachePick) {
+    const objs = [];
+    for (let i = 0; i < gpuPicker._cachePick.length; i++) objs.push(gpuPicker._cachePick[i][0]);
+    hits = raycaster.intersectObjects(objs, false);
+  } else {
+    hits = raycaster.intersectObject(st.modelGroup, true);
+  }
+  return hits.find(h => {
     const nd = h.object.userData && h.object.userData.node;
     return nd && !h.object.userData.op && !h.object.userData.issue
       && !h.object.userData.edge && !h.object.userData.edgeLayer

@@ -52,6 +52,19 @@ export function isDrillFastener(c) {
     && c.fast.drill.length > 0 && !c.body;
 }
 
+const LAZY_TREE_THRESHOLD = 200;
+function countTreeNodes(node, limit) {
+  let n = 0;
+  const stack = [node];
+  while (stack.length) {
+    const cur = stack.pop();
+    for (const c of walkableChildren(cur)) {
+      if (++n > limit) return n;
+      if (c.children && c.children.length) stack.push(c);
+    }
+  }
+  return n;
+}
 /** Обход дерева: параметрическая фурнитура — такая же сущность, как панель. */
 function walkableChildren(node) {
   return (node.children || []);
@@ -244,7 +257,8 @@ export function renderTree(root, container, api, keepOpen) {
   container._liByUid = liByUid;
   container._treeRoot = root;
   container._treeApi = api;
-  appendKids(root, ul, api, mergedKeepOpen, 0, liByUid);
+  const lazy = countTreeNodes(root, LAZY_TREE_THRESHOLD) > LAZY_TREE_THRESHOLD;
+  appendKids(root, ul, api, mergedKeepOpen, 0, liByUid, lazy);
   if (!ul.querySelector('li.tnode')) {
     body.appendChild(emptyState(document, {
       icon: 'structure',
@@ -637,7 +651,7 @@ function showFeatureMenu(x, y, node, f, api) {
   document.body.appendChild(m);
 }
 
-function appendKids(node, ul, api, keepOpen, depth, liByUid) {
+function appendKids(node, ul, api, keepOpen, depth, liByUid, lazy) {
   for (const c of walkableChildren(node)) {
     const kids = c.children || [];
     const cats = featureCategories(c);           // обработки детали — её собственные дети
@@ -716,14 +730,14 @@ function appendKids(node, ul, api, keepOpen, depth, liByUid) {
         li._kidsBuilt = true;
         const sub = document.createElement('ul');
         sub.setAttribute('role', 'group');
-        if (hasKids) appendKids(c, sub, api, keepOpen, depth + 1, liByUid);
+        if (hasKids) appendKids(c, sub, api, keepOpen, depth + 1, liByUid, lazy);
         // категории обработок — ВНУТРИ детали, рядом с её детьми
         appendFeatureGroups(c, sub, api, keepOpen, depth + 1);
         li.appendChild(sub);
       };
       li._ensureKids = buildSub;
-      // Ленивое дерево: строим детей сразу только для уже раскрытых веток
-      if (!li.classList.contains('closed')) buildSub();
+      // Ленивое дерево: на больших моделях строим детей сразу только для уже раскрытых веток
+      if (!lazy || !li.classList.contains('closed')) buildSub();
     }
     setupNodeDrag(li, c, api);
     ul.appendChild(li);

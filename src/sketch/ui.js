@@ -231,8 +231,14 @@ export function openSketchMode(node, deps) {
   const editable = !!F.editable && !deps.readonly;
 
   const quat = new THREE.Quaternion();
-  if (node.quat) quat.set(node.quat.x, node.quat.y, node.quat.z, node.quat.w);
-  const pos = node.pos ? new THREE.Vector3(node.pos.x, node.pos.y, node.pos.z) : new THREE.Vector3();
+  // Мировая рамка узла от хоста (с учётом повёрнутых родителей/блоков):
+  // 2D-слой проецируется той же камерой 3D, поэтому localToWorld/localDir
+  // обязаны быть мировыми, а не локальными n.pos/n.quat.
+  const wf = deps.world;
+  if (wf && wf.quat) quat.copy(wf.quat);
+  else if (node.quat) quat.set(node.quat.x, node.quat.y, node.quat.z, node.quat.w);
+  const pos = wf && wf.pos ? wf.pos.clone()
+    : (node.pos ? new THREE.Vector3(node.pos.x, node.pos.y, node.pos.z) : new THREE.Vector3());
   const mat = new THREE.Matrix4().compose(pos, quat, new THREE.Vector3(1, 1, 1));
   const inv = mat.clone().invert();
   const localToWorld = (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(mat);

@@ -5462,6 +5462,7 @@ function openSketchFor(n, fname) {
     renderer, editNode, face,
     camera3d: st.activeCam,
     view3d,
+    world: { pos: basis.origin, quat: basis.quat },
     toast: msg => { const h = document.getElementById('stHint'); if (h) h.textContent = msg; },
     onDispose: () => {
       hidden.forEach(o => { o.visible = true; });

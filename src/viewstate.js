@@ -30,6 +30,7 @@ import {
 import { xrayMaterialState, applyXrayMaterial } from './xray.js';
 import { frameSelectionMaterial, resetFrameSelectionMaterial } from './furn/view.js';
 import { edgeSlotMaterial } from './edge-view.js';
+import { markFurnitureLinesStateDirty } from './furn/line-batch.js';
 
 // ─────────────────────── материалы выделения (по режиму) ───────────────────────
 
@@ -323,7 +324,7 @@ export function disposeSubtreeMaterials(root) {
     if (ud.draftMat) { kill(ud.draftMat); ud.draftMat = null; }
     const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
     for (const m of mats) {
-      kill(m);
+      if (m && !(m.userData && m.userData.shared)) kill(m);
       if ((ud.texMat || ud.edgeTex) && m && m.map && m.map.dispose) {
         // общие клоны текстур (texCloneCache/edgeTexCloneCache) переживают
         // точечную пересборку узла — иначе соседние панели/кромки потеряли бы
@@ -476,6 +477,7 @@ export function applySceneState(group, ctx) {
   group.traverse(o => {
     if (applyObjectState(o, ctx) !== null) n++;
   });
+  markFurnitureLinesStateDirty();
   return n;
 }
 

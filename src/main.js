@@ -8,7 +8,8 @@ import { cutProfileName } from './ops/profiles.js';
 import { isB3d, statsFromTree } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
 import { markSchemes } from './furn/scheme.js';
-import { updateFurnitureLineBatches } from './furn/line-batch.js';
+import { updateFurnitureLineBatches, markFurnitureLinesStateDirty, setFurnitureLinesExplicitDirty } from './furn/line-batch.js';
+setFurnitureLinesExplicitDirty(true);
 import { saveB3dBytes, verifyB3dRoundTrip } from './b3d/save.js';
 import { buildScene, buildNode, highlight, shapeFromContour, setDraftVisible, setDraftBaseVisible, applyMaterialTextures, sizeTextSprite } from './build.js';
 import { st, objByUid, brepByUid, renderer, scene, camera, controls, gpuDevice, gpuNote, fallbackToWebgl, threeWebgpuModule } from './app/state.js';
@@ -889,18 +890,64 @@ function restoreHistoryRoot(root) {
   showInfo(null);
 }
 
+let _nodeIdxRoot = null;
+let _nodeIdx = new Map();
+let _parentIdx = new Map();
+
+function invalidateNodeIndex() {
+  _nodeIdxRoot = null;
+}
+
+function ensureNodeIndex(root) {
+  if (!root) return;
+  if (_nodeIdxRoot === root) return;
+  _nodeIdx.clear();
+  _parentIdx.clear();
+  const stack = [[root, null]];
+  while (stack.length) {
+    const [n, p] = stack.pop();
+    if (n && n.uid != null) {
+      const k = String(n.uid);
+      _nodeIdx.set(k, n);
+      if (p) _parentIdx.set(k, p);
+    }
+    const ch = n && n.children;
+    if (ch && ch.length) {
+      for (let i = ch.length - 1; i >= 0; i--) stack.push([ch[i], n]);
+    }
+  }
+  _nodeIdxRoot = root;
+}
+
 function findNode(uid) {
-  let found = null;
-  const walk = n => {
-    if (String(n.uid) === String(uid)) { found = n; return; }
-    for (const c of n.children || []) { if (!found) walk(c); }
-  };
-  if (st.currentModel && st.currentModel.root) walk(st.currentModel.root);
-  return found;
+  if (uid == null) return null;
+  const root = st.currentModel && st.currentModel.root;
+  if (!root) return null;
+  ensureNodeIndex(root);
+  const k = String(uid);
+  let n = _nodeIdx.get(k);
+  if (!n) {
+    // На случай мутации дерева в обход rerenderTree: однократно переиндексируем
+    _nodeIdxRoot = null;
+    ensureNodeIndex(root);
+    n = _nodeIdx.get(k) || null;
+  }
+  return n;
 }
 
 function findParent(root, uid) {
-  if (uid == null) return null;   // без uid родителя нет — и это не 'undefined'-матч
+  if (uid == null || !root) return null;   // без uid родителя нет — и это не 'undefined'-матч
+  if (st.currentModel && root === st.currentModel.root) {
+    ensureNodeIndex(root);
+    const k = String(uid);
+    let p = _parentIdx.get(k);
+    if (!p && !_nodeIdx.has(k)) {
+      _nodeIdxRoot = null;
+      ensureNodeIndex(root);
+      p = _parentIdx.get(k);
+    }
+    return p || null;
+  }
   for (const c of root.children || []) {
     if (String(c.uid) === String(uid)) return root;
     const p = findParent(c, uid);
@@ -910,6 +957,7 @@ function findParent(root, uid) {
 }
 
 function rerenderTree() {
+  invalidateNodeIndex();
   const keep = expandedUids(treeEl);
   renderTree(st.currentModel.root, treeEl, treeApi, keep);
 }
@@ -1427,7 +1475,8 @@ function selectByUids(uids, opts) {
     showInfo(nodes.length === 1 ? nodes[0] : (nodes.length ? nodes : null));
   }
   treeHighlight(treeEl, selected);
-  for (const u of selected) revealUid(treeEl, u); // выбор на канвасе раскрывает структуру
+  for (const u of selected) revealUid(treeEl, u, { scroll: false }); // выбор на канвасе раскрывает структуру
+  if (selected.length) revealUid(treeEl, selected[selected.length - 1], { scroll: true });
   refreshHiddenBox();
   refreshPanelOpsHighlight();
   // выделение сменилось — манипулятор обязан переехать (иначе gumball
@@ -1476,6 +1525,7 @@ function setVisOp(nodes, vis) {
       if (o) o.visible = vis;
     }
     paintVisBulk(treeEl, withAncestors(nodes)); // один проход: узлы + глаза ◐ у предков
+    markFurnitureLinesStateDirty();
     if (pickedNodes().some(n => nodes.includes(n))) showInfo(pickedNodes().length === 1 ? pickedNodes()[0] : pickedNodes());
     refreshHiddenBox();
     xrayFacets.invalidate();   // состав сцены изменился ⇒ пересчёт видимости граней
@@ -1487,6 +1537,7 @@ function setVisOp(nodes, vis) {
       if (o) o.visible = before[i];
     }
     paintVisBulk(treeEl, withAncestors(nodes));
+    markFurnitureLinesStateDirty();
     if (pickedNodes().some(n => nodes.includes(n))) showInfo(pickedNodes().length === 1 ? pickedNodes()[0] : pickedNodes());
     refreshHiddenBox();
     xrayFacets.invalidate();   // откат видимости тоже меняет состав сцены
@@ -2042,7 +2093,7 @@ function editNode(n, label, mutate) {
         applyEdgeTextures(o).catch(() => {});
       }
     }
-    if (o && n.pos) o.position.set(n.pos.x || 0, n.pos.y || 0, n.pos.z || 0);
+    if (o && n.pos) { o.position.set(n.pos.x || 0, n.pos.y || 0, n.pos.z || 0); o.updateMatrix(); }
     if (o) stampSceneSignatures(o);
     refreshRow(treeEl, n);
     // строки обработок узла тоже устаревают (имена из параметров, удалённые/

@@ -21,13 +21,24 @@ const BATCH_LAYER = 5;
 
 let generation = 0;
 let transformsDirty = false;
+let stateDirty = true;
+let explicitDirtyMode = false;
 const states = new WeakMap();
 
 /** Сообщить, что состав рёбер фурнитуры изменился (пересобрать батч). */
-export function markFurnitureLinesChanged() { generation++; }
+export function markFurnitureLinesChanged() { generation++; stateDirty = true; }
 
 /** Сообщить, что узел сдвинулся (обновить только изменившиеся диапазоны). */
 export function markFurnitureLinesMoved() { transformsDirty = true; }
+
+/** Сообщить, что видимость или материал рёбер фурнитуры изменились. */
+export function markFurnitureLinesStateDirty() { stateDirty = true; }
+
+/**
+ * Включить режим явного грязного флага: в простое (орбита) не обходить
+ * все записи каждый кадр, если markFurnitureLinesStateDirty не вызывался.
+ */
+export function setFurnitureLinesExplicitDirty(v) { explicitDirtyMode = !!v; }
 
 function effectiveVisible(obj, root) {
   const mat = obj.material;
@@ -162,17 +173,21 @@ export function updateFurnitureLineBatches(root) {
     state = buildState(root, state);
     states.set(root, state);
     transformsDirty = false;
+    stateDirty = false;
     return;
   }
-  let changed = false;
-  for (const r of state.records) {
-    if (effectiveVisible(r.obj, root) !== r.active || r.obj.material !== r.mat) { changed = true; break; }
-  }
-  if (changed) {
-    state = buildState(root, state);
-    states.set(root, state);
-    transformsDirty = false;
-    return;
+  if (!explicitDirtyMode || stateDirty) {
+    stateDirty = false;
+    let changed = false;
+    for (const r of state.records) {
+      if (effectiveVisible(r.obj, root) !== r.active || r.obj.material !== r.mat) { changed = true; break; }
+    }
+    if (changed) {
+      state = buildState(root, state);
+      states.set(root, state);
+      transformsDirty = false;
+      return;
+    }
   }
   if (!transformsDirty) return;
   transformsDirty = false;

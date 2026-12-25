@@ -240,7 +240,9 @@ export function renderTree(root, container, api, keepOpen) {
   ul.setAttribute('aria-label', 'Структура модели');
   ul.setAttribute('aria-multiselectable', 'true');
   body.appendChild(ul);
-  appendKids(root, ul, api, mergedKeepOpen, 0);
+  const liByUid = new Map();
+  container._liByUid = liByUid;
+  appendKids(root, ul, api, mergedKeepOpen, 0, liByUid);
   if (!ul.querySelector('li.tnode')) {
     body.appendChild(emptyState(document, {
       icon: 'structure',
@@ -601,7 +603,7 @@ function showFeatureMenu(x, y, node, f, api) {
   document.body.appendChild(m);
 }
 
-function appendKids(node, ul, api, keepOpen, depth) {
+function appendKids(node, ul, api, keepOpen, depth, liByUid) {
   for (const c of walkableChildren(node)) {
     const kids = c.children || [];
     const cats = featureCategories(c);           // обработки детали — её собственные дети
@@ -611,6 +613,7 @@ function appendKids(node, ul, api, keepOpen, depth) {
     li.className = 'tnode' + (hasKids || hasFeat ? ' haskids' : '');
     if ((hasKids || hasFeat) && !keepOpen.has(String(c.uid))) li.classList.add('closed');
     li.dataset.uid = c.uid || '';
+    if (liByUid && c.uid != null) liByUid.set(String(c.uid), li);
     li.dataset.label = ((c.artPos || '') + ' ' + (c.name || '') + ' ' + (c.type || '') + ' ' + (c.desig || '')).trim();
     li.tabIndex = 0;
     li.setAttribute('role', 'treeitem');
@@ -675,7 +678,7 @@ function appendKids(node, ul, api, keepOpen, depth) {
     if (hasKids || hasFeat) {
       const sub = document.createElement('ul');
       sub.setAttribute('role', 'group');
-      if (hasKids) appendKids(c, sub, api, keepOpen, depth + 1);
+      if (hasKids) appendKids(c, sub, api, keepOpen, depth + 1, liByUid);
       // категории обработок — ВНУТРИ детали, рядом с её детьми
       appendFeatureGroups(c, sub, api, keepOpen, depth + 1);
       li.appendChild(sub);
@@ -749,8 +752,11 @@ export function refreshRow(container, c) {
 // bulk-обновление только видимости (глаз+dim): один проход по DOM вместо N querySelector.
 // Скрытие тысяч узлов упиралось в refreshRow на каждый (60k+ запросов).
 export function paintVisBulk(container, nodes) {
-  const map = new Map();
-  container.querySelectorAll('li.tnode[data-uid]').forEach(li => map.set(li.dataset.uid, li));
+  let map = container._liByUid;
+  if (!map) {
+    map = new Map();
+    container.querySelectorAll('li.tnode[data-uid]').forEach(li => map.set(li.dataset.uid, li));
+  }
   for (const c of nodes) {
     if (!c) continue;
     const li = map.get(String(c.uid));
@@ -794,30 +800,40 @@ function visibleTreeItems(body) {
 export function treeHighlight(container, uids, visible) {
   selected = new Set((uids === null || uids === undefined) ? [] : (Array.isArray(uids) ? uids : [uids]));
   if (selected.size) anchorUid = [...selected].pop();
-  container.querySelectorAll('.trow.sel').forEach(r => r.classList.remove('sel'));
+  container.querySelectorAll('.trow.sel').forEach(r => {
+    r.classList.remove('sel');
+    const li = r.closest('li.tnode');
+    if (li) li.setAttribute('aria-selected', 'false');
+  });
+  const map = container._liByUid;
+  let lastLi = null;
   for (const uid of selected) {
-    const li = container.querySelector(`li[data-uid="${uid}"]`);
+    const k = String(uid);
+    const li = map ? map.get(k) : container.querySelector(`li[data-uid="${k}"]`);
     if (li) {
       li.querySelector('.trow').classList.add('sel');
       li.setAttribute('aria-selected', 'true');
-      li.scrollIntoView({ block: 'nearest' });
+      lastLi = li;
     }
   }
+  if (lastLi && selected.size <= 20) lastLi.scrollIntoView({ block: 'nearest' });
   paintFeatureSel(container);
 }
 
 export function getSelected() { return [...selected]; }
 
 // раскрыть ветку до uid и показать строку (выбор на канвасе → виден в структуре)
-export function revealUid(container, uid) {
-  const li = uid != null && container.querySelector(`li[data-uid="${uid}"]`);
+export function revealUid(container, uid, opts) {
+  if (uid == null) return;
+  const k = String(uid);
+  const li = container._liByUid ? container._liByUid.get(k) : container.querySelector(`li[data-uid="${k}"]`);
   if (!li) return;
   let p = li.parentElement;
   while (p && p !== container) {
     if (p.tagName === 'LI') p.classList.remove('closed');
     p = p.parentElement;
   }
-  li.scrollIntoView({ block: 'nearest' });
+  if (!opts || opts.scroll !== false) li.scrollIntoView({ block: 'nearest' });
 }
 
 function startRename(li, api, c) {

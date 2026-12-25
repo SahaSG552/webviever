@@ -50,6 +50,7 @@ export function syncNodeTransform(obj, node) {
     }
   }
   if (!changed) return false;
+  obj.updateMatrix();
   markFurnitureLinesMoved();
   markRenderDirty();
   return true;

@@ -9,7 +9,7 @@ import { MODE_STYLE } from './viewmodes.js';
 import { preparePanelEdges } from './edge-view.js';
 import { buildFurnitureMesh, buildFastenerFrame, buildHoleIssueOverlay, furnitureMeshForName, frameSelectionMaterial } from './furn/view.js';
 import { markPrepassMesh } from './render-layers.js';
-import { markFurnitureLinesChanged } from './furn/line-batch.js';
+import { markFurnitureLinesChanged, markFurnitureLinesStateDirty } from './furn/line-batch.js';
 
 const matCache = new Map();
 const texCache = new Map();
@@ -23,6 +23,13 @@ const texWaiters = new WeakMap();
 // получала свой Texture.clone() — 1444 отдельных загрузки/mipmap (десятки ГБ
 // данных в GPU), из-за чего рендер вешал главный поток на generateMipmaps.
 const texCloneCache = new Map();
+const texMatCache = new Map();
+const fallbackBodyMat = new THREE.MeshStandardMaterial({ color: 0xa0a6b0, roughness: 0.7 });
+fallbackBodyMat.userData.shared = true;
+const importMeshMat = new THREE.MeshStandardMaterial({ color: 0x9aa3b0, roughness: 0.6, metalness: 0.3 });
+importMeshMat.userData.shared = true;
+const importEdgeMat = new THREE.LineBasicMaterial({ color: 0x30343c });
+importEdgeMat.userData.shared = true;
 // HIGHLIGHT (базовый материал выделения) — в src/viewstate.js, реэкспорт ниже
 
 function matFromColor(hexStr, def) {
@@ -36,6 +43,7 @@ function matFromColor(hexStr, def) {
     if (r + g + b > 0.02) color = new THREE.Color(r, g, b);
   }
   const m = new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0 });
+  m.userData.shared = true;
   matCache.set(key, m);
   return m;
 }
@@ -647,8 +655,16 @@ export async function applyMaterialTextures(group, onLoad) {
     // renderer._renderTarget на внутреннем framebuffer-таргете: канвас замирает
     // навсегда (куб видов при этом крутится). Клон делим источником с оригиналом,
     // поэтому image приходит и к нему.
-    const material = new THREE.MeshStandardMaterial({ color: 0xffffff });
-    applyPreset(material, node.panel.mat);   // M4: стекло/зеркало/металл/дерево
+    const matKey = cloneKey + '|' + String(node.panel.mat || '');
+    let material = !node.edgeColor ? texMatCache.get(matKey) : null;
+    if (!material) {
+      material = new THREE.MeshStandardMaterial({ color: 0xffffff });
+      applyPreset(material, node.panel.mat);   // M4: стекло/зеркало/металл/дерево
+      if (!node.edgeColor) {
+        material.userData.shared = true;
+        texMatCache.set(matKey, material);
+      }
+    }
     const curFace = Array.isArray(o.material) ? o.material[0] : o.material;
     if (!o.userData.texMat) o.userData.baseMat = curFace;   // базовый материал — для отката
     if (Array.isArray(o.material)) {
@@ -659,8 +675,9 @@ export async function applyMaterialTextures(group, onLoad) {
       o.material = material;
     }
     o.userData.texMat = true;
-    if (tex.image) { material.map = tex2; material.needsUpdate = true; }
-    else {
+    if (tex.image) {
+      if (material.map !== tex2) { material.map = tex2; material.needsUpdate = true; }
+    } else {
       let ws = texWaiters.get(tex);
       if (!ws) { ws = []; texWaiters.set(tex, ws); }
       ws.push({ mesh: o, material, tex: tex2 });
@@ -936,7 +953,7 @@ export function buildNode(n, parent) {
     const mesh = bodyMesh(n.body, n.type, nodeMat(n, n.body && n.body.matColor, 0xb8a89a));
     if (mesh) { mesh.userData.node = n; o.add(mesh); }
     else {
-      const b = boxFromG(n, new THREE.MeshStandardMaterial({ color: 0xa0a6b0, roughness: 0.7 }));
+      const b = boxFromG(n, n.edgeColor ? fallbackBodyMat.clone() : fallbackBodyMat);
       if (b) { b.userData.node = n; o.add(b); }
     }
   } else if (n.type === 'fastener') {
@@ -961,20 +978,20 @@ export function buildNode(n, parent) {
       if (n.body.norms && n.body.norms.length === tris.length) {
         geo.setAttribute('normal', new THREE.BufferAttribute(n.body.norms, 3));
       } else geo.computeVertexNormals();
-      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x9aa3b0, roughness: 0.6, metalness: 0.3 }));
+      const mesh = new THREE.Mesh(geo, n.edgeColor ? importMeshMat.clone() : importMeshMat);
       mesh.userData.node = n;
       o.add(mesh);
       // чёткие рёбра из Edges (§b3d/tridata.js parseTriEdges) — поверх тесселляции
       if (n.body.edgesSeg) {
         const eg = new THREE.BufferGeometry();
         eg.setAttribute('position', new THREE.BufferAttribute(n.body.edgesSeg, 3));
-        const lines = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0x30343c }));
+        const lines = new THREE.LineSegments(eg, importEdgeMat);
         lines.userData.node = n;
         o.add(lines);
       }
     } else {
       // треугольников нет — аккуратный сплошной габарит вместо прозрачного артефакта
-      const b = boxFromG(n, new THREE.MeshStandardMaterial({ color: 0x9aa3b0, roughness: 0.6, metalness: 0.3 }));
+      const b = boxFromG(n, n.edgeColor ? importMeshMat.clone() : importMeshMat);
       if (b) { b.userData.node = n; o.add(b); }
     }
   } else if (n.type === 'pyramid' || n.type === 'sphere') {
@@ -993,6 +1010,16 @@ export function buildNode(n, parent) {
 
   for (const c of n.children || []) buildNode(c, o);
   markDepthMeshes(o, n);
+  // Статичные матрицы: не пересчитывать local matrix всех 6000+ объектов
+  // на каждом кадре орбиты; syncNodeTransform/rebuild обновляют вручную.
+  o.updateMatrix();
+  o.matrixAutoUpdate = false;
+  for (const ch of o.children) {
+    if (!ch.userData || !ch.userData.node || ch.userData.node === n) {
+      ch.updateMatrix();
+      ch.matrixAutoUpdate = false;
+    }
+  }
   // CSG-булева операция (1004): дети-экструзии построены по частям (fallback);
   // если операндов ≥2 — реальная булева в BREP-воркере, части скрываются,
   // показывается результат. Сбой — молча остаёмся на частях (§L8 unknown-log).
@@ -1020,6 +1047,8 @@ function fireCsgBrep(n, o) {
       const mesh = new THREE.Mesh(partGeometry(r.verts, r.tris, 0.1), nodeMat(n, matColor, 0xb8a89a));
       markPrepassMesh(mesh);
       mesh.userData.node = n;
+      mesh.updateMatrix();
+      mesh.matrixAutoUpdate = false;
       o.add(mesh);
     });
   }).catch(() => { /* fallback: рисуем по частям */ });
@@ -1108,6 +1137,7 @@ export function highlight(obj, mode) {
     }
   }
   window.__picked = arr;
+  markFurnitureLinesStateDirty();
   for (const o of arr) {
     if (o.userData.op || o.userData.issue) continue; // оверлей операции/ошибки не подсвечиваем
     // Тело сверления (fast.drill) — только рёбра: меш остаётся прозрачным и в

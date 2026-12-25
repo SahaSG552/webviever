@@ -113,7 +113,7 @@ import {
   planElasticResizeModel, planElasticMinResizeModel, applyElasticPlanModel,
   modelElasticPlanes, modelWorldBBox, modelWorldFrame, planDrivingDimensionResize,
   drivingDimensionOwner, planNodeRotate, axisIndex, planeWeight, AUTO_PLANE_GAP,
-  subtreeBBoxLocal,
+  subtreeBBoxLocal, rememberPanel,
   partBasis, localBounds, drawingView, captureCamera, restoreCamera, applyCamera,
   partVisibleFace, faceCamera, flipCamera, alignCameraToArea, fitCameraToBox,
   zoomCameraAt, cameraState,
@@ -861,6 +861,13 @@ let selPanel = null;
 hist.render();
 updateChrome();
 let userInteracting = false; // пауза фонового BREP пока крутят сцену
+// любое действие пользователя (клик/колесо/клавиша) приоритетнее фоновой
+// BREP-обработки: воркеры не должны душить вьювер в момент работы с моделью
+let lastUiActionAt = -1e9;
+const markUiAction = () => { lastUiActionAt = performance.now(); };
+addEventListener('pointerdown', markUiAction, true);
+addEventListener('wheel', markUiAction, { capture: true, passive: true });
+addEventListener('keydown', markUiAction, true);
 controls.addEventListener('start', () => { userInteracting = true; });
 controls.addEventListener('end', () => { userInteracting = false; });
 // потеря фокуса/уход вкладки в фон посреди жеста не должна оставлять паузу
@@ -1549,17 +1556,21 @@ async function brepMesh(mesh, node) {
   try { preparePanelEdges(mesh, node); } catch (e) { /* кромки не должны ронять BREP */ }
   mesh.userData.brep = true;
   mesh.userData.brepVol = res.volume;
-  if (res.valid === false) st.brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || ''), err: 'isValid=false' });
+  let errs = 0;
+  if (res.valid === false) { st.brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || ''), err: 'isValid=false' }); errs++; }
   for (const cf of (res.cutFails || [])) {
     st.brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || '') + ' — паз «' + cf.name + '»', err: cf.err });
     logError('BREP паз', cf.err, (node.artPos || '') + ' ' + (node.name || '') + ' «' + cf.name + '»');
+    errs++;
   }
   for (const hf of (res.holeFails || [])) {
     st.brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || '') + ' — отв. Ø' + (hf.d || '?') + ' @' + hf.x + ',' + hf.y, err: hf.err });
     logError('BREP отверстие', hf.err, (node.artPos || '') + ' ' + (node.name || '') + ' Ø' + (hf.d || '?') + ' @' + hf.x + ',' + hf.y);
+    errs++;
   }
   if (node.uid) brepByUid.set(uk(node.uid), true);
   refreshMeshEdges(mesh, viewMode);
+  return errs;
 }
 
 async function buildAllBrep(auto) {
@@ -1573,11 +1584,26 @@ async function buildAllBrep(auto) {
     catch (e2) { setStats('BREP: движок не стартовал: ' + e2.message); logError('BREP движок', e2); console.error('[brep] warm failed', e2); return; }
   }
   const meshes = [];
+  let skippedBlank = 0;
   // Полосы кромок (edge-band) несут userData.node панели для выделения,
-  // но это НЕ панели: BREP по ленте кромок — вырожденное тело и ошибка
-  // (на LERCOM1053: 24 панелей → 60 «панелей» BREP, 9 ошибок).
-  st.modelGroup.traverse(o => { if (o.isMesh && o.userData.node && o.userData.node.panel && !o.userData.edge && !o.userData.edgeLayer && !o.userData.brep) meshes.push(o); });
-  console.log('[brep] start: meshes=' + meshes.length + ' auto=' + auto + ' load=' + myLoad);
+  // но это НЕ панели: BREP по ленте кромок — вырожденное тело и ошибка.
+  // Панели без отверстий/пазов: черновой ExtrudeGeometry по контуру уже
+  // совпадает с телом (BREP ничего не изменит) — не гоняем smlibwasm зря.
+  st.modelGroup.traverse(o => {
+    if (!(o.isMesh && o.userData.node && o.userData.node.panel && !o.userData.edge && !o.userData.edgeLayer && !o.userData.brep)) return;
+    const p = o.userData.node.panel;
+    if (!(p.holes && p.holes.length) && !(p.cuts && p.cuts.length)) {
+      const uid = o.userData.node.uid;
+      o.userData.brep = true;
+      o.userData.brepDraft = true;
+      if (uid) { brepByUid.set(uk(uid), true); }
+      rememberPanel(uid, p);
+      skippedBlank++;
+      return;
+    }
+    meshes.push(o);
+  });
+  console.log('[brep] start: meshes=' + meshes.length + ' blank=' + skippedBlank + ' auto=' + auto + ' load=' + myLoad);
   if (!meshes.length) { if (!auto) setStats('BREP: все панели уже точные'); return; }
   // Прогрев ядра воркеров ПАРАЛЛЕЛЬНО (инициализация smlibwasm ≈ 15 с — замер
   // 20.12 на MEBCOM1217: первые 10 панелей 17 с, дальше ~40 мс на панель).
@@ -1596,26 +1622,28 @@ async function buildAllBrep(auto) {
   // на мелкой модели это дороже, чем выигрыш от параллельности.
   // ponytail: порог 60 панелей; поднимать, если замер покажет упор в CPU.
   const workers = Math.min(brepPoolSize(), meshes.length >= 60 ? 2 : 1);
+  const uiBusy = () => !document.hidden && (userInteracting || performance.now() - lastUiActionAt < 350);
   const runOne = async () => {
     while (cursor < meshes.length) {
-      // Не строим пока крутят сцену; в скрытой вкладке не ждём вовсе (иначе
-      // таймеры скрытой вкладки заторможены до 1 с и BREP «стоит»).
-      while (userInteracting && !document.hidden && myLoad === st.loadSeq) await new Promise(r => setTimeout(r, 300));
+      // Не строим пока работают с моделью; в скрытой вкладке не ждём вовсе
+      // (иначе таймеры скрытой вкладки заторможены до 1 с и BREP «стоит»).
+      while (uiBusy() && myLoad === st.loadSeq) await new Promise(r => setTimeout(r, 120));
       if (myLoad !== st.loadSeq) return; // загрузили новую модель — стоп
       const m = meshes[cursor++];
       if (!m) break;
-      const errorsBefore = st.brepErrors.length;
       try {
-        await brepMesh(m, m.userData.node);
+        const errs = await brepMesh(m, m.userData.node);
         done++;
         // Сюда входят и ошибки отдельных операций, которые не валят сборку всей панели.
-        failed += st.brepErrors.length - errorsBefore;
+        failed += errs || 0;
       }
       catch (e) {
         if (myLoad !== st.loadSeq) return; // модель уже другая — ошибка отмены не наша
         failed++;
         const n = m.userData.node;
-        st.brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message });
+        const name = (n.artPos || '') + ' ' + (n.name || '');
+        st.brepErrors.push({ uid: n.uid, name, err: e.message });
+        logError('BREP панель', e.message, name);
       }
       progressSet(done, meshes.length, `BREP ${done}/${meshes.length}`);
       // Темп сборки BREP в консоль: видно стоимость одной панели (на большой
@@ -7997,6 +8025,10 @@ async function attachFurnitureMeshes(model, group) {
 // Загрузка разобранной модели (parse.js XML или readb3d.js .b3d) в сцену.
 function loadModel(model, name, b3dBytes) {
   const t0 = performance.now();
+  // подсказка статуса — ошибки именно этого документа (не копим 60 за сессию)
+  if (typeof appErrors !== 'undefined') appErrors.length = 0;
+  const stElErr = document.getElementById('stStats');
+  if (stElErr) stElErr.removeAttribute('title');
   diagClear();   // журнал диагностики — журнал ОТКРЫТОГО документа
   elasticHandles.hide();   // манипулятор прошлого проекта не должен висеть над новым
   // Шаблон сохранения: байты только что загруженного .b3d, либо null (XML /

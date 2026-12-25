@@ -5,6 +5,7 @@ import BrepWorker from './brep-worker.js?worker';
 import { createWatchdog } from './brep-watchdog.js';
 import { diagAdd } from './diag.js';
 import { planarUv } from './geom/uv.js';
+import { getSharedStore } from './store/opfs.js';
 
 // Пул слотов: BREP-ядро (wasm) живёт в каждом воркере и это дорого по памяти
 // (десятки МБ на слот × на каждую вкладку). Воркеры поднимаются по факту
@@ -218,10 +219,70 @@ export async function buildPanelPart(uid, panel) {
 // Переключение вкладок проекта пересоздаёт модель из XML-снимка, но панели
 // не менялись ⇒ результат smlibwasm тот же. Ключ — стабильный JSON панели
 // (с отсортированными ключами), поэтому правка отверстия/паза даёт новый ключ.
-// ponytail: память процесса, LRU 96 МБ; для перезапусков — IndexedDB.
+// ponytail: память процесса, LRU 96 МБ; для перезапусков — IndexedDB/OPFS kv.
 const PANEL_CACHE_MAX_BYTES = 96 * 1024 * 1024;
 const panelCache = new Map(); // key -> {verts, tris, volume, valid, cutFails, holeFails}
 let panelCacheBytes = 0;
+
+// Персистентный кэш тесселляции между перезагрузками/вкладками (MEBCOM1169:
+// 281 панель/3115 отверстий — повторный smlibwasm занимает ~25 с CPU).
+// Ключ — тот же канонический хеш панели; версия в префиксе сбрасывает старые.
+const PERSIST_PREFIX = 'brep-panel-v1:';
+const PERSIST_INDEX_KEY = 'brep-panel-index-v1';
+const PERSIST_MAX_BYTES = 80 * 1024 * 1024;
+let persistStoreP = null;
+let persistIndex = null;
+let persistChain = Promise.resolve();
+
+function pStore() {
+  if (!persistStoreP) persistStoreP = getSharedStore().catch(() => null);
+  return persistStoreP;
+}
+function pBytes(res) {
+  return ((res && res.verts && res.verts.byteLength) || 0) + ((res && res.tris && res.tris.byteLength) || 0);
+}
+async function persistGet(key) {
+  const s = await pStore();
+  if (!s || !s.hasKv) return null;
+  try {
+    const r = await s.kv.get(PERSIST_PREFIX + key);
+    if (!r || !r.verts || !r.tris) return null;
+    return r;
+  } catch { return null; }
+}
+function persistPut(key, res) {
+  const bytes = pBytes(res);
+  if (!bytes || bytes > PERSIST_MAX_BYTES / 4) return;
+  persistChain = persistChain.then(async () => {
+    const s = await pStore();
+    if (!s || !s.hasKv || !s.hasKv()) return;
+    if (!persistIndex) {
+      try { persistIndex = (await s.kv.get(PERSIST_INDEX_KEY)) || []; } catch { persistIndex = []; }
+      if (!Array.isArray(persistIndex)) persistIndex = [];
+    }
+    const val = {
+      verts: res.verts, tris: res.tris, volume: res.volume, valid: res.valid,
+      cutFails: res.cutFails || [], holeFails: res.holeFails || [], size: bytes, at: Date.now(),
+    };
+    const old = persistIndex.findIndex((e) => e && e.key === key);
+    if (old >= 0) persistIndex.splice(old, 1);
+    try { await s.kv.put(PERSIST_PREFIX + key, val); } catch { return; }
+    persistIndex.push({ key, size: bytes });
+    let total = 0;
+    for (const e of persistIndex) total += e.size || 0;
+    while (total > PERSIST_MAX_BYTES && persistIndex.length > 1) {
+      const ev = persistIndex.shift();
+      total -= ev.size || 0;
+      try { await s.kv.delete(PERSIST_PREFIX + ev.key); } catch { /* пусто */ }
+    }
+    try { await s.kv.put(PERSIST_INDEX_KEY, persistIndex); } catch { /* не критично */ }
+  }).catch(() => {});
+}
+
+/** Запомнить панель для экспорта/дозапроса воркера (панели без вырезов). */
+export function rememberPanel(uid, panel) {
+  if (uid != null && panel) lastPanelByUid.set(String(uid), panel);
+}
 
 function stableStr(v) {
   if (v === null) return 'null';
@@ -300,6 +361,20 @@ function panelCacheKey(panel) {
   return hash2(s, 0) + ':' + hash2(s, 0x9e3779b9) + ':' + s.length;
 }
 
+function rememberMemory(key, res) {
+  const bytes = pBytes(res);
+  if (bytes > PANEL_CACHE_MAX_BYTES) return;
+  if (!panelCache.has(key)) panelCacheBytes += bytes;
+  panelCache.delete(key);
+  panelCache.set(key, res);
+  while (panelCacheBytes > PANEL_CACHE_MAX_BYTES && panelCache.size) {
+    const k0 = panelCache.keys().next().value;
+    const e0 = panelCache.get(k0);
+    panelCache.delete(k0);
+    panelCacheBytes -= pBytes(e0);
+  }
+}
+
 export async function buildPanelPartCached(uid, panel) {
   const key = panelCacheKey(panel);
   const hit = panelCache.get(key);
@@ -309,18 +384,20 @@ export async function buildPanelPartCached(uid, panel) {
     if (uid != null) lastPanelByUid.set(String(uid), panel);
     return hit;
   }
-  const res = await buildPanelPart(uid, panel);
-  const bytes = (res.verts && res.verts.byteLength || 0) + (res.tris && res.tris.byteLength || 0);
-  if (bytes <= PANEL_CACHE_MAX_BYTES) {
-    panelCache.set(key, res);
-    panelCacheBytes += bytes;
-    while (panelCacheBytes > PANEL_CACHE_MAX_BYTES && panelCache.size) {
-      const k0 = panelCache.keys().next().value;
-      const e0 = panelCache.get(k0);
-      panelCache.delete(k0);
-      panelCacheBytes -= (e0.verts && e0.verts.byteLength || 0) + (e0.tris && e0.tris.byteLength || 0);
-    }
+  // повторное открытие/вкладка: тесселяция уже считалась — без smlibwasm
+  const saved = await persistGet(key);
+  if (saved) {
+    const res = {
+      verts: saved.verts, tris: saved.tris, volume: saved.volume, valid: saved.valid,
+      cutFails: saved.cutFails || [], holeFails: saved.holeFails || [],
+    };
+    rememberMemory(key, res);
+    if (uid != null) lastPanelByUid.set(String(uid), panel);
+    return res;
   }
+  const res = await buildPanelPart(uid, panel);
+  rememberMemory(key, res);
+  persistPut(key, res);
   return res;
 }
 

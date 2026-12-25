@@ -25,7 +25,7 @@ function rawBBox(elems) {
 }
 
 // ---------- разбивка элементов контура на замкнутые цепочки (общая с three-initial) ----------
-import { chainElems, chainArea, near, isCcw } from './contour.js';
+import { chainElems, chainArea, isCcw } from './contour.js';
 import { holeCylinder } from './ops/edit.js';
 import { profBBox, loftStations } from './opgeom.js';
 
@@ -48,15 +48,37 @@ function wireOfChain(chain, close = true) {
       S.ThreePointArc([e.c.x - r, e.c.y], [e.c.x, e.c.y - r], [e.c.x + r, e.c.y])
     ]).close();
   }
+  // Микроразрывы (B3D округляет координаты до ~5e-5 мм): притягиваем
+  // начало элемента к концу предыдущего и замыкаем последний→первый, иначе
+  // Wire получается НЕзамкнутым (extrude failed SM_ERR / needs closed wires).
+  const es = chain.elems.map(e => ({ ...e, p1: e.p1 && { ...e.p1 }, p2: e.p2 && { ...e.p2 } }));
+  for (let i = 1; i < es.length; i++) {
+    const a = es[i].p1, b = es[i - 1].p2;
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (d > 1e-9 && d <= 0.005) es[i].p1 = { x: b.x, y: b.y };
+  }
+  if (close && es.length) {
+    const a = es[es.length - 1].p2, b = es[0].p1;
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (d > 1e-9 && d <= 0.005) es[es.length - 1].p2 = { x: b.x, y: b.y };
+  }
   const edges = [];
   let prev = null;
-  for (const e of chain.elems) {
+  // Концы элементов уже сшиты выше; разрыв > 0.005 мм (битый контур)
+  // закрываем соединительной линией, как раньше.
+  for (const e of es) {
     if (e.t === 'line') {
-      if (prev && !near(prev, e.p1, 0.005)) edges.push(S.Line([prev.x, prev.y], [e.p1.x, e.p1.y]));
+      if (prev) {
+        const d = Math.hypot(e.p1.x - prev.x, e.p1.y - prev.y);
+        if (d > 0.005) edges.push(S.Line([prev.x, prev.y], [e.p1.x, e.p1.y]));
+      }
       edges.push(S.Line([e.p1.x, e.p1.y], [e.p2.x, e.p2.y]));
       prev = e.p2;
     } else if (e.t === 'arc') {
-      if (prev && !near(prev, e.p1, 0.005)) edges.push(S.Line([prev.x, prev.y], [e.p1.x, e.p1.y]));
+      if (prev) {
+        const d = Math.hypot(e.p1.x - prev.x, e.p1.y - prev.y);
+        if (d > 0.005) edges.push(S.Line([prev.x, prev.y], [e.p1.x, e.p1.y]));
+      }
       const r = e.r > 0 ? e.r : Math.hypot(e.p1.x - e.c.x, e.p1.y - e.c.y);
       let a1 = Math.atan2(e.p1.y - e.c.y, e.p1.x - e.c.x), a2 = Math.atan2(e.p2.y - e.c.y, e.p2.x - e.c.x);
       if (isCcw(e) && a2 < a1) a2 += 2 * Math.PI;
@@ -89,7 +111,7 @@ function contourWires(elems) {
   for (const l of lists) if (l.contour) for (const ch of chainElems(l.contour.elems)) holes.push(ch);
   return {
     outer: outer ? wireOfChain(outer) : null,
-    holes: holes.map(wireOfChain).filter(Boolean)
+    holes: holes.map(ch => wireOfChain(ch)).filter(Boolean)
   };
 }
 
@@ -232,7 +254,8 @@ function cutSolid(cut, t, nudge, extend, contourElems) {
   }
   // призмовые пазы по эталону DXF_to_CNC: сечение (X_s=поперёк от линии траектории, Y_s=толщина: 0→LowZ, thk→HighZ).
   // Сторона и глубина — чистая геометрия сечения, флаг FrontSide игнорируется (он врёт, probe8).
-  const w = wireFromElems(extendPanelFaceEdges(prof, t));
+  // extend=-1 — последняя попытка без выхода профиля за пласть (SM_ERR/0 у ядра на косом торце)
+  const w = wireFromElems(extendPanelFaceEdges(prof, t, extend === -1 ? 0 : 0.05));
   if (!w) return null;
   const face = S.makeFace(w);
   let solid = null;
@@ -303,6 +326,7 @@ const CUT_TRIES = [
   { nudge: 0.05, extend: 1 },
   { nudge: 0, extend: 0.05 },
   { nudge: 0, extend: 0.2 },
+  { nudge: 0, extend: -1 },
 ];
 function applyCut(part, cut, t, contourElems) {
   let last = null;
@@ -315,16 +339,16 @@ function applyCut(part, cut, t, contourElems) {
         // стыкующиеся инструменты одного паза: сначала fuse в один, потом один cut
         try {
           const tool = list[0].fuse(list.slice(1));
-          const next = part.cut(tool);
+          const next = saneCut(part, tool);
           for (const item of list) { try { item.dispose && item.dispose(); } catch (e) {} }
           return { ok: true, part: next, tools: [tool] };
-        } catch (e) { return { ok: true, part: part.cut(...list), tools: list }; }
+        } catch (e) { return { ok: true, part: saneCut(part, list), tools: list }; }
       }
-      return { ok: true, part: part.cut(list[0]), tools: [list[0]] };
+      return { ok: true, part: saneCut(part, list[0]), tools: [list[0]] };
     } catch (e) {
       last = e;
       const msg = String((e && e.message) || e);
-      if (!/SM_ERR|touch|overlap|manifold/i.test(msg)) break;   // не касание — сдвиг не поможет
+      if (!/SM_ERR|touch|overlap|manifold|подозрительный/i.test(msg)) break;   // не касание/мусор — сдвиг не поможет
     }
   }
   return { ok: false, err: last && last.message ? last.message : String(last) };
@@ -403,7 +427,7 @@ function nudgesTowardCuts(c, cutTools) {
  */
 function saneCut(part, tool) {
   const v0 = part.volume;
-  const r = part.cut(tool);
+  const r = Array.isArray(tool) ? part.cut(...tool) : part.cut(tool);
   const v1 = r.volume;
   const tol = Math.max(1e-6, Math.abs(v0) * 1e-9);
   if (!(v1 > tol) || v1 > v0 + tol) {

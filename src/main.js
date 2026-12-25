@@ -8,6 +8,7 @@ import { cutProfileName } from './ops/profiles.js';
 import { isB3d, statsFromTree } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
 import { markSchemes } from './furn/scheme.js';
+import { updateFurnitureLineBatches } from './furn/line-batch.js';
 import { saveB3dBytes, verifyB3dRoundTrip } from './b3d/save.js';
 import { buildScene, buildNode, highlight, shapeFromContour, setDraftVisible, setDraftBaseVisible, applyMaterialTextures, sizeTextSprite } from './build.js';
 import { st, objByUid, brepByUid, renderer, scene, camera, controls, gpuDevice, gpuNote, fallbackToWebgl, threeWebgpuModule } from './app/state.js';
@@ -4756,11 +4757,11 @@ let downX = 0, downY = 0, downBtn = 0;
 // Камера (орбита/зум/панорама/flyTo), любое движение/нажатие над канвасом
 // (hover, рамка, манипулятор, режимы инструментов).
 controls.addEventListener('change', markRenderDirty);
-// pixelRatio 1 на время орбиты/зума: число пикселей ×(dpr²) — главный расход
-// fill-rate; по окончании жеста возвращаем обычный (если не включён fast).
-// На WebGPU setPixelRatio — реаллокация канвас-текстуры посреди жеста, а на
-// WebGL2 та же смена размера очищает холст: без markRenderDirty после неё
-// съеденный флагом dirty кадр не перерисуется (пустой экран после отпускания).
+// pixelRatio 1 на время орбиты/зума (полезно на HiDPI; замер MEBCOM1169
+// показал, что упор не в fill-rate, а в draw calls). На WebGPU setPixelRatio —
+// реаллокация канвас-текстуры посреди жеста, а на WebGL2 та же смена размера
+// очищает холст: без markRenderDirty после неё съеденный флагом dirty кадр не
+// перерисуется (пустой экран после отпускания).
 if (!renderer.isWebGPURenderer) {
   controls.addEventListener('start', () => { if (!fastOn) renderer.setPixelRatio(1); });
   controls.addEventListener('end', () => {
@@ -5526,7 +5527,11 @@ renderer.domElement.addEventListener('dblclick', e => {
   const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, st.activeCam);
   const hits = raycaster.intersectObject(st.modelGroup, true);
-  const hit = hits.find(h => h.object.userData.node && isShown(h.object));
+  // syncPickThresholds() раздувает Line.threshold до ~6px: впереди панели
+  // ловятся LineSegments (габаритная рамка и пр.) с не-panel узлом. Берём
+  // только грань меша панели.
+  const hit = hits.find(h => h.object.isMesh && h.face
+    && h.object.userData.node && h.object.userData.node.panel && isShown(h.object));
   if (!hit) return;
   const n = findNode(hit.object.userData.node.uid);
   if (n && n.panel) {
@@ -8887,6 +8892,7 @@ const depthPrepassMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWr
 function renderFrame() {
   /* В 2D-режиме 3D-сцену рисуем: 2D-слой лежит ПОВЕРХ детали (режим поворота
      проекции), а деталь в сцене изолирована — один меш, а не тысячи. */
+  if (st.modelGroup) updateFurnitureLineBatches(st.modelGroup);
   const cam = st.activeCam;
   // двухпроходный рендер нужен режимам СО СКРЫТЫМИ рёбрами (рентген,
   // технический): препроход пишет z-буфер, пунктир скрытых живёт на GreaterDepth.

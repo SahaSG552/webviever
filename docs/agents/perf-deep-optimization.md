@@ -166,9 +166,9 @@ proxy-мешей на все 200 крепежей (было 200 из `EdgesGeome
   кромочных полос с одинаковым материалом — меньше объектов/состояний
   (нужно учесть per-mesh `techMap`/wire-перекраску в `viewstate` —
   copy-on-write).
-- Батчинг (`BatchedMesh`/`InstancedMesh`) для панелей и рёбер — только если
-  замер на 1000+ панелях покажет упор в draw calls; потребует реестра
-  uid→instance и id-цвета в `pickgpu`.
+- Батчинг (`BatchedMesh`/`InstancedMesh`) панелей — не делали: рёбра
+  фурнитуры сняты постоянным батчингом (§3.3), после чего WebGL2 держит 60 fps;
+  для мешей понадобится реестр uid→instance и id-цвета в `pickgpu`.
 - KTX2/Basis для текстур — меньше VRAM на больших моделях.
 - `xrayFacets` периодически собирает все узлы сцены (`collectSceneNodes`) для
   подписи состава; можно инкрементально обновлять подпись по событиям
@@ -215,3 +215,78 @@ XML/.b3d не тронуты.
 
 Итог на MEBCOM1169: 281/281 панель, 0 ошибок BREP; `appErrors` сбрасывается на
 новой модели (раньше статус копил 60 ошибок за сессию).
+
+## 3.3 Интерактив MEBCOM1169: постоянный батчинг рёбер фурнитуры (2026-12-25)
+
+Замер на железе (Intel Arc 140T D3D11, 1600×950, 281 панель / 2048 крепежей):
+упор **не в fill-rate/DPR** (DPR2 почти не меняет время кадра), а в **CPU
+draw-call bound**: до батчинга 3242 Mesh + 3181 LineSegments, ~4.5 тыс.
+вызовов WebGL2 (shade ~23–46 мс/кадр, xray ~50–78 мс). Атрибуция: 2048
+крепежей = ~1 LineSegments каждый (1813 видимых `furnitureEdge` + 235 якорей),
+базовый слой чертежа (`limits`/`line3d`) = 1049 вызовов (виден всегда by
+design), панели 281×2 material groups = 562, extrusion ~557, importmesh 84,
+остальные линии ~319.
+
+LOD-скрытие линий на время жеста проверено (shade 17.2 мс / xray 26.7 мс на
+WebGPU), но **отклонено**: требование владельца — не скрывать объекты/линии при
+орбите; код LOD удалён (`f750372`), `setGestureDetail` не возвращать.
+
+Сделано — постоянный батчинг **без скрытия**:
+- **`src/furn/line-batch.js`**: все видимые `LineSegments` с
+  `userData.furnitureEdge` сливаются в один `LineSegments` на материал под
+  `modelGroup` (`furniture-lines-batch`, 3 материала на MEBCOM1169). Исходники
+  остаются в дереве и сцене (их `visible`/материалы/трансформы — источник
+  истины), но не рисуются: переведены на служебный слой 5 (камера и raycast
+  работают по слою 0), батч — на слой 0 с `raycast=()=>{}`. Позиции батча — в
+  координатах `modelGroup`; при сдвиге узла (`syncNodeTransform`) обновляются
+  только изменившиеся диапазоны (`markFurnitureLinesMoved`), при структурных
+  правках/видимости батч пересобирается лениво в начале кадра
+  (`updateFurnitureLineBatches`). Хуки: `buildNode`, `rebuildNodeInPlace`,
+  `dropSubtree`, `syncNodeTransform`, `renderFrame`. Видимость самих
+  источников и `panel.butts`/XML/`.b3d` не затронуты. Итог MEBCOM1169:
+  1813 источников → 3 вызова; WebGL2 shade 4466→2656 вызовов, xray 2937
+  (было ~2–3 тыс. сверху). Живой drag на hardware: WebGL2 shade 16.7 мс p50
+  (60 fps), xray 16.7 мс p50 (60 fps, единичные пики до 50–100 мс); WebGPU
+  shade 16.7 мс p50, xray p50 16.7 / p90 50 мс.
+- **WebGL2 по умолчанию** (`src/app/state.js`): WebGPU включается явно
+  `?backend=webgpu` или `localStorage bv.backend=webgpu` (кнопка в
+  «Диагностике»), `bv.backend=webgl`/`?backend=webgl` — принудительно WebGL2.
+  Проверка реального адаптера и `r.backend.isWebGPUBackend === true` осталась:
+  без неё WebGPURenderer молча уходил на WebGL2-бэкенд. На WebGPU xray после
+  батчинга всё ещё даёт пики (p90 50 мс), поэтому по умолчанию WebGL2.
+- **Даблклик панели в 2D-скетч**: `syncPickThresholds()` раздувает
+  `Line.threshold` (~6px), и габаритные рамки перехватывали луч раньше меша
+  панели; обработчик `dblclick` берёт только `isMesh && face &&
+  userData.node.panel && isShown`. Проверено: двойной клик по панели 48828
+  открывает скетч.
+
+Гипотезы другого агента (статус):
+- *TSL depth/dash, native dashed lines*: в xray скрытые рёбра — один
+  `LineDashedMaterial` с `lineDistance` на геометрию (уже сделано §1.3);
+  основной расход — не шейдер пунктира, а число вызовов линий, снятое
+  постоянным батчингом.
+- *KTX2/Basis*: в MEBCOM1169 всего 4 уникальных материала-текстуры (общие
+  клоны `texCloneCache`/`edgeTexCloneCache` уже сделаны в §3.2) — VRAM не узкое
+  место; для больших каталогов остаётся кандидатом.
+- *`compileAsync`*: может убрать первый хитч при появлении новых материалов,
+  на стабильный FPS орбиты не влияет.
+- *Shared texture/material variants*: текстуры уже общие (4 источника);
+  варианты материалов по состояниям (shade/edges/xray/selection) — переключение
+  режима, не покадровый расход.
+- *Батчинг остальных линий*: якоря без сверлений (235) не трогали — они не
+  `furnitureEdge` и участвуют в ghost переноса; базовый слой чертежа (1049) —
+  отдельная сущность с собственной видимостью/выбором. После батчинга остаётся
+  2656 вызовов, WebGL2 держит 60 fps; возвращаться к ним — только если новый
+  замер покажет упор в draw calls.
+
+SMLIB / Rust-ядро: `solidcore` (tangency-labs, crates.io 1.0.1, Apache-2.0) —
+чистый Rust-порт SMLib с `wasm32-unknown-unknown`, но без npm/JS-бинда и
+публичного бенчмарка против `@classcad/smlibwasm`; next.BREP.io (Nov 2026) на
+211 историях BREPcode: SMlib wasm 24.6 с vs Rust wasm 37.5 с (Rust ~52%
+медленнее в wasm; native Rust бывает быстрее, но не в браузере). Вывод: миграция
+не обоснована; `@classcad/smlibwasm` оставляем.
+
+Проверка: hardware Playwright drag (WebGL2 по умолчанию + `?backend=webgpu`),
+dblclick → sketch=true, `node --test tools/furn.line-batch.test.mjs`,
+`node tools/b3d-elastic-roundtrip.mjs`, `node --test tools/b3d.save.test.mjs`,
+`node --test 'tools/*.test.mjs'`, `npx vite build`.

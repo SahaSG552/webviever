@@ -9,6 +9,7 @@ import { MODE_STYLE } from './viewmodes.js';
 import { preparePanelEdges } from './edge-view.js';
 import { buildFurnitureMesh, buildFastenerFrame, buildHoleIssueOverlay, furnitureMeshForName, frameSelectionMaterial } from './furn/view.js';
 import { markPrepassMesh } from './render-layers.js';
+import { markFurnitureLinesChanged } from './furn/line-batch.js';
 
 const matCache = new Map();
 const texCache = new Map();
@@ -948,7 +949,7 @@ export function buildNode(n, parent) {
       // Меша нет (большинство позиций .b3d) — но фурнитура должна быть видна,
       // выделяема и двигаема: проволочный каркас по записям fast.drill.
       const frame = buildFastenerFrame(n);
-      if (frame) o.add(compactFastenerFrame(frame));
+      if (frame) { o.add(compactFastenerFrame(frame)); markFurnitureLinesChanged(); }
     }
   } else if (n.type === 'importmesh') {
     // importmesh нативного .b3d (класс 10000): настоящий треугольный меш

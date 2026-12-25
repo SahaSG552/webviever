@@ -17,9 +17,10 @@ export const st = {
   activeCam: null,
 };
 
-// Рендерер: WebGPU по умолчанию (3D-бэкенд three@0.186, классы — те же
-// three.core, что у 'three'), фолбэк WebGL2 при недоступности/ошибке init.
-// Откат без кода: ?backend=webgl или localStorage bv.backend=webgl.
+// Рендерер: WebGL2 по умолчанию (замер MEBCOM1169 после батчинга: 60 fps в
+// shade/xray; WebGPU на Intel Arc 140T в xray даёт пики 50 мс). WebGPU — по
+// явному выбору: ?backend=webgpu или localStorage bv.backend=webgpu; ?backend=webgl
+// или bv.backend=webgl — принудительно WebGL2.
 // preserveDrawingBuffer:false — дешевле композит; все места снимка
 // (sceneSnapshot/mcp snapshot/modelPreviewPng) рендерят синхронно перед
 // toDataURL в той же задаче, поэтому буфер ещё жив.
@@ -71,13 +72,14 @@ async function createRenderer() {
   const q = new URLSearchParams(location.search).get('backend');
   let stored = null;
   try { stored = localStorage.getItem('bv.backend'); } catch (e) {}
-  const wantWebgl = q === 'webgl' || stored === 'webgl' || q === 'webgpu' ? q === 'webgl' : false;
-  if (!wantWebgl && typeof navigator !== 'undefined' && navigator.gpu) {
+  const wantWebgpu = q === 'webgpu' || (!q && stored === 'webgpu');
+  if (wantWebgpu && typeof navigator !== 'undefined' && navigator.gpu) {
     try {
       // Софтовый WebGPU (SwiftShader в headless/RDP/VM, --disable-gpu) —
       // init проходит, а буферы/пайплайны дохнут молча: кадр пуст. Для него
       // WebGL2 и так программный и рабочий; WebGPU там не нужен.
       const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (!adapter) throw new Error('нет WebGPU-адаптера');
       const ai = (adapter && adapter.info) || {};
       const adapterDesc = `${ai.device || ''} ${ai.description || ''} ${ai.architecture || ''}`;
       if (/swiftshader|software/i.test(adapterDesc)) throw new Error('софтовый WebGPU-адаптер: ' + adapterDesc.trim());
@@ -85,6 +87,9 @@ async function createRenderer() {
       threeWebgpu = W;
       const r = new W.WebGPURenderer({ antialias: true, powerPreference: 'high-performance', adapter });
       await r.init();
+      // WebGPURenderer молча уходит на WebGLBackend без адаптера; тогда это
+      // обычный WebGL2, и выгоднее честный WebGLRenderer (сечение, DPR-жест).
+      if (!r.backend || r.backend.isWebGPUBackend !== true) throw new Error('WebGPURenderer на WebGL2-бэкенде');
       if (!(await probeWebgpuFrame(W, r))) throw new Error('probe: пустой кадр (битый/SwiftShader бэкенд)');
       r.setSize(innerWidth, innerHeight);
       r.setPixelRatio(Math.min(devicePixelRatio, 2));

@@ -44,18 +44,43 @@ const DB_OPTS = {
 
 const saneName = (n) => String(n).replace(/[^A-Za-z0-9._-]/g, '_');
 
+// Cache OPFS dir + file handles (reused between reads/writes). Earlier every
+// readSlice did getDirectoryHandle+getFileHandle+getFile — thousands of FS hits.
+let nativeDirP = null;
+const nativeHandles = new Map();
+function sanitizeNative(name) {
+  return saneName(String(name).slice(String(name).lastIndexOf('/') + 1));
+}
+function nativeDir() {
+  if (nativeDirP) return nativeDirP;
+  nativeDirP = navigator.storage.getDirectory()
+    .then((root) => root.getDirectoryHandle('bv-cache', { create: true }));
+  nativeDirP.catch(() => { nativeDirP = null; });
+  return nativeDirP;
+}
+function invalidateNative(name) { nativeHandles.delete(sanitizeNative(name)); }
+function nativeHandle(name, create = false) {
+  const base = sanitizeNative(name);
+  let p = nativeHandles.get(base);
+  if (!p) {
+    p = nativeDir().then((dir) => dir.getFileHandle(base, { create }));
+    nativeHandles.set(base, p);
+    p.catch(() => { if (nativeHandles.get(base) === p) nativeHandles.delete(base); });
+  } else if (create) {
+    p = p.catch(() => nativeDir().then((dir) => dir.getFileHandle(base, { create: true })));
+    nativeHandles.set(base, p);
+  }
+  return p;
+}
+
 /**
  * Родная запись через FileSystemWritableFileStream (createWritable).
  * Воркер opfs-tools пишет через FileSystemSyncAccessHandle — на больших
  * файлах (~700 МБ+) write падает с QuotaExceededError "No space available",
- * родной writer тот же объём пишет за ~2 c. Имена плоские (saneName) —
- * хватает одного getFileHandle в 'bv-cache'.
+ * родной writer тот же объём пишет за ~2 c. Имена плоские (saneName).
  */
 async function nativeWrite(path, bytes, { append = false } = {}) {
-  const root = await navigator.storage.getDirectory();
-  const dir = await root.getDirectoryHandle('bv-cache', { create: true });
-  const name = path.slice(path.lastIndexOf('/') + 1);
-  const fh = await dir.getFileHandle(name, { create: true });
+  const fh = await nativeHandle(path, true);
   const pos = append ? (await fh.getFile()).size : 0;
   const w = await fh.createWritable({ keepExistingData: append });
   try {
@@ -68,18 +93,13 @@ async function nativeWrite(path, bytes, { append = false } = {}) {
 }
 
 /**
- * Нативный дескриптор файла кэша: getFileHandle + getFile. В отличие от
+ * Нативный дескриптор файла кэша через закэшированный handle. В отличие от
  * reader'а opfs-tools (SyncAccessHandle в воркере) читает и ПОКА ОТКРЫТ
  * createWritable/appendStream — возвращает прежнее содержимое (дописка
- * живёт в swap до close). Потоковый снапшот читает кэш-куски контейнера,
- * не закрывая writer, — reader тут возвращает null на каждый кусок.
+ * живёт в swap до close).
  */
 async function nativeFile(name) {
-  const root = await navigator.storage.getDirectory();
-  const dir = await root.getDirectoryHandle('bv-cache', { create: true });
-  const n = String(name).slice(String(name).lastIndexOf('/') + 1);
-  const fh = await dir.getFileHandle(saneName(n));
-  return fh.getFile();
+  return (await nativeHandle(name)).getFile();
 }
 
 export function opfsSupported() {
@@ -143,6 +163,7 @@ async function opfsBackend({ importFn }) {
         try { await ot.file(tmp).remove(); } catch { /* нет tmp */ }
         await writeBlob(target, bytes, false);
       }
+      if (opfsSupported()) { invalidateNative(name); invalidateNative(tmp); }
       return true;
     },
     async read(name) {
@@ -166,12 +187,42 @@ async function opfsBackend({ importFn }) {
         return buf ? new Uint8Array(buf) : null;
       } finally { try { await r.close(); } catch { /* уже закрыт */ } }
     },
+    /** Батч-чтение кусков из ОДНОГО File (одно открытие handle на весь батч). */
+    async readSlices(name, slices) {
+      const list = slices || [];
+      if (opfsSupported()) {
+        const f = await nativeFile(name);
+        const out = new Array(list.length);
+        for (let i = 0; i < list.length; i++) {
+          const s = list[i] || {};
+          const off = s.offset !== undefined ? s.offset : (s.off || 0);
+          const len = s.length !== undefined ? s.length : (s.len || 0);
+          if (off >= f.size) { out[i] = null; continue; }
+          out[i] = new Uint8Array(await f.slice(off, Math.min(off + len, f.size)).arrayBuffer());
+        }
+        return out;
+      }
+      const out = new Array(list.length);
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i] || {};
+        out[i] = await this.readSlice(name, s.offset !== undefined ? s.offset : (s.off || 0), s.length !== undefined ? s.length : (s.len || 0));
+      }
+      return out;
+    },
     async remove(name) {
+      if (opfsSupported()) {
+        try { const dir = await nativeDir(); await dir.removeEntry(sanitizeNative(name)); } catch { /* уже нет */ }
+        invalidateNative(name);
+        return true;
+      }
       const f = ot.file(P(name));
       if (await f.exists()) await f.remove();
       return true;
     },
     async size(name) {
+      if (opfsSupported()) {
+        try { return (await nativeFile(name)).size; } catch { return null; }
+      }
       const f = ot.file(P(name));
       return (await f.exists()) ? await f.getSize() : null;
     },
@@ -188,9 +239,7 @@ async function opfsBackend({ importFn }) {
      */
     async appendStream(name) {
       if (!opfsSupported()) return null;
-      const root = await navigator.storage.getDirectory();
-      const dir = await root.getDirectoryHandle('bv-cache', { create: true });
-      const fh = await dir.getFileHandle(saneName(name), { create: true });
+      const fh = await nativeHandle(name, true);
       let pos = (await fh.getFile()).size;
       const w = await fh.createWritable({ keepExistingData: true });
       const CH = 8 * 1024 * 1024;
@@ -207,6 +256,7 @@ async function opfsBackend({ importFn }) {
     async move(from, to) {
       const f = ot.file(P(from));
       if (await f.exists()) await f.moveTo(ot.file(P(to)));
+      if (opfsSupported()) { invalidateNative(from); invalidateNative(to); }
       return true;
     },
   };
@@ -368,6 +418,24 @@ export async function createObjectStore(opts = {}) {
       catch (e) { return null; }
     },
 
+    /** Батч кусков одного объекта: OPFS открывает File один раз на все range. */
+    async readSlices(name, slices) {
+      const n = saneName(name);
+      const list = Array.isArray(slices) ? slices : [];
+      try {
+        if (backend.readSlices) return await backend.readSlices(n, list);
+        const out = new Array(list.length);
+        for (let i = 0; i < list.length; i++) {
+          const s = list[i] || {};
+          const r = await backend.readSlice(n, s.offset !== undefined ? s.offset : (s.off || 0), s.length !== undefined ? s.length : (s.len || 0));
+          out[i] = r && r.byteLength ? r : null;
+        }
+        return out;
+      } catch (e) {
+        return list.map(() => null);
+      }
+    },
+
     async remove(name) {
       await backend.remove(saneName(name));
       await dropRecord(name);
@@ -400,7 +468,13 @@ export async function createObjectStore(opts = {}) {
       const a = saneName(from);
       const b = saneName(to);
       await withLock('store-w', 'exclusive', () => backend.move(a, b));
-      const rec = (await records()).find((r) => r.name === a);
+      // точечное чтение метаданных: records() перечитывал ВСЕ записи IDB
+      // на каждый move (у снапшота папки — одна запись, но лишний full-scan)
+      let rec = null;
+      if (idbOk()) {
+        try { rec = await idbGet(CACHE_DB, META_STORE, a, DB_OPTS); } catch { rec = null; }
+      }
+      if (!rec) rec = memRecords.get(a) || null;
       if (rec) {
         await dropRecord(a);
         await putRecord(b, { ...rec, name: b });

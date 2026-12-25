@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import * as THREE from 'three';
 import { buildNode } from '../src/build.js';
-import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, registerSubtree, meshOf, syncSceneTree, stampSceneSignatures } from '../src/scene-sync.js';
+import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, registerSubtree, meshOf, syncSceneTree, stampSceneSignatures, nodeSignature } from '../src/scene-sync.js';
 
 function panelNode(uid, name) {
   return {
@@ -238,4 +238,30 @@ test('refireCsgResults: узел вне CSG и без объекта — тих�
   assert.equal(csgOuterAncestor(map.get('a')), null, 'панель вне CSG');
   assert.deepEqual(refireCsgResults([a], map), [], 'пересборок нет');
   assert.deepEqual(refireCsgResults([{ uid: 'ghost' }], map), [], 'нет объекта — нет пересборки');
+});
+
+test('nodeSignature: большие числовые массивы (importmesh tris) — короткая подпись', () => {
+  const a = { uid: '1', type: 'importmesh', body: { tris: new Float32Array(200000).fill(1) } };
+  const b = { uid: '1', type: 'importmesh', body: { tris: new Float32Array(200000).fill(2) } };
+  const sa = nodeSignature(a);
+  assert.ok(sa.length < 500, 'без сериализации всего массива');
+  assert.notEqual(nodeSignature(b), sa, 'изменение геометрии видно');
+});
+
+test('panel edges painted into panel mesh (no edge-layer objects)', () => {
+  const n = panelNode('e1');
+  n.panel.butts = [{ elem: 0, cutIndex: -1, mat: 'Кромка', matArt: 'K1', thick: 1, width: 19 }];
+  const parent = new THREE.Group();
+  const obj = buildNode(n, parent);
+  const meshes = [];
+  obj.traverse((d) => { if (d.isMesh) meshes.push(d); });
+  assert.equal(meshes.length, 1, 'одна геометрия панели, отдельных мешей кромок нет');
+  const m = meshes[0];
+  assert.equal(m.userData.panelEdges, true);
+  assert.ok(Array.isArray(m.material), 'кромки — группы материалов на том же меше');
+  assert.ok(m.geometry.groups.length >= 2, 'есть группа торцов');
+  assert.equal(m.geometry.userData.edgeElemRanges.filter(Boolean).length, 4, 'все 4 торца классифицированы');
+  assert.equal(m.userData.edgeCount, 1, 'назначена 1 кромка');
+  assert.equal(m.userData.edgeMissingCount, 3, 'остальные 3 — без кромки');
+  assert.equal(n.panel.butts.length, 1, 'данные кромки не изменились');
 });

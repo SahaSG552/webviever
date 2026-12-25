@@ -382,10 +382,17 @@ export async function createFolderSnapshot(opts = {}) {
             } else ranges.push({ off: c.off || 0, len, parts: [c] });
           }
           for (const g of chunk(ranges, Math.max(4, concurrency))) {
-            const res = await pool(concurrency, g, async (r) => {
-              const bytes = await store.readSlice(container, r.off, r.len);
-              return bytes && bytes.byteLength === r.len ? { r, bytes } : { r, bytes: null };
-            });
+            let res;
+            if (typeof store.readSlices === 'function') {
+              // один File на весь батч кусков — без повторных getFileHandle/getFile
+              const arr = await store.readSlices(container, g.map((r) => ({ offset: r.off, length: r.len })));
+              res = g.map((r, i) => ({ r, bytes: arr && arr[i] && arr[i].byteLength === r.len ? arr[i] : null }));
+            } else {
+              res = await pool(concurrency, g, async (r) => {
+                const bytes = await store.readSlice(container, r.off, r.len);
+                return bytes && bytes.byteLength === r.len ? { r, bytes } : { r, bytes: null };
+              });
+            }
             for (const rr of res) {
               if (!rr) continue;
               if (!rr.bytes) { readFail += rr.r.parts.length; continue; }

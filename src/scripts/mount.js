@@ -407,6 +407,17 @@ export function createMounts({ vfs, host, put, snapshot, snapshotEnabled } = {})
     unmount(prefix) {
       const k = pathKey(normPrefix(prefix));
       const m = mounts.get(k);
+      // Снять байты папки с виртуальной ФС: иначе 700+ МБ файлов папки
+      // остаются в heap после «Забыть папку»/смены папки скриптов.
+      if (m) {
+        const low = normPrefix(m.prefix).toLowerCase();
+        for (const f of m.files.values()) removeFile(f.path);
+        for (const [dk, d] of [...dirty]) {
+          const p = pathKey(d.path || '');
+          if (p.startsWith(k) || String(d.path || '').toLowerCase().startsWith(low + '/')) dirty.delete(dk);
+        }
+        m.files.clear();
+      }
       mounts.delete(k);
       if (fsWatch) fsWatch.unwatch(k);
       const gate = fsGates.get(k);

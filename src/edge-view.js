@@ -1,19 +1,27 @@
-// src/edge-view.js — three-слой кромок панели.
+// src/edge-view.js — кромки как ПОКРЫТИЕ ТОРЦЕВ панели (без отдельных мешей).
 //
-// Данные/цвет — из src/materials.js (edgeMaterialByName), геометрия — из
-// src/ops/edge-geometry.js. Слой не участвует в BREP и не пересобирает сцену:
-// он живёт внутри группы узла и обновляется точечно вместе с панелью.
+// Раньше на каждое ребро контура строилась отдельная полоса-меш (mesh+quads):
+// 1204 полосы на MEBCOM1169 = 1204 объекта/вызова, z-fighting, клоны текстур.
+// Теперь торец — это боковые треугольники САМОЙ геометрии панели: при сборке
+// (черновая экструзия и BREP-тесселяция) треугольники классифицируются по
+// элементам контура, сортируются группами (пласти + элементы 0..N), UV торцов
+// переписываются под текстуру кромки. Цвет/текстура/«нет кромки» включаются
+// группами материалов (material array) на том же одном Mesh панели.
+//
+// Данные кромок не меняются: panel.butts в модели/XML/.b3d — первоисточник;
+// слой только отображает их (запись/чтение/сохранение — как раньше).
 
 import * as THREE from 'three';
-import { edgeRibbons, unEdgeRibbons } from './ops/edge-geometry.js';
+import { edgeElemLength, classifyEdgeTriangles } from './ops/edge-geometry.js';
 import { edgeMaterialByName } from './materials.js';
 import { loadMaterialMap, resolveMaterial } from './mattex.js';
 import { applyPreset } from './ops/render-presets.js';
 import { textureUrlSoft } from './store/tex-cache.js';
+import { TECH_FACE_COLOR } from './viewmodes.js';
+import { markRenderDirty } from './render-scheduler.js';
 
 const DEFAULT_EDGE = '#b98a5a';
-const DEFAULT_MISSING = '#ff6b6b';   // --bv-danger (тёмная тема); ниже — токен
-const matCache = new Map();
+const DEFAULT_MISSING = '#ff6b6b';
 let missingColor = null;
 
 function cssToken(name, fallback) {
@@ -34,234 +42,557 @@ export function edgeMissingColor() {
   return missingColor;
 }
 
-function edgeMaterial(color) {
-  const key = String(color || DEFAULT_EDGE);
-  if (matCache.has(key)) return matCache.get(key);
-  const m = new THREE.MeshStandardMaterial({
-    color: key,
-    roughness: 0.72,
-    metalness: 0,
-    side: THREE.DoubleSide,
-    // полоса лежит ровно на боковой грани экструзии — сдвигаем её вперёд
-    // по глубине, чтобы не мерцала с гранью панели.
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -2,
-  });
-  matCache.set(key, m);
+// ── материалы кромок ────────────────────────────────────────────────────────
+const matKeyOf = (butt) => String((butt && butt.mat) || '') + '\u0000' + String((butt && butt.matArt) || '');
+const edgeFallbackOf = (butt) => (butt && (butt.edgeColor || butt.matColor)) || edgeFallbackColor();
+
+const edgeColorByMat = new Map();   // matKey → цвет из БД материалов (applyEdgeColors)
+const edgeTexByMat = new Map();     // matKey → { url, tvw, tvh, sig }
+const edgeBaseCache = new Map();    // ключ( matKey+цвет+текст) → MeshStandardMaterial
+const derivedCache = new WeakMap(); // baseMat → Map(mode|edgeColor → material)
+
+function dropBaseCacheMatKey(matKey) {
+  const pref = matKey + '\u0001';
+  for (const k of [...edgeBaseCache.keys()]) if (k.startsWith(pref)) edgeBaseCache.delete(k);
+}
+
+let missingBase = null;
+function getMissingBase() {
+  if (!missingBase) {
+    missingBase = new THREE.MeshStandardMaterial({
+      color: edgeMissingColor(), roughness: 0.72, metalness: 0, side: THREE.DoubleSide,
+    });
+  }
+  return missingBase;
+}
+
+/** Базовый материал кромки (цвет из БД / текстура кромочной ленты). */
+function edgeBaseFor(butt) {
+  const mk = matKeyOf(butt);
+  const color = edgeColorByMat.get(mk) || edgeFallbackOf(butt);
+  const tex = edgeTexByMat.get(mk);
+  const texSig = tex ? tex.sig : '';
+  const key = mk + '\u0001' + color + '\u0001' + texSig;
+  let m = edgeBaseCache.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({
+      color: tex ? 0xffffff : color, roughness: 0.72, metalness: 0, side: THREE.DoubleSide,
+    });
+    if (tex) {
+      if (butt && butt.mat) applyPreset(m, butt.mat);
+      const t = edgeTexCloneFor(tex.url, tex.tvw, tex.tvh);
+      if (t && t.image) { m.map = t; m.needsUpdate = true; }
+    }
+    edgeBaseCache.set(key, m);
+  }
   return m;
 }
 
 /**
- * Собрать слой кромок панели.
- * @param {object} panel панель (contour + thickness + butts)
- * @param {object} node узел модели (для выделения/дерева)
- * @returns {THREE.Group|null}
+ * Материал кромочной грани в режиме отображения (кэш). Базовый материал
+ * (текстура/цвет) НЕ мутируется: для xray/tech/wire берётся производный клон,
+ * поэтому общие материалы кромок безопасны между панелями.
  */
-export function buildEdgeLayer(panel, node) {
-  const ribbons = edgeRibbons(panel);
-  const missing = unEdgeRibbons(panel);
-  if (!ribbons.length && !missing.length) return null;
-  const g = new THREE.Group();
-  g.name = 'edge-layer';
-  g.userData.edgeLayer = true;
-  const fallback = edgeFallbackColor();
-  const mkMesh = (r, color, missing) => {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(r.positions, 3));
-    geo.setIndex(r.indices);
-    if (r.uvs && r.uvs.length === r.positions.length / 3 * 2) {
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(r.uvs, 2));
+export function edgeSlotMaterial(base, mode, edgeColor) {
+  if (!base) return base;
+  if (!mode || mode === 'shade' || mode === 'edges') return base;
+  let map = derivedCache.get(base);
+  if (!map) { map = new Map(); derivedCache.set(base, map); }
+  const key = mode + '|' + (edgeColor == null ? '' : String(edgeColor));
+  let m = map.get(key);
+  if (!m) {
+    m = base.clone();
+    if (mode === 'xray') {
+      m.transparent = true; m.opacity = 0.35; m.depthWrite = false;
+      m.depthTest = true; m.wireframe = false;
+    } else if (mode === 'tech') {
+      m.transparent = false; m.opacity = 1; m.depthWrite = true;
+      m.depthTest = true; m.wireframe = false;
+      if (m.color) m.color.set(TECH_FACE_COLOR);
+      m.map = null;
+    } else if (mode === 'wire') {
+      m.transparent = false; m.opacity = 1; m.depthWrite = true;
+      m.depthTest = true; m.wireframe = true;
+      if (edgeColor != null && m.color) m.color.set(edgeColor);
     }
-    geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, edgeMaterial(color));
-    mesh.name = missing ? 'edge-missing' : 'edge-band';
-    mesh.renderOrder = 3;
-    mesh.userData.node = node || null;
-    mesh.userData.edge = {
-      elem: r.elem,
-      cutIndex: r.cutIndex,
-      key: r.key,
-      length: r.length,
-      width: r.width,
-      missing: !!missing,
-      mat: r.butt && r.butt.mat || '',
-      matArt: r.butt && r.butt.matArt || '',
-    };
-    if (!missing) mesh.userData.edgeMaterial = null;   // цвет проставит applyEdgeColors
-    oEdgeList(g).push(mesh);
-    g.add(mesh);
-    return mesh;
+    m.needsUpdate = true;
+    map.set(key, m);
+  }
+  return m;
+}
+
+// ── текстуры кромочных лент ────────────────────────────────────────────────
+const edgeTexOrig = new Map();      // url → загруженный THREE.Texture (или pending с image=null)
+const edgeTexPending = new Set();
+const edgeTexFailed = new Set();
+const edgeTexCallbacks = new Map(); // url → Set<fn> (перерисовать панели после загрузки)
+const edgeTexEntries = new Map();   // url → Map<matKey, {mk, tvw, tvh}>
+const edgeTexCloneCache = new Map(); // url|tvw|tvh → общий клон (repeat 1000/ширина)
+
+function applyTextureEntriesForUrl(url) {
+  const entries = edgeTexEntries.get(url);
+  if (!entries) return false;
+  let changed = false;
+  for (const e of entries.values()) {
+    const sig = url + '|' + e.tvw + '|' + e.tvh;
+    const cur = edgeTexByMat.get(e.mk);
+    if (!cur || cur.sig !== sig) {
+      edgeTexByMat.set(e.mk, { url, tvw: e.tvw, tvh: e.tvh, sig });
+      dropBaseCacheMatKey(e.mk);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function edgeTexCloneFor(url, tvw, tvh) {
+  const key = url + '|' + tvw + '|' + tvh;
+  let c = edgeTexCloneCache.get(key);
+  if (c && c.image) return c;
+  const orig = edgeTexOrig.get(url);
+  if (!orig || !orig.image) return null;
+  if (!c) {
+    c = orig.clone();
+    c.userData.shared = true;
+    c.repeat.set(1000 / tvw, 1000 / tvh);
+    c.needsUpdate = true;
+    edgeTexCloneCache.set(key, c);
+  }
+  return c;
+}
+
+// ── классификация геометрии панели по контуру ─────────────────────────────
+
+/** Пересортировать треугольники: пласти (elem -1) → элементы 0..N; UV торцов. */
+function classifyPanelGeometry(mesh, panel) {
+  let geom = mesh.geometry;
+  if (!geom || !geom.attributes || !geom.attributes.position) return false;
+  if (geom.index) {
+    const ng = geom.toNonIndexed();
+    mesh.geometry = ng;
+    try { geom.dispose(); } catch { /* уже */ }
+    geom = ng;
+  }
+  const posAttr = geom.attributes.position;
+  const pos = posAttr.array;
+  const elems = (panel && panel.contour && panel.contour.elems) || [];
+  const count = posAttr.count | 0;
+  const triCount = Math.floor(count / 3);
+  const { triEdge, along } = classifyEdgeTriangles(pos, elems, { tol: 0.4 });
+  const elemCount = elems.length;
+  const counts = new Int32Array(elemCount + 1);
+  let hasEdge = false;
+  for (let t = 0; t < triCount; t++) {
+    const e = triEdge[t];
+    if (e >= 0) { counts[e + 1]++; hasEdge = true; }
+    else counts[0]++;
+  }
+  geom.userData = geom.userData || {};
+  geom.clearGroups();
+  if (!hasEdge) {
+    geom.userData.edgeClassified = true;
+    geom.userData.edgeFaceRange = { start: 0, count };
+    geom.userData.edgeElemRanges = new Array(elemCount).fill(null);
+    geom.userData.triEdge = triEdge;
+    return true;
+  }
+  const starts = new Int32Array(elemCount + 1);
+  for (let i = 1; i <= elemCount; i++) starts[i] = starts[i - 1] + counts[i - 1];
+  const cur = starts.slice();
+  const order = new Int32Array(triCount);
+  for (let t = 0; t < triCount; t++) {
+    const b = triEdge[t] >= 0 ? triEdge[t] + 1 : 0;
+    order[cur[b]++] = t;
+  }
+  const faceCount = counts[0] * 3;
+  const ranges = new Array(elemCount).fill(null);
+  let cursor = faceCount;
+  for (let e = 0; e < elemCount; e++) {
+    const c = counts[e + 1] * 3;
+    if (c > 0) { ranges[e] = { start: cursor, count: c }; cursor += c; }
+  }
+  const newTriEdge = new Int32Array(triCount);
+  for (let nt = 0; nt < triCount; nt++) newTriEdge[nt] = triEdge[order[nt]];
+
+  const oldAttrs = geom.attributes;
+  const oldUv = oldAttrs.uv ? oldAttrs.uv.array : null;
+  const names = Object.keys(oldAttrs);
+  for (const name of names) {
+    if (name === 'uv') continue;
+    const attr = oldAttrs[name];
+    const itemSize = attr.itemSize;
+    const old = attr.array;
+    const Ctor = old.constructor;
+    const arr = new Ctor(old.length);
+    for (let nt = 0; nt < triCount; nt++) {
+      const ot = order[nt];
+      for (let k = 0; k < 3; k++) {
+        const src = (ot * 3 + k) * itemSize;
+        const dst = (nt * 3 + k) * itemSize;
+        for (let j = 0; j < itemSize; j++) arr[dst + j] = old[src + j];
+      }
+    }
+    geom.setAttribute(name, new THREE.BufferAttribute(arr, itemSize, attr.normalized));
+  }
+  // UV: для торцов — (путь вдоль ребра / 1000, z / 1000), как у полосы.
+  const uvArr = new Float32Array(count * 2);
+  for (let nt = 0; nt < triCount; nt++) {
+    const ot = order[nt];
+    const e = triEdge[ot];
+    for (let k = 0; k < 3; k++) {
+      const vi = ot * 3 + k;
+      const d = (nt * 3 + k) * 2;
+      if (e >= 0) {
+        uvArr[d] = along[vi] / 1000;
+        uvArr[d + 1] = pos[vi * 3 + 2] / 1000;
+      } else if (oldUv) {
+        uvArr[d] = oldUv[vi * 2];
+        uvArr[d + 1] = oldUv[vi * 2 + 1];
+      }
+    }
+  }
+  geom.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+  geom.userData.edgeClassified = true;
+  geom.userData.edgeFaceRange = { start: 0, count: faceCount };
+  geom.userData.edgeElemRanges = ranges;
+  geom.userData.triEdge = newTriEdge;
+  return true;
+}
+
+// ── сборка групп/материалов панели по panel.butts ──────────────────────────
+function findButt(panel, elem) {
+  const butts = (panel && panel.butts) || [];
+  let best = null;
+  for (const b of butts) {
+    if (!b || Number(b.elem) !== Number(elem)) continue;
+    const ci = Number(b.cutIndex == null ? -1 : b.cutIndex);
+    if (!best || ci === -1 || Number(best.cutIndex == null ? -1 : best.cutIndex) !== -1) best = b;
+  }
+  return best;
+}
+
+function rebuildPanelEdges(mesh, node) {
+  if (!mesh || !node || !node.panel) return;
+  const geom = mesh.geometry;
+  if (!geom || !geom.userData || !geom.userData.edgeClassified) return;
+  const faceRange = geom.userData.edgeFaceRange || { start: 0, count: geom.attributes.position.count };
+  const ranges = geom.userData.edgeElemRanges || [];
+  const mode = mesh.userData.edgeMode || 'shade';
+  const edgeShow = mesh.userData.edgeShow !== false;
+  const missingShow = mesh.userData.edgeMissingShow !== false;
+  const hover = mesh.userData.edgeHover || null;
+  const selected = !!mesh.userData.origMat;
+  const faceDisplay = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  const origFace = selected
+    ? (Array.isArray(mesh.userData.origMat) ? mesh.userData.origMat[0] : mesh.userData.origMat)
+    : faceDisplay;
+  const slots = [faceDisplay];
+  const slotBase = [null];
+  const slotKey = new Map();
+  const idxFor = (mat, base) => {
+    let idx = slotKey.get(mat);
+    if (idx === undefined) {
+      idx = slots.length;
+      slotKey.set(mat, idx);
+      slots.push(mat);
+      slotBase.push(base);
+    }
+    return idx;
   };
-  for (const r of missing) mkMesh(r, edgeMissingColor(), true);
-  for (const r of ribbons) mkMesh(r, r.color || fallback, false);
-  return g;
+  const elemSlot = new Array(ranges.length).fill(0);
+  let edgeCount = 0, missingCount = 0;
+  if (edgeShow) {
+    for (let elem = 0; elem < ranges.length; elem++) {
+      const r = ranges[elem];
+      if (!r || !r.count) continue;
+      const butt = findButt(node.panel, elem);
+      let base = null;
+      if (butt) {
+        base = edgeBaseFor(butt);
+        edgeCount++;
+      } else {
+        missingCount++;
+        if (missingShow) base = getMissingBase();
+      }
+      if (!base) continue;
+      let disp = edgeSlotMaterial(base, mode, node.edgeColor);
+      if (hover && Number(hover.elem) === elem && hover.mat) disp = hover.mat;
+      if (disp !== faceDisplay) elemSlot[elem] = idxFor(disp, base);
+    }
+  }
+  geom.clearGroups();
+  if (slots.length > 1) {
+    const groups = [];
+    const push = (start, count, mi) => {
+      if (!(count > 0)) return;
+      const last = groups[groups.length - 1];
+      if (last && last.start + last.count === start && last.materialIndex === mi) last.count += count;
+      else groups.push({ start, count, materialIndex: mi });
+    };
+    if (faceRange.count > 0) push(faceRange.start, faceRange.count, 0);
+    for (let elem = 0; elem < ranges.length; elem++) {
+      const r = ranges[elem];
+      if (!r || !r.count) continue;
+      push(r.start, r.count, elemSlot[elem] || 0);
+    }
+    for (const g of groups) geom.addGroup(g.start, g.count, g.materialIndex);
+  }
+  const displayMat = slots.length > 1 ? slots : slots[0];
+  mesh.material = displayMat;
+  mesh.userData.edgeSlotBases = slots.length > 1 ? slotBase : null;
+  mesh.userData.edgeCount = edgeCount;
+  mesh.userData.edgeMissingCount = missingCount;
+  if (selected) {
+    const origSlots = slots.map((m, i) => i === 0
+      ? origFace
+      : edgeSlotMaterial(slotBase[i] || m, mode, node.edgeColor));
+    mesh.userData.origMat = origSlots.length > 1 ? origSlots : origFace;
+  }
+  markRenderDirty();
 }
 
-function oEdgeList(g) {
-  if (!g.userData.edgeMeshes) g.userData.edgeMeshes = [];
-  return g.userData.edgeMeshes;
-}
-
-/** Все полосы кромок в группе/сцене. */
-export function edgeLayerMeshes(group) {
+function panelMeshesIn(group) {
   const out = [];
   if (!group) return out;
-  group.traverse(o => { if (o.userData && o.userData.edge) out.push(o); });
+  const visit = (o) => {
+    if (o.isMesh && o.userData && o.userData.panelEdges) out.push(o);
+    if (o.children) for (const c of o.children) visit(c);
+  };
+  visit(group);
   return out;
 }
 
-/** Красить полосы по актуальной БД материалов (имя+артикул); маркеры без
- *  кромки остаются цветом индикации. */
+/** Все панельные меши в группе (совместимость с прежним API). */
+export function edgeLayerMeshes(group) { return panelMeshesIn(group); }
+
+function findPanelMesh(obj, node) {
+  if (!obj) return null;
+  if (obj.isMesh && obj.userData && obj.userData.node === node && obj.userData.node && obj.userData.node.panel) return obj;
+  let found = null;
+  if (obj.traverse) obj.traverse(o => {
+    if (!found && o.isMesh && o.userData && o.userData.node === node && o.userData.node && o.userData.node.panel) found = o;
+  });
+  return found;
+}
+
+/**
+ * Подготовить/перекрасить кромки панельного меша (вызывается при сборке узла
+ * и после замены геометрии BREP/экструзии).
+ */
+export function preparePanelEdges(mesh, node, opts = {}) {
+  if (!mesh || !node || !node.panel) return null;
+  mesh.userData.panelEdges = true;
+  if (mesh.userData.edgeShow === undefined) mesh.userData.edgeShow = opts.edgeShow !== false;
+  if (mesh.userData.edgeMissingShow === undefined) mesh.userData.edgeMissingShow = opts.edgeMissingShow !== false;
+  if (!mesh.userData.edgeMode) mesh.userData.edgeMode = 'shade';
+  const geom = mesh.geometry;
+  if (!geom || !geom.userData || !geom.userData.edgeClassified) {
+    if (!classifyPanelGeometry(mesh, node.panel)) return null;
+  }
+  rebuildPanelEdges(mesh, node);
+  return mesh;
+}
+
+/** Точечно обновить кромки у узла (без пересборки BREP). */
+export function refreshEdgeLayer(obj, node, visible = true) {
+  if (!obj || !node || !node.panel) return null;
+  const mesh = findPanelMesh(obj, node);
+  if (!mesh) return null;
+  mesh.userData.edgeShow = !!visible;
+  return preparePanelEdges(mesh, node);
+}
+
+/** Красить кромки по актуальной БД материалов (имя+артикул). */
 export function applyEdgeColors(group, db) {
   if (!group || !db) return 0;
-  let n = 0;
-  for (const mesh of edgeLayerMeshes(group)) {
-    const e = mesh.userData.edge;
-    if (e.missing) continue;
-    const m = edgeMaterialByName(db, e.mat, e.matArt);
-    const color = (m && m.color) || edgeFallbackColor();
-    mesh.material = edgeMaterial(color);
-    mesh.userData.edgeMaterial = m || null;
-    n++;
+  const panels = panelMeshesIn(group);
+  let n = 0, changed = false;
+  for (const mesh of panels) {
+    const node = mesh.userData.node;
+    if (!node || !node.panel) continue;
+    for (const b of (node.panel.butts || [])) {
+      if (!b || !b.mat) continue;
+      const mk = matKeyOf(b);
+      const m = edgeMaterialByName(db, b.mat, b.matArt);
+      const color = (m && m.color) || edgeFallbackColor();
+      if (edgeColorByMat.get(mk) !== color) {
+        edgeColorByMat.set(mk, color);
+        dropBaseCacheMatKey(mk);
+        changed = true;
+      }
+      n++;
+    }
   }
+  if (changed) for (const mesh of panels) rebuildPanelEdges(mesh, mesh.userData.node);
   return n;
 }
 
-// Кэш текстур кромок: url → THREE.Texture (RepeatWrapping, repeat 1 — масштаб
-// несут UV полос: 1 повтор на 1000 мм). Клон — отдельно от панельных текстур,
-// чтобы repeat панелей не портил масштаб кромок.
-const edgeTexCache = new Map();
-
 /**
- * Текстуры кромочных лент из карты материалов (materials-tex.json):
- * у полос с UV подменяется цвет материалом с map. Фолбэк — цвет из БД
- * (applyEdgeColors), missing-маркеры не трогаются. Асинхронно, fire-and-forget.
- * @returns число полос, получивших текстуру
+ * Текстуры кромочных лент из карты материалов: у торцов с UV подменяется
+ * цвет материалом с map. Асинхронно, fire-and-forget.
  */
 export async function applyEdgeTextures(group, onLoad) {
   if (!group) return 0;
   let map;
   try { map = await loadMaterialMap(); } catch { return 0; }
   if (!map || !map.byName || !map.byName.size) return 0;
-  const loader = new THREE.TextureLoader();
-  const urlOf = new Map();   // имя материала → {url, texW, texH} (резолв один раз)
-  const meshes = edgeLayerMeshes(group).filter(m => !m.userData.edge.missing);
-  for (const mesh of meshes) {
-    const e = mesh.userData.edge;
-    if (!e.mat || urlOf.has(e.mat)) continue;
-    let r = { url: null, texW: null, texH: null };
-    try { r = resolveMaterial(map, e.mat); } catch { /* фолбэк — цвет */ }
-    urlOf.set(e.mat, r);
-  }
-  const uniqueUrls = new Set();
-  for (const r of urlOf.values()) if (r && r.url) uniqueUrls.add(r.url);
-  const blobUrl = new Map();
-  await Promise.all([...uniqueUrls].map(async (u) => blobUrl.set(u, await textureUrlSoft(u))));
-  let n = 0;
-  for (const mesh of meshes) {
-    const r = urlOf.get(mesh.userData.edge.mat);
-    if (!r || !r.url) continue;
-    let tex = edgeTexCache.get(r.url);
-    if (tex && tex.userData && tex.userData.failed) continue;
-    if (!tex) {
-      tex = loader.load(blobUrl.get(r.url) || r.url, () => {
-        // картинка пришла — только теперь вешаем текстуру на материалы
-        for (const u of tex.userData.waiters) {
-          if (u.material.map) u.material.map.needsUpdate = true;
-          else { u.material.map = u.tex; u.material.needsUpdate = true; }
-        }
-        tex.userData.waiters = [];
-        if (onLoad) onLoad();
-      }, undefined, () => {
-        tex.userData.failed = true;
-        for (const u of tex.userData.waiters) {
-          if (u.baseMat) u.mesh.material = u.baseMat;
-          u.mesh.userData.edgeTex = false;
-          u.material.dispose();
-        }
-        tex.userData.waiters = [];
-      });
-      tex.userData.waiters = [];   // [{mesh, material, baseMat, tex}] — ждут картинку (живут на текстуре: вызовов applyEdgeTextures несколько)
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      edgeTexCache.set(r.url, tex);
+  const panels = panelMeshesIn(group);
+  const matKeys = new Map(); // matKey → butt
+  for (const mesh of panels) {
+    const node = mesh.userData.node;
+    if (!node || !node.panel) continue;
+    for (const b of (node.panel.butts || [])) {
+      if (!b || !b.mat) continue;
+      const mk = matKeyOf(b);
+      if (!matKeys.has(mk)) matKeys.set(mk, b);
     }
-    // UV полос — в метрах (1 повтор = 1000 мм); полотно из БД корректирует
-    const tex2 = tex.clone();
-    tex2.needsUpdate = true;
-    tex2.repeat.set(1000 / (r.texW || 1000), 1000 / (r.texH || 1000));
-    // Текстуру вешаем ТОЛЬКО когда картинка уже загружена (см. build.js:
-    // image === null до load роняет WebGPU-кадр и замораживает канвас).
-    const material = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -2,
-    });
-    applyPreset(material, mesh.userData.edge.mat);   // M4
-    const baseMat = mesh.material;
-    mesh.material = material;
-    mesh.userData.edgeTex = true;
-    if (tex.image) { material.map = tex2; material.needsUpdate = true; }
-    else (tex.userData.waiters ||= []).push({ mesh, material, baseMat, tex: tex2 });
-    n++;
   }
+  const byUrl = new Map(); // url → [{mk, tvw, tvh}]
+  for (const [mk, b] of matKeys) {
+    let r = { url: null, texW: null, texH: null };
+    try { r = resolveMaterial(map, b.mat); } catch { /* фолбэк — цвет */ }
+    if (!r || !r.url) continue;
+    const tvw = r.texW || 1000, tvh = r.texH || 1000;
+    const arr = byUrl.get(r.url) || [];
+    arr.push({ mk, tvw, tvh });
+    byUrl.set(r.url, arr);
+  }
+  if (!byUrl.size) return 0;
+  const blobUrl = new Map();
+  await Promise.all([...byUrl.keys()].map(async (u) => blobUrl.set(u, await textureUrlSoft(u))));
+  // регистрируем соответствие url → материалы (для применения после load)
+  for (const [url, entries] of byUrl) {
+    let em = edgeTexEntries.get(url);
+    if (!em) { em = new Map(); edgeTexEntries.set(url, em); }
+    for (const e of entries) em.set(e.mk, e);
+  }
+  const repaint = () => {
+    for (const mesh of panels) {
+      if (mesh.userData && mesh.userData.panelEdges && mesh.geometry && mesh.geometry.userData.edgeClassified) {
+        rebuildPanelEdges(mesh, mesh.userData.node);
+      }
+    }
+    if (onLoad) onLoad();
+  };
+  let n = 0;
+  let changedNow = false;
+  for (const [url, entries] of byUrl) {
+    n += entries.length;
+    if (edgeTexFailed.has(url)) continue;
+    const orig = edgeTexOrig.get(url);
+    if (orig && orig.image) {
+      if (applyTextureEntriesForUrl(url)) changedNow = true;
+      continue;
+    }
+    let cbs = edgeTexCallbacks.get(url);
+    if (!cbs) { cbs = new Set(); edgeTexCallbacks.set(url, cbs); }
+    cbs.add(repaint);
+    if (edgeTexPending.has(url)) continue;
+    edgeTexPending.add(url);
+    const loader = new THREE.TextureLoader();
+    const tex = loader.load(blobUrl.get(url) || url, () => {
+      edgeTexPending.delete(url);
+      applyTextureEntriesForUrl(url);
+      const list = edgeTexCallbacks.get(url);
+      edgeTexCallbacks.delete(url);
+      if (list) for (const fn of list) { try { fn(); } catch { /* панель могла умереть */ } }
+    }, undefined, () => {
+      edgeTexPending.delete(url);
+      edgeTexFailed.add(url);
+      edgeTexCallbacks.delete(url);
+    });
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    edgeTexOrig.set(url, tex);
+  }
+  if (changedNow) repaint();
   return n;
 }
 
-/** Видимость слоя кромок (не трогает панель и BREP). */
+/** Видимость торцов-кромок (группы материалов на панели). */
 export function setEdgeLayerVisible(group, on) {
   let n = 0;
-  if (!group) return n;
-  group.traverse(o => {
-    if (!o.userData || !(o.userData.edgeLayer || o.userData.edge)) return;
-    o.visible = !!on;
-    n++;
-  });
+  for (const mesh of panelMeshesIn(group)) {
+    const node = mesh.userData.node;
+    if (!node || !node.panel) continue;
+    mesh.userData.edgeShow = !!on;
+    if (!mesh.geometry.userData.edgeClassified) {
+      if (!classifyPanelGeometry(mesh, node.panel)) continue;
+    }
+    rebuildPanelEdges(mesh, node);
+    n += mesh.userData.edgeCount || 0;
+  }
   return n;
 }
 
-/**
- * Видимость ТОЛЬКО индикации торцов без кромки (красные полосы-маркеры);
- * назначенные кромки не трогает. Возвращает число маркеров.
- */
+/** Видимость ТОЛЬКО индикации торцов без кромки (красным). */
 export function setMissingEdgesVisible(group, on) {
   let n = 0;
-  if (!group) return n;
-  group.traverse(o => {
-    if (o.userData && o.userData.edge && o.userData.edge.missing) {
-      o.visible = !!on;
-      n++;
+  for (const mesh of panelMeshesIn(group)) {
+    const node = mesh.userData.node;
+    if (!node || !node.panel) continue;
+    mesh.userData.edgeMissingShow = !!on;
+    if (!mesh.geometry.userData.edgeClassified) {
+      if (!classifyPanelGeometry(mesh, node.panel)) continue;
     }
-  });
+    rebuildPanelEdges(mesh, node);
+    n += mesh.userData.edgeMissingCount || 0;
+  }
   return n;
 }
 
-/**
- * Точечно заменить слой кромок у уже построенного объекта узла.
- * BREP панели не трогается: кромка — отдельный слой, а не геометрия детали.
- */
-export function refreshEdgeLayer(obj, node, visible = true) {
-  if (!obj || !node || !node.panel) return null;
-  const old = (obj.children || []).find(c => c.userData && c.userData.edgeLayer);
-  if (old) {
-    obj.remove(old);
-    old.traverse(c => {
-      if (c.geometry) c.geometry.dispose();
-    });
-  }
-  const g = buildEdgeLayer(node.panel, node);
-  if (!g) return null;
-  g.visible = !!visible;
-  obj.add(g);
-  return g;
+/** Подсветка торца под кистью: только эта грань получает hover-материал. */
+export function setEdgeHover(mesh, elem, mat) {
+  if (!mesh || !mesh.userData.panelEdges) return;
+  if (elem == null || !mat) mesh.userData.edgeHover = null;
+  else mesh.userData.edgeHover = { elem: Number(elem), mat };
+  rebuildPanelEdges(mesh, mesh.userData.node);
 }
 
-/** Сбросить кэш материалов (после смены темы/БД). */
+/** Индекс элемента контура по faceIndex из Raycaster (или -1). */
+export function edgeElemAtHit(mesh, faceIndex) {
+  const g = mesh && mesh.geometry;
+  const tri = g && g.userData && g.userData.triEdge;
+  if (!tri || faceIndex == null) return -1;
+  const e = tri[faceIndex];
+  return e === undefined ? -1 : e;
+}
+
+/** Описание кромки элемента (как userData.edge прежних полос). */
+export function edgeInfoAt(mesh, elem) {
+  const node = mesh && mesh.userData && mesh.userData.node;
+  if (!node || !node.panel) return null;
+  const panel = node.panel;
+  const butt = findButt(panel, elem);
+  const el = panel.contour && panel.contour.elems && panel.contour.elems[elem];
+  const ci = butt && butt.cutIndex != null ? Number(butt.cutIndex) : -1;
+  return {
+    elem: Number(elem),
+    cutIndex: ci,
+    key: Number(elem) + '/' + ci,
+    length: +(butt && Number(butt.len) > 0 ? Number(butt.len) : edgeElemLength(el)).toFixed(2),
+    width: Number(butt && butt.width) || 0,
+    missing: !butt,
+    mat: (butt && butt.mat) || '',
+    matArt: (butt && butt.matArt) || '',
+  };
+}
+
+/** Сброс кэшей материалов (тема/БД/тесты). */
 export function resetEdgeMaterials() {
-  for (const m of matCache.values()) m.dispose();
-  matCache.clear();
+  for (const m of edgeBaseCache.values()) m.dispose();
+  edgeBaseCache.clear();
+  for (const t of edgeTexCloneCache.values()) t.dispose();
+  edgeTexCloneCache.clear();
+  for (const t of edgeTexOrig.values()) t.dispose();
+  edgeTexOrig.clear();
+  edgeTexPending.clear();
+  edgeTexFailed.clear();
+  edgeTexCallbacks.clear();
+  edgeTexEntries.clear();
+  edgeColorByMat.clear();
+  edgeTexByMat.clear();
+  if (missingBase) { missingBase.dispose(); missingBase = null; }
+  missingColor = null;
 }

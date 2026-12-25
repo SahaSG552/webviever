@@ -29,6 +29,7 @@ import {
 } from './viewmodes.js';
 import { xrayMaterialState, applyXrayMaterial } from './xray.js';
 import { frameSelectionMaterial, resetFrameSelectionMaterial } from './furn/view.js';
+import { edgeSlotMaterial } from './edge-view.js';
 
 // ─────────────────────── материалы выделения (по режиму) ───────────────────────
 
@@ -123,6 +124,39 @@ function selEdgeMat() {
   return selEdgeMatCache;
 }
 
+// Скрытые рёбра считаются ОДНОЙ геометрией (lineDistance в атрибутах) —
+// LineDashedMaterial рисует пунктир шейдером. Раньше dashedSegsFromEdges
+// расписывал каждое ребро в десятки отрезков dash/gap: на 1000 панелей в xray
+// это миллионы вершин и секунды на переключение режима.
+const hiddenEdgeMats = new Map();
+function hiddenEdgeMat(hex) {
+  const key = hex === undefined || hex === null ? 0x9aa3ad : hex;
+  let m = hiddenEdgeMats.get(key);
+  if (!m) {
+    m = new THREE.LineDashedMaterial({
+      color: key, dashSize: 10, gapSize: 7, scale: 1,
+      transparent: true, opacity: 0.9,
+      depthTest: true, depthFunc: THREE.GreaterDepth, depthWrite: false,
+    });
+    hiddenEdgeMats.set(key, m);
+  }
+  return m;
+}
+function ensureLineDistances(geo) {
+  if (geo.attributes.lineDistance) return;
+  const pos = geo.attributes.position;
+  if (!pos) return;
+  const dist = new Float32Array(pos.count);
+  for (let i = 0; i < pos.count; i += 2) {
+    const dx = pos.getX(i + 1) - pos.getX(i);
+    const dy = pos.getY(i + 1) - pos.getY(i);
+    const dz = pos.getZ(i + 1) - pos.getZ(i);
+    dist[i] = i === 0 ? 0 : dist[i - 1];
+    dist[i + 1] = dist[i] + Math.hypot(dx, dy, dz);
+  }
+  geo.setAttribute('lineDistance', new THREE.BufferAttribute(dist, 1));
+}
+
 /** Пунктир без LineDashedMaterial: подотрезки dash/gap, красим LineBasic. */
 export function dashedSegsFromEdges(srcGeo, dash, gap) {
   const pos = srcGeo.attributes.position;
@@ -160,7 +194,7 @@ export function setFastEdges(v) { fastEdges = !!v; }
 export function disposeEdgesCache() {
   for (const { solid, dash } of edgesGeoCache.values()) {
     solid.dispose();
-    if (dash) dash.dispose();
+    if (dash && dash !== solid) dash.dispose();
   }
   edgesGeoCache.clear();
 }
@@ -171,7 +205,7 @@ export function dropEdgesCacheFor(obj) {
     const uuid = d.geometry && d.geometry.uuid;
     if (!uuid) return;
     const rec = edgesGeoCache.get(uuid);
-    if (rec) { rec.solid.dispose(); if (rec.dash) rec.dash.dispose(); edgesGeoCache.delete(uuid); }
+    if (rec) { rec.solid.dispose(); if (rec.dash && rec.dash !== rec.solid) rec.dash.dispose(); edgesGeoCache.delete(uuid); }
   });
 }
 
@@ -182,10 +216,10 @@ export function dropEdgesCacheFor(obj) {
 export function refreshMeshEdges(mesh, mode) {
   for (const k of ['edges', 'edgesDash']) {
     const e = mesh.userData[k];
-    if (e) { mesh.remove(e); if (k === 'edgesDash') e.material.dispose(); }
+    if (e) mesh.remove(e);
     mesh.userData[k] = null;
   }
-  // геометрию снятых слоёв НЕ dispose-им: она в кэше (см. выше)
+  // геометрии и материалы снятых слоёв НЕ dispose-им: они в кэше (см. выше)
   const n = mesh.userData.node;
   // рёбра — для ВСЕХ объёмных узлов (тела, фурнитура, блоки), не только панелей
   const withEdges = n && kindOfNode(n) === NODE_KIND.SOLID;
@@ -205,14 +239,22 @@ export function refreshMeshEdges(mesh, mode) {
     ? xEdgeMat(plan.color)
     : (selected ? selEdgeMat() : (n.edgeColor ? perEdgeMat(n.edgeColor) : edgeMat));
   const eg = new THREE.LineSegments(eGeo, mat);
+  // локальный трансформ рёбер всегда единичный — не пересчитывать матрицу
+  // на каждом кадре (scene.updateMatrixWorld ходит по всем линиям сцены)
+  eg.matrixAutoUpdate = false;
+  eg.updateMatrix();
   mesh.add(eg);
   mesh.userData.edges = eg;
   if (plan.hidden) {
-    if (!cached.dash) cached.dash = dashedSegsFromEdges(cached.solid, 10, 7);
-    const dg = new THREE.LineSegments(cached.dash, new THREE.LineBasicMaterial({
-      color: plan.hiddenColor, transparent: true, opacity: 0.9,
-      depthTest: true, depthFunc: THREE.GreaterDepth, depthWrite: false,
-    }));
+    // Та же геометрия рёбер + lineDistance (один раз на геометрию), пунктир
+    // рисует шейдер LineDashedMaterial. Кэш dash сохраняем для тестов/совместимости.
+    if (!cached.dash) {
+      ensureLineDistances(eGeo);
+      cached.dash = eGeo;
+    }
+    const dg = new THREE.LineSegments(cached.dash, hiddenEdgeMat(plan.hiddenColor));
+    dg.matrixAutoUpdate = false;
+    dg.updateMatrix();
     mesh.add(dg);
     mesh.userData.edgesDash = dg;
   }
@@ -282,7 +324,12 @@ export function disposeSubtreeMaterials(root) {
     const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
     for (const m of mats) {
       kill(m);
-      if ((ud.texMat || ud.edgeTex) && m && m.map && m.map.dispose) m.map.dispose();
+      if ((ud.texMat || ud.edgeTex) && m && m.map && m.map.dispose) {
+        // общие клоны текстур (texCloneCache/edgeTexCloneCache) переживают
+        // точечную пересборку узла — иначе соседние панели/кромки потеряли бы
+        // GPU-текстуру и перезагружали её заново
+        if (!(m.map.userData && m.map.userData.shared)) m.map.dispose();
+      }
     }
   });
   return n;
@@ -294,49 +341,9 @@ function applyFrameSelection(o, ctx) {
   return o.material;
 }
 
-/**
- * Применить визуальное состояние к одному объекту сцены.
- * Возвращает материал, назначенный объекту (или null — не трогали).
- */
-function applyObjectState(o, ctx) {
-  const ud = o.userData;
-  if (ud.op || ud.issue) return null;               // оверлеи живут своими материалами
-  if (ud.holeBody) return null;                     // тело сверления — только рёбра, материал не трогаем
-  if (ud.furnitureFrame) {
-    // каркасы фурнитуры: у выделения — свой материал; прочие не трогаем
-    if (ud.origMat) return applyFrameSelection(o, ctx);
-    return null;
-  }
+/** Перекрасить материал ЛИЦА панели/обычного меша по режиму (как раньше). */
+function applyFaceMatState(o, ud, mt, ctx) {
   const mode = ctx.mode;
-  const selected = !!ud.origMat;
-
-  if (selected && ud.draft) {
-    o.material = draftSelMaterial(o);
-    return o.material;
-  }
-
-  const covered = ctx.covered ? ctx.covered.has(o) : false;
-
-  if (selected) {
-    const base = selectionMaterial(mode);
-    if (covered) {
-      // покрытие рентгена — только в ПЕР-МЕШЕВОМ клоне: общий материал
-      // выделения не должен «помнить» скрытое состояние
-      let m = ud.selCoverMat;
-      if (!m) { m = base.clone(); ud.selCoverMat = m; }
-      applyXrayMaterial(m, xrayMaterialState('xray', { hidden: true, selected: true }));
-      o.material = m;
-      return m;
-    }
-    disposeSelCover(o);
-    o.material = base;
-    return base;
-  }
-
-  // не выделен
-  disposeSelCover(o);
-  let mt = o.material;
-  if (!mt) return null;
   const kind = kindOfSceneObject(o);
   applyPropsGuarded(mt, modeMaterialProps(mode, kind));
   // технический режим: гасим текстуру (map) — ч/б вид без полотна БД
@@ -355,7 +362,7 @@ function applyObjectState(o, ctx) {
     } else if (mode === 'wire') {
       const n = ud.node;
       // материал из ОБЩЕГО кэша (§R4): свой edgeColor — только через клон
-      if (n && n.edgeColor && !ud.ownMat) { o.material = mt = mt.clone(); ud.ownMat = true; }
+      if (n && n.edgeColor && !ud.ownMat) { mt = mt.clone(); ud.ownMat = true; }
       ud.modeColored = true;
       mt.color.set(n && n.edgeColor ? n.edgeColor : (ud.baseColor !== undefined ? ud.baseColor : mt.color.getHex()));
     } else {
@@ -365,6 +372,89 @@ function applyObjectState(o, ctx) {
       }
     }
   }
+  return mt;
+}
+
+/** Применить визуальное состояние к одному объекту сцены.
+ * Возвращает материал, назначенный объекту (или null — не трогали).
+ */
+function applyObjectState(o, ctx) {
+  const ud = o.userData;
+  if (ud.op || ud.issue) return null;               // оверлеи живут своими материалами
+  if (ud.holeBody) return null;                     // тело сверления — только рёбра, материал не трогаем
+  if (ud.furnitureFrame) {
+    // каркасы фурнитуры: у выделения — свой материал; прочие не трогаем
+    if (ud.origMat) return applyFrameSelection(o, ctx);
+    return null;
+  }
+  const mode = ctx.mode;
+  if (ud.panelEdges) ud.edgeMode = mode;
+  const selected = !!ud.origMat;
+  const isArr = Array.isArray(o.material);
+  const edgeColor = ud.node && ud.node.edgeColor;
+
+  if (selected && ud.draft) {
+    o.material = draftSelMaterial(o);
+    return o.material;
+  }
+
+  const covered = ctx.covered ? ctx.covered.has(o) : false;
+
+  if (selected) {
+    const base = selectionMaterial(mode);
+    let face = base;
+    if (covered) {
+      // покрытие рентгена — только в ПЕР-МЕШЕВОМ клоне: общий материал
+      // выделения не должен «помнить» скрытое состояние
+      let m = ud.selCoverMat;
+      if (!m) { m = base.clone(); ud.selCoverMat = m; }
+      applyXrayMaterial(m, xrayMaterialState('xray', { hidden: true, selected: true }));
+      face = m;
+    } else {
+      disposeSelCover(o);
+    }
+    if (isArr) {
+      const arr = o.material;
+      const bases = ud.edgeSlotBases || [];
+      const out = [face];
+      for (let i = 1; i < arr.length; i++) {
+        const baseEdge = bases[i] || arr[i];
+        out.push(edgeSlotMaterial(baseEdge, mode, edgeColor));
+      }
+      o.material = out;
+      // origMat (для снятия выделения) обновляем на текущий режим по кромкам
+      if (Array.isArray(ud.origMat)) {
+        const origOut = ud.origMat.slice();
+        for (let i = 1; i < origOut.length; i++) {
+          const baseEdge = bases[i] || origOut[i];
+          origOut[i] = edgeSlotMaterial(baseEdge, mode, edgeColor);
+        }
+        ud.origMat = origOut;
+      }
+      return out;
+    }
+    o.material = face;
+    return face;
+  }
+
+  // не выделен
+  disposeSelCover(o);
+  let mt = o.material;
+  if (!mt) return null;
+  if (isArr) {
+    const arr = mt;
+    const out = [applyFaceMatState(o, ud, arr[0], ctx)];
+    const bases = ud.edgeSlotBases || [];
+    for (let i = 1; i < arr.length; i++) {
+      const baseEdge = bases[i] || arr[i];
+      out.push(edgeSlotMaterial(baseEdge, mode, edgeColor));
+    }
+    o.material = out;
+    if (ctx.refreshEdges && o.isMesh) refreshMeshEdges(o, mode);
+    return out;
+  }
+  mt = applyFaceMatState(o, ud, mt, ctx);
+  if (o.material !== mt) o.material = mt;
   if (ctx.refreshEdges && o.isMesh) refreshMeshEdges(o, mode);
   return mt;
 }
@@ -425,6 +515,16 @@ function hoverMesh(m) {
   if (m.userData.hoverMat) return;
   const base = m.material;
   if (!base) return;
+  if (Array.isArray(base)) {
+    // панель с кромками: подсвечиваем только лицо, кромки не трогаем
+    if (!base[0]) return;
+    const mat = base[0].clone();
+    if (mat.emissive) mat.emissive.set(HOVER_EMISSIVE);
+    m.userData.hoverBase = base;
+    m.userData.hoverMat = mat;
+    m.material = [mat, ...base.slice(1)];
+    return;
+  }
   const mat = base.clone();
   if (mat.emissive) mat.emissive.set(HOVER_EMISSIVE);
   m.userData.hoverBase = base;

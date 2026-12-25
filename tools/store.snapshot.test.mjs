@@ -386,3 +386,16 @@ test('snapshot: пачка недоступных файлов — одна ст
   assert.ok(skipWarns[0].includes(': 5'), 'счётчик: ' + skipWarns[0]);
   assert.ok(skipWarns[0].includes('b1.js') && skipWarns[0].includes('+2 остальных'), 'примеры и хвост: ' + skipWarns[0]);
 });
+
+test('store.readSlices: batch slices with offset/length and miss', async () => {
+  const { store } = await snapTest(makeTree({ 'x': 'x' }));
+  await store.write('slice.bin', enc('abcdef'));
+  const out = await store.readSlices('slice.bin', [
+    { offset: 1, length: 2 },
+    { off: 4, len: 2 },
+    { offset: 99, length: 2 },
+  ]);
+  assert.equal(new TextDecoder().decode(out[0]), 'bc');
+  assert.equal(new TextDecoder().decode(out[1]), 'ef');
+  assert.ok(!out[2] || out[2].byteLength === 0);
+});

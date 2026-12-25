@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { meshForFurnitureName } from './meshes.js';
 import { holeCylinder } from '../ops/edit.js';
+import { markPrepassMesh } from '../render-layers.js';
 
 const matCache = new Map();
 let visualIndex = null;
@@ -288,6 +289,7 @@ export function buildFurnitureMesh(entry, node) {
       geo.computeVertexNormals();
     }
     const mesh = new THREE.Mesh(geo, hardwareMaterial(grp.name));
+    markPrepassMesh(mesh);
     mesh.name = 'furniture-part';
     mesh.userData.node = node || null;
     mesh.userData.furnitureMesh = true;

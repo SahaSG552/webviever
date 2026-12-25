@@ -4,7 +4,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { buildFastenerFrame } from '../src/furn/view.js';
+import { buildNode } from '../src/build.js';
 
 function fastener(extra = {}) {
   return {
@@ -94,4 +96,24 @@ test('no drills: marker is a body, not a hole', () => {
   assert.ok(parts[0].mesh, 'invisible pick box present');
   assert.equal(parts[0].mesh.material.opacity, 0, 'pick box stays invisible');
   assert.notEqual(parts[0].edges.material.opacity, 0, 'cross marker stays visible');
+});
+
+test('merged drill proxy: identical fasteners share geometry, one mesh + one line', () => {
+  const mk = (uid) => ({ ...fastener(), uid });
+  const g1 = new THREE.Group();
+  const g2 = new THREE.Group();
+  buildNode(mk(101), g1);
+  buildNode(mk(102), g2);
+  const f1 = g1.children[0].children[0];
+  const f2 = g2.children[0].children[0];
+  const proxy1 = f1.children.find((c) => c.isMesh && c.userData.holeBody);
+  const proxy2 = f2.children.find((c) => c.isMesh && c.userData.holeBody);
+  const lines1 = f1.children.find((c) => c.isLineSegments && c.userData.furnitureEdge);
+  const lines2 = f2.children.find((c) => c.isLineSegments && c.userData.furnitureEdge);
+  assert.ok(proxy1 && proxy2, 'merged hit proxy exists');
+  assert.ok(lines1 && lines2, 'merged edges exist');
+  assert.equal(proxy1.geometry, proxy2.geometry, 'identical drill config shares proxy geometry');
+  assert.equal(lines1.geometry, lines2.geometry, 'identical drill config shares edge geometry');
+  assert.equal(proxy1.userData.node.uid, 101, 'proxy keeps node for picking');
+  assert.ok(proxy1.geometry.attributes.position.count > 0, 'merged cylinder positions present');
 });

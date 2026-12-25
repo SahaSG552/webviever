@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { edgeRibbon, edgeRibbons, edgeBandZ, unEdgeRibbons } from '../src/ops/edge-geometry.js';
+import { edgeRibbon, edgeRibbons, edgeBandZ, unEdgeRibbons, classifyEdgeTriangles, nearestOnEdgeElem } from '../src/ops/edge-geometry.js';
 
 const line = (x1, y1, x2, y2) => ({ t: 'line', p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
 const contour = {
@@ -84,4 +84,35 @@ test('K3: без кромок вовсе — весь контур красны�
   // битый elem отбрасывается тем же edgeRibbon
   const weird = unEdgeRibbons({ contour: { elems: [line(0, 0, 10, 0)] }, thickness: 16, butts: [] });
   assert.equal(weird.length, 1);
+});
+
+test('E-face: классификация торцов по контуру (line/arc/circle)', () => {
+  // квадрат 100x50: рисуем 4 торцевых треугольника (по 2 вершины z=0/16),
+  // один треугольник крышки (z=16) и стенку отверстия вдали от контура
+  const contour = { elems: [
+    { t: 'line', p1: { x: 0, y: 0 }, p2: { x: 100, y: 0 } },
+    { t: 'line', p1: { x: 100, y: 0 }, p2: { x: 100, y: 50 } },
+    { t: 'line', p1: { x: 100, y: 50 }, p2: { x: 0, y: 50 } },
+    { t: 'line', p1: { x: 0, y: 50 }, p2: { x: 0, y: 0 } },
+  ] };
+  // 4 торца (по 1 треугольнику) + крышка + внутренняя стенка
+  const pos = new Float32Array([
+    // elem 0 (y=0)
+    0, 0, 0, 100, 0, 0, 100, 0, 16,
+    // elem 1 (x=100)
+    100, 0, 0, 100, 50, 0, 100, 50, 16,
+    // elem 2 (y=50)
+    100, 50, 0, 0, 50, 0, 0, 50, 16,
+    // elem 3 (x=0)
+    0, 50, 0, 0, 0, 0, 0, 0, 16,
+    // крышка z=16
+    0, 0, 16, 100, 0, 16, 100, 50, 16,
+    // внутренняя стенка (отверстие) — не контур
+    40, 20, 0, 60, 20, 0, 60, 20, 16,
+  ]);
+  const { triEdge, along } = classifyEdgeTriangles(pos, contour.elems, { tol: 0.4 });
+  assert.deepEqual(Array.from(triEdge), [0, 1, 2, 3, -1, -1]);
+  assert.ok(along[1] > 0 && along[1] <= 100);
+  assert.equal(nearestOnEdgeElem({ t: 'circle', c: { x: 0, y: 0 }, r: 10 }, 10, 0).dist < 1e-6, true);
+  assert.equal(nearestOnEdgeElem({ t: 'circle', c: { x: 0, y: 0 }, r: 10 }, 0, 10).along > 15, true);
 });

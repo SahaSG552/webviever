@@ -214,20 +214,49 @@ function keyOf(node) {
   return u === undefined || u === null ? null : String(u);
 }
 
+// Большие массивы чисел (треугольники importmesh: на MEBCOM1169 84 узла дают
+// ~590 МБ JSON) не сериализуем целиком — длина + сэмплированный хеш.
+function sigArrayHash(a) {
+  const n = a.length;
+  let h = 2166136261;
+  const step = Math.max(1, Math.floor(n / 128));
+  for (let i = 0; i < n; i += step) {
+    const x = Number(a[i]) || 0;
+    h ^= Math.round(x * 1000);
+    h = Math.imul(h, 16777619);
+  }
+  return '#' + n + ':' + (h >>> 0) + ':' + (a[0] || 0) + ':' + (a[n - 1] || 0);
+}
+function sigReplacer(key, value) {
+  if (value == null) return value;
+  if (ArrayBuffer.isView(value)) return sigArrayHash(value);
+  if (Array.isArray(value) && value.length > 1000 && typeof value[0] === 'number') return sigArrayHash(value);
+  return value;
+}
 /** Подпись СОБСТВЕННЫХ полей узла — дети сравниваются отдельно, по uid. */
 export function nodeSignature(node) {
   if (!node) return '';
   const { children, ...own } = node;
-  try { return JSON.stringify(own); }
+  try { return JSON.stringify(own, sigReplacer); }
   catch (e) { return String(own && own.name); }
 }
 
 /** Запомнить подписи всего поддерева — база для следующего точечного сравнения. */
 export function stampSceneSignatures(obj) {
   if (!obj) return;
-  const n = obj.userData && obj.userData.node;
-  if (n) obj.userData.__sig = nodeSignature(n);
-  for (const c of obj.children || []) stampSceneSignatures(c);
+  // один узел модели висит на нескольких сценовых объектах (группа, меш,
+  // кромки) — подпись считаем один раз на объект-узел
+  const cache = new WeakMap();
+  const walk = (o) => {
+    const n = o.userData && o.userData.node;
+    if (n) {
+      let sig = cache.get(n);
+      if (sig === undefined) { sig = nodeSignature(n); cache.set(n, sig); }
+      o.userData.__sig = sig;
+    }
+    for (const c of o.children || []) walk(c);
+  };
+  walk(obj);
 }
 
 function dropSubtree(obj, objByUid, removed) {

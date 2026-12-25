@@ -56,6 +56,103 @@ export function edgeElemPoints(el, n = 24) {
 
 const buttKey = (b) => Number(b.elem) + '/' + Number(b.cutIndex == null ? -1 : b.cutIndex);
 
+/** Точка на ребре контура: расстояние и путь вдоль ребра от его начала (мм). */
+export function nearestOnEdgeElem(el, x, y) {
+  if (!el) return null;
+  if (el.t === 'line') {
+    const ax = el.p1.x, ay = el.p1.y, bx = el.p2.x, by = el.p2.y;
+    const ex = bx - ax, ey = by - ay;
+    const len2 = ex * ex + ey * ey;
+    const len = Math.sqrt(len2);
+    if (!(len > 1e-12)) return { dist: Math.hypot(x - ax, y - ay), along: 0 };
+    let t = ((x - ax) * ex + (y - ay) * ey) / len2;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const px = ax + ex * t, py = ay + ey * t;
+    return { dist: Math.hypot(x - px, y - py), along: t * len };
+  }
+  if (el.t === 'circle') {
+    const r = Math.abs(Number(el.r) || 0);
+    const cx = el.c.x, cy = el.c.y;
+    let a = Math.atan2(y - cy, x - cx);
+    if (a < 0) a += Math.PI * 2;
+    const px = cx + r * Math.cos(a), py = cy + r * Math.sin(a);
+    return { dist: Math.hypot(x - px, y - py), along: a * r };
+  }
+  if (el.t === 'arc') {
+    const r = Math.abs(el.r > 0 ? el.r : Math.hypot(el.p1.x - el.c.x, el.p1.y - el.c.y));
+    const cx = el.c.x, cy = el.c.y;
+    const a1 = Math.atan2(el.p1.y - cy, el.p1.x - cx);
+    let a2 = Math.atan2(el.p2.y - cy, el.p2.x - cx);
+    const ccw = isCcw(el);
+    if (ccw) { while (a2 <= a1 + 1e-12) a2 += Math.PI * 2; }
+    else { while (a2 >= a1 - 1e-12) a2 -= Math.PI * 2; }
+    const sweep = Math.abs(a2 - a1);
+    const a = Math.atan2(y - cy, x - cx);
+    let delta = ccw ? (a - a1) : (a1 - a);
+    while (delta < 0) delta += Math.PI * 2;
+    while (delta >= Math.PI * 2) delta -= Math.PI * 2;
+    if (delta <= sweep) {
+      const ang = ccw ? a1 + delta : a1 - delta;
+      const px = cx + r * Math.cos(ang), py = cy + r * Math.sin(ang);
+      return { dist: Math.hypot(x - px, y - py), along: delta * r };
+    }
+    const d1 = Math.hypot(x - el.p1.x, y - el.p1.y);
+    const d2 = Math.hypot(x - el.p2.x, y - el.p2.y);
+    return d1 <= d2 ? { dist: d1, along: 0 } : { dist: d2, along: sweep * r };
+  }
+  return null;
+}
+
+/**
+ * Классифицировать треугольники геометрии панели по рёбрам контура.
+ *
+ * Торец — треугольник не в плоскости крышки (z не все равны), все три вершины
+ * которого лежат на одном элементе контура (line/arc/circle) с допуском tol.
+ * Пласти и стенки пазов/отверстий получают -1.
+ *
+ * @param {Float32Array|number[]} positions XYZ подряд (ЛСК панели, Z — толщина)
+ * @param {Array} elems panel.contour.elems
+ * @returns {{triEdge:Int32Array, along:Float32Array}}
+ */
+export function classifyEdgeTriangles(positions, elems, opts = {}) {
+  const tol = opts.tol > 0 ? opts.tol : 0.4;
+  const count = (positions.length / 3) | 0;
+  const triCount = (count / 3) | 0;
+  const triEdge = new Int32Array(triCount).fill(-1);
+  const along = new Float32Array(count);
+  const candidates = [];
+  for (let i = 0; i < (elems || []).length; i++) {
+    const el = elems[i];
+    if (el && (el.t === 'line' || el.t === 'arc' || el.t === 'circle')) candidates.push([i, el]);
+  }
+  if (!candidates.length) return { triEdge, along };
+  for (let t = 0; t < triCount; t++) {
+    const base = t * 9;
+    const x0 = positions[base], y0 = positions[base + 1], z0 = positions[base + 2];
+    const x1 = positions[base + 3], y1 = positions[base + 4], z1 = positions[base + 5];
+    const x2 = positions[base + 6], y2 = positions[base + 7], z2 = positions[base + 8];
+    if (Math.abs(z0 - z1) < 1e-4 && Math.abs(z1 - z2) < 1e-4) continue;
+    let best = null;
+    for (const [idx, el] of candidates) {
+      const s0 = nearestOnEdgeElem(el, x0, y0);
+      if (!s0 || s0.dist > tol) continue;
+      const s1 = nearestOnEdgeElem(el, x1, y1);
+      if (!s1 || s1.dist > tol) continue;
+      const s2 = nearestOnEdgeElem(el, x2, y2);
+      if (!s2 || s2.dist > tol) continue;
+      const score = Math.max(s0.dist, s1.dist, s2.dist);
+      if (!best || score < best.score) best = { idx, score, s0, s1, s2 };
+    }
+    if (!best) continue;
+    triEdge[t] = best.idx;
+    const vi = t * 3;
+    along[vi] = best.s0.along;
+    along[vi + 1] = best.s1.along;
+    along[vi + 2] = best.s2.along;
+  }
+  return { triEdge, along };
+}
+
 /** Точность дуг: не грубее 2 мм по хорде (как в плоском пути build.js). */
 function arcSegments(el) {
   if (!el || (el.t !== 'arc' && el.t !== 'circle')) return 0;

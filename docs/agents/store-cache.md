@@ -155,3 +155,7 @@ node --test 'tools/*.test.mjs'                       # юнит-тесты сл�
 SKETCH_URL=… node tools/store.snapshot.e2e.mjs       # приёмка снапшота (боевая папка)
 SKETCH_URL=… node tools/store.opfs.e2e.mjs           # реальный OPFS: переживает reload
 ```
+
+Слабые стороны и план глубокой оптимизации (кэш дескрипторов, `readSlices`,
+сегментированный контейнер вместо `keepExistingData`-копии и т.п.) —
+`docs/agents/perf-deep-optimization.md` §2.

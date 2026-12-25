@@ -50,6 +50,7 @@ import { axisIndex as tfAxisIndex, selectionBBox as tfSelectionBBox, alignDeltas
 import { GpuPicker } from './pickgpu.js';
 import { setHoverObject, clearHoverObject } from './viewstate.js';
 import { markRenderDirty, consumeRenderDirty } from './render-scheduler.js';
+import { PREPASS_LAYER } from './render-layers.js';
 setMathClasses(THREE.Box3, THREE.Vector3);
 import { createHistory } from './history.js';
 import { mountPanels, addPanel, addPanelAction, resetLayout, chromeInsets, setPanelVisible, panelInsets } from './panels.js';
@@ -77,7 +78,7 @@ import { openEdgeEditor } from './edgeeditor.js';
 import { openOpsEditor } from './opseditor.js';
 import { edgeGroups, assignButtsTo, replaceButts, clearButts, normalizePanelContour } from './sketch/edgeops.js';
 import { tcolorHexStr, loadMaterials } from './materials.js';
-import { applyEdgeColors, applyEdgeTextures, setEdgeLayerVisible, setMissingEdgesVisible, refreshEdgeLayer } from './edge-view.js';
+import { applyEdgeColors, applyEdgeTextures, setEdgeLayerVisible, setMissingEdgesVisible, refreshEdgeLayer, preparePanelEdges, setEdgeHover, edgeElemAtHit, edgeInfoAt } from './edge-view.js';
 import { arrangePositions, checkPositions, fixPositionConflicts, arrangeHierarchical, selectConflictUids } from './positions.js';
 import { evalNumericField } from './numexpr.js';
 import { openEdgeMenu } from './edge-menu.js';
@@ -154,12 +155,24 @@ function wireColorLive(n, hex) {
   if (o.isMesh) ms.push(o); else o.traverse(d => { if (d.isMesh) ms.push(d); });
   for (const m of ms) {
     if (m.userData.op || m.userData.origMat) continue; // подсвечен/оверлей — не трогаем
-    if (m.userData.baseColor === undefined) m.userData.baseColor = m.material.color.getHex();
+    const isArr = Array.isArray(m.material);
+    const mats0 = isArr ? m.material : [m.material];
+    if (!isArr && m.userData.baseColor === undefined) m.userData.baseColor = m.material.color.getHex();
     m.userData.modeColored = true;
     // материал из ОБЩЕГО кэша (§R4): свой цвет рёбер — только через клон,
     // иначе цвет протечёт всем деталям того же материала
-    if (hex && !m.userData.ownMat) { m.material = m.material.clone(); m.userData.ownMat = true; }
-    m.material.color.set(hex || m.userData.baseColor);
+    if (hex && !m.userData.ownMat) {
+      m.material = isArr ? m.material.map(mm => mm.clone()) : m.material.clone();
+      m.userData.ownMat = true;
+    }
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    if (isArr) {
+      for (const mm of mats) {
+        if (mm.color) { if (mm.userData._baseColor === undefined) mm.userData._baseColor = mm.color.getHex(); mm.color.set(hex || mm.userData._baseColor); }
+      }
+    } else {
+      m.material.color.set(hex || m.userData.baseColor);
+    }
   }
 }
 
@@ -268,7 +281,10 @@ function applyRenderEnv() {
     scene.environment = null;
   }
   // смена окружения/тонмаппинга требует пересборки программ материалов
-  if (st.modelGroup) st.modelGroup.traverse(o => { if (o.material) o.material.needsUpdate = true; });
+  if (st.modelGroup) st.modelGroup.traverse(o => {
+    if (!o.material) return;
+    for (const m of (Array.isArray(o.material) ? o.material : [o.material])) m.needsUpdate = true;
+  });
   const b = document.getElementById('envbtn');
   if (b) b.classList.toggle('on', envOn);
 }
@@ -1530,6 +1546,7 @@ async function brepMesh(mesh, node) {
   const res = await buildPanelPartCached(node.uid, panelForBuild(node) || node.panel);
   mesh.geometry.dispose();
   mesh.geometry = partGeometry(res.verts, res.tris);
+  try { preparePanelEdges(mesh, node); } catch (e) { /* кромки не должны ронять BREP */ }
   mesh.userData.brep = true;
   mesh.userData.brepVol = res.volume;
   if (res.valid === false) st.brepErrors.push({ uid: node.uid, name: (node.artPos || '') + ' ' + (node.name || ''), err: 'isValid=false' });
@@ -1862,14 +1879,17 @@ async function applyMaterial(nodes, pickedRow, db, opts = {}) {
     const o = objByUid.get(String(n.uid));
     const ms = [];
     if (o) { if (o.isMesh) ms.push(o); else o.traverse(d => { if (d.isMesh) ms.push(d); }); }
-    return { n, ms, prevMats: ms.map(m => m.material.color.getHexString()), snap: { mat: n.panel.mat, art: n.panel.matArt, thick: n.panel.thickness, mc: n.panel.matColor }, cuts: JSON.stringify(n.panel.cuts || null), holes: JSON.stringify(n.panel.holes || null) };
+    return { n, ms, prevMats: ms.map(m => { const mt = Array.isArray(m.material) ? m.material[0] : m.material; return mt && mt.color ? mt.color.getHexString() : 'ffffff'; }), snap: { mat: n.panel.mat, art: n.panel.matArt, thick: n.panel.thickness, mc: n.panel.matColor }, cuts: JSON.stringify(n.panel.cuts || null), holes: JSON.stringify(n.panel.holes || null) };
   });
   const paint = (it, toNew) => {
     const src = toNew ? { mat: mat.name, art: mat.art, thick: mat.thick > 0 ? mat.thick : it.snap.thick, mc: mat.color } : it.snap;
     it.n.panel.mat = src.mat; it.n.panel.matArt = src.art;
     it.n.panel.thickness = src.thick;
     it.n.panel.matColor = src.mc;
-    it.ms.forEach((m, i) => m.material.color.set(toNew && mat.color ? '#' + mat.color : '#' + it.prevMats[i]));
+    it.ms.forEach((m, i) => {
+      const mt = Array.isArray(m.material) ? m.material[0] : m.material;
+      if (mt && mt.color) mt.color.set(toNew && mat.color ? '#' + mat.color : '#' + it.prevMats[i]);
+    });
     refreshRow(treeEl, it.n);
   };
   const rebuild = async it => {
@@ -1982,11 +2002,16 @@ function editNode(n, label, mutate) {
       try { await brepMesh(mesh, n); }
       catch (e) { st.brepErrors.push({ uid: n.uid, name: (n.artPos || '') + ' ' + (n.name || ''), err: e.message }); logError('пересборка', e, (n.artPos || '') + ' ' + (n.name || '')); }
     }
-    // Слой кромок — отдельная геометрия по толщине/контуру: brepMesh его не
-    // трогает ⇒ после правки толщины детали кромка оставалась старой высоты.
-    if (o) {
-      const oldLayer = (o.children || []).find(c => c.userData && c.userData.edgeLayer);
-      refreshEdgeLayer(o, n, oldLayer ? oldLayer.visible !== false : true);
+    // Кромки — покрытие торцов панели: brepMesh уже переклассифицировал
+    // геометрию; обновляем цвет/текстуру выбранной кромки.
+    if (o && n.panel) {
+      const pm = ms.find(m => m.userData && m.userData.panelEdges)
+        || (o.children || []).find(c => c.userData && c.userData.panelEdges);
+      if (pm && materialsDb) {
+        refreshEdgeLayer(o, n, pm.userData.edgeShow !== false);
+        applyEdgeColors(o, materialsDb);
+        applyEdgeTextures(o).catch(() => {});
+      }
     }
     if (o && n.pos) o.position.set(n.pos.x || 0, n.pos.y || 0, n.pos.z || 0);
     if (o) stampSceneSignatures(o);
@@ -5020,7 +5045,7 @@ renderer.domElement.addEventListener('pointerup', e => {
     const moved0 = Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY);
     if (e.button === 0 && moved0 <= 4) {
       const hit = edgeMeshAt(e.clientX, e.clientY);
-      if (hit) { applyEdgeBrushAt(hit.object, e.altKey); hoverEdgeBrush(e); }
+      if (hit) { applyEdgeBrushAt(hit, e.altKey); hoverEdgeBrush(e); }
       else setStats('Кисть кромки: наведите на торец детали');
       return;
     }
@@ -5065,7 +5090,7 @@ renderer.domElement.addEventListener('pointerup', e => {
       if (!list.includes(hitNode)) list.unshift(hitNode);
       openEdgeMenu({
         x: e.clientX, y: e.clientY,
-        edge: eHit.object.userData.edge,
+        edge: eHit.edge || eHit.object.userData.edge,
         nodes: list,
         api: {
           pickEdgeMaterial: () => openMaterialPicker({ type: '3', title: 'Кромка' }),
@@ -8421,7 +8446,7 @@ async function startEdgeBrush() {
 
 function cancelEdgeBrush() {
   if (edgeBrushHover) {
-    if (edgeBrushHover.userData.edgeBaseMat) edgeBrushHover.material = edgeBrushHover.userData.edgeBaseMat;
+    setEdgeHover(edgeBrushHover.mesh, null);
     edgeBrushHover = null;
   }
   if (!edgeBrush) return;
@@ -8430,7 +8455,7 @@ function cancelEdgeBrush() {
   setStats('Кисть кромки выключена');
 }
 
-/** Видимая полоса кромки под курсором (без выбора сквозь панель). */
+/** Видимый торец-кромка под курсором (теперь это треугольник меша панели). */
 function edgeMeshAt(clientX, clientY) {
   if (!st.modelGroup) return null;
   const r = renderer.domElement.getBoundingClientRect();
@@ -8442,22 +8467,36 @@ function edgeMeshAt(clientX, clientY) {
   const hits = raycaster.intersectObject(st.modelGroup, true);
   const firstSolid = hits.find(h => h.object.isMesh && !h.object.userData.edge && isShown(h.object));
   const limit = firstSolid ? firstSolid.distance + 1 : Infinity;
-  return hits.find(h => h.object.userData.edge && h.object.visible && isShown(h.object)
-    && h.distance <= limit) || null;
+  for (const h of hits) {
+    if (h.distance > limit) break;
+    const o = h.object;
+    const ud = o.userData || {};
+    if (!o.isMesh || !ud.panelEdges || !isShown(o)) continue;
+    if (ud.edgeShow === false) continue;
+    const elem = edgeElemAtHit(o, h.faceIndex);
+    if (elem < 0) continue;
+    const node = ud.node;
+    if (!node || !node.panel) continue;
+    const butt = (node.panel.butts || []).some(b => Number(b.elem) === Number(elem));
+    if (!butt && ud.edgeMissingShow === false) continue;
+    const info = edgeInfoAt(o, elem);
+    if (info) return { ...h, edge: info, object: o };
+  }
+  return null;
 }
 
 function hoverEdgeBrush(e) {
   const hit = edgeMeshAt(e.clientX, e.clientY);
   const mesh = hit && hit.object;
-  if (edgeBrushHover === mesh) return;
-  if (edgeBrushHover && edgeBrushHover.userData.edgeBaseMat) {
-    edgeBrushHover.material = edgeBrushHover.userData.edgeBaseMat;
+  const elem = hit && hit.edge ? hit.edge.elem : null;
+  if (edgeBrushHover && edgeBrushHover.mesh === mesh && edgeBrushHover.elem === elem) return;
+  if (edgeBrushHover) {
+    setEdgeHover(edgeBrushHover.mesh, null);
     edgeBrushHover = null;
   }
-  if (mesh) {
-    mesh.userData.edgeBaseMat = mesh.material;
-    mesh.material = edgeHoverMat;
-    edgeBrushHover = mesh;
+  if (mesh && elem != null) {
+    setEdgeHover(mesh, elem, edgeHoverMat);
+    edgeBrushHover = { mesh, elem };
     renderer.domElement.style.cursor = 'pointer';
   } else if (edgeBrush) {
     renderer.domElement.style.cursor = 'crosshair';
@@ -8486,9 +8525,10 @@ function edgeApplyState(node, json) {
 }
 
 /** Клик кистью: назначить/заменить (Alt — снять), одна запись истории. */
-function applyEdgeBrushAt(mesh, remove) {
+function applyEdgeBrushAt(hit, remove) {
+  const mesh = hit && hit.object;
   const node = mesh && mesh.userData.node;
-  const e = mesh && mesh.userData.edge;
+  const e = hit && (hit.edge || (mesh && mesh.userData.edge));
   if (!node || !node.panel || !e) return false;
   const before = JSON.stringify(node.panel.butts || []);
   const saved = JSON.parse(before);
@@ -8817,53 +8857,31 @@ function renderFrame() {
      проекции), а деталь в сцене изолирована — один меш, а не тысячи. */
   const cam = st.activeCam;
   // двухпроходный рендер нужен режимам СО СКРЫТЫМИ рёбрами (рентген,
-  // технический): препроход пишет z-буфер, пунктир скрытых живёт на GreaterDepth
+  // технический): препроход пишет z-буфер, пунктир скрытых живёт на GreaterDepth.
+  // Технический — непрозрачные грани с depthWrite, препроход не нужен.
+  // Рентген: грани полупрозрачные (depthWrite:false) ⇒ нужен depth-prepass.
   const hiddenEdges = edgePlan(viewMode, false, null).hidden;
-  if (!hiddenEdges) { renderer.render(scene, cam); return; }
+  const needPrepass = hiddenEdges && viewMode === 'xray';
+  if (!needPrepass) { renderer.render(scene, cam); return; }
   // ПЕРЕСЧЁТ видимости граней (до препрохода: он читает z-буфер, а материалы
-  // уже должны быть с правильной прозрачностью) — только в рентгене.
+  // уже должны быть с правильной прозрачностью).
   if (viewMode === 'xray') { try { xrayFacets.update(cam, performance.now()); } catch (e) { /* не ломаем рендер */ } }
-  // Скрытые/технические меши (тела сверлений holeBody, невидимые зоны выбора
-  // fastenerAnchor, оверлеи операций/ошибок) НЕ должны писать глубину в
-  // препасс: иначе в рентгене/ч-б (два прохода, панели с depthTest) они
-  // вырезают в z-буфере «чёрные» силуэты фурнитуры поверх панелей.
-  const hiddenLines = [];
-  st.modelGroup.traverse(o => {
-    const ud = o.userData || {};
-    if (!o.visible) return;
-    if (o.isLine && !ud.op) { hiddenLines.push(o); o.visible = false; return; }
-    if ((ud.holeBody || ud.fastenerAnchor || ud.op || ud.issue) && (o.isMesh || o.isLine || o.isPoints || o.isSprite)) {
-      hiddenLines.push(o);
-      o.visible = false;
-    }
-  });
+  // Препроход идёт ТОЛЬКО по слою PREPASS_LAYER (меши тел: панели, кромки,
+  // фурнитура): линии/скрытые зоны/оверлеи/ручки его не пишут, а лежат на
+  // обычном слое. Раньше renderFrame на КАЖДЫЙ кадр обходил всю сцену и
+  // дёргал visible у сотен линий/оверлеев — при орбите это заметный CPU.
+  const prevMask = cam.layers.mask;
   const prevOverride = scene.overrideMaterial;
+  cam.layers.set(PREPASS_LAYER);
   scene.overrideMaterial = depthPrepassMat;
-  // В препасс глубины идёт ТОЛЬКО модель: иначе ручки gumball/контуров тоже
-  // пишут глубину (overrideMaterial действует на всю сцену), и скрытые рёбра
-  // за ними не проходят z-тест — вокруг ручек появляется «тень»/дырка в
-  // пунктире в рентгене и техническом (ч/б) режимах.
-  const auxVis = [];
-  for (const c of scene.children) {
-    if (c.isLight || c === st.modelGroup) continue;
-    auxVis.push([c, c.visible]);
-    c.visible = false;
-  }
   renderer.autoClear = false;
-  // renderer.clear() здесь НЕ нужен: scene.background — Color, three принудительно
-  // чистит цвет+глубину в начале КАЖДОГО render() (forceClear). На WebGPU же
-  // clear() вне render() — это лишняя презентация пустого кадра на канвас.
-  // ПРЕПРОХОД: глубина с нуля — только объёмы одним шейдером (линии скрыты).
+  // ПРЕПРОХОД: глубина с нуля — только тела одним шейдером.
   renderer.autoClearDepth = true;
-  // Сбой внутри render() (например, текстура с image === null на WebGPU) не
-  // должен оставлять сцену в промежуточном состоянии: overrideMaterial и
-  // скрытые линии восстанавливаем ВСЕГДА.
   try {
     renderer.render(scene, cam);
   } finally {
+    cam.layers.mask = prevMask;
     scene.overrideMaterial = prevOverride;
-    for (const o of hiddenLines) o.visible = true;
-    for (const [c, v] of auxVis) c.visible = v;
   }
   // ОСНОВНОЙ КАДР: глубину очищать НЕЛЬЗЯ — в ней лежит z-буфер препрохода.
   // Причина: у сцены есть scene.background (Color) ⇒ three.js принудительно
@@ -9245,7 +9263,7 @@ function buildViewerApi() {
     edgeAt: (x, y) => {
       const h = edgeMeshAt(x, y);
       if (!h) return null;
-      const e = h.object.userData.edge || {};
+      const e = h.edge || h.object.userData.edge || {};
       return { uid: h.object.userData.node && h.object.userData.node.uid, elem: e.elem, cutIndex: e.cutIndex, key: e.key };
     },
     worldMatrixArray,

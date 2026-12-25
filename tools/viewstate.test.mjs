@@ -172,7 +172,13 @@ test('perf3d(c): пунктир только в режимах со скрыты
   assert.equal(a.userData.edgesDash, null, 'в «Гранях» пунктира нет');
   refreshMeshEdges(a, 'xray');
   assert.ok(a.userData.edgesDash, 'в xray пунктир скрытых рёбер есть');
+  // пунктир — шейдером LineDashedMaterial (без геометрического размножения рёбер)
+  assert.equal(a.userData.edgesDash.material.type, 'LineDashedMaterial');
+  assert.equal(a.userData.edgesDash.material.depthFunc, THREE.GreaterDepth);
+  assert.equal(a.userData.edgesDash.material.depthWrite, false);
+  assert.ok(a.userData.edgesDash.geometry.attributes.lineDistance, 'lineDistance посчитан');
   const solid1 = a.userData.edges.geometry, dash1 = a.userData.edgesDash.geometry;
+  assert.equal(dash1, solid1, 'пунктир делит геометрию рёбер');
   refreshMeshEdges(a, 'edges');
   assert.equal(a.userData.edgesDash, null, 'возврат в «Грани» снимает пунктир');
   assert.equal(a.userData.edges.geometry, solid1, 'solid из кэша по uuid');
@@ -280,4 +286,27 @@ test('R4: wire + edgeColor красит клон, общий материал с
   assert.equal(b.material, shared, 'сосед остаётся на общем материале');
   assert.equal(shared.color.getHex(), 0xcc9900, 'общий материал не закрашен');
   disposeEdgesCache();
+});
+
+test('панель с кромками: массив материалов переживает xray и выделение', () => {
+  resetSelectionMaterials();
+  const g = new THREE.Group();
+  const face = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+  const edgeBase = new THREE.MeshStandardMaterial({ color: 0x00ff00 });
+  const a = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), [face, edgeBase]);
+  a.userData.node = { uid: 'p-arr', type: 'panel' };
+  a.userData.panelEdges = true;
+  a.userData.edgeSlotBases = [null, edgeBase];
+  g.add(a);
+  applySceneState(g, { mode: 'xray' });
+  assert.ok(Array.isArray(a.material));
+  assert.equal(a.material.length, 2);
+  assert.equal(edgeBase.transparent, false, 'базовый материал кромки не мутирован');
+  assert.equal(a.material[1].transparent, true);
+  assert.equal(a.material[1].opacity, 0.35);
+  select(a);
+  applySceneState(g, { mode: 'xray' });
+  assert.equal(a.material.length, 2, 'выделение не потеряло кромки');
+  assert.equal(a.material[0], selectionMaterial('xray'));
+  assert.equal(a.material[1].transparent, true);
 });

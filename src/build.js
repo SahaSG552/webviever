@@ -6,11 +6,22 @@ import { loadMaterialMap, resolveMaterial } from './mattex.js';
 import { applyPreset } from './ops/render-presets.js';
 import { textureUrlSoft } from './store/tex-cache.js';
 import { MODE_STYLE } from './viewmodes.js';
-import { buildEdgeLayer } from './edge-view.js';
+import { preparePanelEdges } from './edge-view.js';
 import { buildFurnitureMesh, buildFastenerFrame, buildHoleIssueOverlay, furnitureMeshForName, frameSelectionMaterial } from './furn/view.js';
+import { markPrepassMesh } from './render-layers.js';
 
 const matCache = new Map();
 const texCache = new Map();
+// Список ожидающих загрузку мешей/материалов живёт ВНЕ tex.userData:
+// THREE.Texture.clone() копирует userData через JSON.parse(JSON.stringify()),
+// а у Mesh есть toJSON() с сериализацией геометрии — одна такая копия на
+// панель раздувала heap до гигабайт и задерживала загрузку на секунды.
+const texWaiters = new WeakMap();
+// Общие клоны текстуры (url + масштаб полотна + ориентация): на MEBCOM1169
+// 1204 кромочные полосы и 240 панелей ссылались на 3 источника, но каждая
+// получала свой Texture.clone() — 1444 отдельных загрузки/mipmap (десятки ГБ
+// данных в GPU), из-за чего рендер вешал главный поток на generateMipmaps.
+const texCloneCache = new Map();
 // HIGHLIGHT (базовый материал выделения) — в src/viewstate.js, реэкспорт ниже
 
 function matFromColor(hexStr, def) {
@@ -584,24 +595,27 @@ export async function applyMaterialTextures(group, onLoad) {
     if (!tex) {
       tex = loader.load(blobUrl.get(r.url) || r.url, () => {
         // картинка пришла — только теперь вешаем текстуру на материалы
-        for (const u of tex.userData.waiters) {
+        for (const u of texWaiters.get(tex) || []) {
           if (u.material.map) u.material.map.needsUpdate = true;
           else { u.material.map = u.tex; u.material.needsUpdate = true; }
         }
-        tex.userData.waiters = [];
+        texWaiters.set(tex, []);
         if (onLoad) onLoad();
       }, undefined, () => {
         // Текстура не загрузилась: без карты панель чернела (белый color ×
         // пустая текстура). Возвращаем базовый материал.
         tex.userData.failed = true;
-        for (const u of tex.userData.waiters) {
-          if (u.mesh.userData.baseMat) u.mesh.material = u.mesh.userData.baseMat;
+        for (const u of texWaiters.get(tex) || []) {
+          if (u.mesh.userData.baseMat) {
+            if (Array.isArray(u.mesh.material)) u.mesh.material[0] = u.mesh.userData.baseMat;
+            else u.mesh.material = u.mesh.userData.baseMat;
+          }
           u.mesh.userData.texMat = false;
           u.material.dispose();
         }
-        tex.userData.waiters = [];
+        texWaiters.set(tex, []);
       });
-      tex.userData.waiters = [];   // [{mesh, material, tex}] — ждут картинку (живут на текстуре: вызовов applyMaterialTextures несколько)
+      texWaiters.set(tex, []);   // [{mesh, material, tex}] — ждут картинку
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
@@ -612,13 +626,20 @@ export async function applyMaterialTextures(group, onLoad) {
     // поэтому одно полотно на tileW×tileH мм: repeat = 1/tile. Раньше стояло
     // gs/tile (как для UV 0..1) — на панели 600 мм выходило 360 повторов.
     const tileW = r.texW || 1000, tileH = r.texH || 1000;
-    const tex2 = tex.clone();
-    tex2.needsUpdate = true;
-    tex2.repeat.set(1 / tileW, 1 / tileH);
     // Ориентация (§front-tex): в Базисе вертикальная текстура = 2,
     // горизонтальная = 1; u текстуры идёт вдоль X панели ⇒ вертикальную
     // разворачиваем на 90° (в мм-UV масштаб от поворота не зависит).
-    if (Number(node.panel.tex) === 2) tex2.rotation = Math.PI / 2;
+    const rot = Number(node.panel.tex) === 2 ? Math.PI / 2 : 0;
+    const cloneKey = r.url + '|' + tileW + '|' + tileH + '|' + rot;
+    let tex2 = texCloneCache.get(cloneKey);
+    if (!tex2) {
+      tex2 = tex.clone();
+      tex2.userData.shared = true;
+      tex2.repeat.set(1 / tileW, 1 / tileH);
+      if (rot) tex2.rotation = rot;
+      tex2.needsUpdate = true;
+      texCloneCache.set(cloneKey, tex2);
+    }
     // Текстуру вешаем ТОЛЬКО когда картинка уже загружена: у TextureLoader
     // texture.image === null до события load, а WebGPU-рендер на таком image
     // падает (image.complete у null) — и падение внутри _renderScene оставляет
@@ -627,11 +648,22 @@ export async function applyMaterialTextures(group, onLoad) {
     // поэтому image приходит и к нему.
     const material = new THREE.MeshStandardMaterial({ color: 0xffffff });
     applyPreset(material, node.panel.mat);   // M4: стекло/зеркало/металл/дерево
-    if (!o.userData.texMat) o.userData.baseMat = o.material;   // базовый материал — для отката
-    o.material = material;
+    const curFace = Array.isArray(o.material) ? o.material[0] : o.material;
+    if (!o.userData.texMat) o.userData.baseMat = curFace;   // базовый материал — для отката
+    if (Array.isArray(o.material)) {
+      const arr = o.material.slice();
+      arr[0] = material;
+      o.material = arr;
+    } else {
+      o.material = material;
+    }
     o.userData.texMat = true;
     if (tex.image) { material.map = tex2; material.needsUpdate = true; }
-    else (tex.userData.waiters ||= []).push({ mesh: o, material, tex: tex2 });
+    else {
+      let ws = texWaiters.get(tex);
+      if (!ws) { ws = []; texWaiters.set(tex, ws); }
+      ws.push({ mesh: o, material, tex: tex2 });
+    }
     n++;
   });
   return n;
@@ -709,9 +741,62 @@ export function setDraftBaseVisible(group, on) {
  * изменить выбор по объекту, зато минус ~(число сверлений − 1) линий и draw
  * call на каждый крепёж.
  */
+// Прокси слияния тел/рёбер сверлений одинаковой конфигурации: ключ —
+// геометрия+локальная матрица каждого drill (одинаковые сверления у разных
+// крепежей дают один общий BufferGeometry вместо копии на крепёж).
+const drillProxyCache = new Map();
+const DRILL_PROXY_MAX = 512;
+function drillObjKey(o) {
+  o.updateMatrix();
+  const e = o.matrix.elements;
+  let s = o.geometry.uuid;
+  for (let i = 0; i < 16; i++) s += ',' + Math.round(e[i] * 1000);
+  return s;
+}
+function mergedPositionGeometry(objs) {
+  const chunks = [];
+  let total = 0;
+  const v = new THREE.Vector3();
+  for (const o of objs) {
+    o.updateMatrix();
+    const geo = o.geometry;
+    const pos = geo.attributes.position;
+    const idx = geo.index;
+    const count = idx ? idx.count : pos.count;
+    const out = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const vi = idx ? idx.getX(i) : i;
+      v.fromBufferAttribute(pos, vi).applyMatrix4(o.matrix);
+      out[i * 3] = v.x; out[i * 3 + 1] = v.y; out[i * 3 + 2] = v.z;
+    }
+    chunks.push(out);
+    total += out.length;
+  }
+  const arr = new Float32Array(total);
+  let off = 0;
+  for (const c of chunks) { arr.set(c, off); off += c.length; }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  return g;
+}
+function drillProxyPair(holeMeshes, edgeObjs) {
+  const key = holeMeshes.map(drillObjKey).sort().join('|') + '#' + edgeObjs.map(drillObjKey).sort().join('|');
+  let rec = drillProxyCache.get(key);
+  if (rec) return rec;
+  rec = {
+    hitGeo: holeMeshes.length ? mergedPositionGeometry(holeMeshes) : null,
+    edgeGeo: edgeObjs.length ? mergedPositionGeometry(edgeObjs) : null,
+  };
+  if (drillProxyCache.size >= DRILL_PROXY_MAX) drillProxyCache.delete(drillProxyCache.keys().next().value);
+  drillProxyCache.set(key, rec);
+  return rec;
+}
+
 function compactFastenerFrame(frame) {
   if (!frame) return frame;
   const edgeObjs = [];
+  const holeMeshes = [];
+  const passthrough = [];
   for (const part of [...frame.children]) {
     const isPart = part.isGroup && !part.isMesh && !part.isLine && !part.isSprite && !part.isPoints;
     const kids = isPart ? [...part.children] : [part];
@@ -723,46 +808,52 @@ function compactFastenerFrame(frame) {
         // visible=false idempotentен и снимает draw call во всём кадре.
         if (c.material && !Array.isArray(c.material)) c.material.visible = false;
         c.visible = partVisible && c.visible !== false;
-        frame.add(c);
+        holeMeshes.push(c);
       } else if (c.isLine && ud.furnitureEdge) {
         c.visible = partVisible && c.visible !== false;
         edgeObjs.push(c);
       } else {
-        frame.add(c);
+        passthrough.push(c);
       }
     }
     if (isPart) frame.remove(part);
   }
-  if (edgeObjs.length === 1) {
-    frame.add(edgeObjs[0]);
-  } else if (edgeObjs.length > 1) {
-    const lines = new THREE.LineSegments(mergeLineGeometries(edgeObjs), edgeObjs[0].material);
+  for (const c of passthrough) frame.add(c);
+  if (holeMeshes.length <= 1 && edgeObjs.length <= 1) {
+    for (const c of holeMeshes) frame.add(c);
+    for (const c of edgeObjs) frame.add(c);
+    return frame;
+  }
+  // Несколько сверлений: один proxy-меш (выбор/raycast) + одни слитые рёбра
+  // на крепёж; геометрии кэшируются по конфигурации сверлений.
+  const rec = drillProxyPair(holeMeshes, edgeObjs);
+  if (holeMeshes.length) {
+    const proxy = new THREE.Mesh(rec.hitGeo, holeMeshes[0].material);
+    proxy.userData.furnitureFrame = true;
+    proxy.userData.holeBody = true;
+    proxy.userData.node = frame.userData.node || holeMeshes[0].userData.node;
+    proxy.visible = holeMeshes.every(o => o.visible !== false);
+    proxy.matrixAutoUpdate = false;
+    frame.add(proxy);
+  }
+  if (edgeObjs.length) {
+    const lines = new THREE.LineSegments(rec.edgeGeo, edgeObjs[0].material);
     lines.userData.furnitureEdge = true;
     lines.visible = edgeObjs.every(o => o.visible);
+    lines.matrixAutoUpdate = false;
     frame.add(lines);
   }
   return frame;
 }
 
-/** Слить геометрию линий в один буфер позиций (локальные трансформы запекаются). */
-function mergeLineGeometries(objs) {
-  const chunks = [];
-  let total = 0;
-  for (const o of objs) {
-    o.updateMatrix();
-    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
-    g.applyMatrix4(o.matrix);
-    const arr = g.attributes.position.array;
-    chunks.push(arr);
-    total += arr.length;
-    g.dispose();
+function markDepthMeshes(obj, node) {
+  for (const c of obj.children || []) {
+    const cn = c.userData && c.userData.node;
+    if (cn && cn !== node) continue; // дочерний узел модели пометит свой buildNode
+    const ud = c.userData || {};
+    if (c.isMesh && !ud.holeBody && !ud.fastenerAnchor && !ud.op && !ud.issue) markPrepassMesh(c);
+    if (c.children && c.children.length) markDepthMeshes(c, node);
   }
-  const pos = new Float32Array(total);
-  let off = 0;
-  for (const arr of chunks) { pos.set(arr, off); off += arr.length; }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  return geo;
 }
 
 export function buildNode(n, parent) {
@@ -825,10 +916,12 @@ export function buildNode(n, parent) {
 
   if (n.type === 'panel' && n.panel) {
     const mesh = extrudeMesh(n.panel.contour, n.panel.thickness, nodeMat(n, n.panel.matColor, 0xb8a89a));
-    if (mesh) { mesh.userData.node = n; o.add(mesh); }
-    // полосы кромок — отдельный слой (не BREP), строится из panel.butts
-    const edges = buildEdgeLayer(n.panel, n);
-    if (edges) o.add(edges);
+    if (mesh) {
+      mesh.userData.node = n;
+      o.add(mesh);
+      // кромки — покрытие торцов самой геометрии панели (без отдельных мешей)
+      try { preparePanelEdges(mesh, n); } catch (e) { /* кромки не должны ронять сборку */ }
+    }
     // проблемные отверстия (валидация фурнитуры) — красный/янтарный контур
     for (const h of (n.panel.holes || [])) {
       const issue = buildHoleIssueOverlay(h, n.panel.thickness);
@@ -898,6 +991,7 @@ export function buildNode(n, parent) {
   }
 
   for (const c of n.children || []) buildNode(c, o);
+  markDepthMeshes(o, n);
   // CSG-булева операция (1004): дети-экструзии построены по частям (fallback);
   // если операндов ≥2 — реальная булева в BREP-воркере, части скрываются,
   // показывается результат. Сбой — молча остаёмся на частях (§L8 unknown-log).
@@ -923,6 +1017,7 @@ function fireCsgBrep(n, o) {
         if (c && (c.type === 'extrusion' || (c.type === 'csg' && c.csgType !== undefined))) g.visible = false;
       }
       const mesh = new THREE.Mesh(partGeometry(r.verts, r.tris, 0.1), nodeMat(n, matColor, 0xb8a89a));
+      markPrepassMesh(mesh);
       mesh.userData.node = n;
       o.add(mesh);
     });
@@ -971,6 +1066,10 @@ export function collectCsgOps(o, root) {
  */
 export function applyModeProps(mat, mode, selected) {
   if (!mat) return;
+  if (Array.isArray(mat)) {
+    for (const m of mat) applyModeProps(m, mode, selected);
+    return;
+  }
   const st = (MODE_STYLE[mode] || MODE_STYLE.shade);
   const p = selected ? st.sel : st.mesh;
   mat.wireframe = !!p.wireframe;
@@ -1019,7 +1118,14 @@ export function highlight(obj, mode) {
       o.material = _draftSelMaterial(o);
       continue;
     }
-    if (o.material !== sel) {
+    if (Array.isArray(o.material)) {
+      // панель с кромками: материал — массив [лицо, ...грани кромок];
+      // выделение меняет только лицо, кромки остаются видны
+      if (o.material[0] !== sel) {
+        if (!o.userData.origMat) o.userData.origMat = o.material;
+        o.material = [sel, ...o.material.slice(1)];
+      }
+    } else if (o.material !== sel) {
       o.userData.origMat = o.material;
       // Каркас фурнитуры остаётся каркасом и в выделении (иначе клик по
       // проволочной фурнитуре превращал её в сплошной цилиндр поверх панели).

@@ -49,6 +49,7 @@
 | `docs/agents/render3d-plan.md` | 3D-движок: отображение и интерактив — аудит, визуальное состояние (`src/viewstate.js`), план R0–R4 (режимы/перфоманс) |
 | `docs/agents/improvements-todo.md` | чек-лист улучшений: батчинг (R8), BREP-пул, X-Ray, дерево, манипуляции; волны 1–3 |
 | `docs/agents/store-cache.md` | локальный кэш (IndexedDB + OPFS): слой store, снапшот папки скриптов (refresh 17с→1.3с), «Недавние» из кэша, текстуры материалов, панель кэша |
+| `docs/agents/perf-deep-optimization.md` | глубокая оптимизация 3D и OPFS (2026-12-25): утечка Texture.clone/waiters, LineDashedMaterial для скрытых рёбер, proxy одинаковых сверлений, препроход по слоям, слабые стороны OPFS и план |
 | `docs/agents/graphify.md` | граф проекта: правило «в конце большой задачи — сделать graphify» + инструкция агенту по навигации (`query`/`explain`/`affected`/`path`/`god-nodes`) |
 | `docs/VIEWER-MCP.md` | мост агент ↔ вьювер (spec, инструменты) |
 | `docs/basis-drawing-reference.md` | эталон оформления чертежей БАЗИС-Мебельщика |

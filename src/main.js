@@ -5382,11 +5382,9 @@ function openSketchFor(n, fname) {
      панорама, разворот на противоположную грань). Владелец камеры — 3D. */
   const corners = worldCornersOfPanel(n);
   const focus = center.clone();
-  const invMat = new THREE.Matrix4().compose(
-    n.pos ? new THREE.Vector3(n.pos.x, n.pos.y, n.pos.z) : new THREE.Vector3(),
-    n.quat ? new THREE.Quaternion(n.quat.x, n.quat.y, n.quat.z, n.quat.w) : new THREE.Quaternion(),
-    new THREE.Vector3(1, 1, 1)
-  ).invert();
+  // Мировая рамка панели (а не только локальные n.pos/n.quat): у панелей в
+  // повёрнутых модулях/блоках родитель тоже трансформирован.
+  const invMat = new THREE.Matrix4().compose(basis.origin, basis.quat, new THREE.Vector3(1, 1, 1)).invert();
   const toPanelMm = w => { const p = w.clone().applyMatrix4(invMat); return { x: p.x, y: p.y }; };
   let baseHalf = 0;
   const canvasAspect = () => {
@@ -5526,10 +5524,13 @@ renderer.domElement.addEventListener('dblclick', e => {
     let fname = 'top';
     if (hit.face) {
       const nrm = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize();
-      if (n.quat) {
-        const q = new THREE.Quaternion(n.quat.x, n.quat.y, n.quat.z, n.quat.w).invert();
-        nrm.applyQuaternion(q);
-      }
+      // Нормаль к локальной СК панели: n.quat — только относительно родителя;
+      // у панелей внутри повёрнутых модулей/блоков родитель тоже повёрнут,
+      // поэтому берём мировую рамку узла через partBasis (иначе нормаль
+      // пластей уезжает в left/right и даблклик отказывает «пласти A и B»).
+      const basis = partBasis(n, st.currentModel && st.currentModel.root);
+      const q = basis.quat.clone().invert();
+      nrm.applyQuaternion(q);
       fname = faceOfNormal({ x: nrm.x, y: nrm.y, z: nrm.z });
     }
     /* РЕДАКТИРУЮТСЯ ТОЛЬКО ПЛАСТИ A и B: торец — просмотр (требование §2.8). */

@@ -906,7 +906,11 @@ export function buildNode(n, parent) {
     const geo = draftGeometry(n);
     const isBase = DRAFT_BASE_TYPES.has(n.type);
     if (geo) {
-      const mat = draftMat(n.type);
+      // СВОЙ материал на узел (не общий на тип): иначе стиль/подсветка одного
+      // узла «протекает» на все узлы того же типа. Батч чертёжных линий
+      // группирует клоны по draftBatchKey (см. src/draft-batch.js).
+      const mat = draftMat(n.type).clone();
+      mat.userData = { draftBatchKey: n.type };
       const line = new THREE.LineSegments(geo, mat);
       line.userData.node = n;
       line.userData.draft = true;

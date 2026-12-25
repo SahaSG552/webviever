@@ -111,7 +111,8 @@ function buildState(root, prev) {
   const byMat = new Map();
   for (const r of records) {
     if (!r.active || !r.mat) continue;
-    const key = r.mat.uuid || r.mat;
+    const bk = r.mat.userData && r.mat.userData.draftBatchKey;
+    const key = bk ? 'k:' + bk : (r.mat.uuid || r.mat);
     if (!byMat.has(key)) byMat.set(key, { mat: r.mat, recs: [], total: 0, arr: null, attr: null });
     const e = byMat.get(key);
     e.recs.push(r);

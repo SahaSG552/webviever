@@ -9,6 +9,7 @@ import { isB3d, statsFromTree } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
 import { markSchemes } from './furn/scheme.js';
 import { updateFurnitureLineBatches, markFurnitureLinesStateDirty, setFurnitureLinesExplicitDirty } from './furn/line-batch.js';
+import { updateDraftLineBatches, markDraftLinesStateDirty } from './draft-batch.js';
 setFurnitureLinesExplicitDirty(true);
 import { saveB3dBytes, verifyB3dRoundTrip } from './b3d/save.js';
 import { buildScene, buildNode, highlight, shapeFromContour, setDraftVisible, setDraftBaseVisible, applyMaterialTextures, sizeTextSprite } from './build.js';
@@ -17,7 +18,7 @@ import { initSaveB3d, isB3dDoc, writeModelFile, bytesB64, modelPreviewPng, build
 import { SEL_EDGE_COLOR, kindOfNode, NODE_KIND, edgePlan } from './viewmodes.js';
 import {
   applySceneState, applySelectedState, resetSelectionMaterials, refreshMeshEdges,
-  dashedSegsFromEdges, disposeEdgesCache, setFastEdges, disposeSubtreeMaterials,
+  dashedSegsFromEdges, disposeEdgesCache, setFastEdges, disposeSubtreeMaterials, prewarmEdgesCache,
 } from './viewstate.js';
 import { collectSceneNodes, cameraOf, sceneSignature, normalizeNode, occludes } from './xray.js';
 import { syncNodeTransform, rebuildNodeInPlace, planChangedNodes, meshOf, syncSceneTree, stampSceneSignatures, refireCsgResults } from './scene-sync.js';
@@ -1526,6 +1527,7 @@ function setVisOp(nodes, vis) {
     }
     paintVisBulk(treeEl, withAncestors(nodes)); // один проход: узлы + глаза ◐ у предков
     markFurnitureLinesStateDirty();
+    markDraftLinesStateDirty();
     if (pickedNodes().some(n => nodes.includes(n))) showInfo(pickedNodes().length === 1 ? pickedNodes()[0] : pickedNodes());
     refreshHiddenBox();
     xrayFacets.invalidate();   // состав сцены изменился ⇒ пересчёт видимости граней
@@ -1538,6 +1540,7 @@ function setVisOp(nodes, vis) {
     }
     paintVisBulk(treeEl, withAncestors(nodes));
     markFurnitureLinesStateDirty();
+    markDraftLinesStateDirty();
     if (pickedNodes().some(n => nodes.includes(n))) showInfo(pickedNodes().length === 1 ? pickedNodes()[0] : pickedNodes());
     refreshHiddenBox();
     xrayFacets.invalidate();   // откат видимости тоже меняет состав сцены
@@ -8163,6 +8166,10 @@ function loadModel(model, name, b3dBytes) {
   let meshes = 0;
   st.modelGroup.traverse(o => { if (o.isMesh) meshes++; });
   setStats(`парсинг ${tParse | 0} мс · сборка ${tBuild | 0} мс`);
+  prewarmEdgesCache(st.modelGroup, { isPaused: () => userInteracting });
+  if (typeof renderer.compileAsync === 'function') {
+    renderer.compileAsync(scene, st.activeCam).catch(() => {});
+  }
   // Замер фаз открытия — в консоль: по большой модели видно, где уходит время
   // (парсинг .b3d / сборка сцены / сборка BREP).
   console.log(`[load] ${name || ''}: парсинг ${tParse | 0} мс · сборка сцены ${tBuild | 0} мс · мешей ${meshes}`);
@@ -8933,7 +8940,10 @@ const depthPrepassMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWr
 function renderFrame() {
   /* В 2D-режиме 3D-сцену рисуем: 2D-слой лежит ПОВЕРХ детали (режим поворота
      проекции), а деталь в сцене изолирована — один меш, а не тысячи. */
-  if (st.modelGroup) updateFurnitureLineBatches(st.modelGroup);
+  if (st.modelGroup) {
+    updateFurnitureLineBatches(st.modelGroup);
+    updateDraftLineBatches(st.modelGroup);
+  }
   const cam = st.activeCam;
   // двухпроходный рендер нужен режимам СО СКРЫТЫМИ рёбрами (рентген,
   // технический): препроход пишет z-буфер, пунктир скрытых живёт на GreaterDepth.

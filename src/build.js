@@ -10,6 +10,7 @@ import { preparePanelEdges } from './edge-view.js';
 import { buildFurnitureMesh, buildFastenerFrame, buildHoleIssueOverlay, furnitureMeshForName, frameSelectionMaterial } from './furn/view.js';
 import { markPrepassMesh } from './render-layers.js';
 import { markFurnitureLinesChanged, markFurnitureLinesStateDirty } from './furn/line-batch.js';
+import { markDraftLinesChanged, markDraftLinesStateDirty } from './draft-batch.js';
 
 const matCache = new Map();
 const texCache = new Map();
@@ -328,9 +329,11 @@ import {
 const draftMats = new Map();
 function draftMat(kind) {
   if (!draftMats.has(kind)) {
-    draftMats.set(kind, new THREE.LineBasicMaterial({
+    const m = new THREE.LineBasicMaterial({
       color: DRAFT_COLORS[kind] || 0x9aa3b0, transparent: true, opacity: 0.9,
-    }));
+    });
+    m.userData.shared = true;
+    draftMats.set(kind, m);
   }
   return draftMats.get(kind);
 }
@@ -708,6 +711,7 @@ export function setDraftVisible(group, on) {
     o.visible = base ? (o.userData.draftBaseOn !== false) : !!on;
     if (o.visible) n++;
   });
+  markDraftLinesStateDirty();
   return n;
 }
 
@@ -724,6 +728,7 @@ export function setDraftBaseVisible(group, on) {
     o.visible = !!on;
     if (o.visible) n++;
   });
+  markDraftLinesStateDirty();
   return n;
 }
 
@@ -901,9 +906,7 @@ export function buildNode(n, parent) {
     const geo = draftGeometry(n);
     const isBase = DRAFT_BASE_TYPES.has(n.type);
     if (geo) {
-      // СВОЙ материал на узел (не общий на тип): иначе стиль/подсветка одного
-      // узла «протекает» на все узлы того же типа.
-      const mat = draftMat(n.type).clone();
+      const mat = draftMat(n.type);
       const line = new THREE.LineSegments(geo, mat);
       line.userData.node = n;
       line.userData.draft = true;
@@ -913,6 +916,7 @@ export function buildNode(n, parent) {
       // дополнительный (размеры, контуры) — по переключателю «Чертёж».
       line.visible = isBase;
       o.add(line);
+      markDraftLinesChanged();
     }
     // 3D-размер: подпись значением расстояния (в .b3d текста нет — рисуем сами,
     // docs/agents/drawing-entities.md: текст = val = size)
@@ -1138,6 +1142,7 @@ export function highlight(obj, mode) {
   }
   window.__picked = arr;
   markFurnitureLinesStateDirty();
+  markDraftLinesStateDirty();
   for (const o of arr) {
     if (o.userData.op || o.userData.issue) continue; // оверлей операции/ошибки не подсвечиваем
     // Тело сверления (fast.drill) — только рёбра: меш остаётся прозрачным и в

@@ -31,6 +31,7 @@ import { xrayMaterialState, applyXrayMaterial } from './xray.js';
 import { frameSelectionMaterial, resetFrameSelectionMaterial } from './furn/view.js';
 import { edgeSlotMaterial } from './edge-view.js';
 import { markFurnitureLinesStateDirty } from './furn/line-batch.js';
+import { markDraftLinesStateDirty } from './draft-batch.js';
 
 // ─────────────────────── материалы выделения (по режиму) ───────────────────────
 
@@ -347,9 +348,24 @@ function applyFaceMatState(o, ud, mt, ctx) {
   const mode = ctx.mode;
   const kind = kindOfSceneObject(o);
   applyPropsGuarded(mt, modeMaterialProps(mode, kind));
-  // технический режим: гасим текстуру (map) — ч/б вид без полотна БД
+  // технический режим: гасим текстуру (map) — ч/б вид без полотна БД.
+  // Общий материал texMatCache нельзя мутировать (иначе map пропадёт у других
+  // панелей при удалении первой): подменяем на baseMat или клон.
   if (mode === 'tech') {
-    if (mt.map && !ud.techMap) { ud.techMap = mt.map; mt.map = null; mt.needsUpdate = true; }
+    if (mt.map && !ud.techMap) {
+      if (mt.userData && mt.userData.shared) {
+        ud.techTexMat = mt;
+        mt = ud.baseMat || mt.clone();
+        if (mt.map) { mt = mt.clone(); mt.map = null; }
+      } else {
+        ud.techMap = mt.map;
+        mt.map = null;
+        mt.needsUpdate = true;
+      }
+    }
+  } else if (ud.techTexMat) {
+    mt = ud.techTexMat;
+    delete ud.techTexMat;
   } else if (ud.techMap) {
     mt.map = ud.techMap; delete ud.techMap; mt.needsUpdate = true;
   }
@@ -478,7 +494,51 @@ export function applySceneState(group, ctx) {
     if (applyObjectState(o, ctx) !== null) n++;
   });
   markFurnitureLinesStateDirty();
+  markDraftLinesStateDirty();
   return n;
+}
+
+let prewarmToken = 0;
+/**
+ * Фоновый прогрев кэша EdgesGeometry порциями по budgetMs, чтобы первое
+ * переключение в режим «С рёбрами» не блокировало главный поток.
+ */
+export function prewarmEdgesCache(group, opts = {}) {
+  const token = ++prewarmToken;
+  if (!group || fastEdges) return () => {};
+  const budgetMs = opts.budgetMs || 6;
+  const isPaused = opts.isPaused || (() => false);
+  const geos = [];
+  const seen = new Set();
+  group.traverse(o => {
+    if (!o.isMesh || !o.geometry) return;
+    const n = o.userData && o.userData.node;
+    if (!n || kindOfNode(n) !== NODE_KIND.SOLID) return;
+    const g = o.geometry;
+    if (!seen.has(g.uuid) && !edgesGeoCache.has(g.uuid)) {
+      seen.add(g.uuid);
+      geos.push(g);
+    }
+  });
+  if (!geos.length) return () => {};
+  let idx = 0;
+  const schedule = (typeof requestIdleCallback === 'function')
+    ? (fn) => requestIdleCallback(fn, { timeout: 120 })
+    : (fn) => setTimeout(fn, 16);
+  const step = () => {
+    if (token !== prewarmToken || fastEdges) return;
+    if (isPaused()) { schedule(step); return; }
+    const t0 = performance.now();
+    while (idx < geos.length && (performance.now() - t0) < budgetMs) {
+      const g = geos[idx++];
+      if (g && !edgesGeoCache.has(g.uuid)) {
+        try { edgesGeoCache.set(g.uuid, { solid: new THREE.EdgesGeometry(g, 25), dash: null }); } catch {}
+      }
+    }
+    if (idx < geos.length) schedule(step);
+  };
+  schedule(step);
+  return () => { if (token === prewarmToken) prewarmToken++; };
 }
 
 /**

@@ -21,6 +21,7 @@ import { buildNode } from './build.js';
 import { markRenderDirty } from './render-scheduler.js';
 import { dropEdgesCacheFor, disposeSubtreeMaterials } from './viewstate.js';
 import { markFurnitureLinesChanged, markFurnitureLinesMoved } from './furn/line-batch.js';
+import { markDraftLinesChanged, markDraftLinesMoved } from './draft-batch.js';
 
 /**
  * Обновить трансформ группы узла по модели (позиция + кватернион).
@@ -52,6 +53,7 @@ export function syncNodeTransform(obj, node) {
   if (!changed) return false;
   obj.updateMatrix();
   markFurnitureLinesMoved();
+  markDraftLinesMoved();
   markRenderDirty();
   return true;
 }
@@ -114,6 +116,7 @@ export function rebuildNodeInPlace(node, objByUid) {
   dropEdgesCacheFor(old); // исходные геометрии умерли — их рёбра из кэша вслед
   const fresh = buildNode(node, parent);
   markFurnitureLinesChanged();
+  markDraftLinesChanged();
   if (!fresh) return null;                 // узел скрыт — объекта нет
   // buildNode добавил объект в конец списка детей — вернуть на прежнее место
   const at = parent.children.indexOf(fresh);
@@ -276,6 +279,7 @@ function dropSubtree(obj, objByUid, removed) {
   obj.traverse(d => { if (d.geometry) d.geometry.dispose(); });
   disposeSubtreeMaterials(obj); // perf3d(d): per-node клоны удалённого поддерева
   markFurnitureLinesChanged();
+  markDraftLinesChanged();
 }
 
 function placeAt(parent, obj, index) {

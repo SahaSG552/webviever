@@ -75,7 +75,7 @@ export function createDiagPanel() {
     backendBtn.onclick = () => {
       try {
         if (webgpu) localStorage.setItem('bv.backend', 'webgl');
-        else localStorage.setItem('bv.backend', 'webgpu');
+        else localStorage.removeItem('bv.backend');
       } catch (e) { /* приватный режим — переключит ?backend= */ }
       const u = new URL(location.href);
       u.searchParams.delete('backend');

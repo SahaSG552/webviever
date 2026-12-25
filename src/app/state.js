@@ -17,10 +17,9 @@ export const st = {
   activeCam: null,
 };
 
-// Рендерер: WebGL2 по умолчанию (замер MEBCOM1169 после батчинга: 60 fps в
-// shade/xray; WebGPU на Intel Arc 140T в xray даёт пики 50 мс). WebGPU — по
-// явному выбору: ?backend=webgpu или localStorage bv.backend=webgpu; ?backend=webgl
-// или bv.backend=webgl — принудительно WebGL2.
+// Рендерер: WebGPU по умолчанию (3D-бэкенд three@0.186, классы — те же
+// three.core, что у 'three'), фолбэк WebGL2 при недоступности/ошибке init.
+// Откат без кода: ?backend=webgl или localStorage bv.backend=webgl.
 // preserveDrawingBuffer:false — дешевле композит; все места снимка
 // (sceneSnapshot/mcp snapshot/modelPreviewPng) рендерят синхронно перед
 // toDataURL в той же задаче, поэтому буфер ещё жив.
@@ -72,8 +71,8 @@ async function createRenderer() {
   const q = new URLSearchParams(location.search).get('backend');
   let stored = null;
   try { stored = localStorage.getItem('bv.backend'); } catch (e) {}
-  const wantWebgpu = q === 'webgpu' || (!q && stored === 'webgpu');
-  if (wantWebgpu && typeof navigator !== 'undefined' && navigator.gpu) {
+  const wantWebgl = q === 'webgl' || (!q && stored === 'webgl');
+  if (!wantWebgl && typeof navigator !== 'undefined' && navigator.gpu) {
     try {
       // Софтовый WebGPU (SwiftShader в headless/RDP/VM, --disable-gpu) —
       // init проходит, а буферы/пайплайны дохнут молча: кадр пуст. Для него
@@ -85,10 +84,15 @@ async function createRenderer() {
       if (/swiftshader|software/i.test(adapterDesc)) throw new Error('софтовый WebGPU-адаптер: ' + adapterDesc.trim());
       const W = await import('three/webgpu');
       threeWebgpu = W;
-      const r = new W.WebGPURenderer({ antialias: true, powerPreference: 'high-performance', adapter });
+      // alpha:false и UnsignedByteType — как у WebGLRenderer: по умолчанию
+      // WebGPURenderer рисует в прозрачный premultiplied-канвас (alpha:true)
+      // и выполняет output-конверсию sRGB отдельным проходом через
+      // промежуточный RGBA16F-таргет (HalfFloatType). RGBA8-таргета достаточно
+      // для плоского рендера (toneMapping=NoToneMapping) и он дешевле.
+      const r = new W.WebGPURenderer({ antialias: true, alpha: false, outputBufferType: THREE.UnsignedByteType, powerPreference: 'high-performance', adapter });
       await r.init();
       // WebGPURenderer молча уходит на WebGLBackend без адаптера; тогда это
-      // обычный WebGL2, и выгоднее честный WebGLRenderer (сечение, DPR-жест).
+      // обычный WebGL2, и выгоднее честный WebGLRenderer (сечение, on-demand).
       if (!r.backend || r.backend.isWebGPUBackend !== true) throw new Error('WebGPURenderer на WebGL2-бэкенде');
       if (!(await probeWebgpuFrame(W, r))) throw new Error('probe: пустой кадр (битый/SwiftShader бэкенд)');
       r.setSize(innerWidth, innerHeight);

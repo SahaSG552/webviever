@@ -167,8 +167,9 @@ proxy-мешей на все 200 крепежей (было 200 из `EdgesGeome
   (нужно учесть per-mesh `techMap`/wire-перекраску в `viewstate` —
   copy-on-write).
 - Батчинг (`BatchedMesh`/`InstancedMesh`) панелей — не делали: рёбра
-  фурнитуры сняты постоянным батчингом (§3.3), после чего WebGL2 держит 60 fps;
-  для мешей понадобится реестр uid→instance и id-цвета в `pickgpu`.
+  фурнитуры сняты постоянным батчингом (§3.3), но остаются 1049 вызовов
+  базового слоя чертежа, 235 якорей, ~1194 меша; для панелей понадобится
+  реестр uid→instance и id-цвета в `pickgpu`.
 - KTX2/Basis для текстур — меньше VRAM на больших моделях.
 - `xrayFacets` периодически собирает все узлы сцены (`collectSceneNodes`) для
   подписи состава; можно инкрементально обновлять подпись по событиям
@@ -216,20 +217,24 @@ XML/.b3d не тронуты.
 Итог на MEBCOM1169: 281/281 панель, 0 ошибок BREP; `appErrors` сбрасывается на
 новой модели (раньше статус копил 60 ошибок за сессию).
 
-## 3.3 Интерактив MEBCOM1169: постоянный батчинг рёбер фурнитуры (2026-12-25)
+## 3.3 Интерактив MEBCOM1169: батчинг рёбер фурнитуры, WebGPU-настройки, пустой canvas (2026-12-25)
 
-Замер на железе (Intel Arc 140T D3D11, 1600×950, 281 панель / 2048 крепежей):
-упор **не в fill-rate/DPR** (DPR2 почти не меняет время кадра), а в **CPU
-draw-call bound**: до батчинга 3242 Mesh + 3181 LineSegments, ~4.5 тыс.
-вызовов WebGL2 (shade ~23–46 мс/кадр, xray ~50–78 мс). Атрибуция: 2048
-крепежей = ~1 LineSegments каждый (1813 видимых `furnitureEdge` + 235 якорей),
-базовый слой чертежа (`limits`/`line3d`) = 1049 вызовов (виден всегда by
-design), панели 281×2 material groups = 562, extrusion ~557, importmesh 84,
-остальные линии ~319.
+Железо: Intel Arc 140T (WebGL2 — ANGLE D3D11, WebGPU — Intel xe-lpg), 1600×950,
+`bv.fast=0`, 281 панель / 2048 крепежей. Замеры должны идти с реальной орбитой:
+drag стартует по панели и проверяется смена `camera.position`. Ранние цифры
+«60 fps» были недействительны — drag в тесте попадал в окно «Скрипты» или на
+пустое место (рамка выбора), камера не вращалась.
 
-LOD-скрытие линий на время жеста проверено (shade 17.2 мс / xray 26.7 мс на
-WebGPU), но **отклонено**: требование владельца — не скрывать объекты/линии при
-орбите; код LOD удалён (`f750372`), `setGestureDetail` не возвращать.
+Атрибуция (WebGL2, fast off): 3242 Mesh + 3181 LineSegments; shade **4466**
+вызовов, xray **6523**. 1813 `furnitureEdge` + 235 якорей, базовый слой чертежа
+`draftBase` 1049 (`limits`/`line3d`, виден всегда by design), панели 281,
+extrusion 637, csg 76, importmesh 84+84, остальное ~116. Упор — CPU draw calls;
+на HiDPI добавляется fill-rate (DPR1.5 заметно утяжеляет кадр у обоих
+бэкендов; прежнее «DPR не важен» неверно).
+
+LOD-скрытие линий на время жеста проверено, но **отклонено**: требование
+владельца — не скрывать объекты/линии при орбите; код LOD удалён (`f750372`),
+`setGestureDetail` не возвращать.
 
 Сделано — постоянный батчинг **без скрытия**:
 - **`src/furn/line-batch.js`**: все видимые `LineSegments` с
@@ -242,18 +247,36 @@ WebGPU), но **отклонено**: требование владельца �
   только изменившиеся диапазоны (`markFurnitureLinesMoved`), при структурных
   правках/видимости батч пересобирается лениво в начале кадра
   (`updateFurnitureLineBatches`). Хуки: `buildNode`, `rebuildNodeInPlace`,
-  `dropSubtree`, `syncNodeTransform`, `renderFrame`. Видимость самих
-  источников и `panel.butts`/XML/`.b3d` не затронуты. Итог MEBCOM1169:
-  1813 источников → 3 вызова; WebGL2 shade 4466→2656 вызовов, xray 2937
-  (было ~2–3 тыс. сверху). Живой drag на hardware: WebGL2 shade 16.7 мс p50
-  (60 fps), xray 16.7 мс p50 (60 fps, единичные пики до 50–100 мс); WebGPU
-  shade 16.7 мс p50, xray p50 16.7 / p90 50 мс.
-- **WebGL2 по умолчанию** (`src/app/state.js`): WebGPU включается явно
-  `?backend=webgpu` или `localStorage bv.backend=webgpu` (кнопка в
-  «Диагностике»), `bv.backend=webgl`/`?backend=webgl` — принудительно WebGL2.
-  Проверка реального адаптера и `r.backend.isWebGPUBackend === true` осталась:
-  без неё WebGPURenderer молча уходил на WebGL2-бэкенд. На WebGPU xray после
-  батчинга всё ещё даёт пики (p90 50 мс), поэтому по умолчанию WebGL2.
+  `dropSubtree`, `syncNodeTransform`, `renderFrame`. Видимость источников и
+  `panel.butts`/XML/`.b3d` не затронуты. Итог MEBCOM1169 (fast off):
+  1813 источников → 3 вызова; WebGL2 shade **4466→2656**, xray **6523→4713**.
+  `renderer.info.render.calls` у WebGPURenderer считает иначе (~800–1200) — с
+  WebGL-цифрами напрямую не сравним.
+- **Убран пиксельный жест WebGL2** (`controls start/end → setPixelRatio(1)/
+  обратно`). На HiDPI (DPR>1) смена pixelRatio на старте/конце орбиты оставляла
+  пустой холст после орбиты (воспроизведено deviceScaleFactor=1.5, fast off;
+  до удаления — пусто, после — canvas виден до/во время/после жеста и на
+  WebGL2, и на WebGPU). On-demand рендер и `markRenderDirty` сохранены.
+- **WebGPU-настройки** (`src/app/state.js`): у `WebGPURenderer` по умолчанию
+  `alpha=true` (прозрачный premultiplied-канвас) и `outputBufferType=
+  HalfFloatType` (output-конверсия sRGB идёт отдельным проходом через
+  RGBA16F-таргет). Переданы `alpha:false` и `outputBufferType:
+  UnsignedByteType` (RGBA8-таргет; для плоского рендера
+  `toneMapping=NoToneMapping` разницы по картинке нет). Дало заметное ускорение
+  WebGPU (в первых замерах p50 CPU кадра shade ~38→22 мс, xray ~74→48 мс; но
+  разброс между прогонами большой). Проверка реального адаптера и
+  `r.backend.isWebGPUBackend === true` оставлена; `adapter` в конструкторе
+  WebGPUBackend игнорирует (сам запрашивает adapter с `featureLevel:
+  compatibility` и всеми features — на этом GPU compat=false, samples=4), наш
+  adapter нужен для проверки «не софтовый». WebGPU по умолчанию оставлен (как
+  было в проекте), WebGL2 — `?backend=webgl`/`bv.backend=webgl` или кнопкой в
+  «Диагностике». По контрольному циклу (камера вращается каждый rAF, fast off)
+  WebGL2 DPR1 shade ~15–25 мс CPU/кадр, xray ~38–60 мс; WebGPU после настройки
+  ~22–39 мс shade, ~48–79 мс xray; DPR1.5 — WebGL2 ~24/51 мс, WebGPU ~34/80 мс.
+  То есть **WebGPU в этом three@0.186/INTEL-сценарии не быстрее WebGL2**
+  (NodeMaterial/TSL-путь и дополнительный output-проход платные; WebGLRenderer
+  пишет sRGB инлайном), но после настройки сопоставим; до 60 fps в xray/large
+  shade не доведено — остаются 1049 draftBase, 235 якорей и ~1194 меша.
 - **Даблклик панели в 2D-скетч**: `syncPickThresholds()` раздувает
   `Line.threshold` (~6px), и габаритные рамки перехватывали луч раньше меша
   панели; обработчик `dblclick` берёт только `isMesh && face &&
@@ -263,21 +286,20 @@ WebGPU), но **отклонено**: требование владельца �
 Гипотезы другого агента (статус):
 - *TSL depth/dash, native dashed lines*: в xray скрытые рёбра — один
   `LineDashedMaterial` с `lineDistance` на геометрию (уже сделано §1.3);
-  основной расход — не шейдер пунктира, а число вызовов линий, снятое
-  постоянным батчингом.
+  основной расход — не шейдер пунктира, а число вызовов линий и мешей.
 - *KTX2/Basis*: в MEBCOM1169 всего 4 уникальных материала-текстуры (общие
   клоны `texCloneCache`/`edgeTexCloneCache` уже сделаны в §3.2) — VRAM не узкое
   место; для больших каталогов остаётся кандидатом.
 - *`compileAsync`*: может убрать первый хитч при появлении новых материалов,
-  на стабильный FPS орбиты не влияет.
+  на стабильный FPS орбиты не влияет (но на WebGPU первый показ материалов —
+  реальные хитчи).
 - *Shared texture/material variants*: текстуры уже общие (4 источника);
   варианты материалов по состояниям (shade/edges/xray/selection) — переключение
   режима, не покадровый расход.
 - *Батчинг остальных линий*: якоря без сверлений (235) не трогали — они не
   `furnitureEdge` и участвуют в ghost переноса; базовый слой чертежа (1049) —
-  отдельная сущность с собственной видимостью/выбором. После батчинга остаётся
-  2656 вызовов, WebGL2 держит 60 fps; возвращаться к ним — только если новый
-  замер покажет упор в draw calls.
+  отдельная сущность с собственной видимостью/выбором (raycast/выделение
+  чертёжных узлов). Это следующий шаг к 60 fps, если нужен.
 
 SMLIB / Rust-ядро: `solidcore` (tangency-labs, crates.io 1.0.1, Apache-2.0) —
 чистый Rust-порт SMLib с `wasm32-unknown-unknown`, но без npm/JS-бинда и
@@ -286,7 +308,8 @@ SMLIB / Rust-ядро: `solidcore` (tangency-labs, crates.io 1.0.1, Apache-2.0) 
 медленнее в wasm; native Rust бывает быстрее, но не в браузере). Вывод: миграция
 не обоснована; `@classcad/smlibwasm` оставляем.
 
-Проверка: hardware Playwright drag (WebGL2 по умолчанию + `?backend=webgpu`),
-dblclick → sketch=true, `node --test tools/furn.line-batch.test.mjs`,
+Проверка: hardware Playwright (скриншоты до/во время/после орбиты на DPR1.5
+WebGL2 и WebGPU, drag по панели с проверкой camera.position, контрольный цикл
+рендера; dblclick → sketch=true), `node --test tools/furn.line-batch.test.mjs`,
 `node tools/b3d-elastic-roundtrip.mjs`, `node --test tools/b3d.save.test.mjs`,
 `node --test 'tools/*.test.mjs'`, `npx vite build`.

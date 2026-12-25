@@ -4757,18 +4757,6 @@ let downX = 0, downY = 0, downBtn = 0;
 // Камера (орбита/зум/панорама/flyTo), любое движение/нажатие над канвасом
 // (hover, рамка, манипулятор, режимы инструментов).
 controls.addEventListener('change', markRenderDirty);
-// pixelRatio 1 на время орбиты/зума (полезно на HiDPI; замер MEBCOM1169
-// показал, что упор не в fill-rate, а в draw calls). На WebGPU setPixelRatio —
-// реаллокация канвас-текстуры посреди жеста, а на WebGL2 та же смена размера
-// очищает холст: без markRenderDirty после неё съеденный флагом dirty кадр не
-// перерисуется (пустой экран после отпускания).
-if (!renderer.isWebGPURenderer) {
-  controls.addEventListener('start', () => { if (!fastOn) renderer.setPixelRatio(1); });
-  controls.addEventListener('end', () => {
-    if (!fastOn) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    markRenderDirty();
-  });
-}
 
 renderer.domElement.addEventListener('pointerdown', () => markRenderDirty());
 renderer.domElement.addEventListener('pointermove', () => markRenderDirty());

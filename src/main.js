@@ -47,7 +47,7 @@ import { validateFurniture } from './furn/validate.js';
 import { isFastenerScheme, schemeInfo, layoutScheme, schemeOffsets } from './furn/scheme.js';
 import { furnitureOfNodes, moveFurniture, rotateFurniture, restorePanelFurniture, holePickTarget, unitQuat, quatDelta } from './furn/attach.js';
 import { applyFurnitureReplacement, restoreFurniture } from './furn/replace.js';
-import { VIEWS, VIEW_TITLES, setView, setViewAnimated, buildCube, updateCube, fitAll, zoomSelected } from './views.js';
+import { VIEWS, VIEW_TITLES, setView, setViewAnimated, createViewportGizmo, fitAll, zoomSelected } from './views.js';
 import { marqueeRect, selectByMarquee, projectObjectsPolys, projectNodeBounds, setMathClasses, hoverAllowed, hoverPickKey, hoverPickNeeded } from './interact.js';
 import { collectSnapPoints, nearestSnap } from './snap.js';
 import { axisIndex as tfAxisIndex, selectionBBox as tfSelectionBBox, alignDeltas, distributeDeltas, arrayOffsets, mirrorCoord, mirrorPlaneCoord } from './transform3d.js';
@@ -348,6 +348,7 @@ document.getElementById('proj').addEventListener('click', e => {
     btn.title = 'Перспектива/Ортогональная';
   }
   controls.update();
+  viewGizmo.setCamera(st.activeCam);
 });
 
 function showVMenu(x, y) {
@@ -369,7 +370,9 @@ function showVMenu(x, y) {
   setTimeout(() => document.addEventListener('click', hide), 0);
 }
 
-buildCube(document.getElementById('vcube'), v => setViewSmart(v));
+const viewGizmo = createViewportGizmo(st.activeCam, renderer, controls, {
+  container: document.getElementById('vcube'),
+});
 
 // ---------- навигация: одна кнопка zoom-fit (выделенное, иначе всё), проекция не меняется ----------
 {
@@ -441,6 +444,7 @@ function updateChrome() {
   if (vc) {
     const pin = panelInsets();
     vc.style.right = (14 + pin.right + L.right) + 'px';
+    viewGizmo.domUpdate();
   }
   const ns = document.getElementById('navstack');
   if (ns && vc) ns.style.right = vc.style.right;
@@ -5414,6 +5418,7 @@ function openSketchFor(n, fname) {
     ensureOrtho();
     st.activeCam = st.orthoCam;
     controls.object = st.orthoCam;
+    viewGizmo.setCamera(st.activeCam);
   }
   const camSnap = captureCamera(st.activeCam, controls);
   const targetSnap = controls.target.clone();
@@ -5595,6 +5600,7 @@ function openSketchFor(n, fname) {
         st.activeCam = camera;
         controls.object = camera;
         controls.target.copy(targetSnap);
+        viewGizmo.setCamera(st.activeCam);
       } else {
         controls.target.copy(targetSnap);
         st.activeCam.position.copy(camSnap.position);
@@ -9105,7 +9111,7 @@ renderer.setAnimationLoop(() => {
     gpuWarmFrames++;
     setTimeout(markRenderDirty, 50);
   }
-  updateCube(vcubeEl, st.activeCam);
+  viewGizmo.render();
   fpsFrames++;
   if (fpsFrames >= 60) {
     const fps = Math.round(fpsFrames * 1000 / (performance.now() - fpsT0));

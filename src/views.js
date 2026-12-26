@@ -1,5 +1,6 @@
 // views.js — виды, проекции, куб-гизмо, плавная камера
 import * as THREE from 'three';
+import { ViewportGizmo } from 'three-viewport-gizmo';
 import { markRenderDirty } from './render-scheduler.js';
 
 export const VIEWS = {
@@ -139,6 +140,93 @@ export function updateCube(container, camera) {
   _q.copy(camera.quaternion).invert();
   _m.makeRotationFromQuaternion(_q);
   inner.style.transform = 'matrix3d(' + [..._m.elements].map(v => v.toFixed(4)).join(',') + ')';
+}
+
+function gizmoThemeOptions() {
+  const cs = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+  const tok = (name, fb) => (cs ? cs.getPropertyValue(name).trim() : '') || fb;
+  const faceColor = tok('--bv-bg-raised', '#22262e');
+  const labelColor = tok('--bv-ink', '#dfe3e8');
+  const borderColor = tok('--bv-line-strong', '#3a4150');
+  const accent = tok('--bv-accent', '#4a90d9');
+  const accentInk = tok('--bv-accent-ink', '#ffffff');
+  const edgeColor = tok('--bv-bg-panel', '#1b1e24');
+  const face = (label) => ({
+    label,
+    color: faceColor,
+    labelColor,
+    border: { size: 1, color: borderColor },
+    hover: { color: accent, labelColor: accentInk, border: { size: 1, color: accent } },
+  });
+  return {
+    front: face('П'),
+    back: face('З'),
+    left: face('Л'),
+    right: face('Пр'),
+    top: face('В'),
+    bottom: face('Н'),
+    corners: {
+      color: borderColor,
+      hover: { color: accent },
+    },
+    edges: {
+      color: edgeColor,
+      hover: { color: accent },
+    },
+  };
+}
+
+/**
+ * Создаёт интерактивный 3D-куб видов на базе three-viewport-gizmo.
+ * Поддерживает WebGL2/WebGPU, drag-орбиту по кубу, клик по граням/рёбрам/углам,
+ * темы dark/light из tokens.css и on-demand рендер через markRenderDirty().
+ */
+export function createViewportGizmo(camera, renderer, controls, { container } = {}) {
+  const theme = gizmoThemeOptions();
+  const gizmo = new ViewportGizmo(camera, renderer, {
+    container,
+    type: 'cube',
+    size: 84,
+    placement: 'bottom-right',
+    offset: { right: 0, bottom: 0 },
+    animated: true,
+    speed: 1.4,
+    font: { family: 'Roboto, Inter, Segoe UI, system-ui, sans-serif', weight: '600' },
+    ...theme,
+  });
+  gizmo.attachControls(controls);
+  gizmo.addEventListener('start', markRenderDirty);
+  gizmo.addEventListener('change', markRenderDirty);
+  gizmo.addEventListener('end', markRenderDirty);
+  if (container) {
+    container.addEventListener('pointermove', markRenderDirty, { passive: true });
+    container.addEventListener('pointerleave', markRenderDirty, { passive: true });
+  }
+  const onTheme = () => {
+    gizmo.set(gizmoThemeOptions());
+    markRenderDirty();
+  };
+  window.addEventListener('bv-theme', onTheme);
+  return {
+    gizmo,
+    render() {
+      if (container && container.offsetParent === null) return;
+      gizmo.render();
+      if (gizmo.animating) markRenderDirty();
+    },
+    setCamera(cam) {
+      gizmo.camera = cam;
+      gizmo.update();
+      markRenderDirty();
+    },
+    domUpdate() {
+      gizmo.domUpdate();
+    },
+    dispose() {
+      window.removeEventListener('bv-theme', onTheme);
+      gizmo.dispose();
+    },
+  };
 }
 
 // Центровка всей модели (fit all / home)

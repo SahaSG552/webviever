@@ -9,11 +9,7 @@
 > - **Дизайн-система и иконки (`dc39504`, `ad08bc2`):** добавлены `tools/design-lint.mjs` (+ тест), витрина `design.html` (`src/ui/design/workbench.js`), улучшены 16px-силуэты иконок (`pocket`, `front`, `trim`, `extend`, `mirror`, `copy`).
 > - **3D-сцена (`bb4818f`, `21a4a03`):** самодельный куб видов в `src/views.js` заменён на `three-viewport-gizmo` (`createViewportGizmo` с темами `dark`/`light` и русскими подписями); подключён `three-mesh-bvh` (`src/bvh.js` + `ensureObjectBvh`).
 > - **Производство (`365bbfd`):** добавлен чистый модуль DFM-проверок и расчёта пильного размера (`src/production/dfm-check.js` + `tools/dfm-check.test.mjs`).
-> - **Осталось для следующего прохода:**
->   1. UI панелей и тулбаров (контекстная мини-панель выделения, пресеты рабочих пространств, группировка тулбаров в `src/toolbar.js`, хоткеи в `tooltip.js`).
->   2. 3D-оверлеи (`CSS2DRenderer` + `Line2` для `meas3d` и readout в `elastic-handles.js`).
->   3. Ленивый `import()` для `src/draw/*` (`collect.js`, `ui.js`, `groove.js`) и `src/nesting/*`, декомпозиция `src/main.js` и `src/sketch/ui.js`.
->   4. Интеграция `dfm-check.js` в `src/diag.js` и подсветку 3D/2D.
+> - **UI/UX и 3D-оверлеи (`d0290ee`, `008257d`):** переведены 3D-метки `meas3d` на `CSS2DRenderer` + `CSS2DObject` (`.bv-meas-pill`), добавлены бейджи хоткеев в `src/ui/design/tooltip.js` (`.bv-tip-kbd`), добавлен переключатель пресетов рабочего пространства (`#stWorkspace` в `#statusbar`), сделана ленивая загрузка `src/draw/ui.js` и `src/nesting/workspace.js` (основной чанк `main` уменьшен с 2.38 МБ до 2.21 МБ), а `checkModelDfm` подключён в журнал диагностики при открытии модели.
 
 Пути: репозиторий `E:\Работа\Programming\Projects\webviewer`, ветка `deps/patch-updates-2026-12-14`.
 Подсистемные доктрины: `docs/agents/*.md` (см. §7). Ростер агентов: `docs/agents/team.md`

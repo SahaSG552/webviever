@@ -1445,6 +1445,18 @@ body.sk2d #top { display: none !important; }
   pointer-events: none;
 }
 
+.st-ws {
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--bv-line);
+  border-radius: var(--bv-r-xs);
+  background: var(--bv-bg-control);
+  color: var(--bv-ink-2);
+  font: 400 var(--bv-fs-xs)/1 var(--bv-font-ui);
+  cursor: pointer;
+}
+.st-ws:hover { border-color: var(--bv-line-strong); color: var(--bv-ink); }
+
 /* ===================== компактный режим ===================== */
 
 /* Меняется только плотность строк/шапок, не кегль: так интерфейс остаётся

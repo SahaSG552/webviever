@@ -534,29 +534,68 @@ export function buildScene(model, scene) {
   return group;
 }
 
+// Лицо меша с учётом выделения: пока объект выделен, на экране материал
+// выделения, а возвращаемый при снятии лежит в userData.origMat — обновляем
+// именно его, не сбивая подсветку и не мутируя общий материал выделения.
+function setMeshFaceMaterial(mesh, faceMat) {
+  const ud = mesh.userData || {};
+  if (ud.origMat) {
+    if (Array.isArray(ud.origMat)) {
+      if (ud.origMat[0] !== faceMat) {
+        const arr = ud.origMat.slice();
+        arr[0] = faceMat;
+        ud.origMat = arr;
+      }
+    } else if (ud.origMat !== faceMat) {
+      ud.origMat = faceMat;
+    }
+    return;
+  }
+  if (Array.isArray(mesh.material)) {
+    if (mesh.material[0] !== faceMat) {
+      const arr = mesh.material.slice();
+      arr[0] = faceMat;
+      mesh.material = arr;
+    }
+  } else if (mesh.material !== faceMat) {
+    mesh.material = faceMat;
+  }
+}
+
 /**
- * Текстуры материалов: подменить заливку панелей на текстуру из БД материалов.
+ * Текстуры материалов: подменить заливку панелей на текстуру из БД материалов
+ * и вернуть базовый материал, если текстуры у материала нет/файл недоступен.
  *
  * Карта — public/materials-tex.json (инструмент tools/mat-tex.mjs): имя
  * материала → {tex, color}. Файлы текстур лежат на диске Базиса и раздаются
  * dev-сервером по /tex/<путь> (vite.config.js → texServer).
  * Если текстуры нет — остаётся цвет материала (фолбэк).
  *
+ * Вызывается и при загрузке всей сцены, и точечно после правок объектов
+ * (пересборка узла, смена материала/толщины/ориентации): повторный вызов
+ * безопасен и снимает старую текстуру, если материал сменился.
+ *
+ * @param {THREE.Object3D|THREE.Object3D[]} group один объект, массив или модель
  * @returns число панелей, которым назначена текстура
  */
 export async function applyMaterialTextures(group, onLoad) {
-  if (!group) return 0;
+  const roots = (Array.isArray(group) ? group : [group]).filter(Boolean);
+  if (!roots.length) return 0;
   let map = null;
-  try { map = await loadMaterialMap(); } catch { return 0; }
-  if (!map || !map.byName || !map.byName.size) return 0;
+  try { map = await loadMaterialMap(); } catch { map = null; }
+  const hasMap = !!(map && map.byName && map.byName.size);
   const loader = new THREE.TextureLoader();
   // Сборка уникальных URL: один blob: URL на текстуру, материалы — после
   // загрузки байтов из локального кэша (src/store/tex-cache.js).
   const urls = new Map(); // url → gsize примера (для repeat)
-  group.traverse((o) => {
+  const meshes = [];
+  const each = (fn) => { for (const root of roots) root.traverse(fn); };
+  each((o) => {
     const node = o.userData && o.userData.node;
-    // полосы кромок — свой слой со своим материалом, текстуру панели не носят
-    if (!node || !node.panel || !node.panel.mat || !o.isMesh || o.userData.edge) return;
+    // кромки — свой слой со своим материалом, текстуру панели не носят
+    if (!node || !node.panel || !o.isMesh || o.userData.edge || o.userData.edgeLayer) return;
+    meshes.push(o);
+    if (!hasMap || !node.panel.mat) return;
     const r = resolveMaterial(map, node.panel.mat);
     if (!r.url) return;
     if (!urls.has(r.url)) urls.set(r.url, node.gsize || { x: 1000, y: 1000 });
@@ -565,96 +604,89 @@ export async function applyMaterialTextures(group, onLoad) {
   const blobUrl = new Map(); // url → blob: URL (фолбэк — сам url)
   await Promise.all([...urls.keys()].map(async (u) => blobUrl.set(u, await textureUrlSoft(u))));
   let n = 0;
-  group.traverse((o) => {
-    const node = o.userData && o.userData.node;
-    if (!node || !node.panel || !node.panel.mat || !o.isMesh || o.userData.edge) return;
-    const r = resolveMaterial(map, node.panel.mat);
-    if (!r.url) return;
-    let tex = texCache.get(r.url);
-    if (tex && tex.userData && tex.userData.failed) return;   // файл текстуры недоступен — панель остаётся в базовом материале
-    if (!tex) {
-      tex = loader.load(blobUrl.get(r.url) || r.url, () => {
-        // картинка пришла — только теперь вешаем текстуру на материалы
-        for (const u of texWaiters.get(tex) || []) {
-          if (u.material.map) u.material.map.needsUpdate = true;
-          else { u.material.map = u.tex; u.material.needsUpdate = true; }
-        }
-        texWaiters.set(tex, []);
-        if (onLoad) onLoad();
-      }, undefined, () => {
-        // Текстура не загрузилась: без карты панель чернела (белый color ×
-        // пустая текстура). Возвращаем базовый материал.
-        tex.userData.failed = true;
-        for (const u of texWaiters.get(tex) || []) {
-          if (u.mesh.userData.baseMat) {
-            if (Array.isArray(u.mesh.material)) u.mesh.material[0] = u.mesh.userData.baseMat;
-            else u.mesh.material = u.mesh.userData.baseMat;
+  for (const o of meshes) {
+    const node = o.userData.node;
+    const base = nodeMat(node, node.panel.matColor, 0xb8a89a);
+    const r = (hasMap && node.panel.mat) ? resolveMaterial(map, node.panel.mat) : { url: null };
+    let tex = r.url ? texCache.get(r.url) : null;
+    const failed = !!(tex && tex.userData && tex.userData.failed);
+    if (r.url && !failed) {
+      if (!tex) {
+        tex = loader.load(blobUrl.get(r.url) || r.url, () => {
+          // картинка пришла — только теперь вешаем текстуру на материалы
+          for (const u of texWaiters.get(tex) || []) {
+            if (!u.mesh || !u.mesh.parent) continue;
+            if (u.material.map !== u.tex) { u.material.map = u.tex; u.material.needsUpdate = true; }
           }
-          u.mesh.userData.texMat = false;
-          u.material.dispose();
-        }
-        texWaiters.set(tex, []);
-      });
-      texWaiters.set(tex, []);   // [{mesh, material, tex}] — ждут картинку
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      texCache.set(r.url, tex);
-    }
-    // М3: масштаб полотна — из БД (PARAM_12/13, умолчание 1000 мм).
-    // UV геометрии панели — в МИЛЛИМЕТРАХ (ExtrudeGeometry и BREP-развёртка),
-    // поэтому одно полотно на tileW×tileH мм: repeat = 1/tile. Раньше стояло
-    // gs/tile (как для UV 0..1) — на панели 600 мм выходило 360 повторов.
-    const tileW = r.texW || 1000, tileH = r.texH || 1000;
-    // Ориентация (§front-tex): в Базисе вертикальная текстура = 2,
-    // горизонтальная = 1; u текстуры идёт вдоль X панели ⇒ вертикальную
-    // разворачиваем на 90° (в мм-UV масштаб от поворота не зависит).
-    const rot = Number(node.panel.tex) === 2 ? Math.PI / 2 : 0;
-    const cloneKey = r.url + '|' + tileW + '|' + tileH + '|' + rot;
-    let tex2 = texCloneCache.get(cloneKey);
-    if (!tex2) {
-      tex2 = tex.clone();
-      tex2.userData.shared = true;
-      tex2.repeat.set(1 / tileW, 1 / tileH);
-      if (rot) tex2.rotation = rot;
-      tex2.needsUpdate = true;
-      texCloneCache.set(cloneKey, tex2);
-    }
-    // Текстуру вешаем ТОЛЬКО когда картинка уже загружена: у TextureLoader
-    // texture.image === null до события load, а WebGPU-рендер на таком image
-    // падает (image.complete у null) — и падение внутри _renderScene оставляет
-    // renderer._renderTarget на внутреннем framebuffer-таргете: канвас замирает
-    // навсегда (куб видов при этом крутится). Клон делим источником с оригиналом,
-    // поэтому image приходит и к нему.
-    const matKey = cloneKey + '|' + String(node.panel.mat || '');
-    let material = !node.edgeColor ? texMatCache.get(matKey) : null;
-    if (!material) {
-      material = new THREE.MeshStandardMaterial({ color: 0xffffff });
-      applyPreset(material, node.panel.mat);   // M4: стекло/зеркало/металл/дерево
-      if (!node.edgeColor) {
-        material.userData.shared = true;
-        texMatCache.set(matKey, material);
+          texWaiters.set(tex, []);
+          if (onLoad) onLoad();
+        }, undefined, () => {
+          // Текстура не загрузилась: без карты панель чернела (белый color ×
+          // пустая текстура). Возвращаем базовый материал.
+          tex.userData.failed = true;
+          for (const u of texWaiters.get(tex) || []) {
+            const mesh = u.mesh;
+            if (!mesh || !mesh.parent) continue;
+            const fallback = (mesh.userData && mesh.userData.baseMat) || u.base;
+            if (fallback) setMeshFaceMaterial(mesh, fallback);
+            if (mesh.userData) mesh.userData.texMat = false;
+          }
+          texWaiters.set(tex, []);
+          if (onLoad) onLoad();
+        });
+        texWaiters.set(tex, []);   // [{mesh, material, tex, base}] — ждут картинку
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        texCache.set(r.url, tex);
       }
-    }
-    const curFace = Array.isArray(o.material) ? o.material[0] : o.material;
-    if (!o.userData.texMat) o.userData.baseMat = curFace;   // базовый материал — для отката
-    if (Array.isArray(o.material)) {
-      const arr = o.material.slice();
-      arr[0] = material;
-      o.material = arr;
+      // М3: масштаб полотна — из БД (PARAM_12/13, умолчание 1000 мм).
+      // UV геометрии панели — в МИЛЛИМЕТРАХ (ExtrudeGeometry и BREP-развёртка),
+      // поэтому одно полотно на tileW×tileH мм: repeat = 1/tile.
+      const tileW = r.texW || 1000, tileH = r.texH || 1000;
+      // Ориентация (§front-tex): в Базисе вертикальная текстура = 2,
+      // горизонтальная = 1; u текстуры идёт вдоль X панели ⇒ вертикальную
+      // разворачиваем на 90° (в мм-UV масштаб от поворота не зависит).
+      const rot = Number(node.panel.tex) === 2 ? Math.PI / 2 : 0;
+      const cloneKey = r.url + '|' + tileW + '|' + tileH + '|' + rot;
+      let tex2 = texCloneCache.get(cloneKey);
+      if (!tex2) {
+        tex2 = tex.clone();
+        tex2.userData.shared = true;
+        tex2.repeat.set(1 / tileW, 1 / tileH);
+        if (rot) tex2.rotation = rot;
+        tex2.needsUpdate = true;
+        texCloneCache.set(cloneKey, tex2);
+      }
+      const matKey = cloneKey + '|' + String(node.panel.mat || '');
+      let material = !node.edgeColor ? texMatCache.get(matKey) : null;
+      if (!material) {
+        material = new THREE.MeshStandardMaterial({ color: 0xffffff });
+        applyPreset(material, node.panel.mat);   // M4: стекло/зеркало/металл/дерево
+        if (!node.edgeColor) {
+          material.userData.shared = true;
+          texMatCache.set(matKey, material);
+        }
+      }
+      setMeshFaceMaterial(o, material);
+      o.userData.baseMat = base;
+      o.userData.texMat = true;
+      if (tex.image) {
+        if (material.map !== tex2) { material.map = tex2; material.needsUpdate = true; }
+      } else {
+        let ws = texWaiters.get(tex);
+        if (!ws) { ws = []; texWaiters.set(tex, ws); }
+        ws.push({ mesh: o, material, tex: tex2, base });
+      }
+      n++;
     } else {
-      o.material = material;
+      // Нет текстуры/файл недоступен: базовый цвет материала панели. Старый
+      // map не должен оставаться после смены материала или пересборки узла.
+      setMeshFaceMaterial(o, base);
+      o.userData.baseMat = base;
+      o.userData.texMat = false;
     }
-    o.userData.texMat = true;
-    if (tex.image) {
-      if (material.map !== tex2) { material.map = tex2; material.needsUpdate = true; }
-    } else {
-      let ws = texWaiters.get(tex);
-      if (!ws) { ws = []; texWaiters.set(tex, ws); }
-      ws.push({ mesh: o, material, tex: tex2 });
-    }
-    n++;
-  });
+  }
   return n;
 }
 

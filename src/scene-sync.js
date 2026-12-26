@@ -17,7 +17,8 @@
  * Модуль — чистый ESM (только three), без node:-API: работает в браузере и
  * в node-тестах.
  */
-import { buildNode } from './build.js';
+import { buildNode, applyMaterialTextures } from './build.js';
+import { applyEdgeTextures } from './edge-view.js';
 import { markRenderDirty } from './render-scheduler.js';
 import { ensureObjectBvh } from './bvh.js';
 import { dropEdgesCacheFor, disposeSubtreeMaterials } from './viewstate.js';
@@ -89,6 +90,15 @@ export function registerSubtree(obj, objByUid) {
   return n;
 }
 
+// Пересобранный объект строится с базовыми материалами (цвет материала):
+// возвращаем на панели текстуры материалов и кромочных лент, иначе после
+// правки контура/толщины/материала текстура «слетает» до перезагрузки.
+function retextureRebuilt(fresh) {
+  if (!fresh) return;
+  applyMaterialTextures(fresh, markRenderDirty).catch(() => {});
+  applyEdgeTextures(fresh, markRenderDirty).catch(() => {});
+}
+
 /**
  * Пересобрать объект узла НА МЕСТЕ: старый объект удаляется, новый строится
  * тем же buildNode и возвращается на прежнее место в списке детей (порядок
@@ -120,6 +130,7 @@ export function rebuildNodeInPlace(node, objByUid) {
   markDraftLinesChanged();
   if (!fresh) return null;                 // узел скрыт — объекта нет
   ensureObjectBvh(fresh, 48);
+  retextureRebuilt(fresh);
   // buildNode добавил объект в конец списка детей — вернуть на прежнее место
   const at = parent.children.indexOf(fresh);
   if (at >= 0) parent.children.splice(at, 1);
@@ -326,6 +337,7 @@ function syncNode(node, parentObj, objByUid, out) {
     const fresh = buildNode(node, parentObj);
     if (!fresh) return null;
     ensureObjectBvh(fresh, 48);
+    retextureRebuilt(fresh);
     registerSubtree(fresh, objByUid);
     stampSceneSignatures(fresh);
     out.added.push(node);

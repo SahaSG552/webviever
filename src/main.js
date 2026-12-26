@@ -2004,6 +2004,18 @@ function migratePanelThickness(p, oldT, newT, dry) {
   return notes;
 }
 
+/** Перетекстурировать объекты узлов (после смены материала/ориентации). */
+function retextureNodes(nodes) {
+  const objs = [];
+  const seen = new Set();
+  for (const n of nodes || []) {
+    if (!n || n.uid == null) continue;
+    const o = objByUid.get(uk(n.uid));
+    if (o && !seen.has(o)) { seen.add(o); objs.push(o); }
+  }
+  if (objs.length) applyMaterialTextures(objs, markRenderDirty).catch(() => {});
+}
+
 // замена материала всем выделенным (одна запись истории + пересборка BREP)
 async function applyMaterial(nodes, pickedRow, db, opts = {}) {
   const F = db.F;
@@ -2051,17 +2063,13 @@ async function applyMaterial(nodes, pickedRow, db, opts = {}) {
     const o = objByUid.get(String(n.uid));
     const ms = [];
     if (o) { if (o.isMesh) ms.push(o); else o.traverse(d => { if (d.isMesh) ms.push(d); }); }
-    return { n, ms, prevMats: ms.map(m => { const mt = Array.isArray(m.material) ? m.material[0] : m.material; return mt && mt.color ? mt.color.getHexString() : 'ffffff'; }), snap: { mat: n.panel.mat, art: n.panel.matArt, thick: n.panel.thickness, mc: n.panel.matColor }, cuts: JSON.stringify(n.panel.cuts || null), holes: JSON.stringify(n.panel.holes || null) };
+    return { n, ms, snap: { mat: n.panel.mat, art: n.panel.matArt, thick: n.panel.thickness, mc: n.panel.matColor }, cuts: JSON.stringify(n.panel.cuts || null), holes: JSON.stringify(n.panel.holes || null) };
   });
   const paint = (it, toNew) => {
     const src = toNew ? { mat: mat.name, art: mat.art, thick: mat.thick > 0 ? mat.thick : it.snap.thick, mc: mat.color } : it.snap;
     it.n.panel.mat = src.mat; it.n.panel.matArt = src.art;
     it.n.panel.thickness = src.thick;
     it.n.panel.matColor = src.mc;
-    it.ms.forEach((m, i) => {
-      const mt = Array.isArray(m.material) ? m.material[0] : m.material;
-      if (mt && mt.color) mt.color.set(toNew && mat.color ? '#' + mat.color : '#' + it.prevMats[i]);
-    });
     refreshRow(treeEl, it.n);
   };
   const rebuild = async it => {
@@ -2096,10 +2104,15 @@ async function applyMaterial(nodes, pickedRow, db, opts = {}) {
       paint(it, true);
       if (mat.thick > 0) migratePanelThickness(it.n.panel, it.snap.thick, mat.thick, false);
     }
+    // Сменить текстуру/цвет лица под новый материал (в т.ч. у выделенных —
+    // через origMat) до и после пересборки BREP: preparePanelEdges сохраняет
+    // материал лица, но пересобранный узел не должен остаться со старым map.
+    retextureNodes(items.map(it => it.n));
     // M2: подтверждённые соседи — сдвиг кромки контура на Δ
     for (const nb of neighborItems) applyContourShift(nb.a.node.panel, nb.a.edges, nb.a.shift);
     for (const it of items) await rebuild(it);
     for (const nb of neighborItems) await rebuildUid(nb.a.node.uid);
+    retextureNodes(items.map(it => it.n));
     reshow();
   }, async () => {
     for (const it of items) {
@@ -2107,9 +2120,11 @@ async function applyMaterial(nodes, pickedRow, db, opts = {}) {
       it.n.panel.cuts = JSON.parse(it.cuts);
       it.n.panel.holes = JSON.parse(it.holes);
     }
+    retextureNodes(items.map(it => it.n));
     for (const nb of neighborItems) nb.a.node.panel.contour = JSON.parse(nb.contour);
     for (const it of items) await rebuild(it);
     for (const nb of neighborItems) await rebuildUid(nb.a.node.uid);
+    retextureNodes(items.map(it => it.n));
     reshow();
   });
 }
@@ -2200,6 +2215,8 @@ function editNode(n, label, mutate) {
     else if (pk.length !== 1) clearSelOp();
     else refreshPanelOpsHighlight();
   };
+  const faceSnap = (p) => p ? [p.mat, p.matColor, p.tex].join('\u0001') : '';
+  const faceBefore = faceSnap(n.panel);
   try {
     mutate(n);
   } catch (e) {
@@ -2209,29 +2226,35 @@ function editNode(n, label, mutate) {
     n.panel = JSON.parse(snapPanel);
     if (snapFeatures) n.features = JSON.parse(JSON.stringify(snapFeatures));
     else delete n.features;
+    if (faceSnap(n.panel) !== faceBefore) retextureNodes([n]);
     refreshRow(treeEl, n);
     reshow();
     logError('правка ' + label, e, (n.artPos || '') + ' ' + (n.name || ''));
     return;
   }
+  if (faceSnap(n.panel) !== faceBefore) retextureNodes([n]);
   // Снимок «после»: redo должен вернуть изменения, а не просто пересобрать
   // уже откатанный узел (иначе «вперёд» показывает состояние до правки).
   const afterPanel = JSON.stringify(n.panel);
   const afterNode = { name: n.name, artPos: n.artPos, desig: n.desig, pos: n.pos ? { ...n.pos } : null, quat: n.quat ? { ...n.quat } : null };
   const afterFeatures = n.features ? JSON.parse(JSON.stringify(n.features)) : null;
   const apply = async () => {
+    const f0 = faceSnap(n.panel);
     Object.assign(n, afterNode);
     n.panel = JSON.parse(afterPanel);
     if (afterFeatures) n.features = JSON.parse(JSON.stringify(afterFeatures));
     else delete n.features;
+    if (faceSnap(n.panel) !== f0) retextureNodes([n]);
     await rebuild();
     reshow();
   };
   histOp(label, apply, async () => {
+    const f0 = faceSnap(n.panel);
     Object.assign(n, snapNode);
     n.panel = JSON.parse(snapPanel);
     if (snapFeatures) n.features = JSON.parse(JSON.stringify(snapFeatures));
     else delete n.features;
+    if (faceSnap(n.panel) !== f0) retextureNodes([n]);
     await rebuild();
     reshow();
   });

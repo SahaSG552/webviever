@@ -82,12 +82,28 @@ function texUrl(tex, root) {
   return '/' + t;
 }
 
+const mapPromises = new Map(); // url → Promise<карты>
+
 /**
- * Загрузка карты материалов. Отсутствующий или битый файл — НЕ ошибка:
- * возвращается пустая карта.
+ * Загрузка карты материалов (кэш на сессию: повторные точечные перетекстуривания
+ * после правок не парсят 1.2 МБ JSON заново). Отсутствующий или битый файл — НЕ
+ * ошибка: возвращается пустая карта.
  * @returns {Promise<{entries:Object, byName:Map<string,Object>, root:string}>}
  */
-export async function loadMaterialMap(url = '/materials-tex.json') {
+export function loadMaterialMap(url = '/materials-tex.json') {
+  const key = String(url);
+  const hit = mapPromises.get(key);
+  if (hit) return hit;
+  const p = loadMaterialMapFetch(key).then((m) => {
+    // пустую карту не кэшируем: файл мог ещё не раздаться/временно недоступен
+    if (!m || !m.byName || !m.byName.size) mapPromises.delete(key);
+    return m;
+  });
+  mapPromises.set(key, p);
+  return p;
+}
+
+async function loadMaterialMapFetch(url) {
   const empty = { entries: {}, byName: new Map(), root: '' };
   let res;
   try {

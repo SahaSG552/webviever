@@ -125,7 +125,9 @@ export default defineConfig({
       input: {
         main: 'index.html',
         // визуальный редактор компоновки чертежей — отдельная страница
-        drawEditor: 'draw-editor.html'
+        drawEditor: 'draw-editor.html',
+        // витрина дизайн-системы и инспектор иконок
+        design: 'design.html'
       }
     }
   },

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="icon" href="data:,"/>
+<script src="/boot-theme.js"></script>
+<title>Design System Workbench — БАЗИС WebViewer</title>
+<link rel="stylesheet" href="/src/ui/design/tokens.css"/>
+<link rel="stylesheet" href="/src/ui/design/app.css"/>
+<style>
+  body {
+    margin: 0;
+    background: var(--bv-bg-app);
+    color: var(--bv-ink);
+    font-family: var(--bv-font-ui);
+    font-size: var(--bv-fs);
+    overflow: auto;
+  }
+  .ds-shell { max-width: 1360px; margin: 0 auto; padding: 16px 20px 48px; }
+  .ds-top {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    background: var(--bv-bg-header); border: 1px solid var(--bv-line);
+    border-radius: var(--bv-r-md); padding: 10px 14px; margin-bottom: 16px;
+  }
+  .ds-title { font-family: var(--bv-font-display); font-size: var(--bv-fs-lg); font-weight: 600; }
+  .ds-tabs, .ds-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ds-tab {
+    height: var(--bv-control-h); padding: 0 12px; border-radius: var(--bv-r-sm);
+    border: 1px solid var(--bv-line); background: var(--bv-bg-control); color: var(--bv-ink-2);
+    cursor: pointer;
+  }
+  .ds-tab.is-active { background: var(--bv-accent-weak); border-color: var(--bv-accent-line); color: var(--bv-ink); }
+  .ds-section { display: none; }
+  .ds-section.is-active { display: block; }
+  .ds-grid-tokens { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .ds-card {
+    background: var(--bv-bg-panel); border: 1px solid var(--bv-line);
+    border-radius: var(--bv-r-md); padding: 12px;
+  }
+  .ds-swatch {
+    display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--bv-line);
+  }
+  .ds-swatch:last-child { border-bottom: none; }
+  .ds-color-box {
+    width: 28px; height: 28px; border-radius: var(--bv-r-xs);
+    border: 1px solid var(--bv-line-strong); flex: none;
+  }
+  .ds-mono { font-family: var(--bv-font-mono); font-size: var(--bv-fs-sm); color: var(--bv-ink-2); }
+  .ds-icons-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 8px; margin-top: 12px; }
+  .ds-icon-card {
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    padding: 12px 8px; background: var(--bv-bg-panel); border: 1px solid var(--bv-line);
+    border-radius: var(--bv-r-sm); cursor: pointer; position: relative;
+  }
+  .ds-icon-card:hover { background: var(--bv-bg-hover); border-color: var(--bv-accent-line); }
+  .ds-icon-frame {
+    display: grid; place-items: center; padding: 6px;
+    border-radius: var(--bv-r-xs); background: var(--bv-bg-sunken);
+  }
+  .ds-icon-frame.has-grid {
+    background-image:
+      linear-gradient(to right, var(--bv-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--bv-line) 1px, transparent 1px);
+    background-size: 25% 25%;
+  }
+  .ds-icon-name { font-family: var(--bv-font-mono); font-size: var(--bv-fs-xs); color: var(--bv-ink-2); text-align: center; word-break: break-all; }
+  .ds-badge {
+    position: absolute; top: 6px; right: 6px; font-size: 9px; padding: 1px 5px;
+    border-radius: var(--bv-r-xs); background: var(--bv-bg-control); color: var(--bv-ink-3);
+  }
+  .ds-comp-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+  .ds-input {
+    height: var(--bv-control-h); padding: 0 8px; border-radius: var(--bv-r-sm);
+    border: 1px solid var(--bv-line-input); background: var(--bv-bg-sunken); color: var(--bv-ink);
+    font-family: var(--bv-font-ui); font-size: var(--bv-fs);
+  }
+  .ds-btn {
+    height: var(--bv-control-h); padding: 0 10px; border-radius: var(--bv-r-sm);
+    border: 1px solid var(--bv-line); background: var(--bv-bg-control); color: var(--bv-ink);
+    display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  }
+  .ds-btn.primary { background: var(--bv-accent); border-color: var(--bv-accent); color: var(--bv-accent-ink); }
+</style>
+</head>
+<body>
+<div class="ds-shell" id="workbench"></div>
+<script type="module" src="/src/ui/design/workbench.js"></script>
+</body>
+</html>

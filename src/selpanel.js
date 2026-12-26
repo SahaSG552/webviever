@@ -40,8 +40,15 @@ export function createSelPanel({ getRoot, getPosByUid, applySelect }) {
   const resetBtn = el('button', 'selpanel-btn', 'Сбросить'); resetBtn.type = 'button';
 
   const groupsBox = el('div', 'selpanel-groups');
+  // Поле позиций — постоянное (не пересоздаётся при обновлении списков,
+  // иначе ввод/фокус терялся бы при каждой правке модели).
+  const posFs = el('fieldset', 'selpanel-gr'); posFs.dataset.for = 'panel';
+  posFs.append(el('legend', null, 'Номера позиций'));
+  posFs.append(posInput);
+  const dynGroups = el('div', 'selpanel-dyn');
+  groupsBox.append(posFs, dynGroups);
 
-  const chkGroup = (title, forTarget, items) => {
+  const chkGroup = (title, forTarget, items, preselected) => {
     const fs = el('fieldset', 'selpanel-gr');
     fs.dataset.for = forTarget;
     fs.append(el('legend', null, title));
@@ -50,37 +57,55 @@ export function createSelPanel({ getRoot, getPosByUid, applySelect }) {
       const lab = el('label', 'selpanel-chk');
       const cb = el('input'); cb.type = 'checkbox'; cb.value = String(value);
       cb.dataset.value = String(value);
+      cb.checked = !!(preselected && preselected.has(String(value)));
       lab.append(cb, document.createTextNode(' ' + label));
       fs.append(lab);
     }
-    groupsBox.append(fs);
     return fs;
   };
   const checkedVals = (fs) => new Set(
-    [...fs.querySelectorAll('input[type=checkbox]:checked')].map((c) => c.dataset.value));
+    [...fs.querySelectorAll('input[type=checkbox]')].filter((c) => c.checked).map((c) => c.dataset.value));
 
+  const EMPTY_VALS = { materials: [], edgeMats: [], fastLabels: [], thicknesses: [], grooveKinds: [] };
   let groupEls = {};
-  function renderValues() {
-    groupsBox.replaceChildren();
+  let lastModel = null;
+  let lastSig = null;
+
+  /**
+   * Пересобрать списки по текущей модели. Повторный вызов с неизменными
+   * значениями — no-op (дёшево вызывать после любой правки). Отметки
+   * сохраняются для значений, оставшихся в модели; исчезнувшие — снимаются.
+   */
+  function renderValues(force = false) {
     const model = getRoot();
-    const vals = model ? collectFilterValues(model) : { materials: [], edgeMats: [], fastLabels: [], thicknesses: [], grooveKinds: [] };
+    const vals = model ? collectFilterValues(model) : EMPTY_VALS;
+    const sig = model ? JSON.stringify(vals) : '';
+    if (!force && model === lastModel && sig === lastSig) return false;
+    const isFirst = lastModel === null && lastSig === null;
+    const changed = !isFirst && (model !== lastModel || sig !== lastSig);
+    lastModel = model;
+    lastSig = sig;
+    const prev = {};
+    for (const [name, fs] of Object.entries(groupEls)) prev[name] = checkedVals(fs);
+    dynGroups.replaceChildren();
+    const mk = (name, title, items) => chkGroup(title, 'panel', items, prev[name]);
     const fs = {
-      materials: chkGroup('Материал панели', 'panel', vals.materials.map((m) => [m, m])),
-      thicknesses: chkGroup('Толщина, мм', 'panel', vals.thicknesses.map((t) => [t, String(t)])),
-      tex: chkGroup('Текстура', 'panel', TEX_OPTS),
-      features: chkGroup('Признаки детали', 'panel', FEATURES),
-      grooves: chkGroup('Пазы', 'panel', vals.grooveKinds.map((k) => [k, (ENTITY_KINDS[k] || {}).title || k])),
-      edges: chkGroup('Кромки по материалу', 'panel', vals.edgeMats.map((m) => [m, m])),
-      fastKinds: chkGroup('Фурнитура на панели', 'panel', vals.fastLabels.map((m) => [m, m])),
-      fastener: chkGroup('Фурнитура', 'fastener', vals.fastLabels.map((m) => [m, m])),
+      materials: mk('materials', 'Материал панели', vals.materials.map((m) => [m, m])),
+      thicknesses: mk('thicknesses', 'Толщина, мм', vals.thicknesses.map((t) => [t, String(t)])),
+      tex: mk('tex', 'Текстура', TEX_OPTS),
+      features: mk('features', 'Признаки детали', FEATURES),
+      grooves: mk('grooves', 'Пазы', vals.grooveKinds.map((k) => [k, (ENTITY_KINDS[k] || {}).title || k])),
+      edges: mk('edges', 'Кромки по материалу', vals.edgeMats.map((m) => [m, m])),
+      fastKinds: mk('fastKinds', 'Фурнитура на панели', vals.fastLabels.map((m) => [m, m])),
+      fastener: chkGroup('Фурнитура', 'fastener', vals.fastLabels.map((m) => [m, m]), prev.fastener),
     };
-    // pos separate input fieldset for panel target
-    const posFs = el('fieldset', 'selpanel-gr'); posFs.dataset.for = 'panel';
-    posFs.append(el('legend', null, 'Номера позиций'));
-    posFs.append(posInput);
-    groupsBox.prepend(posFs);
+    for (const k of ['materials', 'thicknesses', 'tex', 'features', 'grooves', 'edges', 'fastKinds', 'fastener']) {
+      dynGroups.append(fs[k]);
+    }
     groupEls = fs;
+    if (changed) count.textContent = '';
     syncTarget();
+    return true;
   }
 
   function syncTarget() {
@@ -116,6 +141,7 @@ export function createSelPanel({ getRoot, getPosByUid, applySelect }) {
   }
 
   applyBtn.addEventListener('click', () => {
+    renderValues();   // подтянуть значения модели, если правка не успела обновить списки
     const model = getRoot();
     if (!model) { count.textContent = 'модель не загружена'; return; }
     const uids = applySelectionFilter(model, readFilter(), { posByUid: getPosByUid() });

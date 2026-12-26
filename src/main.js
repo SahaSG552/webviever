@@ -674,13 +674,13 @@ const scriptsRt = createScriptRuntime({
   // запуском. Синхронизируем модель и пересобираем сцену вьювера.
   onModelRestored: (root) => {
     syncSceneModel(root);
-    if (selPanel) selPanel.refresh();
+    refreshSelPanel();
   },
   // Скрипт создал объекты (панели, крепёж) — они уже в дереве модели,
   // значит сцену надо обновить точечно: панель, построенная скриптом, видна сразу.
   onModelChanged: (root) => {
     syncSceneModel(root);
-    if (selPanel) selPanel.refresh();   // списки фильтра выделения — по живой структуре
+    refreshSelPanel();   // списки фильтра выделения — по живой структуре
   },
   // Завершённый прогон скрипта — одна запись истории (до/после дерева).
   // `update` приходит, когда форма скрипта достроила объекты после run().
@@ -875,6 +875,23 @@ let selPanel = null;
   });
   addPanel('selpanel', 'Выделение', selPanel.el, 'right', { float: false });
 }
+
+// Панель «Выделение» перечитывает списки фильтра по текущей модели. Зовётся
+// после любых правок (история, скрипты, 2D-применение): очередь микрозадачи —
+// одна пересборка на пачку синхронных изменений, а неизменные значения panel
+// отсекает сам (см. selpanel.js).
+let _selPanelQueued = false;
+function refreshSelPanel() {
+  if (_selPanelQueued) return;
+  _selPanelQueued = true;
+  const run = () => {
+    _selPanelQueued = false;
+    if (selPanel) selPanel.refresh();
+  };
+  if (typeof queueMicrotask === 'function') queueMicrotask(run);
+  else setTimeout(run, 0);
+}
+
 hist.render();
 updateChrome();
 let userInteracting = false; // пауза фонового BREP пока крутят сцену
@@ -892,9 +909,20 @@ controls.addEventListener('end', () => { userInteracting = false; });
 addEventListener('blur', () => { userInteracting = false; });
 document.addEventListener('visibilitychange', () => { if (document.hidden) userInteracting = false; });
 
-// обёртка правки в команду истории: treeApi операции → undo/redo
+// обёртка правки в команду истории: treeApi операции → undo/redo.
+// После apply/revert (включая undo/redo через панель «История») освежаем
+// панель «Выделение»: материалы/толщины/кромки/фурнитура в модели могли измениться.
 function histOp(name, apply, revert) {
-  hist.push(name, apply, revert);
+  const wrap = (fn) => {
+    if (typeof fn !== 'function') return fn;
+    return function wrappedHistOp(...args) {
+      const out = fn.apply(this, args);
+      refreshSelPanel();   // синхронная часть mutate уже в модели
+      if (out && typeof out.then === 'function') out.then(refreshSelPanel, refreshSelPanel);
+      return out;
+    };
+  };
+  hist.push(name, wrap(apply), wrap(revert));
 }
 
 /** Поставить дерево из снимка истории (запись скрипта/полный откат). */
@@ -903,6 +931,7 @@ function restoreHistoryRoot(root) {
   highlight(null);
   syncSceneModel(structuredClone(root));
   showInfo(null);
+  refreshSelPanel();
 }
 
 let _nodeIdxRoot = null;
@@ -975,6 +1004,7 @@ function rerenderTree() {
   invalidateNodeIndex();
   const keep = expandedUids(treeEl);
   renderTree(st.currentModel.root, treeEl, treeApi, keep);
+  refreshSelPanel();   // модель могли изменить мимо histOp (2D-правки, видимость и пр.)
 }
 
 const treeApi = {

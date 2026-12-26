@@ -73,12 +73,14 @@ export const SKETCH_ICON_DRAWINGS = {
     `<path d="M4 20v-8L12 4h8"/>` +
     `<g data-role="hidden"><path d="M4 12h8V4"/></g>`,
   trim:
-    `<g data-role="hidden"><path d="M8 12h13.5"/></g>` +
-    `<path d="M2.5 12H8"/>` +
-    `<g data-role="sub"><path d="M8 3.5v17"/><circle cx="8" cy="12" r="1.3"/></g>`,
-  extend:
+    `<g data-role="hidden"><path d="M9 12h12.5"/></g>` +
     `<path d="M2.5 12H9"/>` +
-    `<g data-role="move"><path d="M9.5 12h9"/></g>` +
+    `<g data-role="sub"><path d="M9 3.5v17"/></g>` +
+    `<path d="M7.2 10.2 10.8 13.8M10.8 10.2 7.2 13.8"/>`,
+  extend:
+    `<path d="M2.5 12H9.5"/>` +
+    `<g data-role="move"><path d="M9.5 12h8"/></g>` +
+    `<path d="M15 9.5 18.5 12 15 14.5" data-role="solid"/>` +
     `<g data-role="sub"><path d="M20 4v16"/></g>`,
   split:
     `<path d="M2.5 12h7.5M14 12h7.5"/>` +
@@ -143,13 +145,15 @@ export const SKETCH_ICON_DRAWINGS = {
     `<path d="M16 8v10"/>`,
 
   mirror:
-    `<path d="M3.5 19.5 9 6l5.5 13.5Z"/>` +
-    `<g data-role="guide"><path d="M12 2.5v19"/></g>` +
-    `<g data-role="sub"><path d="M20.5 19.5 15 6l-1.2 3"/></g>`,
+    `<path d="M3 18.5 9.5 6v12.5Z"/>` +
+    `<g data-role="guide"><path d="M12 3v18"/></g>` +
+    `<g data-role="sub"><path d="M21 18.5 14.5 6v12.5Z"/></g>`,
 
   copy:
-    `<g data-role="sub"><rect x="7.5" y="3.5" width="13" height="13"/></g>` +
-    `<rect x="3.5" y="7.5" width="13" height="13"/>`,
+    `<g data-role="sub"><rect x="3.5" y="7.5" width="11.5" height="11.5"/></g>` +
+    `<path data-fill d="M9 4.5h11.5V16H9Z"/>` +
+    `<rect x="9" y="4.5" width="11.5" height="11.5"/>` +
+    `<g data-role="move"><path d="M6 13.5 9 10.5"/></g>`,
 
   scale:
     `<rect x="3.5" y="13" width="7" height="7"/>` +

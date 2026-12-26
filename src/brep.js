@@ -227,7 +227,9 @@ let panelCacheBytes = 0;
 // Персистентный кэш тесселляции между перезагрузками/вкладками (MEBCOM1169:
 // 281 панель/3115 отверстий — повторный smlibwasm занимает ~25 с CPU).
 // Ключ — тот же канонический хеш панели; версия в префиксе сбрасывает старые.
-const PERSIST_PREFIX = 'brep-panel-v1:';
+// v2: сброс кэша, накопленного до исправления классификации профилей-пазов
+// (паз «Ручка С1» считался фрезой и кэшировался без вычитания с cutFails=[]).
+const PERSIST_PREFIX = 'brep-panel-v2:';
 const PERSIST_INDEX_KEY = 'brep-panel-index-v1';
 const PERSIST_MAX_BYTES = 80 * 1024 * 1024;
 let persistStoreP = null;

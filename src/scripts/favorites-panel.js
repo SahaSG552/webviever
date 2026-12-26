@@ -7,25 +7,6 @@
 import { icon } from '../ui/design/icons.js';
 import { emptyState } from '../ui/design/empty.js';
 
-const CSS = `
-.bv-scr-fav{display:flex;flex-direction:column;gap:2px;padding:4px 6px;font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8);overflow:auto}
-.bv-scr-fav-row{display:flex;align-items:center;gap:6px;padding:2px 4px;border-radius:var(--bv-r-xs, 4px)}
-.bv-scr-fav-row:hover{background:var(--bv-bg-hover, #1b222c)}
-.bv-scr-fav-icon{width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;color:var(--bv-ink-2, #8b93a1);text-align:center;cursor:pointer}
-.bv-scr-fav-icon .bv-icon{width:16px;height:16px}
-.bv-scr-fav-row button .bv-icon{width:14px;height:14px}
-.bv-scr-fav-name{flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-.bv-scr-fav-row button{background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;padding:1px 3px}
-.bv-scr-fav-row button:hover{color:var(--bv-accent-quiet, #8fd8ff)}
-.bv-scr-fav-row.is-missing{opacity:.45}
-.bv-scr-fav-row.is-missing .bv-scr-fav-name{cursor:default}
-.bv-scr-fav-row button:disabled{opacity:.45;cursor:default;filter:none;color:var(--bv-ink-2, #8b93a1)}
-.bv-scr-fav-row button.run-idle{color:var(--bv-ok)}
-.bv-scr-fav-row button.is-running{color:var(--bv-danger);filter:drop-shadow(0 0 4px color-mix(in srgb, var(--bv-danger) 60%, transparent))}
-.bv-scr-fav-row button.is-running:hover{color:var(--bv-accent-ink);background:var(--bv-danger);border-radius:var(--bv-r-xs)}
-.bv-scr-fav-icon.is-starred{color:var(--bv-warn);filter:drop-shadow(0 0 4px color-mix(in srgb, var(--bv-warn) 65%, transparent))}
-.bv-scr-fav-empty{color:var(--bv-ink-2, #8b93a1);padding:6px 2px}
-`;
 
 /**
  * @param {object} opts
@@ -37,13 +18,6 @@ const CSS = `
 export function createFavoritesPanel(opts = {}) {
   const doc = opts.document || document;
   const settings = opts.settings;
-
-  if (doc.head) {
-    const st = doc.createElement('style');
-    st.id = 'bv-scripts-favorites-style';
-    st.textContent = CSS;
-    doc.head.appendChild(st);
-  }
 
   function el(tag, cls, text) {
     const d = doc.createElement(tag);

@@ -5,6 +5,7 @@
 import { setPanelVisible, isPanelVisible, resetLayout, panelMenuEntries } from './panels.js';
 import { isCompact, setDensity } from './ui/design/density.js';
 import { ICON_DRAWINGS, icon } from './ui/design/icons.js';
+import { settingsMenuItems } from './ui/settings-io.js';
 
 const ICONS = Object.fromEntries(Object.keys(ICON_DRAWINGS).map(k => [k, icon(k)]));
 
@@ -372,6 +373,17 @@ export function makeToolbar(cfg) {
           d.style.gap = '8px';
           if (it.icon) { const ic = document.createElement('span'); ic.innerHTML = ICONS[it.icon]; ic.firstChild.style.width = '16px'; ic.firstChild.style.height = '16px'; d.appendChild(ic); }
           const t = document.createElement('span'); t.textContent = it.title; t.style.flex = '1'; d.appendChild(t);
+          // Доп. действия строки меню (справа): [{icon, title, onClick}]
+          for (const act of it.actions || []) {
+            const a = document.createElement('span');
+            a.className = 'tmenu-act';
+            a.title = act.title || '';
+            a.setAttribute('role', 'button');
+            a.setAttribute('aria-label', act.title || '');
+            a.innerHTML = icon(act.icon, { size: 13 });
+            a.addEventListener('click', e3 => { e3.stopPropagation(); hideMenu(); act.onClick(); paint(); });
+            d.appendChild(a);
+          }
           // крестик у пункта (шаблоны в «Открыть»): удалить запись списка
           if (it.del) {
             const x = document.createElement('span');
@@ -869,9 +881,12 @@ export function mountViewsToolbar() {
       { sep: 1 },
       {
         title: 'Режим отображения', icon: 'shade',
-        cur: () => window.__viewer && window.__viewer.viewMode || 'shade',
+        cur: () => {
+          const m = (window.__viewer && window.__viewer.viewMode) || 'shade';
+          return m === 'edges' ? 'faces' : m;
+        },
         items: ['shade', 'edges', 'wire', 'xray', 'tech'].map(k => ({
-          icon: k, title: TITLES[k], onClick: () => window.__viewer.setMode(k)
+          icon: k === 'edges' ? 'faces' : k, title: TITLES[k], onClick: () => window.__viewer.setMode(k)
         }))
       },
       {
@@ -923,10 +938,10 @@ export function mountFileToolbar() {
       { icon: 'new', title: 'Создать', onClick: () => ops().newDoc() },
       { icon: 'open', title: 'Открыть', items: () => window.__fileops.openMenu() },
       {
-        title: 'Сборка', icon: 'edges',
+        title: 'Сборка', icon: 'blockSolid',
         items: [
-          { icon: 'edges', title: 'BREP выделенная', onClick: () => document.getElementById('brepSel').click() },
-          { icon: 'edges', title: 'BREP всё', onClick: () => document.getElementById('brepAll').click() }
+          { icon: 'blockSolid', title: 'BREP выделенная', onClick: () => document.getElementById('brepSel').click() },
+          { icon: 'blockSolid', title: 'BREP всё', onClick: () => document.getElementById('brepAll').click() }
         ]
       },
       {
@@ -969,6 +984,11 @@ export function mountFileToolbar() {
       { icon: 'close', title: 'Закрыть', onClick: () => ops().closeDoc() },
       { sep: 1 },
       { icon: 'panel', title: 'Панели: показать/скрыть (сброс раскладки)', onClick: e => showPanelsMenu(e.clientX, e.clientY) },
+      {
+        icon: 'settings',
+        title: 'Параметры: пресеты раскладки, сохранение и загрузка настроек',
+        items: () => settingsMenuItems(),
+      },
       { icon: 'help', title: 'Горячие клавиши', onClick: e => window.__help((e.clientX || 200) + 6, (e.clientY || 100) + 6) }
     ]
   });
@@ -999,8 +1019,8 @@ export function mountEditToolbar() {
       {
         id: 'gumballBtn',
         title: 'Манипулятор (gumball): вкл/выкл, привязка, шаг поворота',
-        icon: 'move',
-        cur: () => (window.__viewer && window.__viewer.gumballOn) ? 'moveOn' : 'move',
+        icon: 'gumball',
+        cur: () => (window.__viewer && window.__viewer.gumballOn) ? 'gumballOn' : 'gumball',
         items: () => (window.__gumballMenu ? window.__gumballMenu() : []),
       },
       { sep: 1 },

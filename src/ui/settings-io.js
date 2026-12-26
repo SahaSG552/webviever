@@ -1,14 +1,12 @@
-// src/ui/settings-io.js — экспорт/импорт настроек из localStorage в JSON файл.
+// src/ui/settings-io.js — настройки интерфейса: экспорт/импорт в JSON-файл,
+// сброс и меню «Параметры» (пресеты раскладки панелей + файл настроек).
 //
-// Сохраняет все ключи с префиксом `bv.` из localStorage в JSON-файл,
-// позволяет загрузить их обратно. Защита от потери настроек при очистке кэша.
-//
-// Использование:
-//   exportSettings()   — скачать JSON с настройками
-//   importSettings()   — открыть диалог выбора JSON и применить настройки
-//   clearSettings()    — очистить все настройки (с подтверждением)
+// Ключи с префиксом `bv.` из localStorage сохраняются в JSON и загружаются
+// обратно; пресеты рабочих пространств живут в ./workspace-presets.js.
 
-import { icon } from './design/icons.js';
+import {
+  loadPresets, addPreset, renamePreset, updatePresetLayout, deletePreset, applyPreset,
+} from './workspace-presets.js';
 
 const PREFIX = 'bv.';
 
@@ -102,58 +100,103 @@ export function importSettings() {
         try {
           const data = JSON.parse(String(r.result || '{}'));
           const settings = data.settings || data;
-          const count = applySettings(settings);
-          resolve(count);
+          resolve(applySettings(settings));
         } catch (e) {
-          alert('Не удалось прочитать файл настроек: ' + e.message);
+          notify('Не удалось прочитать файл настроек: ' + e.message);
           resolve(0);
         }
       };
-      r.onerror = () => { alert('Не удалось прочитать файл'); resolve(0); };
+      r.onerror = () => { notify('Не удалось прочитать файл настроек'); resolve(0); };
       r.readAsText(f);
     });
     inp.click();
   });
 }
 
+/** Короткое сообщение в строке состояния (если вьювер уже поднят). */
+function notify(msg) {
+  try { globalThis.__viewer && globalThis.__viewer.setStats && globalThis.__viewer.setStats(msg); } catch { /* ignore */ }
+}
+
 /**
- * Создать панель управления настройками.
- * @param {HTMLElement} container — контейнер для кнопок
+ * Пункты выпадающего меню «Параметры» в тулбаре «Файл».
+ * Формат — как у items тулбара: {icon,title,onClick,actions?,sep?}.
+ * @param {object} [opts]
+ * @param {Storage} [opts.storage] — для тестов/инъекции
+ * @param {() => void} [opts.reload] — перезагрузка страницы после импорта/сброса
  */
-export function mountSettingsControls(container) {
-  const row = document.createElement('div');
-  row.className = 'bv-scr-settings-row';
+export function settingsMenuItems(opts = {}) {
+  const storage = opts.storage;
+  const reload = opts.reload || (() => { try { location.reload(); } catch { /* ignore */ } });
+  const ask = opts.prompt || (globalThis.prompt ? (m, d) => globalThis.prompt(m, d) : () => null);
+  const confirmFn = opts.confirm || (globalThis.confirm ? (m) => globalThis.confirm(m) : () => false);
+  const items = [];
 
-  const mkBtn = (iconName, label, title, onClick) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.innerHTML = icon(iconName, { size: 14 }) + '<span>' + label + '</span>';
-    b.title = title;
-    b.onclick = onClick;
-    return b;
-  };
+  for (const p of loadPresets(storage)) {
+    items.push({
+      icon: 'workspace',
+      title: p.name,
+      onClick: () => { if (applyPreset(p)) notify('Рабочее пространство: ' + p.name); },
+      actions: [
+        {
+          icon: 'pencil',
+          title: 'Переименовать пресет',
+          onClick: () => {
+            const name = ask('Название пресета:', p.name);
+            if (name != null && renamePreset(p.id, name, storage)) notify('Пресет переименован: ' + String(name).trim());
+          },
+        },
+        {
+          icon: 'refresh',
+          title: 'Запомнить текущую раскладку в этот пресет',
+          onClick: () => {
+            if (updatePresetLayout(p.id, null, storage)) notify('Пресет обновлён: ' + p.name);
+          },
+        },
+        {
+          icon: 'trash',
+          title: 'Удалить пресет',
+          onClick: () => {
+            if (confirmFn('Удалить пресет «' + p.name + '»?') && deletePreset(p.id, storage)) notify('Пресет удалён: ' + p.name);
+          },
+        },
+      ],
+    });
+  }
 
-  const exportBtn = mkBtn('save', 'Сохранить', 'Скачать настройки в JSON файл', () => {
-    const n = exportSettings();
-    alert(`Сохранено настроек: ${n}`);
+  items.push({
+    icon: 'plus',
+    title: 'Сохранить текущую раскладку как пресет…',
+    onClick: () => {
+      const name = ask('Название нового пресета:', 'Мой пресет');
+      if (name == null || !String(name).trim()) return;
+      const p = addPreset(name, { storage });
+      notify('Пресет сохранён: ' + p.name);
+    },
   });
-
-  const importBtn = mkBtn('open', 'Загрузить', 'Загрузить настройки из JSON файла', async () => {
-    const n = await importSettings();
-    if (n > 0) {
-      alert(`Загружено настроек: ${n}. Перезагрузите страницу для применения.`);
-      location.reload();
-    }
+  items.push({ sep: 1 });
+  items.push({
+    icon: 'save',
+    title: 'Сохранить параметры в файл…',
+    onClick: () => { const n = exportSettings(); notify('Сохранено параметров: ' + n); },
   });
-
-  const clearBtn = mkBtn('trash', 'Сбросить', 'Удалить все настройки (localStorage)', () => {
-    if (!confirm('Удалить ВСЕ настройки? Это действие нельзя отменить.\nСначала сохраните настройки в файл!')) return;
-    const n = clearAllSettings();
-    alert(`Удалено настроек: ${n}. Перезагрузите страницу.`);
-    location.reload();
+  items.push({
+    icon: 'open',
+    title: 'Загрузить параметры из файла…',
+    onClick: async () => {
+      const n = await importSettings();
+      if (n > 0) { notify('Загружено параметров: ' + n + '. Перезагрузка…'); setTimeout(reload, 120); }
+    },
   });
-
-  row.append(exportBtn, importBtn, clearBtn);
-  container.appendChild(row);
-  return row;
+  items.push({
+    icon: 'trash',
+    title: 'Сбросить все параметры…',
+    onClick: () => {
+      if (!confirmFn('Удалить ВСЕ настройки? Это действие нельзя отменить.\nСначала сохраните настройки в файл!')) return;
+      const n = clearAllSettings();
+      notify('Удалено параметров: ' + n + '. Перезагрузка…');
+      setTimeout(reload, 120);
+    },
+  });
+  return items;
 }

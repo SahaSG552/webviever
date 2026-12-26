@@ -875,27 +875,6 @@ let selPanel = null;
   });
   addPanel('selpanel', 'Выделение', selPanel.el, 'right', { float: false });
 }
-{
-  const wsSel = document.getElementById('stWorkspace');
-  const WORKSPACES = {
-    view: ['tree'],
-    design: ['tree', 'info', 'hist', 'selpanel'],
-    scripts: ['tree', 'info', 'scripts', 'scripts-fav', 'diag'],
-  };
-  if (wsSel) {
-    wsSel.addEventListener('change', () => {
-      const val = wsSel.value;
-      wsSel.value = '';
-      if (!val) return;
-      if (val === 'reset') { resetLayout(); updateChrome(); return; }
-      const show = new Set(WORKSPACES[val] || []);
-      for (const id of ['tree', 'info', 'hist', 'selpanel', 'agent', 'diag', 'scripts', 'scripts-fav']) {
-        setPanelVisible(id, show.has(id));
-      }
-      updateChrome();
-    });
-  }
-}
 hist.render();
 updateChrome();
 let userInteracting = false; // пауза фонового BREP пока крутят сцену
@@ -2938,7 +2917,7 @@ const CORNER_NAMES = [
 const FACE_NAMES = ['−X', '+X', '−Y', '+Y', '−Z', '+Z'];
 function gumballMenuItems() {
   const out = [
-    { icon: gumballState.on ? 'moveOn' : 'move', title: gumballState.on ? 'Скрыть манипулятор' : 'Показать манипулятор', onClick: () => setGumballOn(!gumballState.on) },
+    { icon: gumballState.on ? 'gumballOn' : 'gumball', title: gumballState.on ? 'Скрыть манипулятор' : 'Показать манипулятор', onClick: () => setGumballOn(!gumballState.on) },
     { sep: 1 },
     { icon: 'panel', title: 'Привязка: центр объекта', onClick: () => setGumballAnchor({ kind: 'center' }) },
   ];

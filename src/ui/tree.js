@@ -32,7 +32,7 @@ export const TREE_STORE_PREFIX = 'bv.tree.v1.';
 export const TREE_TYPE_ICONS = {
   folder: 'folder',
   // ── Узлы модели (CLASS_TYPES) ──
-  panel: 'panel',
+  panel: 'board',
   block: 'blockSolid',
   layer: 'layer',
   limits: 'limits',
@@ -54,11 +54,11 @@ export const TREE_TYPE_ICONS = {
   // ── Операции (ENTITY_KINDS) ──
   cut: 'cut',
   groove: 'grooves',
-  slot: 'slot',
+  slot: 'opSlot',
   corner: 'corner',
   profileGroove: 'profileGroove',
-  chamfer: 'chamfer',
-  fillet: 'fillet',
+  chamfer: 'opChamfer',
+  fillet: 'opFillet',
   pocket: 'pocket',
   mill: 'mill',
   drill: 'drilling',

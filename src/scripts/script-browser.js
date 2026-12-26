@@ -14,50 +14,6 @@
 import { buildTree, flattenTree } from './script-tree.js';
 import { icon, iconEl } from '../ui/design/icons.js';
 
-const CSS = `
-.bv-scr-tree{width:100%;border-collapse:collapse;font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8)}
-.bv-scr-tree th{font-weight:600;text-align:left;color:var(--bv-ink-2, #8b93a1);border-bottom:1px solid var(--bv-line, #2a2e36);padding:3px 6px}
-.bv-scr-tree td{padding:2px 6px;border-bottom:1px solid var(--bv-line, #1e2229);vertical-align:middle}
-.bv-scr-tree tr:hover td{background:var(--bv-bg-hover, #1b222c)}
-.bv-scr-tree td.bv-scr-col-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;width:100%}
-.bv-scr-tree td.bv-scr-col-act{width:34px;text-align:center}
-.bv-scr-tree button{display:inline-flex;align-items:center;justify-content:center;background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;padding:2px 4px;border-radius:var(--bv-r-xs, 4px)}
-.bv-scr-tree button:hover{color:var(--bv-accent-quiet, #8fd8ff);background:var(--bv-bg-hover, #1b222c)}
-.bv-scr-tree button .bv-icon{width:15px;height:15px}
-.bv-scr-tree th{width:34px}
-.bv-scr-tree th:first-child{width:auto}
-.bv-scr-tree th .bv-icon{width:15px;height:15px;margin:0 auto}
-.bv-scr-kind{display:inline-flex;color:var(--bv-ink-3, #6b7381);vertical-align:-3px;margin-right:5px}
-.bv-scr-kind .bv-icon{width:15px;height:15px}
-.bv-scr-tree .bv-scr-dir{color:var(--bv-warn, #e6c26a)}
-.bv-scr-tree .bv-scr-file{color:var(--bv-ink, #dfe3e8)}
-.bv-scr-tree .bv-scr-toggle{width:14px;display:inline-block}
-.bv-scr-thead{display:flex;gap:4px;align-items:center;padding:3px 6px;flex:none}
-/* Виртуализированное дерево: в DOM только видимые строки. */
-.bv-scr-browser{display:flex;flex-direction:column;height:100%;min-height:0}
-.bv-scr-vlist{position:relative;flex:1 1 auto;min-height:0;overflow:auto;outline:none;contain:strict;font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8)}
-.bv-scr-vcanvas{position:relative;width:100%;min-height:100%}
-.bv-scr-vrow{position:absolute;left:0;right:0;height:var(--bv-scr-row-h,23px);display:grid;grid-template-columns:minmax(0,1fr) 34px 34px 34px;align-items:center;gap:2px;padding:0 6px;box-sizing:border-box;border-bottom:1px solid var(--bv-line, #1e2229);cursor:default;white-space:nowrap}
-.bv-scr-vrow:hover{background:var(--bv-bg-hover, #1b222c)}
-.bv-scr-vrow:focus-within{background:var(--bv-bg-hover, #1b222c)}
-.bv-scr-vname{display:flex;align-items:center;min-width:0;overflow:hidden;text-overflow:ellipsis}
-.bv-scr-vname>span:last-child{overflow:hidden;text-overflow:ellipsis}
-.bv-scr-vrow .bv-scr-toggle{display:inline-flex;align-items:center;justify-content:center;width:14px;flex:none;color:var(--bv-ink-3, #6b7381)}
-.bv-scr-vrow .bv-scr-toggle button{width:14px;height:18px;padding:0;border:none;background:none;color:inherit;cursor:pointer}
-.bv-scr-vrow .bv-scr-toggle button:hover{color:var(--bv-accent-quiet, #8fd8ff)}
-.bv-scr-vrow .bv-scr-toggle .bv-icon{width:12px;height:12px}
-.bv-scr-vrow .bv-scr-kind{display:inline-flex;color:var(--bv-ink-3, #6b7381);margin-right:5px}
-.bv-scr-vrow .bv-scr-kind .bv-icon{width:15px;height:15px}
-.bv-scr-vrow .bv-scr-actcell{display:flex;justify-content:center}
-.bv-scr-vrow button{display:inline-flex;align-items:center;justify-content:center;background:none;border:none;color:var(--bv-ink-2, #8b93a1);cursor:pointer;font:inherit;padding:2px 4px;border-radius:var(--bv-r-xs, 4px)}
-.bv-scr-vrow button:hover{color:var(--bv-accent-quiet, #8fd8ff);background:var(--bv-bg-hover, #1b222c)}
-.bv-scr-vrow button:focus-visible{outline:2px solid var(--bv-accent);outline-offset:1px}
-.bv-scr-vrow button .bv-icon{width:15px;height:15px}
-.bv-scr-cols{display:grid;grid-template-columns:minmax(0,1fr) 34px 34px 34px;align-items:center;gap:2px;padding:3px 6px;border-bottom:1px solid var(--bv-line, #2a2e36);font:600 12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink-2, #8b93a1)}
-.bv-scr-cols>span{text-align:center;display:flex;justify-content:center}
-.bv-scr-cols>span:first-child{justify-content:flex-start;text-align:left}
-.bv-scr-cols .bv-icon{width:15px;height:15px}
-`;
 
 /**
  * @param {object} opts
@@ -85,15 +41,6 @@ export function createScriptBrowser(opts = {}) {
   const collapsed = loadCollapsed();
   let files = [];
   let tree = [];
-
-  let styleAdded = false;
-  if (!styleAdded && doc.head) {
-    const st = doc.createElement('style');
-    st.id = 'bv-scripts-browser-style';
-    st.textContent = CSS;
-    doc.head.appendChild(st);
-    styleAdded = true;
-  }
 
   function el(tag, cls, text) {
     const d = doc.createElement(tag);

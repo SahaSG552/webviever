@@ -366,17 +366,19 @@ test('заглушки: фазы соответствуют AGENTS.md §51.4', (
 
 // ────────────────────────────────────────────────────────── панель «Скрипты»
 
-test('панель: CSS валиден (шестнадцатеричные цвета) и панель — обычная панель вьювера', () => {
+test('панель: CSS в app.css (HEX-цвета), панель не создаёт style и остаётся панелью вьювера', () => {
   const src = readFileSync(join(HERE, '..', 'src', 'scripts', 'panel.js'), 'utf-8');
-  const css = /const CSS = `([\s\S]*?)`;/.exec(src)[1];
-  const HEX = /#([0-9A-Za-z]+)/g;
-  let m;
-  while ((m = HEX.exec(css)) !== null) {
+  const appCss = readFileSync(join(HERE, '..', 'src', 'ui', 'design', 'app.css'), 'utf-8');
+  const at = appCss.indexOf('панель «Скрипты»');
+  assert.ok(at >= 0, 'секция стилей скриптов есть в app.css');
+  const css = appCss.slice(at);
+  for (const m of css.matchAll(/#([0-9a-fA-F]{3,8})\b/g)) {
     assert.match(m[1], /^(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i, `цвет «#${m[1]}» не HEX`);
   }
   assert.match(src, /export function mountScriptPanel/);
+  assert.doesNotMatch(src, /document\.createElement\('style'\)/, 'стили не инлайнятся из JS');
   // панель — СОДЕРЖИМОЕ: рамку/заголовок/крестик рисует система панелей вьювера
-  assert.match(src, /\.bv-scr-body\{/, 'тело панели — .bv-scr-body');
+  assert.match(appCss, /\.bv-scr-body\{/, 'тело панели — .bv-scr-body');
   assert.doesNotMatch(src, /position:fixed/, 'панель не позиционируется сама — это делает src/panels.js');
   assert.doesNotMatch(src, /z-index/, 'слои панели — дело системы панелей');
   // регистрация: плавающая панель вьювера

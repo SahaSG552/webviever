@@ -199,9 +199,6 @@ export const SKETCH_ICON_DRAWINGS = {
   vertical:
     `<path d="M12 3v18"/>` +
     `<g data-role="sub"><path d="M9 3h6M9 21h6"/></g>`,
-  parallel:
-    `<path d="M4 19 12 5M12 19 20 5"/>` +
-    `<g data-role="sub"><path d="M7 8.5h3M13 8.5h3"/></g>`,
   perpendicular:
     `<path d="M4 19h16M12 19V5"/>` +
     `<path d="M12 15.5h3.5V19"/>`,
@@ -281,8 +278,7 @@ export const SKETCH_ICON_DRAWINGS = {
 
   hatch:
     `<rect x="3.5" y="3.5" width="17" height="17"/>` +
-    `<g data-role="sub"><path d="M3.5 8.5h17M3.5 13.5h17M3.5 18.5h17"/></g>` +
-    `<g data-role="guide"><path d="M8.5 3.5v17M13.5 3.5v17M18.5 3.5v17"/></g>`,
+    `<g data-role="sub"><path d="M3.5 9 9 3.5M3.5 14 14 3.5M3.5 19 19 3.5M8.5 20.5 20.5 8.5M14 20.5 20.5 14"/></g>`,
 
   /* ───────── редактирование кривых (Rhino Curve Tools) ───────── */
 

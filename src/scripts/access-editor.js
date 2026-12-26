@@ -10,28 +10,6 @@ import { icon } from '../ui/design/icons.js';
 // папки через File System Access API, удаление. Состояние — в настройках
 // (./script-settings.js): выбранные пути запоминаются за скриптом.
 
-const CSS = `
-.bv-scr-acc{position:fixed;inset:0;background:var(--bv-overlay);display:flex;align-items:center;justify-content:center;z-index:1200}
-/* ui-dialog: фон и центрирование делает наш слой, поведение — ui-sdk. */
-.bv-scr-acc-dialog ui-dialog-backdrop{position:fixed;inset:0;background:var(--bv-overlay);z-index:1200}
-.bv-scr-acc-dialog ui-dialog-content{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:transparent;z-index:1201}
-.bv-scr-acc-dialog ui-dialog-content[hidden],.bv-scr-acc-dialog ui-dialog-backdrop[hidden]{display:none}
-.bv-scr-acc-box{background:var(--bv-bg-panel);border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-md);color:var(--bv-ink);font:12px var(--bv-font-ui, system-ui, sans-serif);padding:10px 12px;min-width:460px;max-width:640px;max-height:70vh;overflow:auto}
-.bv-scr-acc-title{font-weight:600;margin-bottom:6px}
-.bv-scr-acc-hint{color:var(--bv-ink-2);margin-bottom:8px}
-.bv-scr-acc-row{display:flex;align-items:center;gap:8px;padding:2px 0}
-.bv-scr-acc-row b{flex:1 1 auto;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bv-scr-acc-row button{background:var(--bv-bg-control);color:var(--bv-ink);border:1px solid var(--bv-line-strong);border-radius:var(--bv-r-sm);padding:3px 8px;font:inherit;cursor:pointer}
-.bv-scr-acc-row select{background:var(--bv-bg-control);color:var(--bv-ink);border:1px solid var(--bv-line-input);border-radius:var(--bv-r-sm);padding:3px 5px;font:inherit}
-.bv-scr-acc-row button:hover{background:var(--bv-bg-hover, #384049)}
-.bv-scr-acc-tools{display:flex;gap:8px;margin-top:10px;justify-content:flex-end}
-.bv-scr-acc-empty{color:var(--bv-ink-2);padding:4px 0}
-.bv-scr-acc-err{color:var(--bv-danger);min-height:16px;padding:2px 0}
-.bv-scr-acc-status{color:var(--bv-ink-2);min-height:16px;padding:2px 0}
-.bv-scr-acc-sug{margin-bottom:8px}
-.bv-scr-acc-sug button{display:inline-block;margin:2px 4px 2px 0;background:var(--bv-bg-control);color:var(--bv-accent-quiet);border:1px dashed var(--bv-line-strong);border-radius:var(--bv-r-sm);padding:2px 7px;font:11px ui-monospace,monospace;cursor:pointer;word-break:break-all}
-.bv-scr-acc-sug button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong)}
-`;
 
 /**
  * @param {object} opts
@@ -49,13 +27,6 @@ export function createAccessEditor(opts = {}) {
   let scriptPath = opts.scriptPath;
   let defaultWritable = !!opts.defaultWritable;
   const onPickFolder = opts.onPickFolder;
-
-  if (doc.head) {
-    const st = doc.createElement('style');
-    st.id = 'bv-scripts-access-style';
-    st.textContent = CSS;
-    doc.head.appendChild(st);
-  }
 
   function el(tag, cls, text) {
     const d = doc.createElement(tag);

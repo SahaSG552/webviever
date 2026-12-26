@@ -39,112 +39,6 @@ import { progressBegin } from '../ui/design/progress.js';
 import { createAccessEditor } from './access-editor.js';
 import { fsNeedsDetailed, filterUncovered, filterUncoveredDetailed, missingFromLogLines } from './fs-scan.js';
 import { pathKey, normalizePath, parentDir } from './paths.js';
-import { mountSettingsControls } from '../ui/settings-io.js';
-
-// Палитра — как у хрома самого вьювера (панели/кнопки в index.html):
-// токены --rcad-* живут в СВЕТЛОЙ теме по умолчанию, а панели вьювера тёмные.
-const CSS = `
-.bv-scr-body{display:flex;flex-direction:column;height:100%;min-height:0;box-sizing:border-box;
-  font:12px var(--bv-font-ui, system-ui, sans-serif);color:var(--bv-ink, #dfe3e8)}
-.bv-scr-tools{display:flex;gap:4px;align-items:center;padding:4px 6px;flex-wrap:wrap;flex:none}
-.bv-scr-settings{display:flex;gap:4px;align-items:center;padding:2px 6px;flex-wrap:wrap;flex:none;
-  border-bottom:1px solid var(--bv-line,#2a2e36)}
-.bv-scr-settings-row{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
-.bv-scr-tools button,.bv-scr-settings button,.bv-scr-mount button,.bv-scr-miss button{display:inline-flex;align-items:center;gap:4px;background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);
-  border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit;cursor:pointer;white-space:nowrap;font-size:11px}
-.bv-scr-tools button:hover,.bv-scr-settings button:hover,.bv-scr-mount button:hover,.bv-scr-miss button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong, #4a5568)}
-.bv-scr-settings .bv-icon{width:14px;height:14px}
-.bv-scr-tools button:disabled{opacity:.45;cursor:default}
-.bv-scr-tools input[type=text]{flex:1 1 140px;min-width:100px;background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);
-  border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:2px 6px;font:inherit;font-size:11px}
-.bv-scr-tools input[type=file]{display:none}
-.bv-scr-tools .bv-icon{width:14px;height:14px}
-.bv-scr-setup{display:flex;gap:4px;align-items:center;padding:0 6px 4px;flex-wrap:wrap;flex:none}
-.bv-scr-setup input,.bv-scr-setup select{background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);
-  border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:2px 6px;font:inherit;font-size:11px}
-.bv-scr-setup input[type=text]{flex:1 1 160px;min-width:120px}
-.bv-scr-setup button{background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);
-  border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit;cursor:pointer;white-space:nowrap;font-size:11px}
-.bv-scr-setup button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong, #4a5568)}
-.bv-scr-mount{display:flex;flex-direction:column;gap:1px;padding:0 6px 2px;flex:none;max-height:12%;overflow:auto}
-.bv-scr-mount-row{display:flex;align-items:center;gap:4px;font-size:10px;color:var(--bv-ink-2, #8b93a1);padding:1px 0}
-.bv-scr-mount-row b{color:var(--bv-ink, #dfe3e8);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bv-scr-mount-row button{background:none;border:1px solid var(--bv-line-strong, #3a4150);color:var(--bv-ink-2, #8b93a1);
-  border-radius:var(--bv-r-xs, 4px);padding:0 4px;cursor:pointer;font:inherit;line-height:1.3;font-size:10px}
-.bv-scr-mount-row button:hover{color:var(--bv-ink, #dfe3e8);border-color:var(--bv-line-strong, #4a5568)}
-.bv-scr-treewrap{flex:1 1 auto;min-height:0;overflow:auto;border-top:1px solid var(--bv-line, #2a2e36);border-bottom:1px solid var(--bv-line, #2a2e36)}
-.bv-scr-empty{padding:10px;color:var(--bv-ink-2, #8b93a1);line-height:1.6}
-.bv-scr-empty b{color:var(--bv-ink, #dfe3e8)}
-.bv-scr-pick{display:none;align-items:center;gap:8px;padding:5px 8px;flex:none;
-  background:var(--bv-accent-weak, #1b2734);border-bottom:1px solid var(--bv-line, #2a2e36);color:var(--bv-accent-quiet, #8fd8ff);font-size:11px}
-.bv-scr-pick button,.bv-scr-folder button{background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);
-  border-radius:var(--bv-r-sm, 6px);padding:3px 8px;font:inherit;cursor:pointer}
-.bv-scr-pick button:hover,.bv-scr-folder button:hover{background:var(--bv-bg-hover, #384049)}
-.bv-scr-folder{display:none;align-items:center;gap:8px;padding:5px 8px;flex:none;
-  background:color-mix(in srgb, var(--bv-warn, #e6c26a) 12%, var(--bv-bg-panel, #1b1e24));border-bottom:1px solid var(--bv-line, #2a2e36);color:var(--bv-warn, #e6c26a);font-size:11px}
-.bv-scr-perm{display:none;align-items:center;gap:8px;padding:5px 8px;flex:none;
-  background:color-mix(in srgb, var(--bv-warn, #e6c26a) 12%, var(--bv-bg-panel, #1b1e24));border-bottom:1px solid var(--bv-line, #2a2e36);color:var(--bv-warn, #e6c26a);font-size:11px}
-.bv-scr-perm button{background:var(--bv-bg-control, #2c313a);color:var(--bv-warn, #e6c26a);border:1px solid color-mix(in srgb, var(--bv-warn, #e6c26a) 45%, transparent);
-  border-radius:var(--bv-r-sm, 6px);padding:3px 8px;font:inherit;cursor:pointer}
-.bv-scr-perm button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-warn, #e6c26a)}
-.bv-scr-zip{display:none;align-items:center;gap:8px;padding:5px 8px;flex:none;
-  background:var(--bv-accent-weak, #1b2734);border-bottom:1px solid var(--bv-line, #2a2e36);color:var(--bv-accent-quiet, #8fd8ff);font-size:11px}
-.bv-scr-zip button{background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);
-  border-radius:var(--bv-r-sm, 6px);padding:3px 8px;font:inherit;cursor:pointer}
-.bv-scr-miss{display:none;flex-direction:column;gap:4px;padding:5px 8px;flex:none;
-  background:color-mix(in srgb, var(--bv-danger, #ff7b72) 14%, var(--bv-bg-panel, #1b1e24));border-bottom:1px solid var(--bv-line, #2a2e36);color:var(--bv-danger, #ff9d92);font-size:11px}
-.bv-scr-miss-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.bv-scr-miss-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.bv-scr-miss-row b{font-weight:400;color:var(--bv-danger, #ff9d92);word-break:break-all;cursor:copy}
-.bv-scr-log{flex:0 0 auto;max-height:34%;min-height:90px;overflow:auto;padding:8px;background:var(--bv-bg-sunken, #14161a);
-  font:11px/1.5 var(--bv-font-mono, Consolas, monospace);white-space:pre-wrap;word-break:break-word;color:var(--bv-ink-2, #b3bdcc)}
-.bv-scr-log div{margin:0}
-.bv-scr-log .k-run{color:var(--bv-accent-quiet, #8fd8ff)}
-.bv-scr-log .k-done{color:var(--bv-ok, #7bd88f)}
-.bv-scr-log .k-warn{color:var(--bv-warn, #e6c26a)}
-.bv-scr-log .k-error{color:var(--bv-danger, #ff7b72)}
-.bv-scr-log .k-log{color:var(--bv-ink-2, #8b93a1)}
-
-/* ── нижняя панель (кэш + лог) ── */
-.bv-scr-bottom{flex:none;border-top:1px solid var(--bv-line, #2a2e36);background:var(--bv-bg-sunken, #14161a)}
-.bv-scr-bottom-head{display:flex;align-items:center;gap:6px;padding:4px 8px;flex:none;
-  font-size:11px;color:var(--bv-ink-2, #8b93a1);cursor:default}
-.bv-scr-cache-icon{display:inline-flex;align-items:center;color:var(--bv-ink-3, #6b7381);flex:none}
-.bv-scr-cache-icon .bv-icon{width:14px;height:14px}
-.bv-scr-cache-status{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font-family:var(--bv-font-mono, Consolas, monospace);font-size:10px}
-.bv-scr-log-indicators{display:inline-flex;gap:3px;flex:none}
-.bv-scr-badge{display:inline-flex;align-items:center;justify-content:center;min-width:14px;height:14px;
-  padding:0 3px;border-radius:7px;font-size:9px;font-weight:600;line-height:1}
-.bv-scr-badge-error{background:var(--bv-danger, #ff7b72);color:#fff}
-.bv-scr-badge-warn{background:var(--bv-warn, #e6c26a);color:#1a1a1a}
-.bv-scr-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;
-  background:none;border:none;color:var(--bv-ink-3, #6b7381);cursor:pointer;border-radius:var(--bv-r-xs, 4px);padding:0}
-.bv-scr-icon-btn:hover{color:var(--bv-ink, #dfe3e8);background:var(--bv-bg-hover, #1b222c)}
-.bv-scr-icon-btn .bv-icon{width:14px;height:14px}
-.bv-scr-bottom-toggle{flex:none}
-.bv-scr-bottom input[type=checkbox]{width:13px;height:13px;margin:0;cursor:pointer;flex:none}
-.bv-scr-bottom-drag{height:4px;cursor:row-resize;background:transparent;flex:none;position:relative}
-.bv-scr-bottom-drag:hover{background:var(--bv-line, #2a2e36)}
-.bv-scr-bottom-drag::after{content:'';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-  width:30px;height:2px;background:var(--bv-ink-4, #3a4150);border-radius:1px;opacity:0;transition:opacity .15s}
-.bv-scr-bottom-drag:hover::after{opacity:1}
-.bv-scr-bottom-content{display:none;overflow:auto;max-height:400px}
-.bv-scr-bottom.expanded .bv-scr-bottom-content{display:block}
-.bv-scr-bottom.expanded .bv-scr-bottom-drag{display:block}
-.bv-scr-bottom:not(.expanded) .bv-scr-bottom-drag{display:none}
-.bv-scr-bottom .bv-scr-log{max-height:none;min-height:0;border:none;padding:6px 8px}
-`;
-
-let styleAdded = false;
-function ensureStyle(doc) {
-  if (styleAdded) return;
-  styleAdded = true;
-  const st = doc.createElement('style');
-  st.id = 'bv-scripts-style';
-  st.textContent = CSS;
-  doc.head.appendChild(st);
-}
 
 /** id панели в системе панелей вьювера (совпадает с data-pid). */
 export const SCRIPTS_PANEL_ID = 'scripts';
@@ -162,8 +56,6 @@ export function mountScriptPanel(opts = {}) {
   const doc = opts.document || document;
   const rt = opts.runtime;
   if (!rt) throw new Error('panel: нужен runtime (createScriptRuntime)');
-  ensureStyle(doc);
-
   const win = doc.defaultView || globalThis;
   const storage = (() => { try { return win.localStorage || null; } catch (e) { return null; } })();
   const settings = opts.settings || createScriptSettings({ storage });
@@ -197,7 +89,7 @@ export function mountScriptPanel(opts = {}) {
   readWriteOption.textContent = 'Чтение и запись';
   mountMode.append(readOnlyOption, readWriteOption);
   readOnlyOption.selected = true;
-  const mountBtn = el('button', null, 'Подключить…');
+  const mountBtn = el('button', null, 'Подключить папку…');
   const mountScriptsBtn = el('button', null, 'Подключить папку скриптов…');
   const refreshBtn = el('button', 'bv-scr-icon-btn');
   refreshBtn.innerHTML = icon('refresh', { size: 14 });
@@ -219,10 +111,6 @@ export function mountScriptPanel(opts = {}) {
   const setupRow = el('div', 'bv-scr-setup');
   setupRow.append(mountPath, mountMode, mountBtn);
   tools.append(mountScriptsBtn, refreshBtn, stopBtn);
-
-  // Кнопки сохранения/загрузки настроек (защита от потери при очистке кэша)
-  const settingsRow = el('div', 'bv-scr-settings');
-  mountSettingsControls(settingsRow);
 
   const mountList = el('div', 'bv-scr-mount');
 
@@ -368,7 +256,7 @@ export function mountScriptPanel(opts = {}) {
     if (savedH) bottomContent.style.height = savedH + 'px';
   } catch { /* ignore */ }
 
-  root.append(tools, settingsRow, setupRow, mountList, permBox, treeWrap, pickBox, folderBox, zipBox, outBox, missBox, bottomPanel);
+  root.append(tools, setupRow, mountList, permBox, treeWrap, pickBox, folderBox, zipBox, outBox, missBox, bottomPanel);
 
   let selected = null;
   /** Последний запущенный скрипт — к нему привязываем запомненный доступ. */

@@ -91,12 +91,11 @@ export const ICON_DRAWINGS = {
     `<g data-role="guide"><path d="M12.5 12h.4M20.6 12h-.5M16.5 5v2.4M16.5 19v-2.4"/></g>` +
     `<circle cx="16.5" cy="12" r="1" data-role="solid"/>`,
 
-  // саморез: шляпка, корпус с резьбой, острие
+  // саморез: шляпка с прорезью, стержень с резьбой, острие
   screw:
-    `<path d="M8.5 3.5h7l1.5 3h-10Z"/>` +
-    `<rect x="9" y="6.5" width="6" height="10" rx="0.5"/>` +
-    `<g data-role="sub"><path d="M9 9h6M9 11.5h6M9 14h6"/></g>` +
-    `<path d="M10.5 16.5 12 20.5 13.5 16.5Z" data-role="solid"/>`,
+    `<path d="M7 3.5h10M9 3.5v2.5h6V3.5"/>` +
+    `<path d="M9.5 6v10L12 20.5 14.5 16V6Z"/>` +
+    `<g data-role="sub"><path d="M9.5 9.5l5-1.4M9.5 12l5-1.4M9.5 14.8l3.5-1"/></g>`,
 
   // отверстие: круг с перекрестием осей и центральной точкой
   holeCross:
@@ -109,6 +108,17 @@ export const ICON_DRAWINGS = {
     `<rect x="3" y="3.5" width="18" height="17" rx="1"/>` +
     `<g data-role="sub"><path d="M3 9h18M3 15h18M9 3.5v17M15 3.5v17"/></g>` +
     `<circle cx="12" cy="12" r="1.5" data-role="solid"/>`,
+
+  // панель-деталь (узел дерева): плита с торцом-толщиной
+  board:
+    `<rect x="2.5" y="4" width="19" height="13.5" rx="1"/>` +
+    `<g data-role="sub"><path d="M2.5 17.5v2h19v-2"/></g>`,
+
+  // производство: лист с раскроенными деталями (одна деталь — тон)
+  production:
+    `<rect x="3" y="4" width="18" height="16" rx="1"/>` +
+    `<g data-role="sub"><path d="M12.5 4v16M3 12h18M17 12v8"/></g>` +
+    region('M3.5 4.5h9v7.5h-9Z'),
 
   // ───────── типы узлов модели (CLASS_TYPES) ─────────
 
@@ -142,11 +152,11 @@ export const ICON_DRAWINGS = {
     `<circle cx="20" cy="6" r="1.5" data-role="solid"/>` +
     `<g data-role="sub"><rect x="10" y="9" width="4" height="6" rx="0.5" transform="rotate(-30 12 12)"/></g>`,
 
-  // тело вращения: профиль вокруг оси
+  // тело вращения: профиль вокруг оси и зеркальная половина
   rotbody:
     `<g data-role="guide"><path d="M12 2.5v19"/></g>` +
-    `<path d="M6 18C6 10 9 6 12 6s6 4 6 12"/>` +
-    `<g data-role="sub"><path d="M8 14h8M9 10h6"/></g>`,
+    `<path d="M8 18.5C8 10 10 6.5 12 6.5"/>` +
+    `<g data-role="sub"><path d="M16 18.5C16 10 14 6.5 12 6.5"/><path d="M8 18.5h8"/></g>`,
 
   // импорт сетки: плита с ячейками
   importmesh:
@@ -178,8 +188,8 @@ export const ICON_DRAWINGS = {
 
   // ───────── виды операций (ENTITY_KINDS) ─────────
 
-  // прямой паз: плита с прямоугольным пазом
-  slot:
+  // прямой паз операции: плита с прямоугольным пазом (не путать со sketch-«slot»)
+  opSlot:
     plate() +
     `<rect x="7" y="9" width="10" height="6" rx="0.5"/>` +
     `<g data-role="guide"><path d="M4.5 12h1.5M18 12h1.5"/></g>`,
@@ -190,20 +200,20 @@ export const ICON_DRAWINGS = {
     `<path d="M7 7h5v5H7Z"/>` +
     `<g data-role="sub"><path d="M7 7 5 5M12 12l2 2"/></g>`,
 
-  // паз с профилем: плита с пазом и сечением профиля
+  // паз с профилем: плита с Т-образным пазом и сечением профиля
   profileGroove:
     plate() +
-    `<path d="M7 9h10v6H7Z"/>` +
-    `<g data-role="sub"><path d="M9 11h6M9 13h4"/></g>`,
+    `<path d="M6 9h12v2.5h-3v3h-6v-3H6Z"/>` +
+    `<g data-role="sub"><path d="M9 12.5h6"/></g>`,
 
-  // скос: плита со скошенным углом
-  chamfer:
+  // скос операции: плита со скошенным углом
+  opChamfer:
     `<path d="M3 5h14l4 4v10H3Z"/>` +
     `<g data-role="sub"><path d="M17 5 21 9"/></g>` +
     `<g data-role="guide"><path d="M17 5v4h4"/></g>`,
 
-  // скругление: плита со скруглённым углом
-  fillet:
+  // скругление операции: плита со скруглённым углом
+  opFillet:
     `<path d="M3 5h12a6 6 0 0 1 6 6v8H3Z"/>` +
     `<g data-role="guide"><path d="M15 5a6 6 0 0 1 6 6"/></g>`,
 
@@ -355,7 +365,12 @@ export const ICON_DRAWINGS = {
   /* ───────── режимы отображения ───────── */
 
   shade: plate(4, 5.5, 16, 13) + region('M5 6.5h14v11H5Z'),
-  edges: plate(4, 5.5, 16, 13) + `<g data-role="sub"><rect x="8.5" y="9" width="7" height="6" rx="0.5"/></g>`,
+  // «С гранями»: плита с внутренней гранью и рёбрами к ней
+  faces:
+    plate(4, 5.5, 16, 13) +
+    region('M6.5 8h11v8h-11Z') +
+    `<g data-role="sub"><path d="M4 5.5 6.5 8M20 5.5 17.5 8M4 18.5 6.5 16M20 18.5 17.5 16"/></g>` +
+    `<rect x="6.5" y="8" width="11" height="8" rx="0.5"/>`,
   wire: plate(4, 5.5, 16, 13) + `<g data-role="sub"><path d="M4 5.5 20 18.5M20 5.5 4 18.5"/></g>`,
   xray:
     plate(3.5, 7.5, 13, 11) +
@@ -403,6 +418,11 @@ export const ICON_DRAWINGS = {
   sliders:
     `<g data-role="sub"><path d="M3 7.5h18M3 16.5h18"/></g>` +
     `<circle cx="9" cy="7.5" r="2.1"/><circle cx="16" cy="16.5" r="2.1"/>`,
+  // параметры (настройки): шестерня — кольцо, зубцы по кругу, ступица
+  settings:
+    `<circle cx="12" cy="12" r="2.6"/>` +
+    `<circle cx="12" cy="12" r="6"/>` +
+    `<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>`,
   // перечитать / обновить: круговое движение с наконечником
   refresh:
     `<path d="M19.5 12a7.5 7.5 0 1 1-2.6-5.7"/>` +
@@ -507,13 +527,16 @@ export const ICON_DRAWINGS = {
     `<g data-role="sub"><path d="M3 9h18"/></g>`,
   save:
     `<path d="M4.5 3.5h13L20.5 7.5v13h-16Z"/><path d="M7.5 3.5v6h8v-6M7.5 20.5v-7h9v7"/>`,
+  // импорт: стрелка вниз в лоток
   imp:
-    `<g data-role="sub"><path d="M4 4.5h16"/><path d="M4 20.5h16"/></g>` +
-    `<path d="M12 6v8.5"/>` +
-    `<path d="M8.7 12.4h6.6L12 16.7Z" data-role="solid"/>`,
+    `<path d="M4 15.5v3.5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3.5"/>` +
+    `<path d="M12 3.5v10M8.5 10l3.5 3.5 3.5-3.5"/>` +
+    `<path d="M13.8 12.1 12 15.3l-1.8-3.2Z" data-role="solid"/>`,
+  // экспорт: стрелка вверх из лотка
   exp:
-    `<g data-role="sub"><path d="M4 4.5h16"/><path d="M4 20.5h16"/></g>` +
-    `<path d="M12 19V8"/><path d="M8.5 11.5 12 8l3.5 3.5"/>`,
+    `<path d="M4 15.5v3.5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3.5"/>` +
+    `<path d="M12 14V4M8.5 7.5 12 4l3.5 3.5"/>` +
+    `<path d="M10.2 5.9 12 2.7l1.8 3.2Z" data-role="solid"/>`,
   recent:
     `<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>`,
   close: `<path d="M6 6l12 12M18 6 6 18"/>`,
@@ -525,16 +548,22 @@ export const ICON_DRAWINGS = {
     region('M4 5.5h3.5v13H4Z') +
     `<path d="M7.5 4.5v15"/>` +
     `<g data-role="sub"><path d="M11 9h6.5M11 12h6.5M11 15h4"/></g>`,
+  // рабочее пространство (пресет раскладки): окно 2×2 с активной ячейкой
+  workspace:
+    `<rect x="3" y="4.5" width="18" height="15" rx="1"/>` +
+    region('M3.5 5h7v6.5h-7Z') +
+    `<g data-role="sub"><path d="M10.5 4.5v15M3 11.5h18M14 11.5v8"/></g>`,
   help:
     `<circle cx="12" cy="12" r="8.5"/>` +
     `<path d="M9.4 9.2a2.7 2.7 0 0 1 5.4.3c0 1.9-2.7 2.1-2.7 4"/>` +
     `<circle cx="12" cy="17" r="0.9" data-role="solid"/>`,
   fit:
     `<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/>`,
+  // повернуть: объект (квадрат) и дуга поворота вокруг центра
   rotate:
-    `<path d="M19.5 12a7.5 7.5 0 1 1-2.5-5.5"/>` +
-    `<path d="M20.2 3.4v4.4h-4.4"/>` +
-    `<circle cx="12" cy="12" r="1.2" data-role="solid"/>`,
+    `<rect x="8.5" y="8.5" width="7" height="7" rx="0.8" transform="rotate(-18 12 12)"/>` +
+    `<g data-role="guide"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><circle cx="12" cy="12" r="1" data-role="solid"/></g>` +
+    `<path d="M19.8 3.4v4.4h-4.4"/>`,
   assign:
     `<path d="M3.5 11.8V3.5h8.3l8.7 8.7-8.3 8.3-8.7-8.7Z"/>` +
     `<circle cx="8.2" cy="8.2" r="1.2" data-role="solid"/>`,
@@ -562,10 +591,12 @@ export const ICON_DRAWINGS = {
   pencil:
     `<path d="M4 20l1-4.5L16.5 4a2 2 0 0 1 3 3L8 18.5 4 20Z"/>` +
     `<g data-role="sub"><path d="M14.5 6 18 9.5"/></g>`,
+  // редактирование: плита с секциями и карандаш поверх
   edit:
-    plate(3.5, 6.5, 17, 11) +
-    `<circle cx="15.5" cy="10" r="1.5" data-role="solid"/>` +
-    `<g data-role="sub"><path d="M15.5 4v4.5M15.5 11.5V15M12 10h1.5M17 10h2"/></g>`,
+    `<rect x="3" y="5" width="14" height="13" rx="1"/>` +
+    `<g data-role="sub"><path d="M3 9h14M7 5v13"/></g>` +
+    `<path d="M12.8 18.2l.8-2.9 5.2-5.2a1.7 1.7 0 0 1 2.4 2.4l-5.2 5.2-3.2.5Z"/>` +
+    `<g data-role="sub"><path d="M17.8 9.8 20 12"/></g>`,
   // «пазы и отверстия»: паз и отверстие вместе
   cut:
     plate() +
@@ -602,15 +633,31 @@ export const ICON_DRAWINGS = {
     `<circle cx="12" cy="12" r="2.4" data-role="solid"/>` +
     `<path d="M12 9.6V4M12 14.4V20M9.6 12H4M14.4 12H20"/>` +
     `<path d="M9.5 6.5 12 4l2.5 2.5M9.5 17.5 12 20l2.5-2.5M6.5 9.5 4 12l2.5 2.5M17.5 9.5 20 12l-2.5 2.5"/>`,
+  // манипулятор (gumball): три оси из центра и дуга поворота
+  gumball:
+    `<circle cx="11" cy="13" r="1.7"/>` +
+    `<path d="M11 11.3V4M12.7 13H20M9.7 14.3 4.6 19.4"/>` +
+    `<path d="M8.8 6.2 11 4l2.2 2.2M17.8 10.8 20 13l-2.2 2.2M6.4 17.6 4.4 19.6l2.8.2"/>` +
+    `<g data-role="sub"><path d="M12.5 4.2A9 9 0 0 1 20 11.6"/></g>` +
+    `<path d="M18.4 9.6 20 11.6l-2.3.9"/>`,
+  gumballOn:
+    `<circle cx="11" cy="13" r="2.5" data-role="solid"/>` +
+    `<path d="M11 10.5V4M13.5 13H20M9.1 14.9 4.6 19.4"/>` +
+    `<path d="M8.8 6.2 11 4l2.2 2.2M17.8 10.8 20 13l-2.2 2.2M6.4 17.6 4.4 19.6l2.8.2"/>` +
+    `<g data-role="sub"><path d="M12.5 4.2A9 9 0 0 1 20 11.6"/></g>` +
+    `<path d="M18.4 9.6 20 11.6l-2.3.9"/>`,
   // старый ключ `back` (стрелка «назад») — оставлен для совместимости
   back: `<path d="M20 12H4M11 5l-7 7 7 7"/>`,
   // короткие имена кнопок панели «Редактирование»
   mat: `<g data-role="sub"><path d="M3.5 16.5 12 7M8 16.5 16.5 7M12.5 16.5 20.5 8M17 16.5 20.5 12.6M3.5 11.5 8 7M19.5 16.5 20.5 15.4"/></g><rect x="2.5" y="6.5" width="19" height="11" rx="1"/>`,
-  edge: `<path d="M3.5 7.5h17"/><g data-role="guide"><path d="M20.5 3.5v5"/></g><path data-fill d="M3.5 4.5h17v3h-17Z"/><rect x="3.5" y="4.5" width="17" height="15" rx="1"/>`,
-  edgeOn: `<path data-fill d="M3.5 4.5h17v3h-17Z"/><path d="M3.5 7.5h17"/><rect x="3.5" y="4.5" width="17" height="15" rx="1"/><circle cx="12" cy="10.5" r="1.1" data-role="solid"/>`,
-  // торцы без кромки: выкл — пустой торец, вкл — маркер-квадрат (индикация)
-  edgeOff: `<path d="M3.5 7.5h17"/><g data-role="guide"><path d="M3.5 4.5h17"/></g><rect x="3.5" y="4.5" width="17" height="15" rx="1"/>`,
-  edgeMissingOn: `<path data-fill d="M3.5 4.5h17v3h-17Z"/><path d="M3.5 7.5h17"/><rect x="3.5" y="4.5" width="17" height="15" rx="1"/><rect x="9.9" y="9.9" width="4.2" height="4.2" data-role="solid"/>`,
+  // кромка: полоса облицовки на верхнем торце
+  edge: `<path data-fill d="M3.5 4.5h17v3h-17Z"/><path d="M3.5 7.5h17"/><g data-role="guide"><path d="M20.5 3.5v5"/></g><rect x="3.5" y="4.5" width="17" height="15" rx="1"/>`,
+  // кисть кромки активна: та же полоса + маркер-точка на торце
+  edgeOn: `<path data-fill d="M3.5 4.5h17v3h-17Z"/><path d="M3.5 7.5h17"/><rect x="3.5" y="4.5" width="17" height="15" rx="1"/><circle cx="12" cy="6" r="1.3" data-role="solid"/>`,
+  // торцы без кромки: выкл — пустая пунктирная полоса торца
+  edgeOff: `<path d="M3.5 4.5h17M3.5 7.5h17" data-role="sub"/><rect x="3.5" y="4.5" width="17" height="3" data-role="sub" stroke-dasharray="2.5 2"/><rect x="3.5" y="4.5" width="17" height="15" rx="1"/>`,
+  // индикация необлицованных торцов: полоса + знак предупреждения
+  edgeMissingOn: `<path data-fill d="M3.5 4.5h17v3h-17Z"/><path d="M3.5 7.5h17"/><rect x="3.5" y="4.5" width="17" height="15" rx="1"/><path d="M12 9.6 15.4 15.8H8.6Z"/><circle cx="12" cy="14" r="0.85" data-role="solid"/>`,
   furn: `<circle cx="16.5" cy="12" r="3.6"/><g data-role="guide"><path d="M12.5 12h.4M20.6 12h-.5M16.5 5v2.4M16.5 19v-2.4"/></g><circle cx="16.5" cy="12" r="1" data-role="solid"/><g data-role="sub"><path d="M6.5 4.5v15M2.5 10h8"/></g><rect x="2.5" y="4.5" width="8" height="15" rx="1"/>`,
   bisector: `<path d="M4 19h16M4 19 19 5"/><g data-role="guide"><path d="M4 19 12.2 11.9"/></g>`,
   missing: `<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M8 8l8 8M16 8l-8 8" data-role="sub"/>`
@@ -623,7 +670,7 @@ export const PANEL_ICONS = {
   hist: 'history',
   agent: 'agent',
   scripts: 'scripts',
-  'scripts-fav': 'favorites',
+  'scripts-fav': 'bookmark',
   diag: 'check',
   selpanel: 'selection',
   'sk-mat': 'material',
@@ -638,11 +685,11 @@ export const PANEL_ICONS = {
   'sk-cons': 'constraints',
   'sk-entities': 'entities',
   'sk-section': 'section',
-  'sk-options': 'sketch',
+  'sk-options': 'sliders',
   'sk-edit': 'edit',
-  'sk-nesting': 'grid',
+  'sk-nesting': 'nest',
   'sk-cam': 'cam',
-  production: 'exp'
+  production: 'production'
 };
 
 export function panelIconName(id) {

@@ -766,6 +766,24 @@ function defaultLayout(scope) {
   return state;
 }
 
+/** Снимок раскладки scope (колонки, плавающие панели, скрытые) — для пресетов. */
+export function captureLayout(scope = activeScope) {
+  const st = stateFor(scope);
+  return JSON.parse(JSON.stringify({ left: st.left, right: st.right, floats: st.floats, hidden: st.hidden }));
+}
+
+/** Применить снимок раскладки (из пресета) с сохранением в LS. */
+export function applyLayout(snapshot, scope = activeScope) {
+  if (!snapshot || typeof snapshot !== 'object' || !snapshot.left || !snapshot.right) return false;
+  layouts[scope] = normalizeLayout(JSON.parse(JSON.stringify(snapshot)));
+  loadedLayouts[scope] = true;
+  pending[scope].clear();
+  tempHidden[scope].clear();
+  save(scope);
+  render();
+  return true;
+}
+
 /** Сброс только активного scope; другой набор панелей не затрагивается. */
 export function resetLayout(scope = activeScope) {
   migrateLegacyLayouts();

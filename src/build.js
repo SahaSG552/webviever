@@ -9,6 +9,7 @@ import { MODE_STYLE } from './viewmodes.js';
 import { preparePanelEdges } from './edge-view.js';
 import { buildFurnitureMesh, buildFastenerFrame, buildHoleIssueOverlay, furnitureMeshForName, frameSelectionMaterial } from './furn/view.js';
 import { markPrepassMesh } from './render-layers.js';
+import { ensureGeometryBvh } from './bvh.js';
 import { markFurnitureLinesChanged, markFurnitureLinesStateDirty } from './furn/line-batch.js';
 import { markDraftLinesChanged, markDraftLinesStateDirty } from './draft-batch.js';
 
@@ -1019,7 +1020,9 @@ function fireCsgBrep(n, o) {
         const c = g.userData.node;
         if (c && (c.type === 'extrusion' || (c.type === 'csg' && c.csgType !== undefined))) g.visible = false;
       }
-      const mesh = new THREE.Mesh(partGeometry(r.verts, r.tris, 0.1), nodeMat(n, matColor, 0xb8a89a));
+      const geo = partGeometry(r.verts, r.tris, 0.1);
+      ensureGeometryBvh(geo, 48);
+      const mesh = new THREE.Mesh(geo, nodeMat(n, matColor, 0xb8a89a));
       markPrepassMesh(mesh);
       mesh.userData.node = n;
       mesh.updateMatrix();

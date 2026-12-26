@@ -49,9 +49,11 @@ const CSS = `
 .bv-scr-tools{display:flex;gap:4px;align-items:center;padding:4px 6px;flex-wrap:wrap;flex:none}
 .bv-scr-settings{display:flex;gap:4px;align-items:center;padding:2px 6px;flex-wrap:wrap;flex:none;
   border-bottom:1px solid var(--bv-line,#2a2e36)}
-.bv-scr-tools button,.bv-scr-mount button,.bv-scr-miss button{background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);
+.bv-scr-settings-row{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.bv-scr-tools button,.bv-scr-settings button,.bv-scr-mount button,.bv-scr-miss button{display:inline-flex;align-items:center;gap:4px;background:var(--bv-bg-control, #2c313a);color:var(--bv-ink, #dfe3e8);border:1px solid var(--bv-line-strong, #3a4150);
   border-radius:var(--bv-r-sm, 6px);padding:3px 7px;font:inherit;cursor:pointer;white-space:nowrap;font-size:11px}
-.bv-scr-tools button:hover,.bv-scr-mount button:hover,.bv-scr-miss button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong, #4a5568)}
+.bv-scr-tools button:hover,.bv-scr-settings button:hover,.bv-scr-mount button:hover,.bv-scr-miss button:hover{background:var(--bv-bg-hover, #384049);border-color:var(--bv-line-strong, #4a5568)}
+.bv-scr-settings .bv-icon{width:14px;height:14px}
 .bv-scr-tools button:disabled{opacity:.45;cursor:default}
 .bv-scr-tools input[type=text]{flex:1 1 140px;min-width:100px;background:var(--bv-bg-control, #23262d);color:var(--bv-ink, #dfe3e8);
   border:1px solid var(--bv-line-input, #333945);border-radius:var(--bv-r-sm, 6px);padding:2px 6px;font:inherit;font-size:11px}

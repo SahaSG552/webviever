@@ -8,6 +8,8 @@
 //   importSettings()   — открыть диалог выбора JSON и применить настройки
 //   clearSettings()    — очистить все настройки (с подтверждением)
 
+import { icon } from './design/icons.js';
+
 const PREFIX = 'bv.';
 
 /** Собрать все ключи localStorage с префиксом bv. */
@@ -120,25 +122,23 @@ export function importSettings() {
  */
 export function mountSettingsControls(container) {
   const row = document.createElement('div');
-  row.style.cssText = 'display:flex;gap:4px;align-items:center;padding:4px 6px;flex:none;flex-wrap:wrap';
+  row.className = 'bv-scr-settings-row';
 
-  const mkBtn = (label, title, onClick) => {
+  const mkBtn = (iconName, label, title, onClick) => {
     const b = document.createElement('button');
-    b.textContent = label;
+    b.type = 'button';
+    b.innerHTML = icon(iconName, { size: 14 }) + '<span>' + label + '</span>';
     b.title = title;
-    b.style.cssText = 'background:var(--bv-bg-control,#2c313a);color:var(--bv-ink,#dfe3e8);border:1px solid var(--bv-line-strong,#3a4150);border-radius:var(--bv-r-sm,6px);padding:3px 8px;font:inherit;font-size:11px;cursor:pointer;white-space:nowrap';
-    b.onmouseover = () => { b.style.background = 'var(--bv-bg-hover,#384049)'; };
-    b.onmouseout = () => { b.style.background = 'var(--bv-bg-control,#2c313a)'; };
     b.onclick = onClick;
     return b;
   };
 
-  const exportBtn = mkBtn('💾 Сохранить', 'Скачать настройки в JSON файл', () => {
+  const exportBtn = mkBtn('save', 'Сохранить', 'Скачать настройки в JSON файл', () => {
     const n = exportSettings();
     alert(`Сохранено настроек: ${n}`);
   });
 
-  const importBtn = mkBtn('📂 Загрузить', 'Загрузить настройки из JSON файла', async () => {
+  const importBtn = mkBtn('open', 'Загрузить', 'Загрузить настройки из JSON файла', async () => {
     const n = await importSettings();
     if (n > 0) {
       alert(`Загружено настроек: ${n}. Перезагрузите страницу для применения.`);
@@ -146,7 +146,7 @@ export function mountSettingsControls(container) {
     }
   });
 
-  const clearBtn = mkBtn('🗑 Сбросить', 'Удалить все настройки (localStorage)', () => {
+  const clearBtn = mkBtn('trash', 'Сбросить', 'Удалить все настройки (localStorage)', () => {
     if (!confirm('Удалить ВСЕ настройки? Это действие нельзя отменить.\nСначала сохраните настройки в файл!')) return;
     const n = clearAllSettings();
     alert(`Удалено настроек: ${n}. Перезагрузите страницу.`);

@@ -56,7 +56,7 @@ import { setHoverObject, clearHoverObject } from './viewstate.js';
 import { markRenderDirty, consumeRenderDirty } from './render-scheduler.js';
 import { PREPASS_LAYER } from './render-layers.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { initMeshBvh, ensureObjectBvh } from './bvh.js';
+import { initMeshBvh, ensureGeometryBvh, ensureObjectBvh } from './bvh.js';
 initMeshBvh();
 setMathClasses(THREE.Box3, THREE.Vector3);
 import { createHistory } from './history.js';
@@ -1685,6 +1685,9 @@ async function brepMesh(mesh, node) {
   mesh.geometry.dispose();
   mesh.geometry = partGeometry(res.verts, res.tris);
   try { preparePanelEdges(mesh, node); } catch (e) { /* кромки не должны ронять BREP */ }
+  // preparePanelEdges может перевести геометрию в non-indexed (кромки) —
+  // BVH строим уже по итоговой геометрии, иначе boundsTree теряется.
+  ensureGeometryBvh(mesh.geometry, 48);
   mesh.userData.brep = true;
   mesh.userData.brepVol = res.volume;
   let errs = 0;

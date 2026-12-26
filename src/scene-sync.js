@@ -19,6 +19,7 @@
  */
 import { buildNode } from './build.js';
 import { markRenderDirty } from './render-scheduler.js';
+import { ensureObjectBvh } from './bvh.js';
 import { dropEdgesCacheFor, disposeSubtreeMaterials } from './viewstate.js';
 import { markFurnitureLinesChanged, markFurnitureLinesMoved } from './furn/line-batch.js';
 import { markDraftLinesChanged, markDraftLinesMoved } from './draft-batch.js';
@@ -118,6 +119,7 @@ export function rebuildNodeInPlace(node, objByUid) {
   markFurnitureLinesChanged();
   markDraftLinesChanged();
   if (!fresh) return null;                 // узел скрыт — объекта нет
+  ensureObjectBvh(fresh, 48);
   // buildNode добавил объект в конец списка детей — вернуть на прежнее место
   const at = parent.children.indexOf(fresh);
   if (at >= 0) parent.children.splice(at, 1);
@@ -323,6 +325,7 @@ function syncNode(node, parentObj, objByUid, out) {
   if (!obj) {
     const fresh = buildNode(node, parentObj);
     if (!fresh) return null;
+    ensureObjectBvh(fresh, 48);
     registerSubtree(fresh, objByUid);
     stampSceneSignatures(fresh);
     out.added.push(node);

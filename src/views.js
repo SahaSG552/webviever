@@ -150,15 +150,18 @@ function gizmoThemeOptions() {
   const borderColor = tok('--bv-line-strong', '#3a4150');
   const accent = tok('--bv-accent', '#4a90d9');
   const accentInk = tok('--bv-accent-ink', '#ffffff');
-  const edgeColor = tok('--bv-bg-panel', '#1b1e24');
   const face = (label) => ({
-    label,
+    // Пробелы уменьшают автоподгонку кегля в three-viewport-gizmo:
+    // иначе однобуквенные подписи занимают почти всю грань.
+    label: `  ${label}  `,
     color: faceColor,
     labelColor,
     border: { size: 1, color: borderColor },
     hover: { color: accent, labelColor: accentInk, border: { size: 1, color: accent } },
   });
   return {
+    background: { enabled: false },
+    edges: { enabled: false },
     front: face('П'),
     back: face('З'),
     left: face('Л'),
@@ -166,11 +169,8 @@ function gizmoThemeOptions() {
     top: face('В'),
     bottom: face('Н'),
     corners: {
+      enabled: true,
       color: borderColor,
-      hover: { color: accent },
-    },
-    edges: {
-      color: edgeColor,
       hover: { color: accent },
     },
   };
@@ -190,7 +190,7 @@ export function createViewportGizmo(camera, renderer, controls, { container } = 
     offset: { right: 0, bottom: 0 },
     animated: true,
     speed: 1.4,
-    font: { family: 'Roboto, Inter, Segoe UI, system-ui, sans-serif', weight: '600' },
+    font: { family: 'Roboto, Inter, Segoe UI, system-ui, sans-serif', weight: '500' },
   };
   // Свой WebGL-холст: на WebGPU-рендере main-канваса ViewportGizmo не рисуется
   // (setViewport/render его сцены не попадает в кадр). Маленький отдельный

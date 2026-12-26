@@ -1422,6 +1422,28 @@ body.sk2d #top { display: none !important; }
   transition: opacity var(--bv-dur-1) var(--bv-ease), transform var(--bv-dur-1) var(--bv-ease);
 }
 .bv-tip.is-on { opacity: 1; transform: none; }
+.bv-tip-kbd {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border: 1px solid var(--bv-line-strong);
+  border-radius: var(--bv-r-xs);
+  background: var(--bv-bg-sunken);
+  color: var(--bv-ink-2);
+  font: 500 var(--bv-fs-xs)/1.2 var(--bv-font-mono);
+}
+
+.bv-meas-pill {
+  padding: 2px 6px;
+  border: 1px solid var(--bv-accent-line);
+  border-radius: var(--bv-r-xs);
+  background: var(--bv-bg-raised);
+  color: var(--bv-ink);
+  font: 500 var(--bv-fs-sm)/1.25 var(--bv-font-mono);
+  box-shadow: var(--bv-shadow-1);
+  white-space: nowrap;
+  pointer-events: none;
+}
 
 /* ===================== компактный режим ===================== */
 

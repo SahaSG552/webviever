@@ -43,7 +43,25 @@ export function initTooltips(doc = document) {
 
   function show(target, text) {
     if (!target.isConnected) return;
-    tip.textContent = text;
+    let mainText = text;
+    let hotkey = target.dataset.hotkey || target.getAttribute('aria-keyshortcuts') || '';
+    if (!hotkey) {
+      const m = String(text).match(/\s+\(([A-Za-z0-9+/]+(?:\s*\+\s*[A-Za-z0-9]+)?)\)\s*$/);
+      if (m) {
+        hotkey = m[1];
+        mainText = text.slice(0, m.index).trimEnd();
+      }
+    }
+    tip.textContent = '';
+    const span = doc.createElement('span');
+    span.textContent = mainText;
+    tip.appendChild(span);
+    if (hotkey) {
+      const kbd = doc.createElement('kbd');
+      kbd.className = 'bv-tip-kbd';
+      kbd.textContent = hotkey;
+      tip.appendChild(kbd);
+    }
     tip.classList.add('is-on');
     position(target);
     savedDesc = target.getAttribute('aria-describedby') || '';

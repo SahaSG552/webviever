@@ -55,6 +55,7 @@ import { GpuPicker } from './pickgpu.js';
 import { setHoverObject, clearHoverObject } from './viewstate.js';
 import { markRenderDirty, consumeRenderDirty } from './render-scheduler.js';
 import { PREPASS_LAYER } from './render-layers.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { initMeshBvh, ensureObjectBvh } from './bvh.js';
 initMeshBvh();
 setMathClasses(THREE.Box3, THREE.Vector3);
@@ -126,6 +127,13 @@ import {
 
 const app = document.getElementById('app');
 app.appendChild(renderer.domElement);
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.setSize(innerWidth, innerHeight);
+labelRenderer.domElement.style.position = 'fixed';
+labelRenderer.domElement.style.inset = '0';
+labelRenderer.domElement.style.pointerEvents = 'none';
+labelRenderer.domElement.style.zIndex = '5';
+app.appendChild(labelRenderer.domElement);
 function sceneBg() {
   try { return new THREE.Color(token('--bv-canvas-3d', '#14161a')); }
   catch { return new THREE.Color(0x14161a); }
@@ -4126,6 +4134,7 @@ function meas3dClearGroup(g) {
   while (g.children.length) {
     const ch = g.children.pop();
     ch.traverse(o => {
+      if (o.isCSS2DObject && o.element && o.element.parentNode) o.element.remove();
       if (o.geometry) o.geometry.dispose();
       if (o.material) {
         if (o.material.map) o.material.map.dispose();
@@ -4184,17 +4193,12 @@ function meas3dFinish() {
   g.add(meas3dMarker(a.p, a.snap ? 0x62d996 : 0x3aa0ff));
   g.add(meas3dMarker(b.p, b.snap ? 0x62d996 : 0x3aa0ff));
   const mid = a.p.clone().add(b.p).multiplyScalar(0.5);
-  const cam = st.activeCam;
-  const up = cam ? new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion) : new THREE.Vector3(0, 1, 0);
-  const th = Math.max(8, Math.min(48, len * 0.05 || 10));
-  const sp = sizeTextSprite(String(Math.round(len * 10) / 10), th, '#3aa0ff');
-  let sprite = null;
-  if (sp) {
-    sprite = sp;
-    sp.position.copy(mid).addScaledVector(up, th * 1.1);
-    sp.userData.measSprite = { th, aspect: sp.scale.x / Math.max(1e-9, sp.scale.y) };
-    g.add(sp);
-  }
+  const pill = document.createElement('div');
+  pill.className = 'bv-meas-pill';
+  pill.textContent = (Math.round(len * 10) / 10) + ' мм';
+  const lbl = new CSS2DObject(pill);
+  lbl.position.copy(mid);
+  g.add(lbl);
   meas3d.doneGroup.add(g);
   meas3d.done.push({ a: a.p.toArray(), b: b.p.toArray(), len, snapA: a.snap || null, snapB: b.snap || null });
   meas3d.pts = [];
@@ -8426,6 +8430,7 @@ addEventListener('resize', () => {
     st.orthoCam.updateProjectionMatrix();
   }
   renderer.setSize(innerWidth, innerHeight);
+  labelRenderer.setSize(innerWidth, innerHeight);
   markRenderDirty();
 });
 
@@ -9114,6 +9119,9 @@ renderer.setAnimationLoop(() => {
   // Gumball: живой рескейл под зум (экранный размер постоянен, как в Rhino)
   try { elasticHandles.maybeRescale(); } catch (e) { /* манипулятор не должен ронять кадр */ }
   renderFrameChecked();
+  if (meas3d.doneGroup.children.length || labelRenderer.domElement.childElementCount) {
+    labelRenderer.render(scene, st.activeCam);
+  }
   // WebGPU: пайплайны компилируются асинхронно, первый кадр после смены
   // материалов может пропустить объекты. Пара повторных кадров через 50 мс
   // доводит картинку до полной; в простое бюджет сбрасывается (см. выше).

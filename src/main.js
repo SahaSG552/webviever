@@ -64,6 +64,7 @@ import { diagAdd, diagClear, diagList, diagCounts, diagCategorize } from './diag
 import { createDiagPanel } from './diag-panel.js';
 import { createSelPanel } from './selpanel.js';
 import { collectDrawing } from './draw/collect.js';
+import { checkModelDfm } from './production/dfm-check.js';
 import { icon } from './ui/design/icons.js';
 import { initTheme, token } from './ui/design/theme.js';
 import { initDensity } from './ui/design/density.js';
@@ -101,8 +102,6 @@ import { profBBox, loftStations, profPolygon, profileIsCutter } from './opgeom.j
 import { grooveGeom, grooveOutline } from './draw/groove.js';
 import { openSketchMode } from './sketch/ui.js';
 import { faceOfNormal } from './sketch/frames.js';
-import { openDrawings } from './draw/ui.js';
-import { openNestingWorkspace } from './nesting/workspace.js';
 import { openCamPanel } from './cam/ui.js';
 import { mountProductionPanel } from './production/ui.js';
 import { buildPanelMesh } from './brep.js';
@@ -2558,16 +2557,17 @@ function sceneSnapshot() {
   return url;
 }
 
-// Панель выгрузки чертежей (листы, спецификация, PDF/SVG)
-function openDrawingPanel() {
+// Панель выгрузки чертежей (листы, спецификация, PDF/SVG) — ленивая загрузка
+async function openDrawingPanel() {
   if (!st.currentModel || !st.currentModel.root) { setStats('Сначала откройте модель'); return null; }
+  const { openDrawings } = await import('./draw/ui.js');
   return openDrawings({ model: st.currentModel, snapshot: sceneSnapshot, buildPanelMesh, panelForBuild });
 }
 
-// Окно раскроя листовых деталей (full-screen workspace, этапы WV):
-// детали текущей модели -> материалы/группы -> расчёт+редактор -> сохранение.
-function openNestingFromMenu() {
+// Окно раскроя листовых деталей (full-screen workspace, этапы WV) — ленивая загрузка
+async function openNestingFromMenu() {
   if (!st.currentModel || !st.currentModel.root) { setStats('Сначала откройте модель'); return null; }
+  const { openNestingWorkspace } = await import('./nesting/workspace.js');
   return openNestingWorkspace({ getModel: () => st.currentModel, setPartTex: setPartsTex });
 }
 
@@ -8245,6 +8245,13 @@ function loadModel(model, name, b3dBytes) {
   setStats(`парсинг ${tParse | 0} мс · сборка ${tBuild | 0} мс`);
   prewarmEdgesCache(st.modelGroup, { isPaused: () => userInteracting });
   ensureObjectBvh(st.modelGroup);
+  try {
+    const dfm = checkModelDfm(model.root);
+    for (const issue of dfm.issues) {
+      if (issue.severity === 'info') continue;
+      diagAdd('model', issue.severity === 'error' ? 'error' : 'warning', 'DFM · ' + issue.name, issue.message);
+    }
+  } catch (e) { /* DFM-проверка не должна блокировать загрузку модели */ }
   if (typeof renderer.compileAsync === 'function') {
     renderer.compileAsync(scene, st.activeCam).catch(() => {});
   }

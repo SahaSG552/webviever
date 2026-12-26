@@ -12,6 +12,7 @@ services:
       # страница-редактор компоновки чертежей: без монтирования vite
       # отдаёт по /draw-editor.html главную страницу (SPA-fallback)
       - ./draw-editor.html:/app/draw-editor.html
+      - ./design.html:/app/design.html
       - ./spike.html:/app/spike.html
       - ./vite.config.js:/app/vite.config.js
       - "E:/Работа/YandexDisk/Bazis8/Текстура:/tex-roots/Текстура:ro"

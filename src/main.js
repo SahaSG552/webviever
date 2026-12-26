@@ -55,6 +55,8 @@ import { GpuPicker } from './pickgpu.js';
 import { setHoverObject, clearHoverObject } from './viewstate.js';
 import { markRenderDirty, consumeRenderDirty } from './render-scheduler.js';
 import { PREPASS_LAYER } from './render-layers.js';
+import { initMeshBvh, ensureObjectBvh } from './bvh.js';
+initMeshBvh();
 setMathClasses(THREE.Box3, THREE.Vector3);
 import { createHistory } from './history.js';
 import { mountPanels, addPanel, addPanelAction, resetLayout, chromeInsets, setPanelVisible, panelInsets } from './panels.js';
@@ -8242,6 +8244,7 @@ function loadModel(model, name, b3dBytes) {
   st.modelGroup.traverse(o => { if (o.isMesh) meshes++; });
   setStats(`парсинг ${tParse | 0} мс · сборка ${tBuild | 0} мс`);
   prewarmEdgesCache(st.modelGroup, { isPaused: () => userInteracting });
+  ensureObjectBvh(st.modelGroup);
   if (typeof renderer.compileAsync === 'function') {
     renderer.compileAsync(scene, st.activeCam).catch(() => {});
   }

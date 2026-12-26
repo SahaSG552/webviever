@@ -134,8 +134,9 @@ Mat — «имя
 артикул»; порядок полей — по замеру эталона LERCOM1059.
 
 - Reader (native-doc buildObj): 2004 → `extrusion` (body = { contour, thick,
-  mat, matArt }), 2001 → `trajbody` (body = { prof, traj, mat, matArt });
-  пустой Contour/Trajectory → null + запись в журнал (`2004-empty`/`2001-empty`).
+  mat, matArt }), 2001 → `trajbody`, 4006 → `groove` (body = { prof, traj, mat,
+  matArt, groove: {gname, gsign} }); пустой Contour/Trajectory → null + запись
+  в журнал (`2004-empty`/`2001-empty`).
 - Writer: extrusionObj/trajbodyObj (Obj/2004: Name, ID, Trans, Params, Mat,
   Thickness, Contour; Obj/2001: + BazisFlags, Trajectory перед Contour);
   блобы — contourBlobOf(elemsToPrims(...)). Проводка в buildBlock и верхний
@@ -305,7 +306,7 @@ furntype/radius/…» — плюс 360 формульных «F<hash>».
 | 2002 | «Вращение» | Mat, MtWidth, Contour (профиль) | `rotbody` (LatheGeometry) |
 | 3000 | «Отверстие» | X/Y/Z, DirX..Z, Radius, Depth, Mat, Contour | `hole` (каркас: 2 круга) |
 | 8002 | «Обозначение отверстия» | Radius, Color | `holedes` (круг-маркер) |
-| 4006 | «паз_двп» | BazisFlags, Mat, GrooveParams{Contour, Trajectory} | `trajbody` (typeCode 4006) |
+| 4006 | «паз_двп» / «Вырез …» | BazisFlags, Mat, GrooveParams{GrooveName, GrooveSign, Contour, Trajectory} | `groove` (typeCode 4006; §cuts «Вырез») |
 
 - Reader (`native-doc.js → buildObj`): перечисленные ветки — узлы тех же
   типов, что даёт шаблонный путь; пустой Contour → `*-empty` в журнал.

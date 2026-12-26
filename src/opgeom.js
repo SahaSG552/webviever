@@ -38,6 +38,14 @@ export function profBBox(elems) {
   return { x0, x1, y0, y1 };
 }
 
+// Профиль-фреза вынесен за толщину пласти и не перекрывает материал.
+// Если сечение перекрывает [0,t] — это призмовый паз: Y профиля = Z панели
+// напрямую (края клипуются по толщине), флаг front не применяется.
+export function profileIsCutter(bb, t, tol = 0.5) {
+  if (!bb || !(t > 0)) return false;
+  return !(bb.y0 < t - tol && bb.y1 > tol);
+}
+
 // станции вдоль пути: {p, d} — точка и касательная. Дуги — каждые 5°, общий стык — один (биссектриса).
 export function loftStations(traj) {
   const pts = [];

@@ -113,8 +113,15 @@ function parseNode(el) {
     b.contour = parseContour(bodyEl.querySelector(':scope > contour'));
     b.prof = parseContour(bodyEl.querySelector(':scope > prof'));
     b.traj = parseContour(bodyEl.querySelector(':scope > traj'));
+    // Вырез (класс 4006, node type="groove"): prof/traj вложены в <groove>
     const gr = bodyEl.querySelector(':scope > groove');
-    if (gr) b.groove = attrs(gr);
+    if (gr) {
+      b.groove = attrs(gr);
+      const gp = parseContour(gr.querySelector(':scope > prof'));
+      const gt = parseContour(gr.querySelector(':scope > traj'));
+      if (gp) b.prof = gp;
+      if (gt) b.traj = gt;
+    }
     const line = bodyEl.querySelector(':scope > line');
     if (line) b.line = { p1: vec3(line.getAttribute('p1')), p2: vec3(line.getAttribute('p2')) };
     n.body = b;

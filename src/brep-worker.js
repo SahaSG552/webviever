@@ -27,7 +27,7 @@ function rawBBox(elems) {
 // ---------- разбивка элементов контура на замкнутые цепочки (общая с three-initial) ----------
 import { chainElems, chainArea, isCcw } from './contour.js';
 import { holeCylinder } from './ops/edit.js';
-import { profBBox, loftStations } from './opgeom.js';
+import { profBBox, loftStations, profileIsCutter } from './opgeom.js';
 
 // одна цепочка элементов → S.Wire (микроразрывы между элементами закрываются линиями).
 // close=false — открытый провод (пути траекторий: замыкание добавляло бы хорду и ломало sweep)
@@ -145,8 +145,7 @@ function orientZtoDir(shape, d) {
 function cutterBBox(prof, t) {
   const bb = profBBox(prof);
   if (!bb) return null;
-  if (bb.y0 < -0.5 || bb.y1 > t + 0.5) return bb;
-  return null;
+  return profileIsCutter(bb, t) ? bb : null;
 }
 
 // экструд профиля поперёк пути: локальные X→поперёк (N), Y→вверх (Z), экструд вдоль пути (D).

@@ -607,7 +607,7 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
     // Правило выведено по эталону LMRF191D1 «Уплотнитель» (uid 3629):
     // профиль.x → нормаль траектории в плоскости XY, профиль.y → Z.
     // В .b3d это два blob'а: Contour (профиль) и Trajectory.
-    if (node.type === 'trajbody' && node.body && node.body.prof && node.body.traj) {
+    if ((node.type === 'trajbody' || node.type === 'groove') && node.body && node.body.prof && node.body.traj) {
       const pickChain = (elems, byArea) => {
         const chains = chainElems(elems || []);
         if (!chains.length) return elems || [];
@@ -1112,7 +1112,7 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
       if (node.fast) return OBJECT_TYPE_VALUES.fastener;
       const t = str(node.type);
       if (t === 'extrusion') return OBJECT_TYPE_VALUES.extrusion;
-      if (t === 'trajbody') return OBJECT_TYPE_VALUES.trajectoryBody;
+      if (t === 'trajbody' || t === 'groove') return OBJECT_TYPE_VALUES.trajectoryBody;
       if (t === 'limits') return OBJECT_TYPE_VALUES.limits;
       if (t === 'size3d') return OBJECT_TYPE_VALUES.size;
       if (t === 'contour3d' || t === 'line3d' || t === 'auxline') return OBJECT_TYPE_VALUES.contour;
@@ -1601,7 +1601,7 @@ export function createModelApi(host = {}, getState = () => ({}), getSceneRoot = 
         get MaterialWidth() { return undefined; },
       });
     }
-    if (node.type === 'trajbody') {
+    if (node.type === 'trajbody' || node.type === 'groove') {
       // Тело по траектории (d.ts): сечение Contour2D и траектория Trajectory2D.
       // Замер: «Создание тела по траектории.js»:11-15 (`contour.Clear()`).
       // Материал тела читается из нативной записи (Mat → body.mat/matArt,

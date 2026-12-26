@@ -257,7 +257,7 @@ export function buildNativeDocument(model, opts = {}) {
     else if (isFastNode(node)) fasteners.push({ node, world });
     else if (node !== (model && model.root) && node.type !== 'block' && node.type !== 'root' && node.type !== 'limits'
       && node.type !== 'asm' && node.type !== 'asmkit'
-      && node.type !== 'extrusion' && node.type !== 'trajbody' && node.type !== 'importmesh' && node.type !== 'paramasm'
+      && node.type !== 'extrusion' && node.type !== 'trajbody' && node.type !== 'groove' && node.type !== 'importmesh' && node.type !== 'paramasm'
       && node.type !== 'csg' && node.type !== 'layer' && node.type !== 'rotbody'
       && node.type !== 'size3d' && node.type !== 'line3d' && node.type !== 'contour3d'
       && node.type !== 'auxline' && node.type !== 'hole' && node.type !== 'holedes') {
@@ -502,7 +502,14 @@ export function buildNativeDocument(model, opts = {}) {
     // MtWidth — ширина материала (читается в buildObj → body.matWidth).
     // Пишем только при наличии, чтобы round-trip не добавлял пустых полей.
     const mtWidthField = b.matWidth !== undefined ? [n5('MtWidth', num(b.matWidth))] : [];
-    if (node.typeCode === 4006) {
+    if (node.typeCode === 4006 || node.type === 'groove') {
+      const gp = b.groove && typeof b.groove === 'object' ? b.groove : null;
+      const gpKids = [];
+      if (gp) {
+        if (gp.gname !== undefined) gpKids.push(s('GrooveName', gp.gname || ''));
+        if (gp.gsign !== undefined) gpKids.push(s('GrooveSign', gp.gsign || ''));
+      }
+      gpKids.push(b7('Contour', prof), b7('Trajectory', traj));
       return g('Obj',
         i('Type', 4006),
         s('Name', node.name || ''),
@@ -512,7 +519,7 @@ export function buildNativeDocument(model, opts = {}) {
         g('Params'),
         s('Mat', MAT_FULL(b.mat, b.matArt)),
         ...mtWidthField,
-        g('GrooveParams', b7('Contour', prof), b7('Trajectory', traj)));
+        g('GrooveParams', ...gpKids));
     }
     return g('Obj',
       i('Type', 2001),
@@ -649,7 +656,7 @@ export function buildNativeDocument(model, opts = {}) {
       else if (isFastNode(c)) objs.push(holderNode(c, cw, world));
       else if (c.type === 'limits') objs.push(limitsObj(c, cw, world));
       else if (c.type === 'extrusion') objs.push(extrusionObj(c, cw, world));
-      else if (c.type === 'trajbody') objs.push(trajbodyObj(c, cw, world));
+      else if (c.type === 'trajbody' || c.type === 'groove') objs.push(trajbodyObj(c, cw, world));
     }
     const pose = poseIn(hostWorld, world);
     const kids = [
@@ -712,7 +719,7 @@ export function buildNativeDocument(model, opts = {}) {
       else if (isFastNode(c)) objs.push(holderNode(c, cw, world));
       else if (c.type === 'limits') objs.push(limitsObj(c, cw, world));
       else if (c.type === 'extrusion') objs.push(extrusionObj(c, cw, world));
-      else if (c.type === 'trajbody') objs.push(trajbodyObj(c, cw, world));
+      else if (c.type === 'trajbody' || c.type === 'groove') objs.push(trajbodyObj(c, cw, world));
       else if (c.type === 'importmesh') objs.push(importmeshObj(c, cw, world));
       else if (c.type === 'rotbody') objs.push(rotbodyObj(c, cw, world));
       else if (c.type === 'size3d' || c.type === 'line3d' || c.type === 'contour3d'
@@ -762,7 +769,7 @@ export function buildNativeDocument(model, opts = {}) {
     else if (isFastNode(c)) modelKids.push(holderNode(c, cw, rootWorld));
     else if (c.type === 'limits') { modelKids.push(limitsObj(c, cw, rootWorld)); explicitLimits = true; }
     else if (c.type === 'extrusion') modelKids.push(extrusionObj(c, cw, rootWorld));
-    else if (c.type === 'trajbody') modelKids.push(trajbodyObj(c, cw, rootWorld));
+    else if (c.type === 'trajbody' || c.type === 'groove') modelKids.push(trajbodyObj(c, cw, rootWorld));
     else if (c.type === 'importmesh') modelKids.push(importmeshObj(c, cw, rootWorld));
     else if (c.type === 'rotbody') modelKids.push(rotbodyObj(c, cw, rootWorld));
     else if (c.type === 'layer') modelKids.push(buildBlock(c, cw, rootWorld));
@@ -1989,8 +1996,13 @@ function nativeModelFromParts(header, document, tail, opts) {
       // MtWidth — ширина материала (аналогично 2001/2004).
       const mtWidth = kidv(obj, 'MtWidth');
       if (mtWidth !== undefined) body.matWidth = num(mtWidth);
+      const gname = kidv(gp, 'GrooveName');
+      const gsign = kidv(gp, 'GrooveSign');
+      if (gname !== undefined || gsign !== undefined) {
+        body.groove = { gname: gname || '', gsign: gsign || '' };
+      }
       const node = {
-        type: 'trajbody',
+        type: 'groove',
         name: kidv(obj, 'Name') || '',
         uid: num(kidv(obj, 'ID')),
         pos: posOfTrans(kid(obj, 'Trans')),

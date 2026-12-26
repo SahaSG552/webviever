@@ -240,3 +240,30 @@ Y вниз**). Полоса материала `0…thk` — фон, линия 
 - Исходный дефект (исправлен в итерации A): перенос карты правок
   (`opassign.js → applyEditsToPanel`) не проверял сторону — правка операции чужой
   стороны попадала в модель в обход правила.
+
+## Вырез (класс 4006, node type="groove")
+
+Нативный объект 4006 (`Obj/GrooveParams{GrooveName, GrooveSign, Contour, Trajectory}`)
+и XML `<node type="groove"><body><groove gname gsign inside="0"><prof/><traj/></groove>`
+— **отдельное тело-вырез**, а не паз панели: сам по себе он ничего не вычитает.
+Геометрия — профиль (`prof`: X поперёк траектории, Y — толщина) протянут по
+траектории (`traj`) в ЛСК узла (`src/b3d/sweep.js`, рендер `src/build.js → bodyMesh`).
+В writer'е 4006 пишется с `GrooveName`/`GrooveSign`; reader отдаёт узел
+`type: 'groove'` с `typeCode: 4006` (`body.groove = {gname, gsign}`), а `inside`
+в XML по умолчанию `'0'`.
+
+**ПКМ → «Применить вырез»** (`src/tree.js`, `src/main.js → canvasMenu` /
+`onTreeOp('apply-cutout')`) находит панель под вырезом (`src/ops/cutout.js →
+findCutoutPanel`), переводит мировой призму выреза в ЛСК панели и добавляет
+запись в `panel.cuts[]` (`cutoutToCut`: `type:'0', thick:0, front:0, w,d`,
+`traj` в XY панели, `prof.y` = Z панели; имена из `GrooveName/GrooveSign`).
+Вырез-источник при применении **удаляется из дерева** (undo возвращает и паз, и
+вырез). На `LCHKH1076-test.b3d` вырез 616 панели блока «Ручка С1» даёт паз на
+панели 405: `traj (0,648)→(596,648)`, `prof 0..10 × −1.7..15`.
+Регрессия — `tools/b3d.cutout.test.mjs`.
+
+**Профиль-фреза** (`src/opgeom.js → profileIsCutter`): фреза — только если профиль
+**не перекрывает** `[0,t]` (вынесен за толщину). Раньше хватало любого
+`y0 < -0.5 || y1 > t + 0.5`, из-за чего призмовый паз с заходом за грань (например,
+профиль −2..14.7 у панели 18 мм) считался фрезой и рисовался/вычитался снаружи
+панели. Общее правило для BREP, оверлея, `cutMetrics`, `voidBands` и глубины sketch.

@@ -2,6 +2,7 @@
 // Геометрия паза живёт в prof (сечение: X=поперёк, Y=толщина 0..thk); w/d в XML — декларативные.
 // Правка w/d = перестроение prof как прямоугольника с сохранением привязки к грани.
 import { contourArea } from '../geom/contour.js';
+import { profileIsCutter } from '../opgeom.js';
 
 export function cutMetrics(cut, thk) {
   const pr = cut && cut.prof && cut.prof.elems;
@@ -14,7 +15,7 @@ export function cutMetrics(cut, thk) {
   if (!(x1 > x0) || !(y1 > y0)) return null;
   const t = Math.abs(thk || 16);
   let face;
-  if (y0 < -0.5 || y1 > t + 0.5) face = 'mill';
+  if (profileIsCutter({ x0, x1, y0, y1 }, t)) face = 'mill';
   else if (y0 < 0.5) face = 'low';
   else if (y1 > t - 0.5) face = 'high';
   else face = 'mid';

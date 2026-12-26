@@ -68,6 +68,7 @@ export const CLASS_TYPES = {
   3001: 'fastener',
   2004: 'extrusion',
   2001: 'trajbody',
+  4006: 'groove',
   9000: 'size3d',
   10000: 'importmesh',
   8001: 'line3d',

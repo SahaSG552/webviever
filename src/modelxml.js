@@ -161,10 +161,19 @@ function serNode(n, ind) {
   if (n.body) {
     const b = n.body;
     s += ind + ' <body' + passthrough(b) + '>\n';
-    s += serContour(b.contour, ind + '  ', 'contour');
-    s += serContour(b.prof, ind + '  ', 'prof');
-    s += serContour(b.traj, ind + '  ', 'traj');
-    if (b.groove) s += ind + '  <groove' + passthrough(b.groove) + '/>\n';
+    if (b.groove) {
+      // Вырез (класс 4006): <groove gname gsign inside><prof/><traj/></groove>
+      const g = { ...b.groove };
+      if (g.inside === undefined || g.inside === null || g.inside === '') g.inside = '0';
+      s += ind + '  <groove' + passthrough(g) + '>\n';
+      s += serContour(b.prof, ind + '   ', 'prof');
+      s += serContour(b.traj, ind + '   ', 'traj');
+      s += ind + '  </groove>\n';
+    } else {
+      s += serContour(b.contour, ind + '  ', 'contour');
+      s += serContour(b.prof, ind + '  ', 'prof');
+      s += serContour(b.traj, ind + '  ', 'traj');
+    }
     if (b.line) s += ind + '  <line' + A('p1', v3(b.line.p1)) + A('p2', v3(b.line.p2)) + '/>\n';
     s += ind + ' </body>\n';
   }

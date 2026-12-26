@@ -95,6 +95,7 @@ export function nodeTypeIcon(node) {
   if (type === 'fastener') return TREE_TYPE_ICONS.fastener;
   if (type === 'extrusion') return TREE_TYPE_ICONS.extrusion;
   if (type === 'trajbody') return TREE_TYPE_ICONS.trajbody;
+  if (type === 'groove') return TREE_TYPE_ICONS.groove;
   if (type === 'rotbody') return TREE_TYPE_ICONS.rotbody;
   if (type === 'size3d') return TREE_TYPE_ICONS.size3d;
   if (type === 'importmesh') return TREE_TYPE_ICONS.importmesh;

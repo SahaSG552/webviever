@@ -44,6 +44,8 @@ import { quatMul, quatRot, quatConj, quatArr } from './xform.js';
 import { elasticPlanesOf, modelBranch } from './elastic.js';
 import { uidOf, classCodeOf } from './roles.js';
 import { edgeLen } from '../sketch/edgeband.js';
+import { chainElems, chainArea } from '../contour.js';
+import { sampleChain, sweep, sweepExtent } from './sweep.js';
 
 export const AXIS_NAME = ['X', 'Y', 'Z'];
 
@@ -278,8 +280,22 @@ function nodeBBox(item, all) {
     }
     return bb;
   }
-  const kids = all.filter((n) => n.parent === item);
   let bb = null;
+  const own = ownBodyBBoxLocal(nd);
+  if (own) {
+    bb = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+    for (const X of [own.min[0], own.max[0]])
+      for (const Y of [own.min[1], own.max[1]])
+        for (const Z of [own.min[2], own.max[2]]) {
+          const r = quatRot(item.wq, [X, Y, Z]);
+          const p = [item.wp[0] + r[0], item.wp[1] + r[1], item.wp[2] + r[2]];
+          for (let i = 0; i < 3; i++) {
+            if (p[i] < bb.min[i]) bb.min[i] = p[i];
+            if (p[i] > bb.max[i]) bb.max[i] = p[i];
+          }
+        }
+  }
+  const kids = all.filter((n) => n.parent === item);
   for (const k of kids) {
     if (!k.bbox) continue;
     if (!bb) bb = { min: k.bbox.min.slice(), max: k.bbox.max.slice() };
@@ -290,6 +306,61 @@ function nodeBBox(item, all) {
   }
   if (bb) return bb;
   return { min: item.wp.slice(), max: item.wp.slice() };
+}
+
+/** Собственный габарит тела узла в его ЛСК (тела не рисуют детей — рамка
+ *  должна учитывать сам меш, иначе манипулятор/якорь уезжают к началу узла). */
+function ownBodyBBoxLocal(nd) {
+  const b = nd && nd.body;
+  if (!b) return null;
+  const mn = [Infinity, Infinity, Infinity];
+  const mx = [-Infinity, -Infinity, -Infinity];
+  const push = (x, y, z) => {
+    if (x < mn[0]) mn[0] = x; if (x > mx[0]) mx[0] = x;
+    if (y < mn[1]) mn[1] = y; if (y > mx[1]) mx[1] = y;
+    if (z < mn[2]) mn[2] = z; if (z > mx[2]) mx[2] = z;
+  };
+  if (nd.type === 'extrusion' && b.contour) {
+    const pts = contourPoints(b.contour, true);
+    if (!pts.length) return null;
+    const th = Number(b.thick) || 0;
+    const z0 = Math.min(0, th), z1 = Math.max(0, th);
+    for (const p of pts) { push(p.x, p.y, z0); push(p.x, p.y, z1); }
+  } else if ((nd.type === 'trajbody' || nd.type === 'groove') && b.prof && b.traj) {
+    const pick = (elems, byArea) => {
+      const chains = chainElems(elems || []);
+      if (!chains.length) return elems || [];
+      let best = chains[0];
+      for (const ch of chains) {
+        const better = byArea
+          ? Math.abs(chainArea(ch.elems)) > Math.abs(chainArea(best.elems))
+          : ch.elems.length > best.elems.length;
+        if (better) best = ch;
+      }
+      return best.elems;
+    };
+    const profPts = sampleChain(pick(b.prof.elems, true), { closed: true });
+    const trajPts = sampleChain(pick(b.traj.elems, false), { closed: false });
+    const ext = sweepExtent(sweep(profPts, trajPts));
+    if (!ext) return null;
+    push(ext.gmin.x, ext.gmin.y, ext.gmin.z);
+    push(ext.gmax.x, ext.gmax.y, ext.gmax.z);
+  } else if (nd.type === 'rotbody' && b.contour) {
+    const pts = contourPoints(b.contour, true);
+    if (!pts.length) return null;
+    for (const p of pts) {
+      const r = Math.abs(p.x);
+      push(-r, p.y, 0); push(r, p.y, 0);
+      push(0, p.y, -r); push(0, p.y, r);
+    }
+  } else if (nd.gmin && nd.gsize) {
+    push(nd.gmin.x, nd.gmin.y, nd.gmin.z);
+    push(nd.gmin.x + (nd.gsize.x || 0), nd.gmin.y + (nd.gsize.y || 0), nd.gmin.z + (nd.gsize.z || 0));
+  } else {
+    return null;
+  }
+  if (!isFinite(mn[0])) return null;
+  return { min: mn, max: mx };
 }
 
 /**

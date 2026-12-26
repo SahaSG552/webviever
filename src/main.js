@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { parseBazisXml } from './parse.js';
 import { cutProfileName } from './ops/profiles.js';
+import { findCutoutPanel, cutoutToCut } from './ops/cutout.js';
 import { isB3d, statsFromTree } from './b3d/readb3d.js';
 import { readB3dSmart } from './b3d/readb3d-async.js';
 import { markSchemes } from './furn/scheme.js';
@@ -94,7 +95,7 @@ import { createDirectoryStore } from './scripts/directory-store.js';
 import { createFavoritesPanel } from './scripts/favorites-panel.js';
 import { createEdgePickController } from './edgepick.js';
 import { cutMetrics, holeMetrics, resizeCut, editHole, groupCuts, groupHoles, flipHoleSide, addHole, addCut, contourBBox, holeCylinder } from './ops/edit.js';
-import { profBBox, loftStations, profPolygon } from './opgeom.js';
+import { profBBox, loftStations, profPolygon, profileIsCutter } from './opgeom.js';
 import { grooveGeom, grooveOutline } from './draw/groove.js';
 import { openSketchMode } from './sketch/ui.js';
 import { faceOfNormal } from './sketch/frames.js';
@@ -1197,6 +1198,45 @@ const treeApi = {
     const p = payload || {};
     const ops = [];
     let title = '';
+    // ВЫРЕЗ → ПАЗ: тело-вырез (type='groove', класс 4006) вычитается из панели,
+    // в которую он вписан (панель получает запись panel.cuts[]); сам вырез
+    // убирается из дерева как израсходованный инструмент (undo возвращает оба).
+    if (name === 'apply-cutout') {
+      const cutout = p.node;
+      if (!cutout || cutout.type !== 'groove' || !cutout.body) { setStats('применить вырез: не выбран вырез'); return; }
+      const panel = findCutoutPanel(cutout, root);
+      if (!panel) { setStats('применить вырез: панель под вырезом не найдена'); return; }
+      const res = cutoutToCut(cutout, panel, root);
+      if (!res.cut) { setStats('применить вырез: ' + (res.error || 'геометрия не преобразуется')); return; }
+      const cut = res.cut;
+      const parent = findParent(root, cutout.uid);
+      if (!parent) { setStats('применить вырез: вырез не в дереве'); return; }
+      const at = (parent.children || []).indexOf(cutout);
+      const panelBefore = JSON.stringify(panel.panel);
+      const label = 'Применить вырез: ' + (cut.name || cutout.name || 'вырез') + ' → ' + (panel.name || panel.uid);
+      const apply = () => {
+        panel.panel = JSON.parse(panelBefore);
+        panel.panel.cuts = panel.panel.cuts || [];
+        panel.panel.cuts.push(JSON.parse(JSON.stringify(cut)));
+        if (parent.children) parent.children = parent.children.filter(c => c !== cutout);
+        highlight(null); showInfo(null); treeHighlight(treeEl, null); refreshHiddenBox();
+        syncSceneModel(root);
+        selectByUids([String(panel.uid)]);
+        setStats(label);
+      };
+      const revert = () => {
+        panel.panel = JSON.parse(panelBefore);
+        if (parent.children && at >= 0 && !parent.children.includes(cutout)) {
+          parent.children.splice(Math.min(at, parent.children.length), 0, cutout);
+        }
+        highlight(null); showInfo(null); treeHighlight(treeEl, null); refreshHiddenBox();
+        syncSceneModel(root);
+        selectByUids([String(cutout.uid)]);
+        setStats('Отмена: ' + label);
+      };
+      histOp(label, apply, revert);
+      return;
+    }
     if (name === 'create-block') {
       const op = createBlock(root, { name: p.name, nodes: p.nodes || [], parent: p.parent });
       if (!op) { setStats('создать блок не удалось'); return; }
@@ -1896,7 +1936,7 @@ function migratePanelThickness(p, oldT, newT, dry) {
     let y0 = Infinity, y1 = -Infinity;
     for (const e of pr) for (const q of [e.p1, e.p2]) { if (!q) continue; if (q.y < y0) y0 = q.y; if (q.y > y1) y1 = q.y; }
     if (!(y1 > y0)) continue;
-    if (y0 < -0.5 || y1 > oldT + 0.5) continue; // фрезерный профиль: посадка верхом на пласть — глубина сама сохранится
+    if (profileIsCutter({ y0, y1 }, oldT)) continue; // фрезерный профиль: посадка верхом на пласть — глубина сама сохранится
     const low = y0 < 0.5, high = y1 > oldT - 0.5;
     if (low && high) { notes.push('Паз ' + nm(cut) + ': сквозной, растянут ×' + k.toFixed(3)); if (!dry) scaleY(pr, k); }
     else if (!low && high) { notes.push('Паз ' + nm(cut) + ': от верхней пласти, сдвинут на ' + d.toFixed(1)); if (!dry) shiftY(pr, d); }
@@ -5629,6 +5669,19 @@ function canvasMenu(x, y) {
     d.addEventListener('click', ev => { ev.stopPropagation(); m.remove(); fn(); });
     m.appendChild(d);
   };
+  // ВЫРЕЗ под курсором (или единственный выделенный): «Применить вырез» → паз панели
+  let cutout = null;
+  if (st.modelGroup) {
+    const ndc = new THREE.Vector2(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1);
+    syncPickThresholds();
+    raycaster.setFromCamera(ndc, st.activeCam);
+    const ch = raycaster.intersectObject(st.modelGroup, true).find(h => h.object.userData.node && h.object.userData.node.type === 'groove');
+    if (ch) cutout = ch.object.userData.node;
+  }
+  if (!cutout && sel.length === 1 && sel[0].type === 'groove') cutout = sel[0];
+  if (cutout && cutout.body) {
+    item('Применить вырез: ' + (cutout.name || 'вырез'), () => treeApi.onTreeOp('apply-cutout', { node: cutout }));
+  }
   if (sel.length) {
     const anyVis = sel.some(n => !isHidden(n.visible));
     item(anyVis ? 'Скрыть выделенное' : 'Показать выделенное', () => setVisOp(sel, !anyVis));
@@ -7009,7 +7062,7 @@ function buildOpObj(n, kind, idx, mesh) {
     const stations = loftStations(traj);
     if (stations.length < 2) return null;
     const cbb = profBBox(prof);
-    const isMill = !!(cbb && (cbb.y0 < -0.5 || cbb.y1 > t + 0.5)); // профиль фрезы (вне толщины)
+    const isMill = !!(cbb && profileIsCutter(cbb, t)); // профиль фрезы (вне толщины)
     const faceZ = String(c.front) === '1' ? t : 0;
     const zoff = isMill ? faceZ - cbb.y1 : 0;                     // верх профиля — на грани
     through = !isMill && cbb && cbb.y0 <= 0.5 && cbb.y1 >= t - 0.5;

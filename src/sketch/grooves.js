@@ -9,6 +9,7 @@
 // профиль — в отдельном мини-виде «Сечение» панели операций.
 
 import { cutMetrics } from '../ops/edit.js';
+import { profileIsCutter } from '../opgeom.js';
 
 /** Разворачивает <list> в плоский список элементов. */
 export function flatElems(contour) {
@@ -95,9 +96,12 @@ export function grooveInfo(cut, thk) {
 /** Глубина паза по профилю: во сколько отступлён контур пластины. */
 export function profDepth(profBox, thk) {
   const t = Math.abs(thk || 16);
-  if (!profBox) return 0;
-  // профиль может выходить за толщину (фреза) — тогда глубина = расстояние от ближайшей грани
-  if (profBox.y0 < -0.5) return Math.max(0, t - profBox.y0);
-  if (profBox.y1 > t + 0.5) return Math.max(0, profBox.y1);
-  return Math.max(0, Math.min(profBox.y1, t) - Math.max(profBox.y0, 0));
+  if (profBox) {
+    if (profileIsCutter(profBox, t)) {
+      if (profBox.y0 < -0.5) return Math.max(0, t - profBox.y0);
+      if (profBox.y1 > t + 0.5) return Math.max(0, profBox.y1);
+    }
+    return Math.max(0, Math.min(profBox.y1, t) - Math.max(profBox.y0, 0));
+  }
+  return 0;
 }

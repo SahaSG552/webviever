@@ -141,33 +141,6 @@ function boxFromG(n, material) {
 // нередактируемыми телами поверх отверстий — убраны (запись пользователя
 // о дублирующих объектах сверлений).
 
-// плоский путь traj (пласть, z=0) → CurvePath из прямых (дуги — хордами ≤2мм)
-function flatPath(traj) {
-  if (!traj || !traj.elems || !traj.elems.length) return null;
-  const path = new THREE.CurvePath();
-  const pt = (p, z) => new THREE.Vector3(p.x, p.y, z || 0);
-  for (const e of traj.elems) {
-    if (e.t === 'line') {
-      path.add(new THREE.LineCurve3(pt(e.p1), pt(e.p2)));
-    } else if (e.t === 'arc') {
-      const r = e.r > 0 ? e.r : Math.hypot(e.p1.x - e.c.x, e.p1.y - e.c.y);
-      let a1 = Math.atan2(e.p1.y - e.c.y, e.p1.x - e.c.x), a2 = Math.atan2(e.p2.y - e.c.y, e.p2.x - e.c.x);
-      const ccw = e.dir === true || e.dir === '1' || e.dir === 1;
-      if (ccw && a2 < a1) a2 += 2 * Math.PI;
-      if (!ccw && a2 > a1) a2 -= 2 * Math.PI;
-      const n = Math.max(2, Math.ceil(Math.abs(a2 - a1) * r / 2));
-      let px = e.p1.x, py = e.p1.y;
-      for (let i = 1; i <= n; i++) {
-        const a = a1 + (a2 - a1) * i / n;
-        const qx = e.c.x + r * Math.cos(a), qy = e.c.y + r * Math.sin(a);
-        path.add(new THREE.LineCurve3(new THREE.Vector3(px, py, 0), new THREE.Vector3(qx, qy, 0)));
-        px = qx; py = qy;
-      }
-    }
-  }
-  return path;
-}
-
 // честный черновой меш тела до BREP (без прозрачных боксов-артефактов)
 function bodyMesh(b, body, material) {
   if (!b) return null;
@@ -188,14 +161,8 @@ function bodyMesh(b, body, material) {
     if (pts.length < 2) return null;
     return new THREE.Mesh(new THREE.LatheGeometry(pts, 28), material);
   }
-  if (body === 'trajbody' && b.prof && b.traj) {
+  if ((body === 'trajbody' || body === 'groove') && b.prof && b.traj) {
     return trajMesh(b, material);
-  }
-  if (body === 'groove' && b.prof) {
-    const shape = shapeFromContour(b.prof);
-    const path = flatPath(b.traj);
-    if (!shape || !path) return null;
-    return new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { extrudePath: path, steps: 64, bevelEnabled: false }), material);
   }
   return null;
 }

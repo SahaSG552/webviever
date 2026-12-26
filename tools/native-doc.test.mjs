@@ -513,7 +513,7 @@ test('native: чертёжные и служебные тела (9000/8100/6000/
   assert.equal(h.body.depth, 4);
   const hd = byType('holedes')[0];
   assert.equal(hd.body.r, 2);
-  const gr = byType('trajbody').find((n) => n.name === 'паз_двп');
+  const gr = byType('groove').find((n) => n.name === 'паз_двп');
   assert.equal(gr.body.prof.elems.length, 4);
   assert.equal(gr.body.traj.elems[0].p2.x, 114);
   // слой-контейнер: тип переживает round-trip (1002)

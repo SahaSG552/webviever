@@ -44,6 +44,7 @@
 // Модуль — чистый ESM без node:-API: работает в браузере и в node-тестах.
 
 import { primExtent } from './geom.js';
+import { profileIsCutter } from '../opgeom.js';
 import {
   selectModelPanels, nameKid, posKid, posComponents, quatOf, propsOf, uidOf,
   objectType, childListKid, edgeListKid, edgeOf, classCodeOf,
@@ -598,7 +599,7 @@ export function voidBands(cuts, th) {
     //   напрямую (0 — LowZ), флаг front игнорируется (он врёт, probe8);
     //   профиль Y ВНЕ толщины ⇒ «фреза из файла»: верх профиля (ymax) — на
     //   обрабатываемой грани (front=1 → HighZ), кончик — вглубь.
-    const cutter = (bb.y0 < -0.5 || bb.y1 > th + 0.5);
+    const cutter = profileIsCutter(bb, th);
     const faceZ = String(cut.front) === '1' ? th : 0;
     const zoff = cutter ? faceZ - bb.y1 : 0;
     const z0 = cutter ? faceZ - bb.y1 + bb.y0 : bb.y0;
@@ -1266,9 +1267,10 @@ function plainNode(rec, classmap, plan) {
   }
   // ТЕЛО ПО ТРАЕКТОРИИ (класс 2001): профиль + траектория (два blob'а записи).
   // Разделение — по габариту, материал — строка с «\r» (roles.js → trajBodyOf).
-  if (type === 'trajbody') {
+  if (type === 'trajbody' || type === 'groove') {
     const body = trajBodyOf(rec);
     if (body) {
+      if (type === 'groove') node.typeCode = 4006;
       node.body = {
         prof: contourFromPrims(body.prof),
         traj: contourFromPrims(body.traj),

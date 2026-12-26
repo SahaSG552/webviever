@@ -1124,6 +1124,8 @@ function showMenu(x, y, c, api) {
     c.panel && api.onPartDrawing ? ['Режим чертежа (плоскость детали)', () => api.onPartDrawing(c)] : null,
     // РЕДАКТИРОВАТЬ ЧЕРТЁЖ (2D): 2D-редактор открывается на ГРАНИ, видной по камере
     c.panel && api.onEditSketch ? ['Редактировать чертёж (2D)', () => api.onEditSketch(c)] : null,
+    // ВЫРЕЗ (класс 4006): тело-вырез → паз пересекаемой панели (panel.cuts[]).
+    c.type === 'groove' && c.body && api.onTreeOp ? ['Применить вырез', () => api.onTreeOp('apply-cutout', { node: c })] : null,
     // СЛОЙ/ГРУППА: разгруппировать — поднять содержимое к родителю слоя.
     isGroup ? ['Разгруппировать', () => api.onTreeOp('explode-group', { node: c })] : null,
     ['Удалить', () => api.onDelete(c)],

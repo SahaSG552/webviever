@@ -182,8 +182,7 @@ function gizmoThemeOptions() {
  * темы dark/light из tokens.css и on-demand рендер через markRenderDirty().
  */
 export function createViewportGizmo(camera, renderer, controls, { container } = {}) {
-  const theme = gizmoThemeOptions();
-  const gizmo = new ViewportGizmo(camera, renderer, {
+  const baseOptions = {
     container,
     type: 'cube',
     size: 84,
@@ -192,8 +191,26 @@ export function createViewportGizmo(camera, renderer, controls, { container } = 
     animated: true,
     speed: 1.4,
     font: { family: 'Roboto, Inter, Segoe UI, system-ui, sans-serif', weight: '600' },
-    ...theme,
-  });
+  };
+  // Свой WebGL-холст: на WebGPU-рендере main-канваса ViewportGizmo не рисуется
+  // (setViewport/render его сцены не попадает в кадр). Маленький отдельный
+  // контекст рисует куб в обоих бэкендах и не зависит от viewport основного.
+  const host = container || document.body;
+  const canvas = document.createElement('canvas');
+  canvas.className = 'bv-gizmo-canvas';
+  canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;';
+  host.appendChild(canvas);
+  const gRenderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
+  gRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const syncSize = () => {
+    const w = host.clientWidth || 84, h = host.clientHeight || 84;
+    if (canvas.width !== Math.round(w * gRenderer.getPixelRatio()) || canvas.height !== Math.round(h * gRenderer.getPixelRatio())) {
+      gRenderer.setSize(w, h, false);
+    }
+  };
+  syncSize();
+  const theme = gizmoThemeOptions();
+  const gizmo = new ViewportGizmo(camera, gRenderer, { ...baseOptions, ...theme });
   gizmo.attachControls(controls);
   gizmo.addEventListener('start', markRenderDirty);
   gizmo.addEventListener('change', markRenderDirty);
@@ -203,14 +220,18 @@ export function createViewportGizmo(camera, renderer, controls, { container } = 
     container.addEventListener('pointerleave', markRenderDirty, { passive: true });
   }
   const onTheme = () => {
-    gizmo.set(gizmoThemeOptions());
+    gizmo.set({ ...baseOptions, ...gizmoThemeOptions() });
     markRenderDirty();
   };
   window.addEventListener('bv-theme', onTheme);
   return {
     gizmo,
     render() {
-      if (container && container.offsetParent === null) return;
+      // #vcube — position:fixed, поэтому offsetParent === null всегда; проверяем
+      // реальную видимость через getClientRects (иначе куб не рисуется никогда).
+      if (container && !container.isConnected) return;
+      if (container && container.getClientRects().length === 0) return;
+      syncSize();
       gizmo.render();
       if (gizmo.animating) markRenderDirty();
     },
@@ -220,11 +241,14 @@ export function createViewportGizmo(camera, renderer, controls, { container } = 
       markRenderDirty();
     },
     domUpdate() {
+      syncSize();
       gizmo.domUpdate();
     },
     dispose() {
       window.removeEventListener('bv-theme', onTheme);
       gizmo.dispose();
+      gRenderer.dispose();
+      canvas.remove();
     },
   };
 }

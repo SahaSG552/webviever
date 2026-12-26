@@ -1701,6 +1701,7 @@ async function brepMesh(mesh, node) {
   }
   if (node.uid) brepByUid.set(uk(node.uid), true);
   refreshMeshEdges(mesh, viewMode);
+  markRenderDirty();   // геометрия пришла из воркера асинхронно — перерисовать кадр
   return errs;
 }
 

@@ -996,13 +996,13 @@ export function openSketchMode(node, deps) {
           key: f.key, label: f.label, value: f.value,
           options: (f.options || []).map(o => ({ v: o.value, t: o.label })),
           onChange: v => { p[f.key] = v; },
-          onEnter: () => commitAssign()
+          onEnter: () => { if (state.target !== 'section') commitAssign(); }
         };
       }
       return {
         key: f.key, label: f.label, unit: f.unit, value: f.value == null ? '' : String(f.value),
         onChange: v => { const n = toNumber(v); if (n != null) p[f.key] = n; },
-        onEnter: v => { const n = toNumber(v); if (n != null) p[f.key] = n; commitAssign(); }
+        onEnter: v => { const n = toNumber(v); if (n != null) p[f.key] = n; if (state.target !== 'section') commitAssign(); }
       };
     });
     cmd.setParams(fields);
@@ -3203,6 +3203,7 @@ export function openSketchMode(node, deps) {
 
   /** Закончить команду (построение завершено) — вернуться к выбору. */
   function finishCommand() {
+    if (state.tool === 'assign' && state.assign && state.target !== 'section') { commitAssign(); return; }
     if (state.session && state.session.enter()) { draw(); return; }
     if (state.tmp.length) { state.tmp = []; state.preview = null; }
     state.pick = null;
@@ -3239,6 +3240,7 @@ export function openSketchMode(node, deps) {
    * Порядок: сессия → легаси-цепочка (polyline/spline) → join.
    */
   function confirmCommand() {
+    if (state.tool === 'assign' && state.assign && state.target !== 'section') { commitAssign(); return true; }
     // Активная сессия (многошаговые команды)
     if (state.session && !state.session.done) {
       const before = state.session.done;

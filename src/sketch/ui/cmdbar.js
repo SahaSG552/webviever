@@ -135,6 +135,7 @@ export function createCmdBar(root, handlers = {}) {
       sel.addEventListener('keydown', ev => {
         ev.stopPropagation();
         if (ev.key === 'Tab') { ev.preventDefault(); cycle(ev.shiftKey ? -1 : 1); }
+        else if (ev.key === 'Enter') { ev.preventDefault(); commitField(sel); }
       });
       wrap.appendChild(sel);
       return {

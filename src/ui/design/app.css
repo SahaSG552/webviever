@@ -906,7 +906,7 @@ input[type="file"] { color: var(--bv-ink-2); font-size: var(--bv-fs); }
 
 /* ===================== куб видов и навигация ===================== */
 
-#vcube { position: fixed; right: 14px; bottom: 64px; width: 76px; height: 76px; perspective: 300px; z-index: 10; }
+#vcube { position: fixed; right: 14px; bottom: 64px; width: 84px; height: 84px; z-index: 10; }
 #navstack { position: fixed; right: 14px; bottom: 152px; display: flex; flex-direction: column; gap: var(--bv-sp-2); z-index: 10; }
 #navstack button {
   width: 32px;

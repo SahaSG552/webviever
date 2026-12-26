@@ -196,6 +196,7 @@ export function createPointerHandlers(deps) {
       state.pan = null;
       if (p.btn === 2 && Math.hypot(ev.clientX - p.x, ev.clientY - p.y) < 4) {
         const hasCommand = (state.session && !state.session.done)
+          || (state.tool === 'assign' && state.assign)
           || (state.tool === 'polyline' || state.tool === 'spline') && state.tmp.length > 1
           || state.tool === 'join' && state.join && state.join.ids && state.join.ids.length >= 2;
         if (hasCommand && confirmCommand) {
@@ -1067,6 +1068,7 @@ export function createPointerHandlers(deps) {
     if (ev.key === ' ' || ev.code === 'Space') {
       ev.stopPropagation(); ev.preventDefault();
       const hasCommand = (state.session && !state.session.done)
+        || (state.tool === 'assign' && state.assign)
         || ((state.tool === 'polyline' || state.tool === 'spline') && state.tmp.length > 1)
         || (state.tool === 'join' && state.join && state.join.ids && state.join.ids.length >= 2);
       if (hasCommand && confirmCommand) {
@@ -1074,6 +1076,11 @@ export function createPointerHandlers(deps) {
       } else {
         setFace(deps.face() === 'top' ? 'bottom' : 'top');
       }
+      return;
+    }
+    if (ev.key === 'Enter' && state.tool === 'assign' && state.assign && state.target !== 'section') {
+      ev.stopPropagation(); ev.preventDefault();
+      if (confirmCommand) confirmCommand();
       return;
     }
     if (ev.key === 'Enter' && state.tool === 'join') {
